@@ -211,6 +211,43 @@ with inspect_managed_core_namespace(Path(sys.argv[1]), vault=default_secret_vaul
 """)
 
 
+class PostgreSQLSelectedCliFixture(PostgreSQLTLSFixture):
+    """Initialize the selected home, then run commands with runtime access alone."""
+
+    def setUp(self):
+        super().setUp()
+        code, output, error = self.run_cli(
+            [
+                "init",
+                "--home",
+                str(self.home),
+                "--storage-engine",
+                "postgresql",
+                "--destination",
+                str(self.setup_file),
+            ]
+        )
+        self.assertEqual(code, 0, output + error)
+        self.env.pop("BRANESPACE_BOOT_OPERATOR")
+        self.enterContext(
+            patch.dict(os.environ, {"BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"]})
+        )
+
+    def run_cli(self, arguments):
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "branespace", *arguments],
+            cwd=self.source,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        for name in ("BRANESPACE_BOOT_OPERATOR", "BRANESPACE_BOOT_RUNTIME"):
+            if secret := self.env.get(name):
+                self.assertNotIn(secret, result.stdout + result.stderr)
+        return result.returncode, result.stdout, result.stderr
+
+
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_TLS_ROOT"),
     "requires disposable TLS PostgreSQL fixture",

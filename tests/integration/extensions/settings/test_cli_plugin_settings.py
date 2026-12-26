@@ -25,7 +25,9 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from tests.integration.substrate.runtime.test_managed_storage_bootstrap import PostgreSQLTLSFixture
+from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
+    PostgreSQLSelectedCliFixture,
+)
 from tests.support.memory.providers.plugin import write_memory_settings_fixture
 
 PLUGIN_ID = "ai.branespace.fixture.memory_settings"
@@ -204,32 +206,8 @@ class SQLiteSelectedPluginSettingsCliTests(SelectedPluginSettingsCliContract, un
     os.environ.get("BRANESPACE_TEST_POSTGRES_TLS_ROOT"), "requires disposable TLS PostgreSQL"
 )
 class PostgreSQLSelectedPluginSettingsCliTests(
-    SelectedPluginSettingsCliContract, PostgreSQLTLSFixture, unittest.TestCase
+    SelectedPluginSettingsCliContract, PostgreSQLSelectedCliFixture, unittest.TestCase
 ):
-    def setUp(self):
-        super().setUp()
-        code, output, error = self.run_cli(
-            [
-                "init",
-                "--home",
-                str(self.home),
-                "--storage-engine",
-                "postgresql",
-                "--destination",
-                str(self.setup_file),
-            ]
-        )
-        self.assertEqual(code, 0, output + error)
-        self.env.pop("BRANESPACE_BOOT_OPERATOR")
-        self.enterContext(
-            patch.dict(
-                os.environ,
-                {
-                    "BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"],
-                },
-            )
-        )
-
     def run_cli(self, arguments, *, stdin=""):
         result = subprocess.run(
             [sys.executable, "-B", "-m", "branespace", *arguments],

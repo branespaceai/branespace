@@ -3,8 +3,6 @@
 import json
 import os
 import sqlite3
-import subprocess
-import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -37,7 +35,9 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 from branespace.kernel.services.branes.managed_identity import require_active_membership
-from tests.integration.substrate.runtime.test_managed_storage_bootstrap import PostgreSQLTLSFixture
+from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
+    PostgreSQLSelectedCliFixture,
+)
 from tests.support.substrate.cli import LocalCliTestCase
 
 
@@ -384,41 +384,11 @@ class ManagedIdentityIntegrationTests(SelectedIdentityCommandContract, LocalCliT
     os.environ.get("BRANESPACE_TEST_POSTGRES_TLS_ROOT"), "requires disposable TLS PostgreSQL"
 )
 class PostgreSQLManagedIdentityIntegrationTests(
-    SelectedIdentityCommandContract, PostgreSQLTLSFixture, unittest.TestCase
+    SelectedIdentityCommandContract, PostgreSQLSelectedCliFixture, unittest.TestCase
 ):
     def setUp(self):
         super().setUp()
-        code, output, error = self.run_cli(
-            [
-                "init",
-                "--home",
-                str(self.home),
-                "--storage-engine",
-                "postgresql",
-                "--destination",
-                str(self.setup_file),
-            ]
-        )
-        self.assertEqual(code, 0, output + error)
-        self.env.pop("BRANESPACE_BOOT_OPERATOR")
-        self.enterContext(
-            patch.dict(os.environ, {"BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"]})
-        )
         self._select_identity()
-
-    def run_cli(self, arguments):
-        result = subprocess.run(
-            [sys.executable, "-B", "-m", "branespace", *arguments],
-            cwd=self.source,
-            env=self.env,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        for name in ("BRANESPACE_BOOT_OPERATOR", "BRANESPACE_BOOT_RUNTIME"):
-            if secret := self.env.get(name):
-                self.assertNotIn(secret, result.stdout + result.stderr)
-        return result.returncode, result.stdout, result.stderr
 
     def counts(self):
         from psycopg import sql

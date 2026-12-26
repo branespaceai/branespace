@@ -8,7 +8,6 @@ from dataclasses import replace
 from json import loads
 from pathlib import Path
 from threading import Event, Thread
-from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.conversations import (
@@ -29,6 +28,9 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.conversations.fixtures import fail_after_link, seed_sqlite_text
 from tests.integration.substrate.local_access import test_cli_conversation_inspection as cli_fixture
+from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
+    PostgreSQLSelectedCliFixture,
+)
 from tests.support.conversations.events import append_capability_trace_event
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 from tests.support.conversations.selected import SelectedProvenanceFixture
@@ -624,29 +626,10 @@ class SQLiteSelectedCapabilityMessageTests(SelectedCapabilityMessageContract, Lo
 )
 class PostgreSQLSelectedCapabilityMessageTests(
     SelectedCapabilityMessageContract,
-    cli_fixture.PostgreSQLTLSFixture,
+    PostgreSQLSelectedCliFixture,
     unittest.TestCase,
 ):
-    def setUp(self):
-        super().setUp()
-        code, output, error = self.run_cli(
-            [
-                "init",
-                "--home",
-                str(self.home),
-                "--storage-engine",
-                "postgresql",
-                "--destination",
-                str(self.setup_file),
-            ]
-        )
-        self.assertEqual(code, 0, output + error)
-        self.env.pop("BRANESPACE_BOOT_OPERATOR")
-        self.enterContext(
-            patch.dict(os.environ, {"BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"]})
-        )
-
-    run_cli = cli_fixture.PostgreSQLSelectedConversationCliTests.run_cli
+    pass
 
 
 if __name__ == "__main__":

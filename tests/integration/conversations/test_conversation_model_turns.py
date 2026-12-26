@@ -36,6 +36,9 @@ from tests.integration.conversations.fixtures import (
     model_turn_home,
 )
 from tests.integration.substrate.local_access import test_cli_conversation_inspection as cli_fixture
+from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
+    PostgreSQLSelectedCliFixture,
+)
 from tests.support.conversations.fixtures import (
     CONVERSATION_PLUGIN_SOURCE_ROOT,
     message_text_blocks,
@@ -730,25 +733,6 @@ class SQLiteSelectedModelTurnTests(SelectedModelTurnContract, LocalCliTestCase):
     os.environ.get("BRANESPACE_TEST_POSTGRES_TLS_ROOT"), "requires disposable TLS PostgreSQL"
 )
 class PostgreSQLSelectedModelTurnTests(
-    SelectedModelTurnContract, cli_fixture.PostgreSQLTLSFixture, unittest.TestCase
+    SelectedModelTurnContract, PostgreSQLSelectedCliFixture, unittest.TestCase
 ):
-    def setUp(self):
-        super().setUp()
-        code, output, error = self.run_cli(
-            [
-                "init",
-                "--home",
-                str(self.home),
-                "--storage-engine",
-                "postgresql",
-                "--destination",
-                str(self.setup_file),
-            ]
-        )
-        self.assertEqual(code, 0, output + error)
-        self.env.pop("BRANESPACE_BOOT_OPERATOR")
-        self.enterContext(
-            patch.dict(os.environ, {"BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"]})
-        )
-
-    run_cli = cli_fixture.PostgreSQLSelectedConversationCliTests.run_cli
+    pass

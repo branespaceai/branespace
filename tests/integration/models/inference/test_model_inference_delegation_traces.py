@@ -29,6 +29,9 @@ from tests.integration.substrate.persistence import test_runtime_storage as runt
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
+    PostgreSQLSelectedCliFixture,
+)
 from tests.support.models.inference_invocations import (
     assert_delegation_relation_participants,
 )
@@ -738,29 +741,10 @@ class SQLiteSelectedCompositeDelegationTests(SelectedCompositeDelegationContract
 )
 class PostgreSQLSelectedCompositeDelegationTests(
     SelectedCompositeDelegationContract,
-    cli_fixture.PostgreSQLTLSFixture,
+    PostgreSQLSelectedCliFixture,
     unittest.TestCase,
 ):
-    def setUp(self):
-        super().setUp()
-        code, output, error = self.run_cli(
-            [
-                "init",
-                "--home",
-                str(self.home),
-                "--storage-engine",
-                "postgresql",
-                "--destination",
-                str(self.setup_file),
-            ]
-        )
-        self.assertEqual(code, 0, output + error)
-        self.env.pop("BRANESPACE_BOOT_OPERATOR")
-        self.enterContext(
-            patch.dict(os.environ, {"BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"]})
-        )
-
-    run_cli = cli_fixture.PostgreSQLSelectedConversationCliTests.run_cli
+    pass
 
 
 @unittest.skipUnless(

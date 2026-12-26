@@ -18,6 +18,9 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 from branespace.kernel.domain.models.model_invocations import MODEL_INVOCATION_EVENT_SOURCE
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from tests.integration.substrate.local_access import test_cli_conversation_inspection as cli
+from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
+    PostgreSQLSelectedCliFixture,
+)
 from tests.support.conversations.events import capability_trace_payload, model_terminal_payload
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.cli import LocalCliTestCase
@@ -170,25 +173,6 @@ class SQLiteProvenanceFixture(SelectedProvenanceFixture, LocalCliTestCase):
     os.environ.get("BRANESPACE_TEST_POSTGRES_TLS_ROOT"), "requires disposable TLS PostgreSQL"
 )
 class PostgreSQLProvenanceFixture(
-    SelectedProvenanceFixture, cli.PostgreSQLTLSFixture, unittest.TestCase
+    SelectedProvenanceFixture, PostgreSQLSelectedCliFixture, unittest.TestCase
 ):
-    def setUp(self):
-        super().setUp()
-        code, output, error = self.run_cli(
-            [
-                "init",
-                "--home",
-                str(self.home),
-                "--storage-engine",
-                "postgresql",
-                "--destination",
-                str(self.setup_file),
-            ]
-        )
-        self.assertEqual(code, 0, output + error)
-        self.env.pop("BRANESPACE_BOOT_OPERATOR")
-        self.enterContext(
-            patch.dict(os.environ, {"BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"]})
-        )
-
-    run_cli = cli.PostgreSQLSelectedConversationCliTests.run_cli
+    pass
