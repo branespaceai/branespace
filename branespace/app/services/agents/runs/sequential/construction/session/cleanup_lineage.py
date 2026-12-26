@@ -228,6 +228,7 @@ def _pre_live_cleanup_lineage_is_exact(
         _SequentialRunResponseConstructionPreLiveSessionCleanupCustody,
     )
     from .recovery import (
+        _commit_proof_identity,
         _PreLiveSessionLineageReceipt,
     )
 
@@ -383,6 +384,7 @@ def _commit_proof_matches_terminal_identity(
     terminal_identity: object,
 ) -> bool:
     from .recovery import (
+        _commit_proof_identity,
         _valid_commit_proof,
     )
 
@@ -393,18 +395,6 @@ def _commit_proof_matches_terminal_identity(
     if type(terminal_identity) is not tuple or len(terminal_identity) != 6:
         return False
     return terminal_identity == _commit_proof_identity(proof)
-
-
-def _commit_proof_identity(proof: tuple[object, ...]) -> tuple[str, ...]:
-    challenge = proof[1]
-    return (
-        challenge.challenge_id,
-        challenge.payload["invocation_id"],
-        proof[3].id,
-        proof[4].id,
-        proof[5].delegation_id,
-        proof[7].payload["memory_mode"],
-    )
 
 
 def _lineage_receipt_matches_terminal(

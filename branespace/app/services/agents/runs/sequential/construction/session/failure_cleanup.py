@@ -25,14 +25,15 @@ from branespace.app.services.computer_executions.custody.live_challenge_owners i
 )
 
 from .recovery import (
-    _deposit_pre_live_session_recovery_record as _deposit_pre_live_session_recovery_record,
-)
-from .recovery import (
+    _commit_proof_identity,
     _PreLiveSessionLineageReceipt,
     _PreLiveSessionRecoveryRecord,
     _record_matches_exact_values,
     _SequentialResponseConstructionPreLiveRecoveryAggregate,
     _valid_commit_proof,
+)
+from .recovery import (
+    _deposit_pre_live_session_recovery_record as _deposit_pre_live_session_recovery_record,
 )
 from .terminal_projection import (
     _SequentialResponseConstructionSessionTerminalProjectionCustody,
@@ -309,15 +310,7 @@ def _classify_pre_live_commit(*, terminal: object, proof: object) -> str:
 def _pre_live_cleanup_proof_identity(proof: object) -> tuple[str, ...]:
     if not _valid_commit_proof(proof):
         raise RuntimeError(_FAILURE_CLEANUP_UNAVAILABLE) from None
-    challenge = proof[1]
-    return (
-        challenge.challenge_id,
-        challenge.payload["invocation_id"],
-        proof[3].id,
-        proof[4].id,
-        proof[5].delegation_id,
-        proof[7].payload["memory_mode"],
-    )
+    return _commit_proof_identity(proof)
 
 
 def _mint_pre_live_session_cleanup_custody(
