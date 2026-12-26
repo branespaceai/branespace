@@ -3,6 +3,7 @@
 import multiprocessing
 import os
 import unittest
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from importlib import import_module
 from unittest.mock import patch
@@ -284,12 +285,17 @@ class PromptDomainContract:
             )
         self.sql_reads = dict.fromkeys(("catalog", "authorization"), 0)
 
+    @contextmanager
+    def admitted_reader(self):
+        with (
+            self.provider.phase_session(readonly=True) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            yield session
+
     def read(self, session=None):
         if session is None:
-            with (
-                self.provider.phase_session(readonly=True) as owner,
-                owner.admitted_read() as (session, _),
-            ):
+            with self.admitted_reader() as session:
                 return self.read(session)
         result = {}
         for dependency in self.sql_reads:
@@ -367,10 +373,7 @@ class PromptDomainContract:
         )
         expected = ((1, "match", None), (1, "window", members), (0, "window", None))
 
-        with (
-            self.provider.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
+        with self.admitted_reader() as session:
             source = session.branes.get_brane(child).source_event_id
             self.assertIsNotNone(session.events.get_events((source,))[0])
             with patch.object(session.events, "get_event", return_value=None) as supplied:
@@ -390,10 +393,7 @@ class PromptDomainContract:
             session.brane_commands.create_relation_in_current_transaction(
                 scope=scope, relation_type=kind, participants=members, actor_id=None
             )
-        with (
-            self.provider.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
+        with self.admitted_reader() as session:
             self.assertEqual(tuple(map(len, session.relations.read_matches(selectors))), (1, 2, 0))
             self.assertEqual(session.history_graph_counts(required, selectors, expected), (2, 1))
 
@@ -445,10 +445,7 @@ class PromptDomainContract:
         from branespace.data_layer.common.transactions import observations
 
         dependencies = ("history", "catalog", "authorization")
-        with (
-            self.provider.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
+        with self.admitted_reader() as session:
             marker = object()
             with patch.object(session, "observe_prompt_reads", return_value=marker) as supplied:
                 self.assertEqual(
@@ -467,10 +464,7 @@ class PromptDomainContract:
 
     def test_prompt_domain_set_refuses_mixed_local_writer_generation(self):
         self.read()
-        with (
-            self.provider.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
+        with self.admitted_reader() as session:
             reference = session.observe_prompt_reads(dependency="catalog")
             if reference is None:
                 self.assertEqual(session._observe_prompt_read_set(("catalog", "authorization")), {})
@@ -493,6 +487,15 @@ class PromptDomainContract:
                 for token in tokens:
                     changes.settle(token, outcome="rolled_back")
 
+    @staticmethod
+    def create_prompt_job(session, scope):
+        session.runtime_commands.create_job_in_current_transaction(
+            scope=scope,
+            job_type="fixture.prompt.proof",
+            payload={},
+            actor_id=None,
+        )
+
     def test_known_job_writer_preserves_admitted_domains_and_reads_actual_values(self):
         self.assertEqual(self.read(), {"catalog": 1, "authorization": 1})
         before = self.sql_reads.copy()
@@ -500,12 +503,7 @@ class PromptDomainContract:
             self.provider.phase_session() as owner,
             owner.admitted_transaction() as (session, scope, _),
         ):
-            session.runtime_commands.create_job_in_current_transaction(
-                scope=scope,
-                job_type="fixture.prompt.proof",
-                payload={},
-                actor_id=None,
-            )
+            self.create_prompt_job(session, scope)
             self.assertEqual(self.read(session), {"catalog": 1, "authorization": 1})
         self.assert_preserved(before)
 
@@ -514,12 +512,7 @@ class PromptDomainContract:
         before = self.sql_reads.copy()
         with self.provider.session() as session, session.transaction() as scope:
             self.raw_change(session, 0)
-            session.runtime_commands.create_job_in_current_transaction(
-                scope=scope,
-                job_type="fixture.prompt.proof",
-                payload={},
-                actor_id=None,
-            )
+            self.create_prompt_job(session, scope)
         self.assertEqual(self.read(), {"catalog": 0, "authorization": 0})
         self.assertTrue(all(self.sql_reads[kind] > before[kind] for kind in before))
 
@@ -748,10 +741,7 @@ class PromptDomainContract:
             service(session).grant(**asdict(grant), authority_scope={}, actor_id="fixture")
 
         def status():
-            with (
-                self.provider.phase_session(readonly=True) as owner,
-                owner.admitted_read() as (session, _),
-            ):
+            with self.admitted_reader() as session:
                 return self.observed.read_in_session(
                     session,
                     "grant",
@@ -771,7 +761,7 @@ class PromptDomainContract:
         from tests.integration.models.context import test_journal, test_tool_retention
 
         case = test_journal.ContextJournalTests()
-        self.addCleanup(case.doCleanups)
+        case.addCleanup = self.addCleanup
         case.prepare_provider = lambda: setattr(case, "provider", self.provider)
         case.setUp()
         self.read()
@@ -807,7 +797,7 @@ class PromptDomainContract:
         from tests.integration.agents.pending_inputs import test_queue
 
         case = test_queue.SQLitePersonalPendingTests()
-        self.addCleanup(case.doCleanups)
+        case.addCleanup = self.enterContext(ExitStack()).callback
         case.home, case.storage = self.home, self.provider
         case.initialize()
         record = case.record()
