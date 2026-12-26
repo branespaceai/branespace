@@ -18,12 +18,16 @@ from branespace.kernel.domain.capabilities.capability_binding import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from tests.support.capabilities.admission import event_types, lifecycle_states
+from tests.support.capabilities.admission import (
+    event_types,
+    lifecycle_states,
+    write_provider_fixture,
+)
 from tests.support.conversations.selected import (
     PostgreSQLProvenanceFixture,
     SQLiteProvenanceFixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_once, write_manifest
+from tests.support.plugins.lifecycle import install_enable_activate_once
 
 CONTEXT_COMPOSER_CAPABILITY = "context.composer"
 CONTEXT_COMPOSER_PLUGIN_ID = "ai.branespace.fixture.context_composer"
@@ -39,7 +43,9 @@ def _composer_home(root: Path, *, second_provider: bool = False) -> tuple[Path, 
     if second_provider:
         providers.append((SECOND_CONTEXT_COMPOSER_PLUGIN_ID, SECOND_CONTEXT_COMPOSER_PROVIDER_ID))
     for plugin_id, provider_id in providers:
-        write_provider_fixture(source_root, plugin_id, provider_id)
+        write_provider_fixture(
+            source_root, plugin_id, provider_id, capability_name=CONTEXT_COMPOSER_CAPABILITY
+        )
     for plugin_id, _ in providers:
         install_enable_activate_once(app_home, plugin_id, source_root)
     return app_home, source_root
@@ -174,7 +180,10 @@ class SelectedCapabilityBindingContract:
     def prepare_binding(self):
         self.source_root = self.root / "binding-plugins"
         write_provider_fixture(
-            self.source_root, CONTEXT_COMPOSER_PLUGIN_ID, CONTEXT_COMPOSER_PROVIDER_ID
+            self.source_root,
+            CONTEXT_COMPOSER_PLUGIN_ID,
+            CONTEXT_COMPOSER_PROVIDER_ID,
+            capability_name=CONTEXT_COMPOSER_CAPABILITY,
         )
         install_enable_activate_once(self.home, CONTEXT_COMPOSER_PLUGIN_ID, self.source_root)
         self.provider = self.enterContext(
@@ -289,41 +298,6 @@ def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
     selection.initialize_selected_core(app_home)
     return app_home
-
-
-def write_provider_fixture(
-    source_root: Path,
-    plugin_id: str,
-    provider_id: str,
-) -> Path:
-    module_name = plugin_id.rsplit(".", 1)[-1]
-    plugin_dir = source_root / module_name
-    plugin_dir.mkdir(parents=True)
-    write_manifest(
-        plugin_dir,
-        plugin_id=plugin_id,
-        entrypoint=f"{module_name}:register",
-        provides=[{"name": CONTEXT_COMPOSER_CAPABILITY, "risk_class": "high"}],
-        requires=[],
-    )
-    (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    context.provide_capability(",
-                f"        provider_id={provider_id!r},",
-                f"        capability_name={CONTEXT_COMPOSER_CAPABILITY!r},",
-                "        risk_class='high',",
-                "    )",
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
-    return plugin_dir / "plugin.json"
 
 
 if __name__ == "__main__":

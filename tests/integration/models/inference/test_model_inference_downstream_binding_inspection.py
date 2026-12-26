@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
@@ -16,14 +14,10 @@ from branespace.app.services.models.inference import (
     inspect_model_inference_downstream_binding,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
-from tests.support.plugins.lifecycle import install_enable_activate_once
+from tests.support.capabilities.admission import event_types, lifecycle_states
+from tests.support.plugins.lifecycle import install_enable_activate_once, write_manifest
 from tests.support.substrate.home import (
     initialized_home,
     pinned_sqlite_provider,
@@ -352,7 +346,8 @@ def write_model_provider_fixture(
         plugin_dir,
         plugin_id=plugin_id,
         entrypoint=f"{module_name}:register",
-        requires_model_infer=composite,
+        provides=[{"name": MODEL_INFER_CAPABILITY_NAME, "risk_class": "high"}],
+        requires=[MODEL_INFER_CAPABILITY_NAME] if composite else [],
     )
     handler_lines = ()
     provider_handler_lines = ()
@@ -410,51 +405,6 @@ def write_model_provider_fixture(
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
-
-
-def write_manifest(
-    plugin_dir: Path,
-    *,
-    plugin_id: str,
-    entrypoint: str,
-    requires_model_infer: bool,
-) -> None:
-    manifest = {
-        "id": plugin_id,
-        "name": plugin_id.rsplit(".", 1)[-1].replace("_", " ").title(),
-        "version": "0.1.0",
-        "type": "feature",
-        "entrypoints": {"python": entrypoint},
-        "capabilities": {
-            "provides": [{"name": MODEL_INFER_CAPABILITY_NAME, "risk_class": "high"}],
-            "requires": ([MODEL_INFER_CAPABILITY_NAME] if requires_model_infer else []),
-        },
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-    plugin_dir.mkdir(parents=True, exist_ok=True)
-    (plugin_dir / "plugin.json").write_text(
-        json.dumps(manifest, indent=2) + "\n",
-        encoding="utf-8",
-    )
-
-
-def event_types(app_home: Path) -> tuple[str, ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(event.event_type for event in SQLiteEventStore(connection).list_events())
-
-
-def lifecycle_states(app_home: Path) -> tuple[tuple[str, str], ...]:
-    with closing(connect_database(database_path(app_home))) as connection:
-        return tuple(
-            (record.plugin_id, record.state.value)
-            for record in SQLitePluginLifecycleStore(connection).list_records()
-        )
 
 
 if __name__ == "__main__":
