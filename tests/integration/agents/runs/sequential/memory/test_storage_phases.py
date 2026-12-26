@@ -59,26 +59,32 @@ class _SessionCounter:
         self.active = self.opened = self.closed = 0
 
     @contextmanager
+    def _count(self):
+        self.active += 1
+        self.opened += 1
+        try:
+            yield
+        finally:
+            self.active -= 1
+            self.closed += 1
+
+    @contextmanager
     def session(self, **options):
-        with self.provider.session(**options) as session:
-            self.active += 1
-            self.opened += 1
-            try:
-                yield session
-            finally:
-                self.active -= 1
-                self.closed += 1
+        with self.provider.session(**options) as session, self._count():
+            yield session
 
     @contextmanager
     def phase_session(self, **options):
-        with self.provider.phase_session(**options) as owner:
-            self.active += 1
-            self.opened += 1
-            try:
-                yield owner
-            finally:
-                self.active -= 1
-                self.closed += 1
+        with self.provider.phase_session(**options) as owner, self._count():
+            yield owner
+
+
+def _append_claim(ledger, identity):
+    return ledger.append_claim_and_readback(
+        identity=identity,
+        agent_terminal_state="completed",
+        payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
+    )
 
 
 class _Currentness:
@@ -171,14 +177,43 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
 
     def recall_parts(self):
         owner = recall_fixture._Owner(state="empty", items=())
-        fixture_callback = recall_fixture._bound_callback(
-            owner=owner,
-            ledger=recall_fixture._Ledger(),
-            lifecycle=recall_fixture._Lifecycle(),
-        )
-        identity = replace(fixture_callback._identity, run_id=self.run.id)
+        lifecycle = recall_fixture._Lifecycle()
+        try:
+            fixture_callback = recall_fixture._bound_callback(
+                owner=owner,
+                ledger=recall_fixture._Ledger(),
+                lifecycle=lifecycle,
+            )
+            identity = replace(fixture_callback._identity, run_id=self.run.id)
+        finally:
+            # The fixture can attach storage before callback construction fails.
+            if hasattr(lifecycle, "storage"):
+                lifecycle.storage.close()
         facts = SequentialMemoryRecallFacts(identity=identity, owner=owner, storage=self.storage)
         return owner, identity, facts
+
+    def recall_callback(self, owner, identity, facts):
+        return SequentialMemoryRecallCallback(
+            memory_mode="bound",
+            identity=identity,
+            original_input=("private input",),
+            owner=owner,
+            lifecycle=self.lifecycle(),
+            facts=facts,
+            revalidate=lambda: None,
+        )
+
+    def missing_cleanup_receipt(self):
+        acquire = type(self.provider).phase_session
+
+        @contextmanager
+        def missing_cleanup(selected, **options):
+            with acquire(selected, **options) as owner:
+                session = owner._session
+                yield owner
+            session._fact_cleanup_receipt = None
+
+        return patch.object(type(self.provider), "phase_session", missing_cleanup)
 
     def test_memory_ledgers_reject_raw_sessions_and_retired_phases(self):
         with self.storage.read("fixture.memory.capture") as phase:
@@ -217,15 +252,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
                 },
             )
 
-        callback = SequentialMemoryRecallCallback(
-            memory_mode="bound",
-            identity=identity,
-            original_input=("private input",),
-            owner=owner,
-            lifecycle=self.lifecycle(),
-            facts=facts,
-            revalidate=lambda: None,
-        )
+        callback = self.recall_callback(owner, identity, facts)
         readback = facts.require_memory_recall_intent_readback
         provisional = []
 
@@ -268,28 +295,8 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         )
 
         owner, identity, facts = self.recall_parts()
-        callback = SequentialMemoryRecallCallback(
-            memory_mode="bound",
-            identity=identity,
-            original_input=("private input",),
-            owner=owner,
-            lifecycle=self.lifecycle(),
-            facts=facts,
-            revalidate=lambda: None,
-        )
-        acquire = type(self.provider).phase_session
-
-        @contextmanager
-        def missing_cleanup(selected, **options):
-            with acquire(selected, **options) as phase_owner:
-                session = phase_owner._session
-                yield phase_owner
-            session._fact_cleanup_receipt = None
-
-        with (
-            patch.object(type(self.provider), "phase_session", missing_cleanup),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
+        callback = self.recall_callback(owner, identity, facts)
+        with self.missing_cleanup_receipt(), self.assertRaises(SequentialMoveOutcomeUnknown):
             callback.recall()
         self.assertIsNone(owner.acknowledged_intent)
         self.assertEqual(owner.invocation_count, 0)
@@ -324,6 +331,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
                 lifecycle=self.lifecycle(identity.agent_provider_plugin_id),
                 output_workspace=native_fixture._workspace(self.home, ordinal=17),
             )
+        self.addCleanup(composed.image_drafts.discard)
         self.assertEqual(self.counter.active, 0)
         self.assertIsNone(composed.web_search)
         self.assert_native_callback(composed.image_generation)
@@ -331,6 +339,8 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
 
     def native_callback(self, identity):
         prepared = native_fixture._prepared(IMAGE_GENERATE_CAPABILITY_NAME)
+        image_drafts = SequentialImageDraftCustody()
+        self.addCleanup(image_drafts.discard)
         return SequentialImageGenerationCallback(
             identity=identity,
             session=self.currentness,
@@ -343,7 +353,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
                 mounted_runtime=object.__new__(MountedPluginRuntime),
                 prepared=prepared,
                 vault=None,
-                image_drafts=SequentialImageDraftCustody(),
+                image_drafts=image_drafts,
             ),
         )
 
@@ -453,7 +463,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertEqual(self.counter.active, 0)
         self.assertEqual(self.counter.opened, self.counter.closed)
 
-    def terminal_identity(self):
+    def terminal_observation(self):
         with self.storage.write("fixture_terminal_run") as phase:
             runtime = self.runtime(phase)
             runtime.transition_run_in_current_transaction(
@@ -468,14 +478,23 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
                 state=JobState.COMPLETED,
                 actor_id="plugin.agent",
             )
-        return replace(observe_fixture._identity(), job_id=self.job.id, run_id=self.run.id)
+        identity = replace(observe_fixture._identity(), job_id=self.job.id, run_id=self.run.id)
+        return identity, self.observation_ledger()
 
-    def test_observation_releases_claim_and_revalidation_sessions_before_effect(self):
-        identity = self.terminal_identity()
-        ledger = SequentialMemoryObservationLedger(
+    def observation_ledger(self):
+        return SequentialMemoryObservationLedger(
             storage=self.storage,
             expected_history=self.storage.history,
         )
+
+    def claim_events(self, phase):
+        return phase.session.events.list_events_by_type(
+            event_types=(observe_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
+            run_id=self.run.id,
+        )
+
+    def test_observation_releases_claim_and_revalidation_sessions_before_effect(self):
+        identity, ledger = self.terminal_observation()
         effects = []
 
         def invoke(**values):
@@ -543,40 +562,22 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             )
 
     def test_observation_known_rollback_uses_retired_phase_proof(self):
-        identity = self.terminal_identity()
-        ledger = SequentialMemoryObservationLedger(
-            storage=self.storage,
-            expected_history=self.storage.history,
-        )
+        identity, ledger = self.terminal_observation()
         with self.storage.read("fixture_event_type") as phase:
             event_type = type(phase.session.events)
         with patch.object(
             event_type, "append", side_effect=RuntimeError("synthetic write failure")
         ):
-            result = ledger.append_claim_and_readback(
-                identity=identity,
-                agent_terminal_state="completed",
-                payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
-            )
+            result = _append_claim(ledger, identity)
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(self.counter.active, 0)
         with self.storage.read("fixture_no_claim") as phase:
-            self.assertEqual(
-                phase.session.events.list_events_by_type(
-                    event_types=(observe_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
-                    run_id=self.run.id,
-                ),
-                (),
-            )
+            self.assertEqual(self.claim_events(phase), ())
 
     def test_observation_claim_rejects_payload_for_another_run_without_storage(self):
         from uuid import uuid4
 
-        identity = self.terminal_identity()
-        ledger = SequentialMemoryObservationLedger(
-            storage=self.storage,
-            expected_history=self.storage.history,
-        )
+        identity, ledger = self.terminal_observation()
         payload = dict(_observation_claim_payload(identity, recorded_at=observe_fixture._NOW))
         payload["run_id"] = str(uuid4())
         before = self.counter.opened
@@ -591,27 +592,22 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
     def test_live_observation_claim_is_local_exact_and_retires_before_settlement(self):
         from concurrent.futures import ThreadPoolExecutor
 
-        identity = self.terminal_identity()
-        ledger = SequentialMemoryObservationLedger(
-            storage=self.storage,
-            expected_history=self.storage.history,
-        )
-        claim = ledger.append_claim_and_readback(
-            identity=identity,
-            agent_terminal_state="completed",
-            payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
-        )
+        identity, ledger = self.terminal_observation()
+        claim = _append_claim(ledger, identity)
         self.assertEqual(claim.state, "confirmed")
         values = dict(identity=identity, agent_terminal_state="completed", claim_event=claim.event)
-        foreign = SequentialMemoryObservationLedger(
-            storage=self.storage,
-            expected_history=self.storage.history,
-        )
+        foreign = self.observation_ledger()
         effect = SequentialMemoryObserveEffectResult(
             lane_state="failed",
             memory_intent_event_id=None,
             memory_outcome_event_id=None,
         )
+
+        def settle(writer):
+            return writer.append_terminal_and_readback(
+                **values, effect=effect, recorded_at=observe_fixture._NOW
+            )
+
         with patch.object(
             type(self.provider), "phase_session", side_effect=AssertionError("custody I/O")
         ):
@@ -626,46 +622,22 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
                     ledger.revalidate_claim_for_effect(**(values | changed)), "unavailable"
                 )
             self.assertEqual(foreign.revalidate_claim_for_effect(**values), "unavailable")
-            self.assertEqual(
-                foreign.append_terminal_and_readback(
-                    **values,
-                    effect=effect,
-                    recorded_at=observe_fixture._NOW,
-                ).state,
-                "unavailable",
-            )
+            self.assertEqual(settle(foreign).state, "unavailable")
             with ThreadPoolExecutor(max_workers=1) as workers:
                 self.assertEqual(
                     workers.submit(ledger.revalidate_claim_for_effect, **values).result(),
                     "unavailable",
                 )
-        terminal = ledger.append_terminal_and_readback(
-            **values, effect=effect, recorded_at=observe_fixture._NOW
-        )
+        terminal = settle(ledger)
         self.assertEqual(terminal.state, "confirmed")
         before = self.counter.opened
         self.assertEqual(ledger.revalidate_claim_for_effect(**values), "unavailable")
-        self.assertEqual(
-            ledger.append_terminal_and_readback(
-                **values,
-                effect=effect,
-                recorded_at=observe_fixture._NOW,
-            ).state,
-            "unavailable",
-        )
+        self.assertEqual(settle(ledger).state, "unavailable")
         self.assertEqual(self.counter.opened, before)
 
     def test_closed_run_owner_cannot_continue_its_observation_claim(self):
-        identity = self.terminal_identity()
-        ledger = SequentialMemoryObservationLedger(
-            storage=self.storage,
-            expected_history=self.storage.history,
-        )
-        claim = ledger.append_claim_and_readback(
-            identity=identity,
-            agent_terminal_state="completed",
-            payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
-        )
+        identity, ledger = self.terminal_observation()
+        claim = _append_claim(ledger, identity)
         self.assertEqual(claim.state, "confirmed")
         self.storage.close()
         before = self.counter.opened
@@ -680,16 +652,8 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
         self.assertEqual(self.counter.opened, before)
 
     def test_observation_terminal_rejects_another_claim_without_storage(self):
-        identity = self.terminal_identity()
-        ledger = SequentialMemoryObservationLedger(
-            storage=self.storage,
-            expected_history=self.storage.history,
-        )
-        claim = ledger.append_claim_and_readback(
-            identity=identity,
-            agent_terminal_state="completed",
-            payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
-        )
+        identity, ledger = self.terminal_observation()
+        claim = _append_claim(ledger, identity)
         effect = SequentialMemoryObserveEffectResult(
             lane_state="failed",
             memory_intent_event_id=None,
@@ -711,11 +675,7 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             observation_adapter,
         )
 
-        identity = self.terminal_identity()
-        ledger = SequentialMemoryObservationLedger(
-            storage=self.storage,
-            expected_history=self.storage.history,
-        )
+        identity, ledger = self.terminal_observation()
         validate, attempted = observation_adapter._require_exact_observation_event, []
 
         def mutate(*args, **kwargs):
@@ -734,51 +694,21 @@ class CallbackStoragePhaseTests(SQLiteVectorFixture, unittest.TestCase):
             session._connection.execute("RELEASE SAVEPOINT receipt_probe")
 
         with patch.object(observation_adapter, "_require_exact_observation_event", mutate):
-            result = ledger.append_claim_and_readback(
-                identity=identity,
-                agent_terminal_state="completed",
-                payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
-            )
+            result = _append_claim(ledger, identity)
         self.assertEqual(result.state, "unavailable")
         self.assertEqual(len(attempted), 1)
         with self.storage.read("fixture_no_claim") as phase:
             self.assertIsNone(phase.session.events.get_event(attempted[0]))
-            self.assertEqual(
-                phase.session.events.list_events_by_type(
-                    event_types=(observe_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
-                    run_id=self.run.id,
-                ),
-                (),
-            )
+            self.assertEqual(self.claim_events(phase), ())
 
     def test_missing_cleanup_withholds_acknowledgement_of_committed_observation(self):
-        identity = self.terminal_identity()
-        ledger = SequentialMemoryObservationLedger(
-            storage=self.storage,
-            expected_history=self.storage.history,
-        )
-        acquire = type(self.provider).phase_session
-
-        @contextmanager
-        def missing_cleanup(selected, **options):
-            with acquire(selected, **options) as owner:
-                session = owner._session
-                yield owner
-            session._fact_cleanup_receipt = None
-
-        with patch.object(type(self.provider), "phase_session", missing_cleanup):
-            result = ledger.append_claim_and_readback(
-                identity=identity,
-                agent_terminal_state="completed",
-                payload=_observation_claim_payload(identity, recorded_at=observe_fixture._NOW),
-            )
+        identity, ledger = self.terminal_observation()
+        with self.missing_cleanup_receipt():
+            result = _append_claim(ledger, identity)
         self.assertEqual(result.state, "outcome_unknown")
         self.assertIsNone(result.event)
         with self.storage.read("fixture_committed_claim") as phase:
-            claims = phase.session.events.list_events_by_type(
-                event_types=(observe_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,),
-                run_id=self.run.id,
-            )
+            claims = self.claim_events(phase)
         self.assertEqual(len(claims), 1)
         self.assertEqual(
             ledger.revalidate_claim_for_effect(
