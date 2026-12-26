@@ -3,7 +3,6 @@ from __future__ import annotations
 import copy
 import os
 import pickle
-import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,7 +27,11 @@ from branespace.app.services.computer_executions.custody.primitives import (
     ComputerExecutionProcessGateShutdownResult,
     ComputerExecutionProcessGateShutdownState,
 )
-from tests.unit.agents.runs._response_construction_fence import RuntimeFence
+from tests.unit.agents.runs._response_construction_fence import (
+    RuntimeFence,
+    assert_foreign_thread_rejected,
+    assert_fork_rejected,
+)
 
 
 class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unittest.TestCase):
@@ -399,97 +402,21 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
 
     def test_wrong_thread_rejects_without_settlement(self) -> None:
         fixture = self.fixture
-        errors: list[BaseException] = []
-
-        def foreign_thread() -> None:
-            try:
-                fixture.abandon()
-            except BaseException as exception:
-                errors.append(exception)
-
-        thread = threading.Thread(target=foreign_thread)
-        thread.start()
-        thread.join(2)
-        self.assertEqual(len(errors), 1)
-        self.assertIs(type(errors[0]), RuntimeError)
+        assert_foreign_thread_rejected(self, fixture.abandon, timeout=2)
         self.assertTrue(fixture.scope.active)
         self.assertIsNone(fixture.owner._shutdown_result)
 
         self.assertTrue(fixture.abandon())
-        errors.clear()
-        thread = threading.Thread(target=foreign_thread)
-        thread.start()
-        thread.join(2)
-        self.assertEqual(len(errors), 1)
-        self.assertIs(type(errors[0]), RuntimeError)
-
-        def foreign_claim() -> None:
-            try:
-                fixture.claim()
-            except BaseException as exception:
-                errors.append(exception)
-
-        errors.clear()
-        thread = threading.Thread(target=foreign_claim)
-        thread.start()
-        thread.join(2)
-        self.assertEqual(len(errors), 1)
-        self.assertIs(type(errors[0]), RuntimeError)
-
+        assert_foreign_thread_rejected(self, fixture.abandon, timeout=2)
+        assert_foreign_thread_rejected(self, fixture.claim, timeout=2)
         evidence = fixture.claim()
-
-        def foreign_ack() -> None:
-            try:
-                fixture.ack(evidence)
-            except BaseException as exception:
-                errors.append(exception)
-
-        errors.clear()
-        thread = threading.Thread(target=foreign_ack)
-        thread.start()
-        thread.join(2)
-        self.assertEqual(len(errors), 1)
-        self.assertIs(type(errors[0]), RuntimeError)
+        assert_foreign_thread_rejected(self, lambda: fixture.ack(evidence), timeout=2)
         fixture.ack(evidence)
 
     @unittest.skipUnless(hasattr(os, "fork"), "fork is required")
     def test_forked_child_rejects_before_inherited_owner_lock(self) -> None:
         fixture = self.fixture
-        lock_held = threading.Event()
-        release_lock = threading.Event()
-
-        def hold_lock() -> None:
-            with fixture.owner._lock:
-                lock_held.set()
-                release_lock.wait(5)
-
-        thread = threading.Thread(target=hold_lock, daemon=True)
-        thread.start()
-        self.assertTrue(lock_held.wait(2))
-        read_fd, write_fd = os.pipe()
-        child = os.fork()
-        if child == 0:
-            os.close(read_fd)
-            try:
-                fixture.abandon()
-            except RuntimeError:
-                os.write(write_fd, b"rejected")
-            except BaseException:
-                os.write(write_fd, b"wrong")
-            else:
-                os.write(write_fd, b"accepted")
-            os.close(write_fd)
-            os._exit(0)
-        os.close(write_fd)
-        try:
-            _, status = os.waitpid(child, 0)
-            outcome = os.read(read_fd, 16)
-        finally:
-            os.close(read_fd)
-            release_lock.set()
-            thread.join(2)
-        self.assertEqual(status, 0)
-        self.assertEqual(outcome, b"rejected")
+        assert_fork_rejected(self, fixture.owner._lock, fixture.abandon)
 
     def _new_fixture(self, name: str) -> _Fixture:
         return _Fixture(self, self.root / name)

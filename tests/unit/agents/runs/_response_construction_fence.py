@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import threading
 import unittest
+from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
@@ -47,3 +51,62 @@ class RuntimeFence:
             mounted_runtime=self.runtime,
             process_gates=self.gates,
         )
+
+
+def assert_foreign_thread_rejected(
+    test: unittest.TestCase, operation: Callable[[], object], *, timeout: float | None = None
+) -> None:
+    errors: list[BaseException] = []
+
+    def attempt() -> None:
+        try:
+            operation()
+        except BaseException as exception:
+            errors.append(exception)
+
+    thread = threading.Thread(target=attempt)
+    thread.start()
+    thread.join(timeout)
+    test.assertEqual(len(errors), 1)
+    test.assertIs(type(errors[0]), RuntimeError)
+
+
+def assert_fork_rejected(
+    test: unittest.TestCase, owner_lock, operation: Callable[[], object]
+) -> None:
+    lock_held = threading.Event()
+    release_lock = threading.Event()
+
+    def hold_lock() -> None:
+        with owner_lock:
+            lock_held.set()
+            release_lock.wait(5)
+
+    thread = threading.Thread(target=hold_lock, daemon=True)
+    with ExitStack() as cleanup:
+        thread.start()
+        cleanup.callback(thread.join, 2)
+        cleanup.callback(release_lock.set)
+        test.assertTrue(lock_held.wait(2))
+        read_fd, write_fd = os.pipe()
+        cleanup.callback(os.close, read_fd)
+        try:
+            child = os.fork()
+            if child == 0:
+                os.close(read_fd)
+                try:
+                    operation()
+                except RuntimeError:
+                    os.write(write_fd, b"rejected")
+                except BaseException:
+                    os.write(write_fd, b"wrong")
+                else:
+                    os.write(write_fd, b"accepted")
+                finally:
+                    os._exit(0)
+        finally:
+            os.close(write_fd)
+        _, status = os.waitpid(child, 0)
+        outcome = os.read(read_fd, 16)
+    test.assertEqual(status, 0)
+    test.assertEqual(outcome, b"rejected")

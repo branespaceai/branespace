@@ -4,7 +4,6 @@ import copy
 import inspect
 import os
 import pickle
-import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -40,7 +39,12 @@ from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScope,
     PluginRuntimeOperationScopeRegistry,
 )
-from tests.unit.agents.runs._response_construction_fence import RuntimeFence, mount_runtime
+from tests.unit.agents.runs._response_construction_fence import (
+    RuntimeFence,
+    assert_foreign_thread_rejected,
+    assert_fork_rejected,
+    mount_runtime,
+)
 
 PRIVATE_PATH_CANARY = "PRIVATE_RUNTIME_PATH_CANARY"
 
@@ -149,42 +153,19 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
     def test_wrong_runtime_scope_gates_binding_and_destination_reject(self) -> None:
         fixture = self.fixture
         other = self._new_fixture("other")
+        exact = dict(
+            binding=fixture.binding,
+            destination_binding=fixture.destination_binding,
+            mounted_runtime=fixture.runtime,
+            runtime_scope=fixture.scope,
+            process_gates=fixture.gates,
+        )
         cases = (
-            dict(
-                binding=fixture.binding,
-                destination_binding=fixture.destination_binding,
-                mounted_runtime=other.runtime,
-                runtime_scope=fixture.scope,
-                process_gates=fixture.gates,
-            ),
-            dict(
-                binding=fixture.binding,
-                destination_binding=fixture.destination_binding,
-                mounted_runtime=fixture.runtime,
-                runtime_scope=other.scope,
-                process_gates=fixture.gates,
-            ),
-            dict(
-                binding=fixture.binding,
-                destination_binding=fixture.destination_binding,
-                mounted_runtime=fixture.runtime,
-                runtime_scope=fixture.scope,
-                process_gates=other.gates,
-            ),
-            dict(
-                binding=other.binding,
-                destination_binding=other.destination_binding,
-                mounted_runtime=fixture.runtime,
-                runtime_scope=fixture.scope,
-                process_gates=fixture.gates,
-            ),
-            dict(
-                binding=fixture.binding,
-                destination_binding=other.destination_binding,
-                mounted_runtime=fixture.runtime,
-                runtime_scope=fixture.scope,
-                process_gates=fixture.gates,
-            ),
+            exact | {"mounted_runtime": other.runtime},
+            exact | {"runtime_scope": other.scope},
+            exact | {"process_gates": other.gates},
+            exact | {"binding": other.binding, "destination_binding": other.destination_binding},
+            exact | {"destination_binding": other.destination_binding},
         )
         for arguments in cases:
             with self.subTest(arguments=tuple(arguments)):
@@ -567,19 +548,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
 
     def test_owner_objects_are_thread_local_noncopyable_and_redacted(self) -> None:
         fixture = self.fixture
-        errors: list[BaseException] = []
-
-        def settle_on_foreign_thread() -> None:
-            try:
-                fixture.settle()
-            except BaseException as exception:
-                errors.append(exception)
-
-        thread = threading.Thread(target=settle_on_foreign_thread)
-        thread.start()
-        thread.join()
-        self.assertEqual(len(errors), 1)
-        self.assertIs(type(errors[0]), RuntimeError)
+        assert_foreign_thread_rejected(self, fixture.settle)
         self.assertIs(fixture.settle(), True)
         evidence = fixture.claim()
         values = (
@@ -605,41 +574,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
     @unittest.skipUnless(hasattr(os, "fork"), "fork is required")
     def test_forked_child_rejects_before_inherited_owner_lock(self) -> None:
         fixture = self.fixture
-        lock_held = threading.Event()
-        release_lock = threading.Event()
-
-        def hold_lock() -> None:
-            with fixture.owner._lock:
-                lock_held.set()
-                release_lock.wait(5)
-
-        thread = threading.Thread(target=hold_lock, daemon=True)
-        thread.start()
-        self.assertTrue(lock_held.wait(2))
-        read_fd, write_fd = os.pipe()
-        child = os.fork()
-        if child == 0:
-            os.close(read_fd)
-            try:
-                fixture.settle()
-            except RuntimeError:
-                os.write(write_fd, b"rejected")
-            except BaseException:
-                os.write(write_fd, b"wrong")
-            else:
-                os.write(write_fd, b"accepted")
-            os.close(write_fd)
-            os._exit(0)
-        os.close(write_fd)
-        try:
-            _, status = os.waitpid(child, 0)
-            outcome = os.read(read_fd, 16)
-        finally:
-            os.close(read_fd)
-            release_lock.set()
-            thread.join(2)
-        self.assertEqual(status, 0)
-        self.assertEqual(outcome, b"rejected")
+        assert_fork_rejected(self, fixture.owner._lock, fixture.settle)
 
     def test_contract_excludes_database_output_and_lower_private_repair(self) -> None:
         forbidden = {"event_connection", "database", "db", "output", "stdout", "stderr"}
