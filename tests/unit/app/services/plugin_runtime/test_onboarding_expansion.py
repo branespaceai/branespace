@@ -4,6 +4,7 @@ import asyncio
 import unittest
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -58,6 +59,7 @@ from branespace.kernel.services.capabilities.registry import (
 )
 
 EXPANSION = "branespace.app.services.extensions.runtime.mounted.onboarding_expansion"
+LOADER = f"{EXPANSION}.load_plugin_runtime_providers"
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 SCHEDULER_PLUGIN_ID = "ai.branespace.scheduler.local"
 AGENT_PLUGIN_ID = "ai.branespace.core.agentic_engine"
@@ -93,10 +95,16 @@ _PUBLICATION = RuntimePublicationMetadata(
 )
 
 
-def _mount(directory: str, current: PluginRuntimeLoadingResult):
+def _mount(mounts: ExitStack, directory: str, current: PluginRuntimeLoadingResult):
     home = Path(directory) / "home"
     roots = (Path(directory) / "plugins",)
-    return home, roots, mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
+    mounted = mount_plugin_runtime(home=home, loading_result=current, source_roots=roots)
+    mounts.callback(_stop, mounted)
+    return home, roots, mounted
+
+
+def _stop(mounted):
+    asyncio.run(mounted.stop())
 
 
 def _expand(home, roots, mounted, plugin_id) -> OnboardingRuntimeExpansionResult:
@@ -119,10 +127,7 @@ def _expand_concurrently(home, roots, mounted, candidate):
         return _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
 
     with (
-        patch(
-            f"{EXPANSION}.load_plugin_runtime_providers",
-            side_effect=load_candidate,
-        ),
+        patch(LOADER, side_effect=load_candidate),
         ThreadPoolExecutor(max_workers=2) as executor,
     ):
         return tuple(executor.map(expand, range(2)))
@@ -139,6 +144,13 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         self.currentness = currentness.start()
         self.addCleanup(currentness.stop)
 
+    def _assert_rejected(self, home, roots, mounted, plugin_id, candidate):
+        with (
+            patch(LOADER, return_value=candidate),
+            self.assertRaises(OnboardingRuntimeExpansionError),
+        ):
+            _expand(home, roots, mounted, plugin_id)
+
     def test_foreign_storage_or_history_candidate_does_not_replace_runtime(self):
         for field, value in (
             ("storage_provider", sentinel.other_storage),
@@ -153,26 +165,25 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 ),
             ),
         ):
-            with self.subTest(field=field), TemporaryDirectory() as directory:
+            with (
+                self.subTest(field=field),
+                TemporaryDirectory() as directory,
+                ExitStack() as mounts,
+            ):
                 current = runtime_with_loaded_plugins(())
-                home, roots, mounted = _mount(directory, current)
+                home, roots, mounted = _mount(mounts, directory, current)
                 candidate = replace(
                     runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID),
                     _publication_metadata=replace(_PUBLICATION, **{field: value}),
                 )
-                with (
-                    patch(f"{EXPANSION}.load_plugin_runtime_providers", return_value=candidate),
-                    self.assertRaises(OnboardingRuntimeExpansionError),
-                ):
-                    _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
+                self._assert_rejected(home, roots, mounted, SCHEDULER_PLUGIN_ID, candidate)
                 self.assertIs(mounted.loading_result, current)
-                asyncio.run(mounted.stop())
 
     def test_ephemeral_runtime_requires_supplied_storage(self):
         for arguments in ({}, {"storage_provider": None}):
             with (
                 self.subTest(arguments=arguments),
-                patch(f"{EXPANSION}.load_plugin_runtime_providers") as loader,
+                patch(LOADER) as loader,
             ):
                 with self.assertRaises(TypeError):
                     load_ephemeral_onboarding_runtime(
@@ -184,11 +195,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 loader.assert_not_called()
 
     def test_noop_rejects_changed_release_without_loading_replacement(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             self.currentness.side_effect = _MountedRuntimeParticipantChanged
-            with patch(f"{EXPANSION}.load_plugin_runtime_providers") as load:
+            with patch(LOADER) as load:
                 with self.assertRaises(OnboardingRuntimeRestartRequired):
                     _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
                 self.assertEqual(
@@ -203,9 +214,9 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertIs(mounted.loading_result, current)
 
     def test_unreadable_currentness_is_unavailable_not_restart_or_ready(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             self.currentness.side_effect = ValueError("canonical read unavailable")
             with self.assertRaises(OnboardingRuntimeExpansionError) as raised:
                 _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
@@ -219,15 +230,12 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertIs(mounted.loading_result, current)
 
     def test_publishes_validated_candidate_once_and_then_is_idempotent(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugins(())
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
 
-            with patch(
-                f"{EXPANSION}.load_plugin_runtime_providers",
-                return_value=candidate,
-            ) as load:
+            with patch(LOADER, return_value=candidate) as load:
                 first = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
                 second = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
 
@@ -248,13 +256,13 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             )
 
     def test_noop_does_not_fail_for_an_unrelated_broken_onboarding_plugin(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugins(
                 (SCHEDULER_PLUGIN_ID,), failed_plugin_id=AGENT_PLUGIN_ID
             )
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
 
-            with patch(f"{EXPANSION}.load_plugin_runtime_providers") as load:
+            with patch(LOADER) as load:
                 result = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
 
             self.assertFalse(result.changed)
@@ -271,10 +279,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 (SCHEDULER_PLUGIN_ID,), failed_plugin_id=AGENT_PLUGIN_ID
             )
 
-            with patch(
-                f"{EXPANSION}.load_plugin_runtime_providers",
-                return_value=candidate,
-            ) as load:
+            with patch(LOADER, return_value=candidate) as load:
                 result = load_ephemeral_onboarding_runtime(
                     storage_provider=sentinel.storage,
                     home=home,
@@ -302,10 +307,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             )
 
             with (
-                patch(
-                    f"{EXPANSION}.load_plugin_runtime_providers",
-                    return_value=candidate,
-                ),
+                patch(LOADER, return_value=candidate),
                 self.assertRaises(OnboardingRuntimeExpansionError),
             ):
                 load_ephemeral_onboarding_runtime(
@@ -316,8 +318,8 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 )
 
     def test_concurrent_identical_expansions_publish_once_and_both_succeed(self) -> None:
-        with TemporaryDirectory() as directory:
-            home, roots, mounted = _mount(directory, runtime_with_loaded_plugins(()))
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
+            home, roots, mounted = _mount(mounts, directory, runtime_with_loaded_plugins(()))
             candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
             results = _expand_concurrently(home, roots, mounted, candidate)
 
@@ -328,11 +330,11 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertIs(mounted.loading_result, candidate)
 
     def test_concurrent_expansion_tolerates_same_unrelated_failure(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID,), failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID
             )
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
@@ -350,9 +352,9 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertIs(mounted.loading_result, candidate)
 
     def test_rejects_candidate_that_requires_startup_and_preserves_generation(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugins(())
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugin(
                 SCHEDULER_PLUGIN_ID,
                 app_lifecycle_hooks=(
@@ -364,51 +366,34 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 ),
             )
 
-            with (
-                patch(
-                    f"{EXPANSION}.load_plugin_runtime_providers",
-                    return_value=candidate,
-                ),
-                self.assertRaises(OnboardingRuntimeExpansionError),
-            ):
-                _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
+            self._assert_rejected(home, roots, mounted, SCHEDULER_PLUGIN_ID, candidate)
 
             self.assertIs(mounted.loading_result, current)
             self.assertEqual(mounted.runtime_inspection.loaded_plugin_count, 0)
 
     def test_rejects_replacement_of_already_loaded_artifact(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID, digest_character="a")
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugins(
                 (SCHEDULER_PLUGIN_ID, AGENT_PLUGIN_ID),
                 digest_character="b",
             )
 
-            with (
-                patch(
-                    f"{EXPANSION}.load_plugin_runtime_providers",
-                    return_value=candidate,
-                ),
-                self.assertRaises(OnboardingRuntimeExpansionError),
-            ):
-                _expand(home, roots, mounted, AGENT_PLUGIN_ID)
+            self._assert_rejected(home, roots, mounted, AGENT_PLUGIN_ID, candidate)
 
             self.assertIs(mounted.loading_result, current)
 
     def test_retains_exact_unrelated_runtime_while_adding_requested_runtime(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugin(INDEPENDENT_TOOL_PLUGIN_ID)
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="a",
             )
 
-            with patch(
-                f"{EXPANSION}.load_plugin_runtime_providers",
-                return_value=candidate,
-            ) as load:
+            with patch(LOADER, return_value=candidate) as load:
                 result = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
 
             self.assertTrue(result.changed)
@@ -432,20 +417,17 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             )
 
     def test_unrelated_failed_plugin_does_not_block_requested_runtime_addition(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID,), failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID
             )
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
             )
 
-            with patch(
-                f"{EXPANSION}.load_plugin_runtime_providers",
-                return_value=candidate,
-            ):
+            with patch(LOADER, return_value=candidate):
                 result = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
 
             self.assertTrue(result.changed)
@@ -453,50 +435,36 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertIs(mounted.loading_result, candidate)
 
     def test_rejects_unrequested_runtime_addition(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugins(())
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugins(
                 (SCHEDULER_PLUGIN_ID, INDEPENDENT_TOOL_PLUGIN_ID),
                 digest_character="a",
             )
 
-            with (
-                patch(
-                    f"{EXPANSION}.load_plugin_runtime_providers",
-                    return_value=candidate,
-                ),
-                self.assertRaises(OnboardingRuntimeExpansionError),
-            ):
-                _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
+            self._assert_rejected(home, roots, mounted, SCHEDULER_PLUGIN_ID, candidate)
 
             self.assertIs(mounted.loading_result, current)
 
     def test_rejects_replacement_of_retained_unrelated_runtime(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugin(
                 INDEPENDENT_TOOL_PLUGIN_ID,
                 digest_character="a",
             )
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="b",
             )
 
-            with (
-                patch(
-                    f"{EXPANSION}.load_plugin_runtime_providers",
-                    return_value=candidate,
-                ),
-                self.assertRaises(OnboardingRuntimeExpansionError),
-            ):
-                _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
+            self._assert_rejected(home, roots, mounted, SCHEDULER_PLUGIN_ID, candidate)
 
             self.assertIs(mounted.loading_result, current)
 
     def test_rejects_contribution_drift_from_retained_unrelated_runtime(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             baseline = runtime_with_loaded_plugin(INDEPENDENT_TOOL_PLUGIN_ID)
             current = replace(
                 baseline,
@@ -507,20 +475,13 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     ),
                 ),
             )
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugins(
                 (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                 digest_character="a",
             )
 
-            with (
-                patch(
-                    f"{EXPANSION}.load_plugin_runtime_providers",
-                    return_value=candidate,
-                ),
-                self.assertRaises(OnboardingRuntimeExpansionError),
-            ):
-                _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
+            self._assert_rejected(home, roots, mounted, SCHEDULER_PLUGIN_ID, candidate)
 
             self.assertIs(mounted.loading_result, current)
 
@@ -543,7 +504,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             root = Path(directory)
             roots = (root / "plugins",)
             for index, (name, overrides) in enumerate(drift_cases):
-                with self.subTest(name=name):
+                with self.subTest(name=name), ExitStack() as mounts:
                     home = root / f"home-{index}"
                     current = runtime_with_agent_tool_route(
                         (INDEPENDENT_TOOL_PLUGIN_ID,),
@@ -553,37 +514,28 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                         loading_result=current,
                         source_roots=roots,
                     )
+                    mounts.callback(_stop, mounted)
                     candidate = runtime_with_agent_tool_route(
                         (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
                         **overrides,
                     )
 
-                    with (
-                        patch(
-                            f"{EXPANSION}.load_plugin_runtime_providers",
-                            return_value=candidate,
-                        ),
-                        self.assertRaises(OnboardingRuntimeExpansionError),
-                    ):
-                        _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
+                    self._assert_rejected(home, roots, mounted, SCHEDULER_PLUGIN_ID, candidate)
 
                     self.assertIs(mounted.loading_result, current)
 
     def test_shutdown_wins_over_candidate_publication(self) -> None:
-        with TemporaryDirectory() as directory:
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
             current = runtime_with_loaded_plugins(())
-            home, roots, mounted = _mount(directory, current)
+            home, roots, mounted = _mount(mounts, directory, current)
             candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
 
             def stop_before_returning_candidate(**_kwargs: object):
-                asyncio.run(mounted.stop())
+                mounts.close()
                 return candidate
 
             with (
-                patch(
-                    f"{EXPANSION}.load_plugin_runtime_providers",
-                    side_effect=stop_before_returning_candidate,
-                ),
+                patch(LOADER, side_effect=stop_before_returning_candidate),
                 self.assertRaises(OnboardingRuntimeExpansionError),
             ):
                 _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
@@ -602,16 +554,13 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 ),
             ),
         )
-        with TemporaryDirectory() as directory:
-            home, roots, empty_mounted = _mount(directory, runtime_with_loaded_plugins(()))
-            with (
-                patch(f"{EXPANSION}.load_plugin_runtime_providers", return_value=invalid),
-                self.assertRaises(OnboardingRuntimeExpansionError),
-            ):
-                _expand(home, roots, empty_mounted, OPENAI_PLUGIN_ID)
+        with TemporaryDirectory() as directory, ExitStack() as mounts:
+            home, roots, empty_mounted = _mount(mounts, directory, runtime_with_loaded_plugins(()))
+            self._assert_rejected(home, roots, empty_mounted, OPENAI_PLUGIN_ID, invalid)
             warm_mounted = mount_plugin_runtime(
                 home=home, loading_result=invalid, source_roots=roots
             )
+            mounts.callback(_stop, warm_mounted)
             self.assertEqual(
                 current_onboarding_runtime_plugin_ids(
                     home=home, plugin_source_roots=roots, mounted_runtime=warm_mounted
