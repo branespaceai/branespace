@@ -5,7 +5,14 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.common.runtime.plugin_settings import _HISTORY_FIELDS, _history_snapshot
+from branespace.data_layer.common.runtime.plugin_settings import (
+    _ENVELOPE_KEYS,
+    _HISTORY_FIELDS,
+    _envelope,
+    _history_snapshot,
+    _projected_snapshot,
+    _projection_values,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
@@ -23,8 +30,6 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     validate_plugin_settings_plugin_id,
 )
 
-_ENVELOPE_KEYS = frozenset({"revision", "plugin_version", "manifest_digest", "settings"})
-_VALIDATION_TIMESTAMP = "1970-01-01T00:00:00.000Z"
 PLUGIN_SETTINGS_MAX_LIST_LIMIT = 1_000
 PLUGIN_SETTINGS_READ_FAILED_REASON = "plugin settings registry could not be read."
 PLUGIN_SETTINGS_INVALID_REASON = "plugin settings registry contains invalid data."
@@ -147,12 +152,7 @@ class SQLitePluginSettingsStore:
             revision=revision,
             settings=settings,
         )
-        envelope = {
-            "revision": validated.revision,
-            "plugin_version": validated.plugin_version,
-            "manifest_digest": validated.manifest_digest,
-            "settings": validated.settings,
-        }
+        envelope = _envelope(validated)
         try:
             value_json = encode_canonical_json(envelope)
         except JsonCodecError as exc:
@@ -223,15 +223,7 @@ def _snapshot_from_row(row: sqlite3.Row) -> PluginSettingsSnapshot:
     if not isinstance(envelope, dict) or frozenset(envelope) != _ENVELOPE_KEYS:
         raise PluginSettingsStorageError("plugin settings projection envelope is invalid.")
     try:
-        return PluginSettingsSnapshot(
-            plugin_id=row["scope_id"],
-            plugin_version=envelope["plugin_version"],
-            manifest_digest=envelope["manifest_digest"],
-            revision=envelope["revision"],
-            settings=envelope["settings"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
+        return _projected_snapshot(row, envelope)
     except (KeyError, TypeError, PluginSettingsValidationError) as exc:
         raise PluginSettingsStorageError("plugin settings projection envelope is invalid.") from exc
 
@@ -245,15 +237,7 @@ def _validate_projection_values(
     settings: Mapping[str, Any],
 ) -> PluginSettingsSnapshot:
     try:
-        return PluginSettingsSnapshot(
-            plugin_id=plugin_id,
-            plugin_version=plugin_version,
-            manifest_digest=manifest_digest,
-            revision=revision,
-            settings=settings,
-            created_at=_VALIDATION_TIMESTAMP,
-            updated_at=_VALIDATION_TIMESTAMP,
-        )
+        return _projection_values(plugin_id, plugin_version, manifest_digest, revision, settings)
     except (TypeError, PluginSettingsValidationError) as exc:
         raise PluginSettingsStorageError("plugin settings projection values are invalid.") from exc
 

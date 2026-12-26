@@ -9,7 +9,14 @@ from typing import Any
 from psycopg import Connection
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.common.runtime.plugin_settings import _HISTORY_FIELDS, _history_snapshot
+from branespace.data_layer.common.runtime.plugin_settings import (
+    _ENVELOPE_KEYS,
+    _HISTORY_FIELDS,
+    _envelope,
+    _history_snapshot,
+    _projected_snapshot,
+    _projection_values,
+)
 from branespace.data_layer.common.transactions.fact_readers import read_retained_settings
 from branespace.data_layer.postgresql.extensions.plugins import PostgreSQLPluginLifecycleStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
@@ -34,8 +41,6 @@ from branespace.kernel.ports.extensions.plugin_settings import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-_ENVELOPE_KEYS = frozenset({"revision", "plugin_version", "manifest_digest", "settings"})
-_VALIDATION_TIMESTAMP = "1970-01-01T00:00:00.000Z"
 PLUGIN_SETTINGS_MAX_LIST_LIMIT = 1_000
 
 
@@ -137,25 +142,14 @@ class PostgreSQLPluginSettingsStore:
     ) -> None:
         self._transactions.require_writable(self._connection)
         try:
-            value = PluginSettingsSnapshot(
-                plugin_id=plugin_id,
-                plugin_version=plugin_version,
-                manifest_digest=manifest_digest,
-                revision=revision,
-                settings=settings,
-                created_at=_VALIDATION_TIMESTAMP,
-                updated_at=_VALIDATION_TIMESTAMP,
+            value = _projection_values(
+                plugin_id, plugin_version, manifest_digest, revision, settings
             )
         except (TypeError, PluginSettingsValidationError) as exc:
             raise PluginSettingsStorageError(
                 "plugin settings projection values are invalid."
             ) from exc
-        envelope = {
-            "revision": value.revision,
-            "plugin_version": value.plugin_version,
-            "manifest_digest": value.manifest_digest,
-            "settings": value.settings,
-        }
+        envelope = _envelope(value)
         value_json = json.dumps(
             to_json_compatible(envelope), allow_nan=False, separators=(",", ":"), sort_keys=True
         )
@@ -231,15 +225,7 @@ def _snapshot(row) -> PluginSettingsSnapshot:
     if not isinstance(envelope, dict) or frozenset(envelope) != _ENVELOPE_KEYS:
         raise PluginSettingsStorageError("plugin settings projection envelope is invalid.")
     try:
-        return PluginSettingsSnapshot(
-            plugin_id=row["scope_id"],
-            plugin_version=envelope["plugin_version"],
-            manifest_digest=envelope["manifest_digest"],
-            revision=envelope["revision"],
-            settings=envelope["settings"],
-            created_at=row["created_at"],
-            updated_at=row["updated_at"],
-        )
+        return _projected_snapshot(row, envelope)
     except (KeyError, TypeError, PluginSettingsValidationError) as exc:
         raise PluginSettingsStorageError("plugin settings projection envelope is invalid.") from exc
 

@@ -4,7 +4,14 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing
 from typing import Any
 
-from branespace.data_layer.common.runtime.plugin_settings import _HISTORY_FIELDS, _history_snapshot
+from branespace.data_layer.common.runtime.plugin_settings import (
+    _HISTORY_FIELDS,
+    _coordinate,
+    _envelope,
+    _history_snapshot,
+    _keyed_snapshot,
+    _projection_values,
+)
 from branespace.data_layer.common.transactions.fact_readers import read_retained_settings
 from branespace.data_layer.mysql.database.statements import iter_rows, row
 from branespace.data_layer.mysql.extensions.plugins import MySQLPluginLifecycleStore
@@ -17,16 +24,12 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_SCOPE_TYPE,
     PluginSettingsSchemaArtifact,
     PluginSettingsSnapshot,
-    PluginSettingsValidationError,
     validate_plugin_settings_plugin_id,
 )
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from branespace.kernel.ports.extensions.plugin_settings import (
     PluginSettingsSchemaActivationResolver,
 )
-
-_ENVELOPE_KEYS = frozenset({"revision", "plugin_version", "manifest_digest", "settings"})
-_VALIDATION_TIMESTAMP = "1970-01-01T00:00:00.000Z"
 
 
 class PluginSettingsStorageError(PluginConfigurationStorageError, ValueError):
@@ -112,25 +115,10 @@ class MySQLPluginSettingsStore:
         settings: Mapping[str, Any],
     ) -> None:
         self._transactions.require_writable(self._connection)
-        value = PluginSettingsSnapshot(
-            plugin_id=plugin_id,
-            plugin_version=plugin_version,
-            manifest_digest=manifest_digest,
-            revision=revision,
-            settings=settings,
-            created_at=_VALIDATION_TIMESTAMP,
-            updated_at=_VALIDATION_TIMESTAMP,
-        )
+        value = _projection_values(plugin_id, plugin_version, manifest_digest, revision, settings)
         self._rows.upsert(
             _coordinate(value.plugin_id),
-            encode(
-                {
-                    "revision": value.revision,
-                    "plugin_version": value.plugin_version,
-                    "manifest_digest": value.manifest_digest,
-                    "settings": value.settings,
-                }
-            ),
+            encode(_envelope(value)),
         )
 
 
@@ -158,30 +146,5 @@ class MySQLPluginSettingsSchemaCurrentReader:
             return None
 
 
-def _coordinate(plugin_id):
-    return (
-        PLUGIN_SETTINGS_SCOPE_TYPE,
-        validate_plugin_settings_plugin_id(plugin_id),
-        PLUGIN_SETTINGS_DOCUMENT_KEY,
-    )
-
-
 def _snapshot(record):
-    try:
-        envelope = decode(record["value_json"])
-        if not isinstance(envelope, dict) or frozenset(envelope) != _ENVELOPE_KEYS:
-            raise PluginSettingsValidationError("invalid envelope")
-        return PluginSettingsSnapshot(
-            plugin_id=record["scope_id"],
-            plugin_version=envelope["plugin_version"],
-            manifest_digest=envelope["manifest_digest"],
-            revision=envelope["revision"],
-            settings=envelope["settings"],
-            created_at=record["created_at"],
-            updated_at=record["updated_at"],
-        )
-    except KeyError, TypeError, ValueError, RecursionError:
-        pass
-    raise PluginSettingsStorageError(
-        "plugin settings projection must contain valid JSON and values."
-    )
+    return _keyed_snapshot(record, decode, PluginSettingsStorageError)
