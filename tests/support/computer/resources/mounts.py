@@ -37,19 +37,13 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
 )
-from branespace.kernel.domain.computer.resources.execution_limits_policies import (
-    ComputerExecutionLimits,
-)
 from branespace.kernel.domain.computer.resources.resource_declarations import (
-    ComputerResourceAffordances,
     ComputerResourceDescriptorDeclaration,
-    ComputerResourceShellProfile,
 )
 from branespace.kernel.domain.computer.resources.resource_descriptors import (
     computer_resource_physical_lock_id,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
     COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -58,6 +52,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
+from tests.support.computer.resources.descriptors import _affordances, _limits, _shell_profile
 
 PLUGIN_ID = "ai.branespace.fixture.computer_mount_provider"
 PROVIDER_ID = "ai.branespace.fixture.computer_mount_provider.local"
@@ -366,39 +361,12 @@ def _declaration(
         platform_release="15.5" if platform_family == "macos" else "6.12",
         platform_build="24F74" if platform_family == "macos" else "fixture-linux",
         architecture="arm64",
-        shell_profiles=(
-            ComputerResourceShellProfile(
-                shell_profile_id="shell.posix.sh.v1",
-                executable="/bin/sh",
-                executable_revision="fixture-shell-revision",
-                dialect_id="shell.posix.v1",
-            ),
-        ),
+        shell_profiles=(_shell_profile(),),
         principal_class="current_user",
         trust_class="trusted_host",
         containment="none",
-        affordances=ComputerResourceAffordances(
-            filesystem="ambient",
-            network="ambient",
-            persistence="ambient",
-            stdin="eof",
-            pty="unsupported",
-            streaming="buffered",
-            background="unsupported",
-            descendant_lifetime="unmanaged",
-        ),
-        limits=ComputerExecutionLimits(
-            schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-            deadline_milliseconds=120_000,
-            stdout_bytes=786_432,
-            stderr_bytes=786_432,
-            argument_count=128,
-            argument_bytes=8_192,
-            aggregate_argument_bytes=65_536,
-            command_line_limit=None,
-            command_line_unit="none",
-            concurrency=1,
-        ),
+        affordances=_affordances(),
+        limits=_limits(),
     )
 
 

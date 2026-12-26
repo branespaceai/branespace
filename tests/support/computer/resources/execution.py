@@ -16,12 +16,10 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
     seal_computer_execution_direct_policy,
 )
 from branespace.kernel.domain.computer.resources.resource_declarations import (
-    ComputerResourceAffordances,
     ComputerResourceDescriptorDeclaration,
     ComputerResourceShellProfile,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_WINDOWS_MSVCRT,
     COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
@@ -29,6 +27,8 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_mounted_computer_resource,
 )
+from tests.support.computer.resources.descriptors import _affordances
+from tests.support.computer.resources.descriptors import _limits as _execution_limits
 
 HOST_GENERATION_ID = "00000000-0000-4000-8000-000000000002"
 RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000005"
@@ -43,17 +43,11 @@ def _limits(
     stderr_bytes: int = 786_432,
 ) -> ComputerExecutionLimits:
     windows = platform_family == "windows"
-    return ComputerExecutionLimits(
-        schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-        deadline_milliseconds=120_000,
+    return _execution_limits(
         stdout_bytes=stdout_bytes,
         stderr_bytes=stderr_bytes,
-        argument_count=128,
-        argument_bytes=8_192,
-        aggregate_argument_bytes=65_536,
         command_line_limit=32_767 if windows else None,
         command_line_unit="utf16_code_units" if windows else "none",
-        concurrency=1,
     )
 
 
@@ -69,16 +63,7 @@ def _resource_values(
         stdout_bytes=stdout_bytes,
         stderr_bytes=stderr_bytes,
     )
-    affordances = ComputerResourceAffordances(
-        filesystem="ambient",
-        network="ambient",
-        persistence="ambient",
-        stdin="eof",
-        pty="unsupported",
-        streaming="buffered",
-        background="unsupported",
-        descendant_lifetime="unmanaged",
-    )
+    affordances = _affordances()
     executable = "C:\\Windows\\System32\\cmd.exe" if windows else "/bin/zsh"
     declaration = ComputerResourceDescriptorDeclaration(
         schema_id=COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,

@@ -51,12 +51,10 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
     seal_computer_execution_direct_policy,
 )
 from branespace.kernel.domain.computer.resources.resource_declarations import (
-    ComputerResourceAffordances,
     ComputerResourceDescriptorDeclaration,
     ComputerResourceShellProfile,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_WINDOWS_MSVCRT,
     COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
@@ -64,6 +62,7 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_mounted_computer_resource,
 )
+from tests.support.computer.resources.descriptors import _affordances, _limits
 
 NOW = datetime(2026, 7, 22, 12, 0, 2, tzinfo=UTC)
 ISSUED_AT = "2026-07-22T12:00:00Z"
@@ -134,17 +133,9 @@ def _resource_values(
         if windows
         else COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV
     )
-    limits = ComputerExecutionLimits(
-        schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-        deadline_milliseconds=120_000,
-        stdout_bytes=786_432,
-        stderr_bytes=786_432,
-        argument_count=128,
-        argument_bytes=8_192,
-        aggregate_argument_bytes=65_536,
+    limits = _limits(
         command_line_limit=32_767 if windows else None,
         command_line_unit="utf16_code_units" if windows else "none",
-        concurrency=1,
     )
     declaration = ComputerResourceDescriptorDeclaration(
         schema_id=COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
@@ -173,16 +164,7 @@ def _resource_values(
         principal_class="current_user",
         trust_class="trusted_host",
         containment="none",
-        affordances=ComputerResourceAffordances(
-            filesystem="ambient",
-            network="ambient",
-            persistence="ambient",
-            stdin="eof",
-            pty="unsupported",
-            streaming="buffered",
-            background="unsupported",
-            descendant_lifetime="unmanaged",
-        ),
+        affordances=_affordances(),
         limits=limits,
     )
     mounted = seal_mounted_computer_resource(
