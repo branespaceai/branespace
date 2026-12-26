@@ -366,39 +366,12 @@ def _require_graph_matches_declaration(
         stable = branes.get_brane(row.record_id)
         version = branes.get_brane(row.current_version_brane_id)
         relations = session.relations
-        version_relation = relations.find_relation_by_type_and_participants(
-            relation_type=declaration.has_version_relation_type,
-            participants=(
-                RelationParticipant(
-                    role="record",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=row.record_id,
-                    position=1,
-                ),
-                RelationParticipant(
-                    role="version",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=row.current_version_brane_id,
-                    position=2,
-                ),
-            ),
-        )
-        content_relation = relations.find_relation_by_type_and_participants(
-            relation_type=declaration.version_content_relation_type,
-            participants=(
-                RelationParticipant(
-                    role="version",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=row.current_version_brane_id,
-                    position=1,
-                ),
-                RelationParticipant(
-                    role="content",
-                    target_type=RelationTargetType.OBJECT,
-                    target_id=row.content_object_id,
-                    position=2,
-                ),
-            ),
+        version_relation, content_relation = _version_relations(
+            relations,
+            declaration,
+            record_id=row.record_id,
+            version_id=row.current_version_brane_id,
+            content_object_id=row.content_object_id,
         )
         events = session.events
         created_event = events.get_event(row.created_event_id)
@@ -650,6 +623,31 @@ def _require_lifecycle_event(
     return version_id, content_object_id
 
 
+def _version_relations(
+    relations: RelationStore,
+    declaration: DomainRecordTypeDeclaration,
+    *,
+    record_id: str,
+    version_id: str,
+    content_object_id: str,
+):
+    version = relations.find_relation_by_type_and_participants(
+        relation_type=declaration.has_version_relation_type,
+        participants=(
+            RelationParticipant("record", RelationTargetType.BRANE, record_id, 1),
+            RelationParticipant("version", RelationTargetType.BRANE, version_id, 2),
+        ),
+    )
+    content = relations.find_relation_by_type_and_participants(
+        relation_type=declaration.version_content_relation_type,
+        participants=(
+            RelationParticipant("version", RelationTargetType.BRANE, version_id, 1),
+            RelationParticipant("content", RelationTargetType.OBJECT, content_object_id, 2),
+        ),
+    )
+    return version, content
+
+
 def _require_version_graph(
     *,
     branes: BraneStore,
@@ -661,39 +659,12 @@ def _require_version_graph(
 ) -> None:
     try:
         version = branes.get_brane(version_id)
-        has_version_relation = relations.find_relation_by_type_and_participants(
-            relation_type=declaration.has_version_relation_type,
-            participants=(
-                RelationParticipant(
-                    role="record",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=record_id,
-                    position=1,
-                ),
-                RelationParticipant(
-                    role="version",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=version_id,
-                    position=2,
-                ),
-            ),
-        )
-        content_relation = relations.find_relation_by_type_and_participants(
-            relation_type=declaration.version_content_relation_type,
-            participants=(
-                RelationParticipant(
-                    role="version",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=version_id,
-                    position=1,
-                ),
-                RelationParticipant(
-                    role="content",
-                    target_type=RelationTargetType.OBJECT,
-                    target_id=content_object_id,
-                    position=2,
-                ),
-            ),
+        has_version_relation, content_relation = _version_relations(
+            relations,
+            declaration,
+            record_id=record_id,
+            version_id=version_id,
+            content_object_id=content_object_id,
         )
     except (
         BraneValidationError,
