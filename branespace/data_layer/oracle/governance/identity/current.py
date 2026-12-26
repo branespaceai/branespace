@@ -1,8 +1,9 @@
 """Fresh, bounded canonical identity facts; no permission result is retained."""
 
 from branespace.data_layer.common.transactions.query_parts.identity import (
-    _COLUMNS,
-    _MAX_ROWS,
+    _ROLES as _ROLES,
+)
+from branespace.data_layer.common.transactions.query_parts.identity import (
     _group_records,
     _scope_facts,
     append_identity_graph,
@@ -10,9 +11,7 @@ from branespace.data_layer.common.transactions.query_parts.identity import (
     identity_statement,
     local_identity,
     local_identity_parts,
-)
-from branespace.data_layer.common.transactions.query_parts.identity import (
-    _ROLES as _ROLES,
+    numbered_identity_rows,
 )
 from branespace.data_layer.common.transactions.query_parts.identity import (
     _record as _record,
@@ -142,36 +141,10 @@ def current_identity_query_parts(*, known_revision=None):
         return statement
 
     ctes = [renamed(part) for part in ctes]
-    payload = _limit(
-        "SELECT * FROM (" + " UNION ALL ".join(branches) + ") identity_payload",
-        _MAX_ROWS + 1,
-    )
-    ctes.append("identity_payload_rows AS (" + payload + ")")
-    ctes.append(
-        "identity_rows AS (SELECT identity_payload_rows.*,ROW_NUMBER() OVER (ORDER BY "
-        "record_role,b_local_binding,e_id,n_id,r_id,p_relation_id,p_position) AS identity_ordinal "
-        "FROM identity_payload_rows)"
-    )
-    role = "'identity_'||identity_row.record_role"
-    keys = [
-        "SELECT " + role + " AS record_role,'1' AS record_key,"
-        "identity_row.identity_ordinal AS record_position FROM identity_rows identity_row"
-    ]
-    columns = [
-        f"identity_row.{family}_{name} AS identity_{family}_{name}"
-        for family, names in _COLUMNS.items()
-        for name in names
-    ]
-    joins = [
-        "LEFT JOIN identity_rows identity_row ON k.record_role="
-        + role
-        + " AND k.record_key='1' AND k.record_position=identity_row.identity_ordinal"
-    ]
     return (
-        ctes,
-        keys,
-        columns,
-        joins,
+        *numbered_identity_rows(
+            ctes, branches, limit=_limit, role="'identity_'||identity_row.record_role"
+        ),
         {
             "identity_owner_kind": PRIVATE_SPACE_OWNERSHIP_RELATION_TYPE,
             "identity_event_kind": LOCAL_IDENTITY_EVENT_TYPE,

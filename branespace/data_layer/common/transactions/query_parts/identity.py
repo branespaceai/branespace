@@ -149,6 +149,34 @@ def identity_statement(ctes, branches, *, limit):
     )
 
 
+def numbered_identity_rows(ctes, branches, *, limit, role):
+    payload = limit(
+        "SELECT * FROM (" + " UNION ALL ".join(branches) + ") identity_payload",
+        _MAX_ROWS + 1,
+    )
+    ctes.append("identity_payload_rows AS (" + payload + ")")
+    ctes.append(
+        "identity_rows AS (SELECT identity_payload_rows.*,ROW_NUMBER() OVER (ORDER BY "
+        "record_role,b_local_binding,e_id,n_id,r_id,p_relation_id,p_position) AS identity_ordinal "
+        "FROM identity_payload_rows)"
+    )
+    keys = [
+        "SELECT " + role + " AS record_role,'1' AS record_key,"
+        "identity_row.identity_ordinal AS record_position FROM identity_rows identity_row"
+    ]
+    columns = [
+        f"identity_row.{family}_{name} AS identity_{family}_{name}"
+        for family, names in _COLUMNS.items()
+        for name in names
+    ]
+    joins = [
+        "LEFT JOIN identity_rows identity_row ON k.record_role="
+        + role
+        + " AND k.record_key='1' AND k.record_position=identity_row.identity_ordinal"
+    ]
+    return ctes, keys, columns, joins
+
+
 def _group_records(records):
     if len(records) > _MAX_ROWS:
         raise ResourceAuthorityError("Private identity evidence exceeds its bound.")
