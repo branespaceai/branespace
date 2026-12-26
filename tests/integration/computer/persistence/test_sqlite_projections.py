@@ -52,15 +52,18 @@ from tests.support.computer.persistence.sqlite import (
 
 
 class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittest.TestCase):
-    def test_intent_operation_round_trips_and_reconstructs_restart_quarantine(self) -> None:
-        prepared = self._prepare(_prepared_challenge(50))
+    def _record_approved_intent(self, identity: int):
+        prepared = self._prepare(_prepared_challenge(identity))
         approved = self._approve(prepared, now=ONE_MINUTE_LATER)
-        _, authority, operation, _ = self._record_intent(
+        return self._record_intent(
             approved,
-            authority_id=_uuid(50_001),
-            operation_id=_uuid(50_002),
+            authority_id=_uuid(identity * 1_000 + 1),
+            operation_id=_uuid(identity * 1_000 + 2),
             recorded_at=ONE_MINUTE_LATER,
         )
+
+    def test_intent_operation_round_trips_and_reconstructs_restart_quarantine(self) -> None:
+        _, authority, operation, _ = self._record_approved_intent(50)
         self.assertEqual(self.store.get_authority(authority.authority_id), authority)
         self.assertEqual(self.store.get_operation(operation.operation_id), operation)
 
@@ -78,14 +81,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         self.assertEqual(unresolved, operation)
 
     def test_operation_inspection_reconstructs_exact_event_backed_provenance(self) -> None:
-        prepared = self._prepare(_prepared_challenge(51))
-        approved = self._approve(prepared, now=ONE_MINUTE_LATER)
-        consumed, authority, operation, intent_fact = self._record_intent(
-            approved,
-            authority_id=_uuid(51_001),
-            operation_id=_uuid(51_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        consumed, authority, operation, intent_fact = self._record_approved_intent(51)
         limits, policy, binding = _PROVENANCE_BY_CHALLENGE_ID[consumed.challenge_id]
 
         intent_inspection = self.store.inspect_operation(operation.operation_id)
@@ -117,19 +113,18 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         self.assertIsNone(terminal_inspection.quarantine)
         self.assertIsNone(self.store.inspect_operation(_uuid(51_999)))
 
+    def _assert_inspection_rejected(self, operation, reason: str) -> None:
+        with self.assertRaisesRegex(ComputerExecutionPersistenceError, reason):
+            self.store.inspect_operation(operation.operation_id)
+        self.assertEqual(
+            self.store.list_quarantining_physical_resource_lock_ids(),
+            (operation.physical_resource_lock_id,),
+        )
+
     def test_operation_inspection_rejects_duplicate_canonical_intent_evidence(
         self,
     ) -> None:
-        approved = self._approve(
-            self._prepare(_prepared_challenge(52)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, operation, intent_fact = self._record_intent(
-            approved,
-            authority_id=_uuid(52_001),
-            operation_id=_uuid(52_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        _, _, operation, intent_fact = self._record_approved_intent(52)
         self._terminalize(
             operation,
             intent_fact,
@@ -142,29 +137,12 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             payload=intent_fact.payload,
         )
 
-        with self.assertRaisesRegex(
-            ComputerExecutionPersistenceError,
-            "ambiguous canonical intent evidence",
-        ):
-            self.store.inspect_operation(operation.operation_id)
-        self.assertEqual(
-            self.store.list_quarantining_physical_resource_lock_ids(),
-            (operation.physical_resource_lock_id,),
-        )
+        self._assert_inspection_rejected(operation, "ambiguous canonical intent evidence")
 
     def test_operation_inspection_rejects_duplicate_canonical_terminal_evidence(
         self,
     ) -> None:
-        approved = self._approve(
-            self._prepare(_prepared_challenge(53)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, operation, intent_fact = self._record_intent(
-            approved,
-            authority_id=_uuid(53_001),
-            operation_id=_uuid(53_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        _, _, operation, intent_fact = self._record_approved_intent(53)
         _, terminal_event_id = self._terminalize(
             operation,
             intent_fact,
@@ -179,27 +157,9 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             payload=terminal_event.payload,
         )
 
-        with self.assertRaisesRegex(
-            ComputerExecutionPersistenceError,
-            "ambiguous canonical terminal evidence",
-        ):
-            self.store.inspect_operation(operation.operation_id)
-        self.assertEqual(
-            self.store.list_quarantining_physical_resource_lock_ids(),
-            (operation.physical_resource_lock_id,),
-        )
+        self._assert_inspection_rejected(operation, "ambiguous canonical terminal evidence")
 
-    def test_intent_inspection_rejects_unprojected_terminal_evidence(self) -> None:
-        approved = self._approve(
-            self._prepare(_prepared_challenge(531)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, operation, intent_fact = self._record_intent(
-            approved,
-            authority_id=_uuid(531_001),
-            operation_id=_uuid(531_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+    def _append_unprojected_terminal(self, operation, intent_fact, *, actor_id: str) -> None:
         _, _, binding = _PROVENANCE_BY_CHALLENGE_ID[operation.challenge_id]
         terminal_fact = build_computer_execution_terminal_fact(
             intent=intent_fact,
@@ -212,63 +172,28 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         )
         self.events.append(
             event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-            actor_id=COMPUTER_EXECUTION_ACTOR_ID,
+            actor_id=actor_id,
             source=COMPUTER_EXECUTION_EVENT_SOURCE,
             payload=terminal_fact.payload,
         )
 
-        with self.assertRaisesRegex(
-            ComputerExecutionPersistenceError,
-            "conflicting canonical terminal evidence",
-        ):
-            self.store.inspect_operation(operation.operation_id)
-        self.assertEqual(
-            self.store.list_quarantining_physical_resource_lock_ids(),
-            (operation.physical_resource_lock_id,),
+    def test_intent_inspection_rejects_unprojected_terminal_evidence(self) -> None:
+        _, _, operation, intent_fact = self._record_approved_intent(531)
+        self._append_unprojected_terminal(
+            operation, intent_fact, actor_id=COMPUTER_EXECUTION_ACTOR_ID
         )
 
+        self._assert_inspection_rejected(operation, "conflicting canonical terminal evidence")
+
     def test_terminal_proof_filters_operation_before_requiring_event_actor(self) -> None:
-        first_approved = self._approve(
-            self._prepare(_prepared_challenge(532)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, first_operation, first_intent = self._record_intent(
-            first_approved,
-            authority_id=_uuid(532_001),
-            operation_id=_uuid(532_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        _, _, first_operation, first_intent = self._record_approved_intent(532)
         first_terminal, _ = self._terminalize(
             first_operation,
             first_intent,
             recorded_at=TWO_MINUTES_LATER,
         )
-        second_approved = self._approve(
-            self._prepare(_prepared_challenge(533)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, second_operation, second_intent = self._record_intent(
-            second_approved,
-            authority_id=_uuid(533_001),
-            operation_id=_uuid(533_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
-        _, _, second_binding = _PROVENANCE_BY_CHALLENGE_ID[second_operation.challenge_id]
-        unrelated_terminal = build_computer_execution_terminal_fact(
-            intent=second_intent,
-            intent_event_id=second_operation.intent_event_id,
-            response=ComputerExecutionResponse.from_payload(
-                {"schema_version": 1, "outcome": "launch_failed"},
-                contract_id=second_binding.contract_id,
-            ),
-            recorded_at=TWO_MINUTES_LATER,
-        )
-        self.events.append(
-            event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-            actor_id="another.actor",
-            source=COMPUTER_EXECUTION_EVENT_SOURCE,
-            payload=unrelated_terminal.payload,
-        )
+        _, _, second_operation, second_intent = self._record_approved_intent(533)
+        self._append_unprojected_terminal(second_operation, second_intent, actor_id="another.actor")
 
         inspection = self.store.inspect_operation(first_operation.operation_id)
         self.assertIsNotNone(inspection)
@@ -277,16 +202,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         self.assertTrue(inspection.terminal_present)
 
     def test_terminal_proof_requires_canonical_event_sequence_after_intent(self) -> None:
-        approved = self._approve(
-            self._prepare(_prepared_challenge(54)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, operation, intent_fact = self._record_intent(
-            approved,
-            authority_id=_uuid(54_001),
-            operation_id=_uuid(54_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        _, _, operation, intent_fact = self._record_approved_intent(54)
         _, terminal_event_id = self._terminalize(
             operation,
             intent_fact,
@@ -315,15 +231,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         self.connection.commit()
         self.connection.execute("PRAGMA foreign_keys = ON")
 
-        with self.assertRaisesRegex(
-            ComputerExecutionPersistenceError,
-            "does not follow its canonical intent",
-        ):
-            self.store.inspect_operation(operation.operation_id)
-        self.assertEqual(
-            self.store.list_quarantining_physical_resource_lock_ids(),
-            (operation.physical_resource_lock_id,),
-        )
+        self._assert_inspection_rejected(operation, "does not follow its canonical intent")
 
     def test_intent_projection_rejects_an_invalid_canonical_fact(self) -> None:
         prepared = self._prepare(_prepared_challenge(55))
@@ -368,16 +276,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         self.assertIsNone(self.store.get_authority(authority.authority_id))
 
     def test_terminal_projection_rejects_an_invalid_terminal_fact(self) -> None:
-        approved = self._approve(
-            self._prepare(_prepared_challenge(56)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, operation, _ = self._record_intent(
-            approved,
-            authority_id=_uuid(56_001),
-            operation_id=_uuid(56_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        _, _, operation, _ = self._record_approved_intent(56)
 
         with (
             self.assertRaisesRegex(
@@ -495,16 +394,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         self.assertEqual(event_count_after, event_count_before)
 
     def test_terminalization_releases_the_partial_resource_lock(self) -> None:
-        approved = self._approve(
-            self._prepare(_prepared_challenge(70)),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, operation, intent_fact = self._record_intent(
-            approved,
-            authority_id=_uuid(70_001),
-            operation_id=_uuid(70_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
+        _, _, operation, intent_fact = self._record_approved_intent(70)
         persisted, _ = self._terminalize(
             operation,
             intent_fact,
