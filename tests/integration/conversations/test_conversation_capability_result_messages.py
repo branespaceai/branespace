@@ -24,7 +24,11 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.integration.conversations.fixtures import content_window, seed_sqlite_text
+from tests.integration.conversations.fixtures import (
+    content_window,
+    seed_sqlite_text,
+    seeded_conversation,
+)
 from tests.support.conversations.events import (
     append_capability_trace_event,
     append_event,
@@ -38,26 +42,34 @@ from tests.support.conversations.fixtures import (
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
-def _append_result(
-    home,
-    conversation_id,
-    trace_event_id,
-    *,
-    text_blocks,
-    source_root=CONVERSATION_PLUGIN_SOURCE_ROOT,
-):
-    return append_capability_result_message(
-        storage_provider=sqlite_storage_provider(home),
-        home=home,
-        plugin_source_roots=(source_root,),
-        conversation_id=conversation_id,
-        trace_event_id=trace_event_id,
-        text_blocks=text_blocks,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-
-
 class ConversationCapabilityResultMessageTests(unittest.TestCase):
+    def _rejected_append(
+        self,
+        home,
+        seed,
+        trace_event_id,
+        expected_error,
+        *,
+        text_blocks=("must not append",),
+        source_root=CONVERSATION_PLUGIN_SOURCE_ROOT,
+    ):
+        with self.assertRaisesRegex(ConversationCommandError, expected_error) as raised:
+            append_capability_result_message(
+                storage_provider=sqlite_storage_provider(home),
+                home=home,
+                plugin_source_roots=(source_root,),
+                conversation_id=seed.conversation_id,
+                trace_event_id=trace_event_id,
+                text_blocks=text_blocks,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            )
+        window = content_window(home, sqlite_storage_provider(home), seed.conversation_id)
+        return window, raised
+
+    def _assert_seed_only(self, window):
+        self.assertEqual(window.returned_count, 1)
+        self.assertEqual(message_text_blocks(window), ("seed",))
+
     def test_missing_command_origin_fails_before_home_or_database_work(self) -> None:
         for command_origin in (None, ""):
             with (
@@ -86,9 +98,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
     def test_append_capability_result_message_records_graph_and_provenance(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "seed")
+        with seeded_conversation("seed") as (app_home, seed):
             trace = append_capability_trace_event(app_home)
 
             result = append_capability_result_message(
@@ -169,53 +179,28 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
         )
 
     def test_missing_trace_event_appends_no_message(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "seed")
-
-            with self.assertRaisesRegex(
-                ConversationCommandError,
+        with seeded_conversation("seed") as (app_home, seed):
+            window, _ = self._rejected_append(
+                app_home,
+                seed,
+                "missing-trace-event",
                 "capability invocation trace event was not found",
-            ):
-                _append_result(
-                    app_home,
-                    seed.conversation_id,
-                    "missing-trace-event",
-                    text_blocks=("must not append",),
-                )
-
-            window = content_window(
-                app_home, sqlite_storage_provider(app_home), seed.conversation_id
             )
 
-        self.assertEqual(window.returned_count, 1)
-        self.assertEqual(message_text_blocks(window), ("seed",))
+        self._assert_seed_only(window)
 
     def test_wrong_type_trace_event_appends_no_message(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "seed")
+        with seeded_conversation("seed") as (app_home, seed):
             event = append_event(app_home, event_type="kernel.unrelated", payload={"ok": True})
 
-            with self.assertRaisesRegex(
-                ConversationCommandError,
-                "expected kernel.capability.invocation.traced",
-            ):
-                _append_result(
-                    app_home, seed.conversation_id, event.id, text_blocks=("must not append",)
-                )
-
-            window = content_window(
-                app_home, sqlite_storage_provider(app_home), seed.conversation_id
+            window, _ = self._rejected_append(
+                app_home, seed, event.id, "expected kernel.capability.invocation.traced"
             )
 
-        self.assertEqual(window.returned_count, 1)
-        self.assertEqual(message_text_blocks(window), ("seed",))
+        self._assert_seed_only(window)
 
     def test_wrong_source_trace_event_appends_no_message(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "seed")
+        with seeded_conversation("seed") as (app_home, seed):
             event = append_event(
                 app_home,
                 event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -223,46 +208,26 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 source="wrong.source",
             )
 
-            with self.assertRaisesRegex(
-                ConversationCommandError,
-                "capability invocation trace event is invalid",
-            ):
-                _append_result(
-                    app_home, seed.conversation_id, event.id, text_blocks=("must not append",)
-                )
-
-            window = content_window(
-                app_home, sqlite_storage_provider(app_home), seed.conversation_id
+            window, _ = self._rejected_append(
+                app_home, seed, event.id, "capability invocation trace event is invalid"
             )
 
-        self.assertEqual(window.returned_count, 1)
-        self.assertEqual(message_text_blocks(window), ("seed",))
+        self._assert_seed_only(window)
 
     def test_malformed_trace_event_appends_no_message(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "seed")
+        with seeded_conversation("seed") as (app_home, seed):
             event = append_event(
                 app_home,
                 event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
                 payload={"schema_version": 1, "invocation_reason": "never leak this"},
             )
 
-            with self.assertRaisesRegex(
-                ConversationCommandError,
-                "capability invocation trace event is invalid",
-            ) as raised:
-                _append_result(
-                    app_home, seed.conversation_id, event.id, text_blocks=("must not append",)
-                )
-
-            window = content_window(
-                app_home, sqlite_storage_provider(app_home), seed.conversation_id
+            window, raised = self._rejected_append(
+                app_home, seed, event.id, "capability invocation trace event is invalid"
             )
 
         self.assertNotIn("never leak this", str(raised.exception))
-        self.assertEqual(window.returned_count, 1)
-        self.assertEqual(message_text_blocks(window), ("seed",))
+        self._assert_seed_only(window)
 
     def test_stale_source_contract_appends_no_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -272,43 +237,25 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
             trace = append_capability_trace_event(app_home)
             stale_source_root = write_stale_core_conversations_manifest(root)
 
-            with self.assertRaisesRegex(
-                ConversationCommandError,
+            window, _ = self._rejected_append(
+                app_home,
+                seed,
+                trace.id,
                 "core conversations source contract is unavailable",
-            ):
-                _append_result(
-                    app_home,
-                    seed.conversation_id,
-                    trace.id,
-                    text_blocks=("must not append",),
-                    source_root=stale_source_root,
-                )
-
-            window = content_window(
-                app_home, sqlite_storage_provider(app_home), seed.conversation_id
+                source_root=stale_source_root,
             )
 
-        self.assertEqual(window.returned_count, 1)
-        self.assertEqual(message_text_blocks(window), ("seed",))
+        self._assert_seed_only(window)
 
     def test_invalid_text_blocks_append_no_message(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "seed")
+        with seeded_conversation("seed") as (app_home, seed):
             trace = append_capability_trace_event(app_home)
 
-            with self.assertRaisesRegex(
-                ConversationCommandError,
-                "message content is invalid",
-            ):
-                _append_result(app_home, seed.conversation_id, trace.id, text_blocks=())
-
-            window = content_window(
-                app_home, sqlite_storage_provider(app_home), seed.conversation_id
+            window, _ = self._rejected_append(
+                app_home, seed, trace.id, "message content is invalid", text_blocks=()
             )
 
-        self.assertEqual(window.returned_count, 1)
-        self.assertEqual(message_text_blocks(window), ("seed",))
+        self._assert_seed_only(window)
 
 
 if __name__ == "__main__":
