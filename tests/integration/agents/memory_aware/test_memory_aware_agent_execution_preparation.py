@@ -69,6 +69,7 @@ from tests.support.agents.memory_aware.execution import (
     _request,
 )
 from tests.support.agents.memory_aware.outer import _grant_scope, _revoke_scope
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 from tests.support.memory.profiles.profile_coordination import _prepare_joined
 from tests.support.memory.profiles.profile_fanout import (
@@ -80,11 +81,7 @@ from tests.support.memory.profiles.profile_fanout import (
 class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
     def test_every_role_and_grant_is_joined_before_any_lifecycle_or_handler_effect(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=1,
-            )
+            joined = _build_profile_fixture(Path(tmpdir), recall_count=1, observe_count=1)
             with _prepared_execution(joined) as prepared:
                 prepared._revalidate_before_lifecycle()
                 self.assertEqual(_runtime_counts(joined), (0, 0, 0))
@@ -141,11 +138,7 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
 
     def test_independently_prepared_exact_profile_pairs_cannot_be_cross_wired(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=0,
-            )
+            joined = _build_profile_fixture(Path(tmpdir), recall_count=0, observe_count=0)
             first_recall = first_observe = second_recall = second_observe = None
             try:
                 first_recall, first_observe = _prepare_joined(joined)
@@ -161,24 +154,11 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                     )
                 self.assertEqual(_runtime_counts(joined), (0, 0, 0))
             finally:
-                for coordination in (
-                    first_recall,
-                    first_observe,
-                    second_recall,
-                    second_observe,
-                ):
-                    if coordination is not None:
-                        with suppress(BaseException):
-                            coordination._revoke()
-                asyncio.run(joined.fixture.mounted_runtime.stop())
+                _stop_profile(joined, first_recall, first_observe, second_recall, second_observe)
 
     def test_lifecycle_consumes_prepared_owner_exactly_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=1,
-            )
+            joined = _build_profile_fixture(Path(tmpdir), recall_count=1, observe_count=1)
             with _prepared_execution(joined) as prepared:
                 invocation_id = str(uuid4())
 
@@ -208,11 +188,7 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
 
     def test_malformed_invocation_id_revokes_one_use_owner(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=0,
-            )
+            joined = _build_profile_fixture(Path(tmpdir), recall_count=0, observe_count=0)
             with _prepared_execution(joined) as prepared:
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
                     prepared._initialize_lifecycle(agent_run_invocation_id="not-a-uuid")
@@ -266,11 +242,7 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                         callbacks=_callbacks(prepared),
                         context=object(),  # type: ignore[call-arg]
                     )
-                attempt = prepared._invoke_agent_handler(
-                    _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
-                    request=request,
-                    callbacks=_callbacks(prepared),
-                )
+                attempt = _invoke(prepared, request)
 
                 self.assertFalse(attempt.provider_failed)
                 self.assertEqual(
@@ -280,30 +252,14 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 self.assertTrue(attempt.snapshot.base_block_registration_completed)
                 self.assertFalse(attempt.snapshot.recall_callback_completed)
                 self.assertFalse(attempt.snapshot.model_callback_completed)
-                custody = object.__getattribute__(
-                    prepared,
-                    "_PreparedAgentRunMemoryAwareExecution__custody",
-                )
-                runtime_scope = object.__getattribute__(
-                    custody,
-                    "_AgentRunMemoryAwareOuterInvocationCustody__runtime_scope",
-                )
+                _, runtime_scope = _custody_and_scope(prepared)
                 self.assertFalse(runtime_scope.active)
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
-                    prepared._invoke_agent_handler(
-                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
-                        request=request,
-                        callbacks=_callbacks(prepared),
-                    )
+                    _invoke(prepared, request)
 
     def test_stored_callback_base_exception_identity_survives_handler_suppression(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=0,
-                agent_runtime_source=_agent_runtime_source(
-                    """    context.seal_base_blocks(tuple(request.payload["goal"]))
+        with _fatal_execution(
+            handler_body="""    context.seal_base_blocks(tuple(request.payload["goal"]))
     try:
         context.recall_bound_memory()
     except BaseException:
@@ -312,54 +268,33 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
         "schema_version": 1,
         "output": [{"type": "text", "text": "must not escape"}],
     }"""
-                ),
-            )
-            fatal = _PrimaryFatal()
-            with _prepared_execution(joined) as prepared:
-                prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
+        ) as (prepared, fatal):
 
-                def raise_fatal():
-                    raise fatal
+            def raise_fatal():
+                raise fatal
 
-                with self.assertRaises(_PrimaryFatal) as raised:
-                    prepared._invoke_agent_handler(
-                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
-                        request=_request(),
-                        callbacks=_callbacks(prepared, recall_callback=raise_fatal),
-                    )
-                self.assertIs(raised.exception, fatal)
+            with self.assertRaises(_PrimaryFatal) as raised:
+                _invoke(prepared, _request(), recall_callback=raise_fatal)
+            self.assertIs(raised.exception, fatal)
 
     def test_stored_callback_base_exception_precedes_later_handler_base_exception(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=0,
-                agent_runtime_source=_agent_runtime_source(
-                    """    context.seal_base_blocks(tuple(request.payload["goal"]))
+        with _fatal_execution(
+            handler_body="""    context.seal_base_blocks(tuple(request.payload["goal"]))
     try:
         context.recall_bound_memory()
     except BaseException:
         raise SystemExit("replacement fatal") from None"""
-                ),
-            )
-            fatal = _PrimaryFatal()
-            with _prepared_execution(joined) as prepared:
-                prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
+        ) as (prepared, fatal):
 
-                def raise_fatal():
-                    raise fatal
+            def raise_fatal():
+                raise fatal
 
-                raised: BaseException | None = None
-                try:
-                    prepared._invoke_agent_handler(
-                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
-                        request=_request(),
-                        callbacks=_callbacks(prepared, recall_callback=raise_fatal),
-                    )
-                except BaseException as exc:
-                    raised = exc
-                self.assertIs(raised, fatal)
+            raised: BaseException | None = None
+            try:
+                _invoke(prepared, _request(), recall_callback=raise_fatal)
+            except BaseException as exc:
+                raised = exc
+            self.assertIs(raised, fatal)
 
     def test_post_lifecycle_grant_revocation_blocks_agent_handler(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -391,90 +326,58 @@ class MemoryAwareAgentExecutionPreparationTests(unittest.TestCase):
                 )
 
                 with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
-                    prepared._invoke_agent_handler(
-                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
-                        request=_request(),
-                        callbacks=_callbacks(prepared),
-                    )
+                    _invoke(prepared, _request())
                 self.assertFalse(marker.exists())
 
     def test_context_construction_base_exception_revokes_execution_and_preserves_identity(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=0,
-            )
-            fatal = _PrimaryFatal()
-            with _prepared_execution(joined) as prepared:
-                prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
-
-                with (
-                    patch.object(
-                        memory_aware_execution,
-                        "_AgentRunMemoryAwareInvocationController",
-                        side_effect=fatal,
-                    ),
-                    self.assertRaises(_PrimaryFatal) as raised,
-                ):
-                    prepared._invoke_agent_handler(
-                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
-                        request=_request(),
-                        callbacks=_callbacks(prepared),
-                    )
-                self.assertIs(raised.exception, fatal)
-                with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
-                    prepared._revalidate_before_lifecycle()
+        with _fatal_execution() as (prepared, fatal):
+            with (
+                patch.object(
+                    memory_aware_execution,
+                    "_AgentRunMemoryAwareInvocationController",
+                    side_effect=fatal,
+                ),
+                self.assertRaises(_PrimaryFatal) as raised,
+            ):
+                _invoke(prepared, _request())
+            self.assertIs(raised.exception, fatal)
+            with self.assertRaises(_AgentRunMemoryAwareExecutionUnavailable):
+                prepared._revalidate_before_lifecycle()
 
     def test_no_handler_quiescence_fatal_preserves_identity_and_cleanup_can_retry(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=0,
-            )
-            fatal = _PrimaryFatal()
-            with _prepared_execution(joined) as prepared:
-                prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
-                custody = object.__getattribute__(
-                    prepared,
-                    "_PreparedAgentRunMemoryAwareExecution__custody",
+        with _fatal_execution() as (prepared, fatal):
+            custody, runtime_scope = _custody_and_scope(prepared)
+
+            with (
+                patch.object(type(runtime_scope), "revoke", side_effect=fatal),
+                self.assertRaises(_PrimaryFatal) as raised,
+            ):
+                prepared._finish_handler_without_invocation(
+                    _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                 )
-                runtime_scope = object.__getattribute__(
+            self.assertIs(raised.exception, fatal)
+            self.assertTrue(runtime_scope.active)
+            self.assertEqual(
+                object.__getattribute__(
                     custody,
-                    "_AgentRunMemoryAwareOuterInvocationCustody__runtime_scope",
-                )
+                    "_AgentRunMemoryAwareOuterInvocationCustody__state",
+                ),
+                "release_failed",
+            )
 
-                with (
-                    patch.object(type(runtime_scope), "revoke", side_effect=fatal),
-                    self.assertRaises(_PrimaryFatal) as raised,
-                ):
-                    prepared._finish_handler_without_invocation(
-                        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
-                    )
-                self.assertIs(raised.exception, fatal)
-                self.assertTrue(runtime_scope.active)
-                self.assertEqual(
-                    object.__getattribute__(
-                        custody,
-                        "_AgentRunMemoryAwareOuterInvocationCustody__state",
-                    ),
-                    "release_failed",
-                )
-
-                prepared._revoke()
-                self.assertFalse(runtime_scope.active)
-                self.assertEqual(
-                    object.__getattribute__(
-                        custody,
-                        "_AgentRunMemoryAwareOuterInvocationCustody__state",
-                    ),
-                    "released",
-                )
+            prepared._revoke()
+            self.assertFalse(runtime_scope.active)
+            self.assertEqual(
+                object.__getattribute__(
+                    custody,
+                    "_AgentRunMemoryAwareOuterInvocationCustody__state",
+                ),
+                "released",
+            )
 
 
 @contextmanager
@@ -486,11 +389,15 @@ def _coordinated_profile():
             recall, observe = _prepare_joined(joined)
             yield joined, recall, observe
         finally:
-            for coordination in (recall, observe):
-                if coordination is not None:
-                    with suppress(BaseException):
-                        coordination._revoke()
-            asyncio.run(joined.fixture.mounted_runtime.stop())
+            _stop_profile(joined, recall, observe)
+
+
+def _stop_profile(joined, *coordinations) -> None:
+    for coordination in coordinations:
+        if coordination is not None:
+            with suppress(BaseException):
+                coordination._revoke()
+    asyncio.run(joined.fixture.mounted_runtime.stop())
 
 
 def _prepare_independent_zero_lane_pair(joined):
@@ -561,6 +468,39 @@ def _runtime_counts(joined) -> tuple[int, int, int]:
 
 class _PrimaryFatal(BaseException):
     pass
+
+
+@contextmanager
+def _fatal_execution(*, handler_body: str | None = None):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        joined = _build_profile_fixture(
+            Path(tmpdir),
+            recall_count=0,
+            observe_count=0,
+            agent_runtime_source=_agent_runtime_source(handler_body)
+            if handler_body is not None
+            else None,
+        )
+        with mount_handoff(joined.fixture.mounted_runtime):
+            fatal = _PrimaryFatal()
+        with _prepared_execution(joined) as prepared:
+            prepared._initialize_lifecycle(agent_run_invocation_id=str(uuid4()))
+            yield prepared, fatal
+
+
+def _custody_and_scope(prepared):
+    custody = object.__getattribute__(prepared, "_PreparedAgentRunMemoryAwareExecution__custody")
+    return custody, object.__getattribute__(
+        custody, "_AgentRunMemoryAwareOuterInvocationCustody__runtime_scope"
+    )
+
+
+def _invoke(prepared, request, *, recall_callback=None):
+    return prepared._invoke_agent_handler(
+        _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
+        request=request,
+        callbacks=_callbacks(prepared, recall_callback=recall_callback),
+    )
 
 
 def _callbacks(

@@ -33,6 +33,7 @@ from tests.support.agents.memory_aware.coordination import (
 from tests.support.agents.memory_aware.execution import (
     _agent_runtime_source,
 )
+from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.memory.operations import operation_plans as plan_fixtures
 from tests.support.memory.profiles.profile_fanout import (
     _build_profile_fixture,
@@ -69,24 +70,25 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
     }"""
                 ),
             )
-            invocation_id = str(uuid4())
-            mismatched = _MemoryRecallFanoutResult(
-                fanout_state="succeeded",
-                fanout_reason="Memory recall fan-out succeeded.",
-                lanes=(
-                    _MemoryRecallFanoutLaneResult(
-                        provider_id="ai.example.wrong_memory.recall",
-                        provider_plugin_id="ai.example.wrong_memory",
-                        participant_ordinal=0,
-                        participant_required=True,
-                        lane_state="valid_empty",
-                        invocation_state="succeeded",
-                        lane_operation_id=str(uuid4()),
-                        item_count=0,
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
+                mismatched = _MemoryRecallFanoutResult(
+                    fanout_state="succeeded",
+                    fanout_reason="Memory recall fan-out succeeded.",
+                    lanes=(
+                        _MemoryRecallFanoutLaneResult(
+                            provider_id="ai.example.wrong_memory.recall",
+                            provider_plugin_id="ai.example.wrong_memory",
+                            participant_ordinal=0,
+                            participant_required=True,
+                            lane_state="valid_empty",
+                            invocation_state="succeeded",
+                            lane_operation_id=str(uuid4()),
+                            item_count=0,
+                        ),
                     ),
-                ),
-                items=(),
-            )
+                    items=(),
+                )
 
             with (
                 _prepared_execution(joined) as prepared,
@@ -102,9 +104,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
                 ) as model_attempt,
             ):
                 result, observe_probes = _coordinate_with_observe_probe(
-                    joined=joined,
-                    prepared=prepared,
-                    invocation_id=invocation_id,
+                    joined=joined, prepared=prepared, invocation_id=invocation_id
                 )
 
             model_attempt.assert_not_called()
@@ -122,10 +122,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
                 ),
                 ("observe provider call sentinel\n",),
             )
-            facts = agent_run_terminalization.read_agent_run_facts(
-                app_home=joined.fixture.memory.app_home,
-                job_id=result.job_id,
-            )
+            facts = _run_facts(joined, result)
             self.assertEqual(facts.validation_state, "failed", facts.errors)
             self.assertEqual(facts.reason_code, "memory_aware_context_invalid")
             self.assertEqual(facts.memory_recall_events, ())
@@ -147,22 +144,10 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
     }"""
                 ),
             )
-            invocation_id = str(uuid4())
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
 
-            with (
-                _prepared_execution(joined) as prepared,
-                patch.object(
-                    storage_selection,
-                    "select_core_storage",
-                    wraps=storage_selection.select_core_storage,
-                ) as select,
-            ):
-                result, observe_probes = _coordinate_with_observe_probe(
-                    joined=joined,
-                    prepared=prepared,
-                    invocation_id=invocation_id,
-                )
-            select.assert_not_called()
+            result, observe_probes = _coordinate_without_reselection(joined, invocation_id)
 
             self.assertEqual(result.invocation_state, "failed")
             self.assertEqual(result.invocation_reason, "bound_model_not_attempted")
@@ -176,10 +161,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
             self.assertEqual(_memory_events(joined), ())
             self.assertTrue(all(not path.exists() for path in joined.fixture.memory.call_logs))
 
-            facts = agent_run_terminalization.read_agent_run_facts(
-                app_home=joined.fixture.memory.app_home,
-                job_id=result.job_id,
-            )
+            facts = _run_facts(joined, result)
             self.assertEqual(facts.validation_state, "failed", facts.errors)
             self.assertEqual(facts.reason_code, "bound_model_not_attempted")
             self.assertIsNone(facts.memory_selection_event)
@@ -187,10 +169,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
             self.assertIsNone(facts.intent_event)
             assert facts.outer_trace_event is not None
             self.assertEqual(result.trace_event_id, facts.outer_trace_event.id)
-            self.assertEqual(
-                result.trace_event_sequence,
-                facts.outer_trace_event.sequence,
-            )
+            self.assertEqual(result.trace_event_sequence, facts.outer_trace_event.sequence)
 
     def test_required_recall_failure_closes_with_memory_reason_then_observes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -205,13 +184,12 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
     raise AssertionError("failed Recall must not return to the agent")"""
                 ),
             )
-            invocation_id = str(uuid4())
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
 
             with _prepared_execution(joined) as prepared:
                 result, observe_probes = _coordinate_with_observe_probe(
-                    joined=joined,
-                    prepared=prepared,
-                    invocation_id=invocation_id,
+                    joined=joined, prepared=prepared, invocation_id=invocation_id
                 )
 
             self.assertEqual(result.invocation_state, "failed")
@@ -232,10 +210,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
             )
             self.assertEqual(provider_two_calls, "observe provider call sentinel\n")
 
-            facts = agent_run_terminalization.read_agent_run_facts(
-                app_home=joined.fixture.memory.app_home,
-                job_id=result.job_id,
-            )
+            facts = _run_facts(joined, result)
             self.assertEqual(facts.validation_state, "failed", facts.errors)
             self.assertEqual(facts.reason_code, "memory_recall_failed")
             self.assertIsNone(facts.memory_selection_event)
@@ -243,10 +218,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
             self.assertEqual(len(facts.memory_recall_events), 2)
             assert facts.outer_trace_event is not None
             self.assertEqual(result.trace_event_id, facts.outer_trace_event.id)
-            self.assertEqual(
-                result.trace_event_sequence,
-                facts.outer_trace_event.sequence,
-            )
+            self.assertEqual(result.trace_event_sequence, facts.outer_trace_event.sequence)
 
             events = _memory_events(joined)
             recall_events = _events_for_capability(events, MEMORY_RECALL_CAPABILITY_NAME)
@@ -286,32 +258,16 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
     }"""
                 ),
             )
-            invocation_id = str(uuid4())
-            _seed_corpus_item(
-                joined,
-                plan_fixtures.PROVIDER_ONE_PLUGIN_ID,
-                _MEMORY_ONE_SENTINEL,
-            )
-            _seed_corpus_item(
-                joined,
-                plan_fixtures.PROVIDER_TWO_PLUGIN_ID,
-                _MEMORY_TWO_SENTINEL,
-            )
-
-            with (
-                _prepared_execution(joined) as prepared,
-                patch.object(
-                    storage_selection,
-                    "select_core_storage",
-                    wraps=storage_selection.select_core_storage,
-                ) as select,
-            ):
-                result, observe_probes = _coordinate_with_observe_probe(
-                    joined=joined,
-                    prepared=prepared,
-                    invocation_id=invocation_id,
+            with mount_handoff(joined.fixture.mounted_runtime):
+                invocation_id = str(uuid4())
+                _seed_corpus_item(
+                    joined, plan_fixtures.PROVIDER_ONE_PLUGIN_ID, _MEMORY_ONE_SENTINEL
                 )
-            select.assert_not_called()
+                _seed_corpus_item(
+                    joined, plan_fixtures.PROVIDER_TWO_PLUGIN_ID, _MEMORY_TWO_SENTINEL
+                )
+
+            result, observe_probes = _coordinate_without_reselection(joined, invocation_id)
 
             self.assertEqual(result.invocation_state, "succeeded", result)
             self.assertEqual(result.invocation_reason, "agent run completed.")
@@ -351,28 +307,15 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
                     "recall provider call sentinel\nobserve provider call sentinel\n",
                 )
             self.assertEqual(
-                set(
-                    _read_corpus_items(
-                        joined,
-                        plan_fixtures.PROVIDER_ONE_PLUGIN_ID,
-                    )
-                ),
+                set(_read_corpus_items(joined, plan_fixtures.PROVIDER_ONE_PLUGIN_ID)),
                 {_MEMORY_ONE_SENTINEL, _marker(1)},
             )
             self.assertEqual(
-                set(
-                    _read_corpus_items(
-                        joined,
-                        plan_fixtures.PROVIDER_TWO_PLUGIN_ID,
-                    )
-                ),
+                set(_read_corpus_items(joined, plan_fixtures.PROVIDER_TWO_PLUGIN_ID)),
                 {_MEMORY_TWO_SENTINEL, _marker(2)},
             )
 
-            facts = agent_run_terminalization.read_agent_run_facts(
-                app_home=joined.fixture.memory.app_home,
-                job_id=result.job_id,
-            )
+            facts = _run_facts(joined, result)
             self.assertEqual(facts.validation_state, "completed", facts.errors)
             self.assertIsNotNone(facts.memory_selection_event)
             self.assertIsNotNone(facts.intent_event)
@@ -383,10 +326,7 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
             assert facts.intent_event is not None
             assert facts.outer_trace_event is not None
             self.assertEqual(result.trace_event_id, facts.outer_trace_event.id)
-            self.assertEqual(
-                result.trace_event_sequence,
-                facts.outer_trace_event.sequence,
-            )
+            self.assertEqual(result.trace_event_sequence, facts.outer_trace_event.sequence)
             self.assertEqual(
                 facts.intent_event.payload["memory_selection_event_id"],
                 facts.memory_selection_event.id,
@@ -424,6 +364,29 @@ class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
                 facts.outer_trace_event.sequence,
                 min(event.sequence for event in observe_events),
             )
+
+
+def _coordinate_without_reselection(joined, invocation_id: str):
+    with (
+        _prepared_execution(joined) as prepared,
+        patch.object(
+            storage_selection,
+            "select_core_storage",
+            wraps=storage_selection.select_core_storage,
+        ) as select,
+    ):
+        result, observe_probes = _coordinate_with_observe_probe(
+            joined=joined, prepared=prepared, invocation_id=invocation_id
+        )
+    select.assert_not_called()
+    return result, observe_probes
+
+
+def _run_facts(joined, result):
+    return agent_run_terminalization.read_agent_run_facts(
+        app_home=joined.fixture.memory.app_home,
+        job_id=result.job_id,
+    )
 
 
 def _assert_result_identity(
