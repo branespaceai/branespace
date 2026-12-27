@@ -123,13 +123,21 @@ class ChannelRecordsContract:
             scope=scope,
         )
 
+    def _local_transition(self, route_id, *, expected_revision, state, scope):
+        return self.service.transition_route(
+            route_id,
+            expected_revision=expected_revision,
+            state=state,
+            actor_id=CHANNEL_LOCAL_ACTOR,
+            scope=scope,
+        )
+
     def enable(self):
         with self.uow.transaction() as scope:
-            self.route = self.service.transition_route(
+            self.route = self._local_transition(
                 self.route.configuration.route_id,
                 expected_revision=self.route.revision,
                 state="enabled",
-                actor_id=CHANNEL_LOCAL_ACTOR,
                 scope=scope,
             )
 
@@ -222,13 +230,7 @@ class ChannelRecordsContract:
             )
         self.enable()
         with self.uow.transaction() as scope, self.assertRaises(RemoteChannelUnavailable):
-            self.service.transition_route(
-                "route-a",
-                expected_revision=1,
-                state="paused",
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
-            )
+            self._local_transition("route-a", expected_revision=1, state="paused", scope=scope)
         self.assertEqual(self.service.routes(), (self.route,))
         self.assertEqual(len(self.service.relations.list_relations_for_brane("route-a")), 2)
 
@@ -266,12 +268,8 @@ class ChannelRecordsContract:
             self.uow.transaction() as scope,
             self.assertRaisesRegex(RemoteChannelUnavailable, "channel_destination_already_paired"),
         ):
-            self.service.transition_route(
-                "other-route",
-                expected_revision=other.revision,
-                state="enabled",
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
+            self._local_transition(
+                "other-route", expected_revision=other.revision, state="enabled", scope=scope
             )
 
     def test_unknown_send_stays_unknown_and_blocks_later_chunks(self):
@@ -299,12 +297,8 @@ class ChannelRecordsContract:
         self.enable()
         intent = self.begin()
         with self.uow.transaction() as scope:
-            self.route = self.service.transition_route(
-                "route-a",
-                expected_revision=self.route.revision,
-                state="revoked",
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
+            self.route = self._local_transition(
+                "route-a", expected_revision=self.route.revision, state="revoked", scope=scope
             )
         self.finish(intent.delivery.delivery_id, "accepted")
         with self.assertRaises(RemoteChannelUnavailable):
@@ -317,12 +311,8 @@ class ChannelRecordsContract:
         config = replace(self.configuration, route_id="no-reviews", allow_review=False)
         with self.uow.transaction() as scope:
             route = self.service.create_route(config, actor_id=CHANNEL_LOCAL_ACTOR, scope=scope)
-            route = self.service.transition_route(
-                config.route_id,
-                expected_revision=route.revision,
-                state="enabled",
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
+            route = self._local_transition(
+                config.route_id, expected_revision=route.revision, state="enabled", scope=scope
             )
         with self.uow.transaction() as scope, self.assertRaises(RemoteChannelUnavailable):
             self.service.begin_delivery(
@@ -522,11 +512,10 @@ class SelectedChannelRecordsContract(ChannelRecordsContract):
             ):
                 self.uow.require_participants(scope)
             with self.assertRaises(TransactionScopeError):
-                self.service.transition_route(
+                self._local_transition(
                     self.configuration.route_id,
                     expected_revision=self.route.revision,
                     state="enabled",
-                    actor_id=CHANNEL_LOCAL_ACTOR,
                     scope=scope,
                 )
         self.assertEqual(self.service.route(self.configuration.route_id), self.route)
@@ -550,12 +539,8 @@ class SelectedChannelRecordsContract(ChannelRecordsContract):
                 actor_id=CHANNEL_LOCAL_ACTOR,
                 scope=scope,
             )
-            other = self.service.transition_route(
-                "other",
-                expected_revision=other.revision,
-                state="enabled",
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
+            other = self._local_transition(
+                "other", expected_revision=other.revision, state="enabled", scope=scope
             )
         page = self.service.routes(limit=1)
         self.assertEqual(page, (other,))
@@ -566,12 +551,8 @@ class SelectedChannelRecordsContract(ChannelRecordsContract):
             self.route.source_event_id,
         )
         with self.uow.transaction() as scope:
-            self.service.transition_route(
-                "other",
-                expected_revision=other.revision,
-                state="paused",
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
+            self._local_transition(
+                "other", expected_revision=other.revision, state="paused", scope=scope
             )
         self.assertIsNone(
             self.service.records.enabled_destination("plugin-a", "account-a", "Chat-a")
