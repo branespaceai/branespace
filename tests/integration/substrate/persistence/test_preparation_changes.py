@@ -13,7 +13,7 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_EVENT_SOURCE,
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
@@ -41,6 +41,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.persistence.test_plugin_configuration_adapters import (
     PreparationFrontierContract,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class PreparationChangesContract(PreparationFrontierContract):
@@ -353,10 +354,8 @@ class PreparationChangesContract(PreparationFrontierContract):
 
 class SQLitePreparationChangesTests(PreparationChangesContract, unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
-        selected = select_core_storage(self.home)
-        self.addCleanup(selected.close)
+        home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
+        selected = self.enterContext(select_core_storage(home))
         self.provider = selected.plugin_configuration_storage()
         self.identity = (selected.binding.store_id, selected.binding.history_id)
 
