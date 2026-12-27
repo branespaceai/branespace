@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.operational_failures.commands import (
     record_observation,
     service_for_session,
@@ -32,6 +32,7 @@ from branespace.kernel.domain.substrate.operational_failures import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 ACTION = RecoveryAction(
     "inspect",
@@ -337,8 +338,7 @@ class OperationalStorageContract:
 
 class SQLiteOperationalStorageTests(OperationalStorageContract, unittest.TestCase):
     def setUp(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        initialize_selected_core(home)
+        home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = select_core_storage(home)
         self.addCleanup(selected.close)
         self.provider = selected.conversation_storage()
