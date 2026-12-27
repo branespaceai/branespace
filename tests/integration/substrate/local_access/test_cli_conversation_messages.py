@@ -153,28 +153,65 @@ class BranespaceCliTests(LocalCliTestCase):
             created = self.create_cli_text(app_home, "first cli message")
             trace_event = append_cli_capability_trace_event(app_home)
 
-            code, stdout, stderr = self.run_cli(
+            stdout = self.assert_cli_success(
                 _result_message_args(
                     app_home, created["conversation_id"], trace_event.id, "private cli result"
                 )
             )
 
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
-        self.assertEqual(
-            payload["command_name"],
-            "kernel.conversations.append_capability_result_message",
-        )
-        self.assertEqual(payload["conversation_id"], created["conversation_id"])
-        self.assertEqual(payload["trace_event_id"], trace_event.id)
-        self.assertEqual(payload["trace_event_type"], CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
-        self.assertEqual(payload["trace_invocation_id"], "cli-capability-invocation-1")
-        self.assertEqual(payload["trace_invocation_state"], "succeeded")
-        self.assertEqual(payload["trace_capability_name"], "fixture.search")
-        self.assertIsNotNone(payload["message_id"])
-        self.assertIsNotNone(payload["capability_result_provenance_relation_id"])
-        self.assertNotIn("private cli result", stdout)
+            appended = loads(stdout)
+            self.assertEqual(
+                appended["command_name"],
+                "kernel.conversations.append_capability_result_message",
+            )
+            self.assertEqual(appended["conversation_id"], created["conversation_id"])
+            self.assertEqual(appended["trace_event_id"], trace_event.id)
+            self.assertEqual(appended["trace_event_type"], CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
+            self.assertEqual(appended["trace_invocation_id"], "cli-capability-invocation-1")
+            self.assertEqual(appended["trace_invocation_state"], "succeeded")
+            self.assertEqual(appended["trace_capability_name"], "fixture.search")
+            self.assertIsNotNone(appended["message_id"])
+            self.assertIsNotNone(appended["capability_result_provenance_relation_id"])
+            self.assertNotIn("private cli result", stdout)
+
+            def provenance(kind: str, identity: str):
+                output = self.assert_cli_success(
+                    _inspection_args(app_home, "provenance", kind, identity)
+                )
+                self.assertNotIn("private cli result", output)
+                return loads(output)
+
+            with self.subTest("capability result message provenance"):
+                message = provenance("capability-result-message", appended["message_id"])
+                self.assertEqual(message["message_id"], appended["message_id"])
+                self.assertEqual(message["relation_count"], 1)
+                relation = message["relations"][0]
+                self.assertEqual(
+                    relation["relation_type"], "core.message.generated_by_capability_invocation"
+                )
+                self.assertEqual(relation["trace_event_id"], trace_event.id)
+                self.assertEqual(
+                    relation["relation_id"], appended["capability_result_provenance_relation_id"]
+                )
+                self.assertEqual(
+                    relation["trace_event"]["invocation_id"], "cli-capability-invocation-1"
+                )
+                self.assertEqual(
+                    relation["trace_event"]["selected_provider_plugin_id"],
+                    "ai.branespace.fixture.search",
+                )
+
+            with self.subTest("capability invocation provenance"):
+                invocation = provenance("capability-invocation", trace_event.id)
+                self.assertEqual(invocation["trace_event_id"], trace_event.id)
+                self.assertEqual(invocation["trace_event"]["invocation_state"], "succeeded")
+                self.assertEqual(invocation["relation_count"], 1)
+                link = invocation["relations"][0]
+                self.assertEqual(link["message_id"], appended["message_id"])
+                self.assertEqual(link["trace_event_id"], trace_event.id)
+                self.assertEqual(
+                    link["relation_id"], appended["capability_result_provenance_relation_id"]
+                )
 
     def test_conversations_record_model_capability_request_reports_metadata_and_is_idempotent(
         self,
@@ -344,67 +381,6 @@ class BranespaceCliTests(LocalCliTestCase):
         )
         self.assertEqual(payload["follow_up_diagnostic"], None)
         self.assertNotIn("private capability result", inspect_stdout)
-
-    def _linked_result(self, app_home: Path, text: str):
-        created = self.create_cli_text(app_home, "first cli message")
-        trace_event = append_cli_capability_trace_event(app_home)
-        code, stdout, stderr = self.run_cli(
-            _result_message_args(app_home, created["conversation_id"], trace_event.id, text)
-        )
-        self.assertEqual(code, 0, stdout + stderr)
-        return trace_event, loads(stdout)
-
-    def test_conversations_provenance_capability_result_message_reports_metadata_only(
-        self,
-    ) -> None:
-        with self.initialized_cli_home() as app_home:
-            trace_event, appended = self._linked_result(app_home, "private cli provenance result")
-
-            code, stdout, stderr = self.run_cli(
-                _inspection_args(
-                    app_home, "provenance", "capability-result-message", appended["message_id"]
-                )
-            )
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
-        self.assertEqual(payload["message_id"], appended["message_id"])
-        self.assertEqual(payload["relation_count"], 1)
-        self.assertEqual(
-            payload["relations"][0]["relation_type"],
-            "core.message.generated_by_capability_invocation",
-        )
-        self.assertEqual(payload["relations"][0]["trace_event_id"], trace_event.id)
-        self.assertEqual(
-            payload["relations"][0]["trace_event"]["invocation_id"],
-            "cli-capability-invocation-1",
-        )
-        self.assertEqual(
-            payload["relations"][0]["trace_event"]["selected_provider_plugin_id"],
-            "ai.branespace.fixture.search",
-        )
-        self.assertNotIn("private cli provenance result", stdout)
-
-    def test_conversations_provenance_capability_invocation_reports_linked_messages(
-        self,
-    ) -> None:
-        with self.initialized_cli_home() as app_home:
-            trace_event, appended = self._linked_result(app_home, "private linked cli result")
-
-            code, stdout, stderr = self.run_cli(
-                _inspection_args(app_home, "provenance", "capability-invocation", trace_event.id)
-            )
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
-        self.assertEqual(payload["trace_event_id"], trace_event.id)
-        self.assertEqual(payload["trace_event"]["invocation_state"], "succeeded")
-        self.assertEqual(payload["relation_count"], 1)
-        self.assertEqual(payload["relations"][0]["message_id"], appended["message_id"])
-        self.assertEqual(payload["relations"][0]["trace_event_id"], trace_event.id)
-        self.assertNotIn("private linked cli result", stdout)
 
 
 if __name__ == "__main__":
