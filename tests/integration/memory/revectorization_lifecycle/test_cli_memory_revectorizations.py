@@ -3,6 +3,8 @@ from __future__ import annotations
 import io
 import sys
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -125,7 +127,8 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
                 )
                 self.assertNotIn("PRIVATE_", stderr)
 
-    def test_start_mounts_starts_drives_queries_and_stops_in_order(self) -> None:
+    @contextmanager
+    def _foreground_driver(self, *, job_state: str) -> Iterator[_MountedRuntimeStub]:
         calls: list[str] = []
         runtime = _MountedRuntimeStub(calls)
         driver = Mock()
@@ -133,10 +136,6 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         def load_runtime(**_kwargs: object) -> _MountedRuntimeStub:
             calls.append("runtime.load")
             return runtime
-
-        def start_command(**_kwargs: object) -> MemoryRevectorizationStartResult:
-            calls.append("command.start")
-            return start_result()
 
         def build_driver(**_kwargs: object) -> Mock:
             calls.append("driver.build")
@@ -147,7 +146,7 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
 
         def status_query(**_kwargs: object) -> MemoryRevectorizationStatusResult:
             calls.append("status.read")
-            return status_result(job_state="completed")
+            return status_result(job_state=job_state)
 
         driver.wake_job.side_effect = wake_job
         with (
@@ -155,23 +154,49 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
                 foreground, "load_and_mount_plugin_runtime", side_effect=load_runtime
             ) as load,
             patch.object(
-                foreground,
-                "start_memory_revectorization_from_local_operator",
-                side_effect=start_command,
-            ) as start,
-            patch.object(
                 foreground, "_MemoryRevectorizationDriver", side_effect=build_driver
             ) as driver_type,
             patch.object(
                 foreground, "get_memory_revectorization_status", side_effect=status_query
             ) as status,
         ):
+            yield runtime
+
+        load.assert_called_once_with(
+            storage_provider=self.storage_provider,
+            home=APP_HOME,
+            plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
+        )
+        driver_type.assert_called_once_with(
+            native_vector_layouts=self.native_vector_layouts,
+            app_home=APP_HOME,
+            plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
+            mounted_runtime=runtime,
+        )
+        driver.wake_job.assert_called_once_with(job_id=JOB_ID)
+        status.assert_called_once_with(
+            storage_provider=self.storage_provider, app_home=APP_HOME, job_id=JOB_ID
+        )
+
+    def test_start_mounts_starts_drives_queries_and_stops_in_order(self) -> None:
+        def start_command(**_kwargs: object) -> MemoryRevectorizationStartResult:
+            runtime.calls.append("command.start")
+            return start_result()
+
+        with (
+            self._foreground_driver(job_state="completed") as runtime,
+            patch.object(
+                foreground,
+                "start_memory_revectorization_from_local_operator",
+                side_effect=start_command,
+            ) as start,
+        ):
             code, stdout, stderr = self.run_cli(self.start_args())
 
         self.assertEqual(code, 0, stdout + stderr)
         self.assertEqual(stderr, "")
         self.assertEqual(
-            calls,
+            runtime.calls,
             [
                 "runtime.load",
                 "runtime.start",
@@ -182,11 +207,6 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
                 "runtime.stop",
             ],
         )
-        load.assert_called_once_with(
-            storage_provider=self.storage_provider,
-            home=APP_HOME,
-            plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
-        )
         start.assert_called_once_with(
             home=APP_HOME,
             mounted_runtime=runtime,
@@ -196,16 +216,6 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
             actor_id=ACTOR_ID,
         )
-        driver_type.assert_called_once_with(
-            native_vector_layouts=self.native_vector_layouts,
-            app_home=APP_HOME,
-            plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
-            mounted_runtime=runtime,
-        )
-        driver.wake_job.assert_called_once_with(job_id=JOB_ID)
-        status.assert_called_once_with(
-            storage_provider=self.storage_provider, app_home=APP_HOME, job_id=JOB_ID
-        )
         self.assertIn("Memory revectorization start: queued", stdout)
         self.assertIn("Memory revectorization status: found", stdout)
         self.assertIn("job_state: completed", stdout)
@@ -214,52 +224,24 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         self.assertNotIn("request_digest", stdout)
 
     def test_cancel_mounts_starts_drives_queries_and_stops_in_order(self) -> None:
-        calls: list[str] = []
-        runtime = _MountedRuntimeStub(calls)
-        driver = Mock()
-
-        def load_runtime(**_kwargs: object) -> _MountedRuntimeStub:
-            calls.append("runtime.load")
-            return runtime
-
         def cancel_command(**_kwargs: object) -> MemoryRevectorizationCancelResult:
-            calls.append("command.cancel")
+            runtime.calls.append("command.cancel")
             return cancel_result()
 
-        def build_driver(**_kwargs: object) -> Mock:
-            calls.append("driver.build")
-            return driver
-
-        def wake_job(**_kwargs: object) -> None:
-            calls.append("driver.wake")
-
-        def status_query(**_kwargs: object) -> MemoryRevectorizationStatusResult:
-            calls.append("status.read")
-            return status_result(job_state="cancelled")
-
-        driver.wake_job.side_effect = wake_job
         with (
-            patch.object(
-                foreground, "load_and_mount_plugin_runtime", side_effect=load_runtime
-            ) as load,
+            self._foreground_driver(job_state="cancelled") as runtime,
             patch.object(
                 foreground,
                 "cancel_memory_revectorization_from_local_operator",
                 side_effect=cancel_command,
             ) as cancel,
-            patch.object(
-                foreground, "_MemoryRevectorizationDriver", side_effect=build_driver
-            ) as driver_type,
-            patch.object(
-                foreground, "get_memory_revectorization_status", side_effect=status_query
-            ) as status,
         ):
             code, stdout, stderr = self.run_cli(self.cancel_args())
 
         self.assertEqual(code, 0, stdout + stderr)
         self.assertEqual(stderr, "")
         self.assertEqual(
-            calls,
+            runtime.calls,
             [
                 "command.cancel",
                 "runtime.load",
@@ -270,26 +252,11 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
                 "runtime.stop",
             ],
         )
-        load.assert_called_once_with(
-            storage_provider=self.storage_provider,
-            home=APP_HOME,
-            plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
-        )
         cancel.assert_called_once_with(
             storage_provider=self.storage_provider,
             home=APP_HOME,
             job_id=JOB_ID,
             actor_id=ACTOR_ID,
-        )
-        driver_type.assert_called_once_with(
-            native_vector_layouts=self.native_vector_layouts,
-            app_home=APP_HOME,
-            plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
-            mounted_runtime=runtime,
-        )
-        driver.wake_job.assert_called_once_with(job_id=JOB_ID)
-        status.assert_called_once_with(
-            storage_provider=self.storage_provider, app_home=APP_HOME, job_id=JOB_ID
         )
         self.assertIn("Memory revectorization cancel: cancel_requested", stdout)
         self.assertIn("Memory revectorization status: found", stdout)
@@ -426,61 +393,40 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         self.assertEqual(calls, ["runtime.start", "runtime.stop"])
 
     def test_start_drive_failure_preserves_the_committed_job_result(self) -> None:
-        code, stdout, stderr, calls = self._run_failed_start_drive(
-            RuntimeError("PRIVATE_DRIVE_EXCEPTION")
+        self._assert_failed_drive(
+            self._run_failed_start_drive(RuntimeError("PRIVATE_DRIVE_EXCEPTION")),
+            "start: queued",
+            "queued",
         )
-
-        self.assertEqual(code, 1)
-        self.assertIn("Memory revectorization start: queued", stdout)
-        self.assertIn(f"job_id: {JOB_ID}", stdout)
-        self.assertIn("job_state: queued", stdout)
-        self.assertEqual(
-            stderr,
-            "Memory revectorization foreground drive unavailable.\n",
-        )
-        self.assertNotIn("PRIVATE_DRIVE_EXCEPTION", stdout + stderr)
-        self.assertEqual(calls, ["runtime.start", "runtime.stop"])
 
     def test_cancel_drive_failure_preserves_the_committed_job_result(self) -> None:
-        code, stdout, stderr, calls = self._run_failed_cancel_drive(
-            RuntimeError("PRIVATE_DRIVE_EXCEPTION")
+        self._assert_failed_drive(
+            self._run_failed_cancel_drive(RuntimeError("PRIVATE_DRIVE_EXCEPTION")),
+            "cancel: cancel_requested",
+            "running",
         )
 
+    def test_start_interrupt_preserves_the_committed_job_result(self) -> None:
+        self._assert_failed_drive(
+            self._run_failed_start_drive(KeyboardInterrupt), "start: queued", "queued"
+        )
+
+    def test_cancel_interrupt_preserves_the_committed_job_result(self) -> None:
+        self._assert_failed_drive(
+            self._run_failed_cancel_drive(KeyboardInterrupt), "cancel: cancel_requested", "running"
+        )
+
+    def _assert_failed_drive(self, result, transition: str, job_state: str) -> None:
+        code, stdout, stderr, calls = result
         self.assertEqual(code, 1)
-        self.assertIn("Memory revectorization cancel: cancel_requested", stdout)
+        self.assertIn(f"Memory revectorization {transition}", stdout)
         self.assertIn(f"job_id: {JOB_ID}", stdout)
-        self.assertIn("job_state: running", stdout)
+        self.assertIn(f"job_state: {job_state}", stdout)
         self.assertEqual(
             stderr,
             "Memory revectorization foreground drive unavailable.\n",
         )
         self.assertNotIn("PRIVATE_DRIVE_EXCEPTION", stdout + stderr)
-        self.assertEqual(calls, ["runtime.start", "runtime.stop"])
-
-    def test_start_interrupt_preserves_the_committed_job_result(self) -> None:
-        code, stdout, stderr, calls = self._run_failed_start_drive(KeyboardInterrupt)
-
-        self.assertEqual(code, 1)
-        self.assertIn("Memory revectorization start: queued", stdout)
-        self.assertIn(f"job_id: {JOB_ID}", stdout)
-        self.assertIn("job_state: queued", stdout)
-        self.assertEqual(
-            stderr,
-            "Memory revectorization foreground drive unavailable.\n",
-        )
-        self.assertEqual(calls, ["runtime.start", "runtime.stop"])
-
-    def test_cancel_interrupt_preserves_the_committed_job_result(self) -> None:
-        code, stdout, stderr, calls = self._run_failed_cancel_drive(KeyboardInterrupt)
-
-        self.assertEqual(code, 1)
-        self.assertIn("Memory revectorization cancel: cancel_requested", stdout)
-        self.assertIn(f"job_id: {JOB_ID}", stdout)
-        self.assertIn("job_state: running", stdout)
-        self.assertEqual(
-            stderr,
-            "Memory revectorization foreground drive unavailable.\n",
-        )
         self.assertEqual(calls, ["runtime.start", "runtime.stop"])
 
     def _run_failed_start_drive(self, failure):
