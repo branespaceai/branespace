@@ -4,9 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import ExitStack
-from pathlib import Path
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
@@ -14,7 +12,6 @@ from branespace.data_layer.sqlite.agents.delegations import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
@@ -59,6 +56,7 @@ from tests.support.computer.persistence.sqlite import (
     _prepared_challenge,
     _uuid,
 )
+from tests.support.substrate.home import sqlite_schema_home
 
 _APPROVAL_COLUMNS = {
     "schema_id",
@@ -96,8 +94,7 @@ _APPROVAL_COLUMNS = {
 class SequentialComputerOperationApprovalSQLiteTests(unittest.TestCase):
     def setUp(self) -> None:
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.app_home = ensure_home(Path(directory) / ".branespace")
-        initialize_database(self.app_home)
+        self.app_home = sqlite_schema_home(directory)
         self._database = self.enterContext(ExitStack())
         self._open_database()
         self.active = _delegation()
