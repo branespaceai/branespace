@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -34,7 +33,6 @@ from branespace.app.services.extensions.runtime.loading import (
     contribution_materialization as plugin_runtime_materialization,
 )
 from branespace.app.services.extensions.runtime.loading import contribution_publication
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactFile,
@@ -46,6 +44,7 @@ from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILI
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
+from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MODELS_SOURCE = PROJECT_ROOT / "plugins" / "core.models"
@@ -777,8 +776,7 @@ def activated_embedding_runtime(
 ) -> Iterator[PluginRuntimeLoadingResult]:
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
-        app_home = ensure_home(root / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(root)
         source_root = root / "plugins"
         shutil.copytree(CORE_MODELS_SOURCE, source_root / "core.models")
         provider_dir = source_root / "provider.fixture"

@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.extensions.plugin_registry_sources.composition import (
     AppPluginRegistrySourceEndpoint,
@@ -17,7 +16,6 @@ from branespace.app.services.extensions.registry import RegistryHttpResponse
 from branespace.app.services.extensions.registry_sources import (
     PluginRegistrySourceQueryUnavailable,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -33,6 +31,7 @@ from tests.integration.extensions.registry_sources.test_plugin_registry_source_s
     _discovery as _base_discovery,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 SOURCE_ID = "registry_source_00000000000000000000000000000001"
 REVISION = "rev_00000000000000000000000000000001"
@@ -49,8 +48,7 @@ class PluginRegistrySourceServerCompositionTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
+            app_home = initialized_home(Path(tmpdir))
             app = create_server_app(app_home=app_home)
             with TestClient(app):
                 endpoint = app.state.services.plugin_registry_source_endpoint
@@ -60,8 +58,7 @@ class PluginRegistrySourceServerCompositionTests(unittest.TestCase):
 
     def test_server_adapter_maps_missing_mutations_to_not_found(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
+            app_home = initialized_home(Path(tmpdir))
             endpoint = AppPluginRegistrySourceEndpoint(app_home=app_home)
             operations = (
                 lambda: endpoint.replace_source(
@@ -85,8 +82,7 @@ class PluginRegistrySourceServerCompositionTests(unittest.TestCase):
 
     def test_server_adapter_maps_exact_source_read_failures_safely(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
+            app_home = initialized_home(Path(tmpdir))
             endpoint = AppPluginRegistrySourceEndpoint(app_home=app_home)
             with self.assertRaises(PluginRegistrySourceEndpointNotFound):
                 endpoint.get_source(source_id=SOURCE_ID)
@@ -114,8 +110,7 @@ class PluginRegistrySourceServerCompositionTests(unittest.TestCase):
             ]
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
+            app_home = initialized_home(Path(tmpdir))
             endpoint = AppPluginRegistrySourceEndpoint(
                 app_home=app_home,
                 transport=transport,

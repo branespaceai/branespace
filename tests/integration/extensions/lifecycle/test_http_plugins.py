@@ -9,7 +9,6 @@ from textwrap import dedent, indent
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
@@ -17,7 +16,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -35,13 +33,13 @@ from tests.support.extensions.http_plugins import (
     write_runtime_module,
 )
 from tests.support.plugins.lifecycle import install_lifecycle_record
+from tests.support.substrate.home import initialized_home
 
 
 def _activated_server(
     root: Path, plugin_id: str, name: str, source: str, *, provides: tuple[str, ...] = ()
 ):
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
+    app_home = initialized_home(root)
     source_root = root / "plugin-sources"
     plugin_dir = source_root / plugin_id.removeprefix("ai.branespace.")
     manifest_path = plugin_dir / "plugin.json"
@@ -87,8 +85,7 @@ def register(context):
 class HttpPluginSurfaceTests(unittest.TestCase):
     def test_server_composition_contains_sqlite_valid_oversized_activation_event(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
+            app_home = initialized_home(Path(tmpdir))
             plugin_id = "ai.branespace.fixture.oversized"
             manifest_path = app_home / "plugins" / "fixture.oversized" / "plugin.json"
             write_manifest(manifest_path, plugin_id=plugin_id, name="Oversized", entrypoints={})
@@ -149,8 +146,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
     def test_plugins_endpoint_projects_source_and_durable_lifecycle_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             (app_home / "plugins").mkdir(exist_ok=True)
             plugin_source_root = root / "plugin-sources"
             enabled_manifest = plugin_source_root / "fixture.enabled" / "plugin.json"
@@ -687,8 +683,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
             plugin_id = "ai.branespace.fixture.enabled"

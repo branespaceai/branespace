@@ -8,7 +8,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
@@ -32,7 +31,6 @@ from branespace.app.services.models.provider_options import (
     inspect_model_provider_option,
 )
 from branespace.app.services.models.provider_options import queries as option_queries
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -56,7 +54,11 @@ from tests.support.memory.providers.plugin import (
     write_memory_settings_fixture,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
-from tests.support.substrate.home import pinned_sqlite_provider, sqlite_storage_provider
+from tests.support.substrate.home import (
+    initialized_home,
+    pinned_sqlite_provider,
+    sqlite_storage_provider,
+)
 
 REPOSITORY_PLUGIN_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
@@ -86,8 +88,7 @@ OPENAI_SETTINGS = {
 class PluginSettingsCommandTests(unittest.TestCase):
     def setUp(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.app_home = ensure_home(root / ".branespace")
-        initialize_selected_core(self.app_home)
+        self.app_home = initialized_home(root)
         self.source_root = root / "plugins"
         write_memory_settings_fixture(self.source_root)
         self.source_roots = (self.source_root,)
