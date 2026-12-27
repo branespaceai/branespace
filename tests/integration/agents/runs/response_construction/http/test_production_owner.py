@@ -80,19 +80,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
                 return_value=RecordingReadWriteVault(),
             ),
         ):
-            factory = ProductionSequentialHttpResponseConstructionChallengeOwnerFactory(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                verified_authority_scope=f"app_home:{fixture.app_home}",
-                computer_process_gates=ComputerExecutionProcessGates(),
-                metadata_classifier=SQLiteSequentialHttpDurableMetadataAdapter(
-                    app_home=fixture.app_home
-                ),
-                presenter_registry=presenter.registry,
-                shell_origin=presenter.session.shell_origin,
-            )
-            owner = factory.create_owner()
+            owner = _owner(fixture, presenter=presenter)
             prepared = owner.prepare_response_construction(
                 _request(fixture, presenter_session_id=presenter.session.presenter_session_id)
             )

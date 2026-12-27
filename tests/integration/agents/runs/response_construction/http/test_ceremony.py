@@ -72,30 +72,7 @@ class SequentialResponseConstructionHttpCeremonyTests(unittest.TestCase):
             source = _open_prepared_local_http_sequential_response_construction_run()
             destination = _open_approved_sequential_response_construction_initial_challenge()
             attempt = _SequentialResponseConstructionPreparationAttemptOwner()
-            state = _prepare_and_register_local_http_response_construction_challenge(
-                source=source,
-                attempt=attempt,
-                surface=surface,
-                selection=_selection(RESPONSE_CONSTRUCTION_PROVIDER_ID),
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                runtime_scope=fixture.runtime_scope,
-                vault=RecordingReadWriteVault(),
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_INFER_PROVIDER_ID,
-                model_id=RETENTION_MODEL_ID,
-                memory_selectors=None,
-                resource_reference=fixture.binding.computer_binding["resource_reference"],
-                computer_cwd="/tmp",
-                computer_predicates=_PREDICATES,
-                computer_allowance=2,
-                delegation_lifetime_seconds=60,
-                request_payload={
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": _PRIVATE_GOAL}],
-                },
-            )
+            state = self._prepare(fixture, surface, source, attempt)
             self.assertIs(
                 state,
                 SequentialRunResponseConstructionInitialChallengePreparationState.PREPARED,
