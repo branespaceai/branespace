@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.database.manager import connect_database, initialize_database
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.plugin_settings.schema_current import (
     SQLitePluginSettingsSchemaCurrentReader,
 )
@@ -52,6 +52,7 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourcePluginRecord,
 )
 from tests.integration.substrate.persistence.test_conversation_storage import command_events
+from tests.support.substrate.home import sqlite_schema_home
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 PLUGIN = "ai.branespace.fixture.configuration"
@@ -676,8 +677,8 @@ class SQLitePluginConfigurationTests(PluginConfigurationContract, unittest.TestC
     parameter = "?"
 
     def setUp(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.connection = self.enterContext(closing(connect_database(initialize_database(home))))
+        home = sqlite_schema_home(self.enterContext(tempfile.TemporaryDirectory()))
+        self.connection = self.enterContext(closing(connect_database(database_path(home))))
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.lifecycle = SQLitePluginLifecycleStore(self.connection)
         self.settings = SQLitePluginSettingsStore(self.connection)
