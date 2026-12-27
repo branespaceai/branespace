@@ -197,8 +197,9 @@ class PluginCatalogPreviewDeclarationTests(PreviewFixture):
         for value in (self.prose, self.prose | {"schema_version": 2}):
             with self.subTest(version=value["schema_version"]):
                 self.write(value)
-                self.assertEqual(self.catalog().summary, "Shared settings contracts.")
-                self.assertIsNone(self.catalog().preview)
+                catalog = self.catalog()
+                self.assertEqual(catalog.summary, "Shared settings contracts.")
+                self.assertIsNone(catalog.preview)
 
     def test_unknown_top_level_and_duplicate_keys_reject_the_whole_sidecar(self) -> None:
         text = json.dumps(self.metadata)
@@ -236,8 +237,9 @@ class PluginCatalogPreviewDeclarationTests(PreviewFixture):
         ):
             with self.subTest(preview=value):
                 self.write(self.metadata | {"preview": value})
-                self.assertEqual(self.catalog().description, "Defines settings contracts.")
-                self.assertIsNone(self.catalog().preview)
+                catalog = self.catalog()
+                self.assertEqual(catalog.description, "Defines settings contracts.")
+                self.assertIsNone(catalog.preview)
         self.write(self.metadata | {"preview": {"path": path, "alt": "é" * 128}})
         self.assertEqual(self.catalog().preview.alt, "é" * 128)
 
