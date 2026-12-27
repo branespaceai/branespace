@@ -320,8 +320,7 @@ def _approval_inputs(
 
 class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.app_home = initialized_home(self._tmpdir.name)
+        self.app_home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self._open_database()
         self.delegation = _delegation()
         insert_run_root(self.connection, self.transactions, self.delegations, self.delegation)
@@ -330,10 +329,6 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         with closing(provider.preparation_reader()) as reader:
             history = reader.observe_current().history
         self.run_storage = self.enterContext(closing(RunStorage(provider, history)))
-
-    def tearDown(self) -> None:
-        self.connection.close()
-        self._tmpdir.cleanup()
 
     def test_t0_parks_content_free_then_t1_consumes_with_same_reservation(self) -> None:
         def assert_parked(packet: SequentialComputerOperationApprovalPacket) -> None:
@@ -726,7 +721,9 @@ class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
         return self.connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
 
     def _open_database(self) -> None:
-        self.connection = connect_existing_database(database_path(self.app_home))
+        self.connection = self.enterContext(
+            closing(connect_existing_database(database_path(self.app_home)))
+        )
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.delegations = SQLiteSequentialRunDelegationStore(
             self.connection,

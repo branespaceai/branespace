@@ -24,9 +24,8 @@ from tests.integration.agents.runs.sequential.computer import (
 class LogicalComputerApprovalPhaseTests(unittest.TestCase):
     def setUp(self):
         self.fixture = fixtures.SequentialComputerOperationApprovalCeremonyTests()
-        self.fixture.setUp()
-        self.addCleanup(self.fixture.tearDown)
         self.addCleanup(self.fixture.doCleanups)
+        self.fixture.setUp()
         self.storage = self.fixture.run_storage
         self.provider = self.storage.provider
         self.owner = self.provider.connection_owner
