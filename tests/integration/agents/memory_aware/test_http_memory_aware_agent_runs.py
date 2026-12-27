@@ -53,6 +53,21 @@ from tests.support.agents.memory_aware.http_contract import (
 )
 from tests.support.http.fakes import StaticStatusService
 
+_MEMORY_FIELDS = (
+    "execution_profile",
+    "agent_provider_plugin_id",
+    "model_provider_plugin_id",
+    "binding_schema_id",
+    "binding_digest",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
+    "model_authority_scope_schema_id",
+    "model_authority_scope_digest",
+    "runtime_requirement_digest",
+    "memory_recall_lanes",
+    "memory_observe_lanes",
+)
+
 
 def _post_json(client: TestClient, body: dict[str, object]) -> Response:
     return client.post(PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=body)
@@ -392,23 +407,6 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
 
     def test_finalization_uncertainty_preserves_every_legitimate_invocation_shape(self) -> None:
         base = _projection(result_state="outcome_unknown")
-        metadata_fields = {
-            field_name: getattr(base, field_name)
-            for field_name in (
-                "execution_profile",
-                "agent_provider_plugin_id",
-                "model_provider_plugin_id",
-                "binding_schema_id",
-                "binding_digest",
-                "authority_scope_schema_id",
-                "authority_scope_digest",
-                "model_authority_scope_schema_id",
-                "model_authority_scope_digest",
-                "runtime_requirement_digest",
-                "memory_recall_lanes",
-                "memory_observe_lanes",
-            )
-        }
         cases = {
             "succeeded": replace(
                 base,
@@ -439,7 +437,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 child_model_invocation_id=None,
                 trace_event_id=None,
                 trace_event_sequence=None,
-                **{field_name: None for field_name in metadata_fields},
+                **dict.fromkeys(_MEMORY_FIELDS),
             )
 
         for state, projection in cases.items():
@@ -486,23 +484,11 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         valid = _projection()
         recall_lanes = valid.memory_recall_lanes
         assert recall_lanes is not None
-        memory_metadata = {
-            field: getattr(valid, field)
-            for field in (
-                "execution_profile",
-                "agent_provider_plugin_id",
-                "model_provider_plugin_id",
-                "binding_schema_id",
-                "binding_digest",
-                "authority_scope_schema_id",
-                "authority_scope_digest",
-                "model_authority_scope_schema_id",
-                "model_authority_scope_digest",
-                "runtime_requirement_digest",
-                "memory_recall_lanes",
-                "memory_observe_lanes",
-            )
-        }
+        memory_metadata = {field: getattr(valid, field) for field in _MEMORY_FIELDS}
+
+        def changed(state, **fields):
+            return replace(_projection(result_state=state), **fields)
+
         malformed = (
             object(),
             replace(valid, result_state="PRIVATE_STATE"),
@@ -515,8 +501,8 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             replace(valid, binding_digest=None),
             replace(valid, response_payload=None),
             replace(valid, job_id="job-substituted"),
-            replace(
-                _projection(result_state="payload_invalid"),
+            changed(
+                "payload_invalid",
                 agent_run_invocation_id=INVOCATION_ID,
                 job_id=JOB_ID,
                 run_id=RUN_ID,
@@ -525,27 +511,21 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 trace_event_id=TRACE_EVENT_ID,
                 trace_event_sequence=7,
             ),
-            replace(
-                _projection(result_state="duplicate_completed"),
+            changed(
+                "duplicate_completed",
                 job_id=JOB_ID,
                 run_id=RUN_ID,
                 move_id=MOVE_ID,
             ),
-            replace(
-                _projection(result_state="duplicate_completed"),
-                agent_run_invocation_id=None,
-            ),
-            replace(
-                _projection(result_state="duplicate_in_progress"),
+            changed("duplicate_completed", agent_run_invocation_id=None),
+            changed(
+                "duplicate_in_progress",
                 trace_event_id=TRACE_EVENT_ID,
                 trace_event_sequence=7,
             ),
-            replace(
-                _projection(result_state="idempotency_conflict"),
-                agent_run_invocation_id=INVOCATION_ID,
-            ),
-            replace(
-                _projection(result_state="idempotency_conflict"),
+            changed("idempotency_conflict", agent_run_invocation_id=INVOCATION_ID),
+            changed(
+                "idempotency_conflict",
                 trace_event_id=TRACE_EVENT_ID,
                 trace_event_sequence=7,
             ),
@@ -555,22 +535,16 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 idempotency_failure_category="agent_run",
                 idempotency_failure_reason="failed",
             ),
-            replace(
-                _projection(result_state="failed"),
+            changed(
+                "failed",
                 idempotency_record_state="completed",
                 idempotency_failure_category=None,
                 idempotency_failure_reason=None,
             ),
-            replace(
-                _projection(result_state="failed"),
-                idempotency_failure_reason="admission_denied",
-            ),
-            replace(
-                _projection(result_state="duplicate_completed"),
-                idempotency_record_state="in_progress",
-            ),
-            replace(
-                _projection(result_state="idempotency_conflict"),
+            changed("failed", idempotency_failure_reason="admission_denied"),
+            changed("duplicate_completed", idempotency_record_state="in_progress"),
+            changed(
+                "idempotency_conflict",
                 idempotency_failure_category="agent_run",
                 idempotency_failure_reason="failed",
             ),
@@ -582,21 +556,15 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                     "job_id": "PRIVATE_JOB",
                 },
             ),
-            replace(
-                _projection(result_state="failed"),
-                trace_event_id="PRIVATE_TRACE_CONTENT",
-            ),
-            replace(
-                _projection(result_state="failed"),
+            changed("failed", trace_event_id="PRIVATE_TRACE_CONTENT"),
+            changed(
+                "failed",
                 run_id=None,
                 move_id=None,
             ),
-            replace(
-                _projection(result_state="failed"),
-                agent_run_invocation_id=None,
-            ),
-            replace(
-                _projection(result_state="failed"),
+            changed("failed", agent_run_invocation_id=None),
+            changed(
+                "failed",
                 job_id=None,
                 run_id=None,
                 move_id=None,
@@ -604,13 +572,13 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 trace_event_id=None,
                 trace_event_sequence=None,
             ),
-            replace(
-                _projection(result_state="failed"),
+            changed(
+                "failed",
                 invocation_state="unavailable",
                 invocation_reason="agent run is unavailable.",
             ),
-            replace(
-                _projection(result_state="failed"),
+            changed(
+                "failed",
                 result_reason="memory_recall_failed",
                 invocation_reason="agent_provider_failed",
             ),
@@ -626,57 +594,24 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 invocation_reason="agent run request payload is invalid.",
                 idempotency_failure_reason="payload_invalid",
             ),
-            replace(
-                valid,
-                memory_recall_lanes=(
+            *(
+                replace(valid, memory_recall_lanes=(first, *recall_lanes[1:]))
+                for first in (
                     replace(recall_lanes[0], provider_id="PRIVATE_MEMORY_PROVIDER"),
-                    *recall_lanes[1:],
-                ),
-            ),
-            replace(
-                valid,
-                memory_recall_lanes=(
                     replace(recall_lanes[0], provider_plugin_id="PRIVATE_PLUGIN_SECRET"),
-                    *recall_lanes[1:],
-                ),
-            ),
-            replace(
-                valid,
-                memory_recall_lanes=(
                     replace(recall_lanes[0], binding_schema_id="memory.recall.binding.v2"),
-                    *recall_lanes[1:],
-                ),
-            ),
-            replace(
-                valid,
-                memory_recall_lanes=(
                     replace(recall_lanes[0], memory_scope_digest="sha256:bad"),
-                    *recall_lanes[1:],
-                ),
+                )
             ),
-            replace(
-                _projection(result_state="outcome_unknown"),
-                execution_profile=None,
-                agent_provider_plugin_id=None,
-                model_provider_plugin_id=None,
-                binding_schema_id=None,
-                binding_digest=None,
-                authority_scope_schema_id=None,
-                authority_scope_digest=None,
-                model_authority_scope_schema_id=None,
-                model_authority_scope_digest=None,
-                runtime_requirement_digest=None,
-                memory_recall_lanes=None,
-                memory_observe_lanes=None,
-            ),
-            replace(
-                _projection(result_state="outcome_unknown"),
+            changed("outcome_unknown", **dict.fromkeys(_MEMORY_FIELDS)),
+            changed(
+                "outcome_unknown",
                 invocation_state="succeeded",
                 invocation_reason="agent run completed.",
                 child_model_invocation_id=None,
             ),
             *(
-                replace(_projection(result_state=result_state), **memory_metadata)
+                changed(result_state, **memory_metadata)
                 for result_state in (
                     "payload_invalid",
                     "unavailable",
