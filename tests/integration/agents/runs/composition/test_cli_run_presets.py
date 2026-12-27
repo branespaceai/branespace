@@ -3,14 +3,11 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.composition_presets import (
     get_agent_run_composition_preset,
     list_agent_run_composition_presets,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -20,6 +17,7 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
 )
 from tests.integration.agents.runs.composition.test_cli_sequential_presets import run_cli
+from tests.support.substrate.home import initialized_home
 
 
 class CliAgentRunCompositionPresetTests(unittest.TestCase):
@@ -36,8 +34,7 @@ class CliAgentRunCompositionPresetTests(unittest.TestCase):
 
     def test_cli_exposes_same_family_specific_commands(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
+            app_home = initialized_home(tmpdir)
 
             def presets(*args):
                 return run_cli(["agent-runs", "presets", *args, "--home", str(app_home)])

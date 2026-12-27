@@ -11,7 +11,6 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.agent_run_composition_presets.composition import (
     AppAgentRunCompositionPresetEndpoint,
 )
@@ -19,7 +18,6 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -42,6 +40,7 @@ from tests.support.models.provider_options import (
     _build_fixture,
     _resolver_body,
 )
+from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/agent-run-composition-presets"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
@@ -335,8 +334,7 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
 
 
 def _local_app(tmpdir):
-    home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_selected_core(home)
+    home = initialized_home(tmpdir)
     endpoint = AppAgentRunCompositionPresetEndpoint(
         app_home=home,
         plugin_source_roots=(),
