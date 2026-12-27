@@ -226,8 +226,13 @@ class WebShellProtocolTests(unittest.TestCase):
         ):
             with self.subTest(frame=label):
                 read_fd, write_fd = os.pipe()
-                os.write(write_fd, struct.pack(">I", size) + payload)
-                os.close(write_fd)
+                try:
+                    os.write(write_fd, struct.pack(">I", size) + payload)
+                except OSError:
+                    os.close(read_fd)
+                    raise
+                finally:
+                    os.close(write_fd)
                 with self.assertRaisesRegex(WebShellProtocolError, reason):
                     receive_shell_ready_frame(
                         read_fd, expected_shell_origin=SHELL_ORIGIN, timeout_seconds=1.0
