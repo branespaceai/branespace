@@ -144,10 +144,12 @@ class HttpCapabilityInvocationTraceSurfaceTests(LocalHttpTestCase):
     def test_trace_endpoint_returns_typed_trace_response(self) -> None:
         app_home = initialized_home(self.new_root())
         event = append_trace_event(app_home)
+        before_event_ids = event_ids(app_home)
 
         response = self.trace_client(app_home, pinned_sqlite_provider(app_home)).get(TRACES)
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(event_ids(app_home), before_event_ids)
         self.assertEqual(
             response.json(),
             {
@@ -275,16 +277,6 @@ class HttpCapabilityInvocationTraceSurfaceTests(LocalHttpTestCase):
         self.assertNotIn("never-print-this", repr(body))
         self.assertNotIn("token", repr(body))
         self.assertNotIn("Traceback", repr(body))
-
-    def test_trace_endpoint_does_not_append_events(self) -> None:
-        app_home = initialized_home(self.new_root())
-        append_trace_event(app_home)
-        before_event_ids = event_ids(app_home)
-
-        response = self.trace_client(app_home, pinned_sqlite_provider(app_home)).get(TRACES)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(event_ids(app_home), before_event_ids)
 
     def test_trace_endpoint_ignores_plugin_source_root_query_parameter(self) -> None:
         app_home = initialized_home(self.new_root())

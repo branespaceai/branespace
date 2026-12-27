@@ -258,8 +258,15 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
     def test_repo_local_provider_and_caller_probe_are_ready(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = activate_probe(initialized_home(Path(tmpdir)))
+            before_events = event_types(app_home)
+            before_lifecycle = lifecycle_states(app_home)
+            before_grants = grant_keys(app_home)
 
             result = _inspect(app_home)
+
+            self.assertEqual(event_types(app_home), before_events)
+            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
+            self.assertEqual(grant_keys(app_home), before_grants)
 
             self.assertEqual(result.preflight_state, "ready")
             self.assertEqual(result.preflight_reason, LOW_RISK_REASON)
@@ -547,19 +554,6 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             )
             self.assertIsNone(result.route_state)
             self.assertIsNone(result.permission_allowed)
-
-    def test_preflight_appends_no_events_and_changes_no_lifecycle_or_grants(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-            before_grants = grant_keys(app_home)
-
-            _inspect(app_home)
-
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
-            self.assertEqual(grant_keys(app_home), before_grants)
 
     def test_preflight_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

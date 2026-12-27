@@ -162,8 +162,13 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
     def test_provider_and_caller_active_allow_low_risk_decision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = activate_probe(initialized_home(Path(tmpdir)))
+            before_events = event_types(app_home)
+            before_lifecycle = lifecycle_states(app_home)
 
             result = inspect_probe(app_home)
+
+            self.assertEqual(event_types(app_home), before_events)
+            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
             self.assertTrue(result.decision_available)
             self.assertTrue(result.allowed)
@@ -352,17 +357,6 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertEqual(result.runtime_failed_import_count, 1)
             self.assertEqual(result.runtime_failed_entrypoint_count, 0)
             self.assertEqual(result.runtime_failed_provider_validation_count, 0)
-
-    def test_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-
-            inspect_probe(app_home)
-
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
     def test_inspection_preserves_default_rollback_sqlite_file_state(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

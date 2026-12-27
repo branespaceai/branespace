@@ -201,8 +201,15 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
     def test_repo_local_provider_and_caller_probe_admits_low_risk_capability(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = activate_probe(initialized_home(Path(tmpdir)))
+            before_events = event_types(app_home)
+            before_lifecycle = lifecycle_states(app_home)
+            before_grants = grant_keys(app_home)
 
             result = _inspect(app_home)
+
+            self.assertEqual(event_types(app_home), before_events)
+            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
+            self.assertEqual(grant_keys(app_home), before_grants)
 
             self.assertTrue(result.admission_available)
             self.assertEqual(result.admission_state, "admitted")
@@ -570,21 +577,6 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 tuple(provider.provider_id for provider in result.providers),
                 tuple(sorted(provider_ids)[:EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT]),
             )
-
-    def test_admission_inspection_appends_no_events_and_changes_no_lifecycle_or_grants(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-            before_grants = grant_keys(app_home)
-
-            _inspect(app_home)
-
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
-            self.assertEqual(grant_keys(app_home), before_grants)
 
     def test_admission_inspection_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

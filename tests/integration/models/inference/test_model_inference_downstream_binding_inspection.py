@@ -113,6 +113,8 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
     def test_explicit_runtime_primary_and_downstream_bindings_return_ready_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root = _model_home(Path(tmpdir))
+            before_events = event_types(app_home)
+            before_lifecycle = lifecycle_states(app_home)
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
@@ -121,6 +123,9 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
             )
+
+            self.assertEqual(event_types(app_home), before_events)
+            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
         self.assertTrue(result.binding_available)
         self.assertEqual(result.plan_state, "ready")
@@ -243,23 +248,6 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
         self.assertEqual(result.downstream.requested_provider_id, COMPOSITE_PROVIDER_ID)
         self.assertIsNone(result.downstream.selected_provider_id)
         self.assertIsNone(result.binding_context)
-
-    def test_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root = _model_home(Path(tmpdir))
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-
-            inspect_model_inference_downstream_binding(
-                home=app_home,
-                storage_provider=pinned_sqlite_provider(app_home),
-                primary_provider_id=COMPOSITE_PROVIDER_ID,
-                downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
 
 def write_model_provider_fixture(

@@ -89,9 +89,15 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
     def test_explicit_required_role_binding_returns_ready_plan(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, source_root = _composer_home(Path(tmpdir))
+            before_events = event_types(app_home)
+            before_lifecycle = lifecycle_states(app_home)
+
             result = _inspect_composer(
                 app_home, source_root, provider_id=CONTEXT_COMPOSER_PROVIDER_ID
             )
+
+            self.assertEqual(event_types(app_home), before_events)
+            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
         self.assertTrue(result.binding_available)
         self.assertEqual(result.plan_state, "ready")
@@ -163,17 +169,6 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
         self.assertEqual(binding.reason, "optional capability role was not explicitly bound.")
         self.assertEqual(binding.provider_count, 1)
         self.assertIsNone(binding.selected_provider_id)
-
-    def test_binding_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, source_root = _composer_home(Path(tmpdir))
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-
-            _inspect_composer(app_home, source_root, provider_id=CONTEXT_COMPOSER_PROVIDER_ID)
-
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
 
 class SelectedCapabilityBindingContract:

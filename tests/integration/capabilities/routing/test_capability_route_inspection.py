@@ -137,8 +137,13 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_once(app_home, PROVIDER_PLUGIN_ID)
+            before_events = event_types(app_home)
+            before_lifecycle = lifecycle_states(app_home)
 
             result = _inspect_probe(app_home)
+
+            self.assertEqual(event_types(app_home), before_events)
+            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
             self.assertTrue(result.route_available)
             self.assertEqual(result.route_state, "selected")
@@ -378,18 +383,6 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             self.assertEqual(result.provider_count, 0)
             self.assertEqual(result.providers, ())
             self.assertIsNone(result.selected_provider_id)
-
-    def test_route_inspection_appends_no_events_and_changes_no_lifecycle_state(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_once(app_home, PROVIDER_PLUGIN_ID)
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-
-            _inspect_probe(app_home)
-
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
     def test_route_inspection_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
