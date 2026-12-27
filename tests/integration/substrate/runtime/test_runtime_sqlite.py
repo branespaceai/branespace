@@ -5,11 +5,9 @@ import unittest
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import (
     RuntimeReadError,
@@ -26,14 +24,13 @@ from branespace.kernel.domain.extensions.runtime import (
     RuntimeValidationError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.substrate.home import sqlite_schema_home
 
 
 @contextmanager
 def _runtime_home():
     with tempfile.TemporaryDirectory() as tmpdir:
-        home = ensure_home(Path(tmpdir) / ".branespace")
-        initialize_database(home)
-        yield home
+        yield sqlite_schema_home(tmpdir)
 
 
 def runtime_service(connection) -> RuntimeService:
