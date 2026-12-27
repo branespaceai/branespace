@@ -72,6 +72,16 @@ MEMORY_OBSERVE_PROVIDER_ID = "ai.branespace.memory.local_vector.observe"
 MEMORY_PLUGIN_ID = "ai.branespace.memory.local_vector"
 MEMORY_SCOPE_ID = "agent.memory.scope.personal.v1"
 COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + ("a" * 64))
+AGENT_URL = f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}"
+MEMORY_URL = (
+    f"{AGENT_URL}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
+    f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+    f"&memory_scope_id={MEMORY_SCOPE_ID}"
+)
+
+
+def _authorized_get(client, url):
+    return client.get(url, headers={"Authorization": AUTHORIZATION})
 
 
 class SequentialHttpCompositionOptionsTests(unittest.TestCase):
@@ -125,7 +135,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                 "resolve_model_provider_option",
                 return_value=replace(listed, model_id=exact_model_id),
             ) as resolve:
-                response = client.get(query, headers={"Authorization": AUTHORIZATION})
+                response = _authorized_get(client, query)
                 # This profile uses no Memory. Changing a Memory plugin on the same
                 # mounted node must preserve its exact model and computer choices.
                 disabled = disable_plugin(
@@ -135,7 +145,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                     storage_provider=storage_provider,
                 )
                 self.assertTrue(disabled.changed)
-                after_change = client.get(query, headers={"Authorization": AUTHORIZATION})
+                after_change = _authorized_get(client, query)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(after_change.status_code, 200, after_change.text)
             self.assertEqual(after_change.json(), response.json())
@@ -157,7 +167,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                     availability=MODEL_PROVIDER_OPTION_UNAVAILABLE,
                 ),
             ):
-                unsupported = client.get(query, headers={"Authorization": AUTHORIZATION})
+                unsupported = _authorized_get(client, query)
             self.assertEqual(unsupported.status_code, 503, unsupported.text)
             self.assert_no_store(unsupported)
             self.assertNotIn("model_options", unsupported.json())
@@ -166,7 +176,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                 "resolve_model_provider_option",
                 side_effect=ValueError("PRIVATE model unavailable"),
             ):
-                unavailable = client.get(query, headers={"Authorization": AUTHORIZATION})
+                unavailable = _authorized_get(client, query)
             self.assertEqual(unavailable.status_code, 503, unavailable.text)
             self.assert_no_store(unavailable)
             self.assertNotIn("PRIVATE", unavailable.text)
@@ -243,7 +253,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
         endpoint = _Endpoint(_ready_projection())
 
         response = self._client(endpoint).get(
-            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}",
+            AGENT_URL,
             headers=[
                 ("Authorization", AUTHORIZATION),
                 ("Authorization", "Bearer second"),
@@ -258,10 +268,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
         projection = _ready_projection()
         endpoint = _Endpoint(projection)
 
-        response = self._client(endpoint).get(
-            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}",
-            headers={"Authorization": AUTHORIZATION},
-        )
+        response = _authorized_get(self._client(endpoint), AGENT_URL)
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_no_store(response)
@@ -307,17 +314,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
     def test_exact_memory_candidate_is_validated_and_projected_without_authority(self) -> None:
         projection = _ready_projection(memory_bound=True)
         endpoint = _Endpoint(projection)
-        query = (
-            f"agent_provider_id={AGENT_PROVIDER_ID}"
-            f"&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
-            f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
-            f"&memory_scope_id={MEMORY_SCOPE_ID}"
-        )
-
-        response = self._client(endpoint).get(
-            f"{PATH}?{query}",
-            headers={"Authorization": AUTHORIZATION},
-        )
+        response = _authorized_get(self._client(endpoint), MEMORY_URL)
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_no_store(response)
@@ -358,10 +355,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
             f"&memory_scope_id={MEMORY_SCOPE_ID}"
         )
 
-        response = self._client(endpoint).get(
-            f"{PATH}?{query}",
-            headers={"Authorization": AUTHORIZATION},
-        )
+        response = _authorized_get(self._client(endpoint), f"{PATH}?{query}")
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_no_store(response)
@@ -370,13 +364,9 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
 
     def test_exact_model_probe_can_follow_memory_without_rebinding_either(self) -> None:
         endpoint = _Endpoint(_ready_projection(memory_bound=True))
-        response = self._client(endpoint).get(
-            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}"
-            f"&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
-            f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
-            f"&memory_scope_id={MEMORY_SCOPE_ID}"
-            "&exact_model_provider_id=model.local&exact_model_id=model-a",
-            headers={"Authorization": AUTHORIZATION},
+        response = _authorized_get(
+            self._client(endpoint),
+            f"{MEMORY_URL}&exact_model_provider_id=model.local&exact_model_id=model-a",
         )
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(endpoint.calls[0]["exact_model_provider_id"], "model.local")
@@ -389,7 +379,10 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
     def test_query_rejects_partial_duplicate_unknown_overlong_and_reordered_inputs(self) -> None:
         endpoint = _Endpoint(_ready_projection())
         client = self._client(endpoint)
-        base = f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}"
+        base = AGENT_URL
+        recall = f"memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
+        observe = f"memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
+        scope = f"memory_scope_id={MEMORY_SCOPE_ID}"
         requests = (
             PATH,
             f"{base}&agent_provider_id=second",
@@ -410,40 +403,17 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
             f"{base}&exact_model_provider_id=model.local&exact_model_id=model%00a",
             f"{base}&exact_model_provider_id=model.local&exact_model_id={'a' * 256}",
             f"{base}&exact_model_provider_id={'a' * 256}&exact_model_id=model-a",
-            f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}",
-            (
-                f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
-                f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
-            ),
-            (
-                f"{base}&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
-                f"&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
-                f"&memory_scope_id={MEMORY_SCOPE_ID}"
-            ),
-            (
-                f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
-                f"&memory_recall_provider_id=second"
-                f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
-                f"&memory_scope_id={MEMORY_SCOPE_ID}"
-            ),
-            (
-                f"{base}&memory_recall_provider_id={'a' * 256}"
-                f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
-                f"&memory_scope_id={MEMORY_SCOPE_ID}"
-            ),
-            (
-                f"{base}&memory_recall_provider_id={MEMORY_RECALL_PROVIDER_ID}"
-                f"&memory_observe_provider_id={MEMORY_OBSERVE_PROVIDER_ID}"
-                f"&memory_scope_id={'a.' + ('b' * 254)}"
-            ),
+            f"{base}&{recall}",
+            f"{base}&{recall}&{observe}",
+            f"{base}&{observe}&{recall}&{scope}",
+            f"{base}&{recall}&memory_recall_provider_id=second&{observe}&{scope}",
+            f"{base}&memory_recall_provider_id={'a' * 256}&{observe}&{scope}",
+            f"{base}&{recall}&{observe}&memory_scope_id={'a.' + ('b' * 254)}",
         )
 
         for request_path in requests:
             with self.subTest(request_path=request_path):
-                response = client.get(
-                    request_path,
-                    headers={"Authorization": AUTHORIZATION},
-                )
+                response = _authorized_get(client, request_path)
                 self.assertEqual(response.status_code, 422, response.text)
                 self.assert_no_store(response)
         self.assertEqual(endpoint.calls, [])
@@ -475,10 +445,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
 
         for client in clients:
             with self.subTest(client=client):
-                response = client.get(
-                    f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}",
-                    headers={"Authorization": AUTHORIZATION},
-                )
+                response = _authorized_get(client, AGENT_URL)
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assert_no_store(response)
                 self.assertNotIn("PRIVATE", response.text)
@@ -493,7 +460,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
             follow_redirects=False,
         )
         wrong_method = client.post(
-            f"{PATH}?agent_provider_id={AGENT_PROVIDER_ID}",
+            AGENT_URL,
             headers={"Authorization": AUTHORIZATION},
         )
 
@@ -510,15 +477,14 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
         status = KernelStatus(
             checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
         )
-        return TestClient(
-            create_asgi_app(
-                services=HttpServices(
-                    status_service=StaticStatusService(status),
-                    local_http_command_authority_verifier=_Verifier(),
-                    sequential_agent_runs_http_endpoint=endpoint,
-                )
-            )
+        services = HttpServices(
+            status_service=StaticStatusService(status),
+            local_http_command_authority_verifier=_Verifier(),
+            sequential_agent_runs_http_endpoint=endpoint,
         )
+        client = TestClient(create_asgi_app(services=services))
+        self.addCleanup(client.close)
+        return client
 
 
 class _Verifier:
