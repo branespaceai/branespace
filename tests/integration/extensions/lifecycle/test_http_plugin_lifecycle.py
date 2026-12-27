@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, contextmanager
 from json import dumps
 from pathlib import Path
 from typing import Any
@@ -55,6 +55,7 @@ from tests.support.extensions.lifecycle_commands import (
     PostcommitBlockingEnableCommand,
     RecordingLifecycleCommand,
 )
+from tests.support.extensions.runtime_artifacts import all_events
 from tests.support.http.fakes import SimpleAuthorityVerifier as FakeAuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
 from tests.support.substrate.home import initialized_home
@@ -114,10 +115,7 @@ class HttpPluginLifecycleSchemaTests(unittest.TestCase):
 
 class HttpPluginLifecycleRouteTests(unittest.TestCase):
     def test_busy_refusal_is_pre_effect_for_every_phase_and_explicit_retry_succeeds(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            home = initialized_home(root)
-            sources = root / "plugins"
+        with _plugin_home() as (home, sources):
             write_manifest(sources / "fixture" / "plugin.json")
             gate = PluginLifecycleAdmission()
             rollovers = []
@@ -143,8 +141,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                     with self.subTest(phase=phase):
                         before = client.get("/api/v1/plugins").json()
                         entry = plugin_entry(before)
-                        with closing(connect_database(database_path(home))) as db:
-                            events = SQLiteEventStore(db).list_events()
+                        events = all_events(home)
                         previous_rollovers = list(rollovers)
                         with gate.agent_activity():
                             response = post_transition(client, phase, entry)
@@ -152,19 +149,14 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                         self.assertEqual(response.json()["detail"], PLUGIN_AGENT_ACTIVITY_CODE)
                         self.assertEqual(response.headers["cache-control"], "no-store")
                         self.assertEqual(client.get("/api/v1/plugins").json(), before)
-                        with closing(connect_database(database_path(home))) as db:
-                            self.assertEqual(SQLiteEventStore(db).list_events(), events)
+                        self.assertEqual(all_events(home), events)
                         self.assertEqual(rollovers, previous_rollovers)
                         accepted = post_transition(client, phase, entry)
                         self.assertEqual(accepted.status_code, 200, accepted.text)
 
     def test_four_routes_share_real_commands_and_preserve_distinct_phases(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            with closing(connect_database(database_path(app_home))) as connection:
-                initial_events = SQLiteEventStore(connection).list_events()
-            source_root = root / "plugins"
+        with _plugin_home() as (app_home, source_root):
+            initial_events = all_events(app_home)
             write_manifest(source_root / "http-lifecycle" / "plugin.json")
             client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
 
@@ -276,10 +268,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         def current(client):
             return plugin_entry(client.get("/api/v1/plugins").json())
 
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            home = initialized_home(root)
-            sources = root / "plugins"
+        with _plugin_home() as (home, sources):
             manifest = sources / "fixture" / "plugin.json"
             write_manifest(manifest)
             peer_id = "ai.branespace.fixture.peer"
@@ -333,12 +322,11 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                 )
                 after = client.get("/api/v1/plugins").json()["entries"]
                 self.assertNotIn(PLUGIN_ID, [row["plugin_id"] for row in after])
-            with closing(connect_database(database_path(home))) as db:
-                history = [
-                    event.event_type
-                    for event in SQLiteEventStore(db).list_events()
-                    if event.payload.get("plugin_id") == PLUGIN_ID
-                ]
+            history = [
+                event.event_type
+                for event in all_events(home)
+                if event.payload.get("plugin_id") == PLUGIN_ID
+            ]
             self.assertEqual(history.count("kernel.plugin.uninstalled"), 2)
             self.assertEqual(history.count("kernel.plugin.activation.succeeded"), 2)
             self.assertEqual(history[-2:], ["kernel.plugin.disabled", "kernel.plugin.uninstalled"])
@@ -346,10 +334,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
     def test_newer_source_preserves_installed_activation_history_only_until_replacement(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            source_root = root / "plugins"
+        with _plugin_home() as (app_home, source_root):
             manifest_path = source_root / "http-lifecycle" / "plugin.json"
             write_manifest(manifest_path)
             client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
@@ -390,10 +375,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             self.assertTrue(entry["installed_release_activated"])
 
     def test_managed_reconciliation_is_one_shot_for_each_changed_transition(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            source_root = root / "plugins"
+        with _plugin_home() as (app_home, source_root):
             write_manifest(source_root / "http-lifecycle" / "plugin.json")
             rollovers: list[str] = []
             client = TestClient(
@@ -417,10 +399,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertEqual(rollovers, ["requested"])
 
     def test_release_replacement_requests_one_managed_reconciliation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            source_root = root / "plugins"
+        with _plugin_home() as (app_home, source_root):
             manifest_path = source_root / "http-lifecycle" / "plugin.json"
             write_manifest(manifest_path)
             rollovers: list[str] = []
@@ -565,10 +544,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
     def test_durable_success_still_requests_rollover_when_response_construction_fails(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            source_root = root / "plugins"
+        with _plugin_home() as (app_home, source_root):
             write_manifest(source_root / "http-lifecycle" / "plugin.json")
             rollovers: list[str] = []
             client = TestClient(
@@ -596,12 +572,8 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
     def test_cancelled_route_settles_durable_success_before_requesting_rollover(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            with closing(connect_database(database_path(app_home))) as connection:
-                initial_events = SQLiteEventStore(connection).list_events()
-            source_root = root / "plugins"
+        with _plugin_home() as (app_home, source_root):
+            initial_events = all_events(app_home)
             write_manifest(source_root / "http-lifecycle" / "plugin.json")
             delegate = AppPluginLifecycleCommand(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
@@ -635,8 +607,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                 )
             )
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+            events = all_events(app_home)
 
         self.assertEqual(cancellation.args, ("first cancellation",))
         self.assertTrue(command.completed.is_set())
@@ -669,20 +640,15 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertEqual(rollovers, [])
 
     def test_stale_catalog_identity_conflicts_without_a_second_transition(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            with closing(connect_database(database_path(app_home))) as connection:
-                initial_events = SQLiteEventStore(connection).list_events()
-            source_root = root / "plugins"
+        with _plugin_home() as (app_home, source_root):
+            initial_events = all_events(app_home)
             write_manifest(source_root / "http-lifecycle" / "plugin.json")
             client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
             stale = plugin_entry(client.get("/api/v1/plugins").json())
 
             first = post_transition(client, "install", stale)
             conflict = post_transition(client, "install", stale)
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+            events = all_events(app_home)
 
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(conflict.status_code, 409, conflict.text)
@@ -740,6 +706,13 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertEqual(command.calls, [])
         for response in (extra, oversized):
             self.assertEqual(response.headers["cache-control"], "no-store")
+
+
+@contextmanager
+def _plugin_home():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        root = Path(tmpdir)
+        yield initialized_home(root), root / "plugins"
 
 
 def write_manifest(path: Path, *, version: str = "0.1.0") -> None:
