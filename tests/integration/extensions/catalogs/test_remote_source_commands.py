@@ -28,7 +28,6 @@ class CustomSourceFixture:
     def setUpClass(cls):
         fixture.CustomRemoteSourceTests.setUpClass()
         cls.addClassCleanup(fixture.CustomRemoteSourceTests.tearDownClass)
-        cls.addClassCleanup(fixture.CustomRemoteSourceTests.runtime.close)
 
     def setUp(self):
         self.f = fixture.CustomRemoteSourceTests()

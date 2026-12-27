@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import asyncio
 import tempfile
 import threading
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.governance.connections import create_connection, disable_connection
 from branespace.app.services.governance.connections.catalog.client_options import (
     RemoteToolClientOptionsCatalog,
@@ -49,28 +47,31 @@ from branespace.kernel.domain.tools.remote.sources import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import load_gateway
+from tests.support.extensions.runtime_loading import borrowed_mount
 from tests.support.substrate.home import sqlite_storage_provider
 
 
 class CustomRemoteSourceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.temp.name).resolve()
-        cls.runtime, _ = load_gateway(cls.root, include_sources=True)
-        cls.home, cls.roots = cls.root / "home", (cls.root / "plugins",)
-        cls.contents = {
-            facet.payload["authentication_class"]: {
-                key: value for key, value in facet.payload.items() if key != "source_id"
+        with ExitStack() as cleanup:
+            cls.root = Path(cleanup.enter_context(tempfile.TemporaryDirectory())).resolve()
+            cls.runtime, _ = load_gateway(cls.root, include_sources=True)
+            cleanup.enter_context(cls.runtime)
+            cls.home, cls.roots = cls.root / "home", (cls.root / "plugins",)
+            cls.contents = {
+                facet.payload["authentication_class"]: {
+                    key: value for key, value in facet.payload.items() if key != "source_id"
+                }
+                | {"schema_id": CUSTOM_REMOTE_SOURCE_SCHEMA_ID}
+                for owner in cls.runtime.function_tool_contributions
+                for facet in owner.remote_sources
             }
-            | {"schema_id": CUSTOM_REMOTE_SOURCE_SCHEMA_ID}
-            for owner in cls.runtime.function_tool_contributions
-            for facet in owner.remote_sources
-        }
+            cls.cleanup = cleanup.pop_all()
 
     @classmethod
     def tearDownClass(cls):
-        cls.temp.cleanup()
+        cls.cleanup.close()
 
     def setUp(self):
         self.connection = self.new_connection()
@@ -339,8 +340,10 @@ class CustomRemoteSourceTests(unittest.TestCase):
 
     def test_custom_source_selection_fences_revision_relation_and_disabled_state(self):
         source = self.create()
-        mounted = mount_plugin_runtime(
-            home=self.home, loading_result=self.runtime, source_roots=self.roots
+        mounted = self.enterContext(
+            borrowed_mount(
+                self.runtime, home=self.home, loading_result=self.runtime, source_roots=self.roots
+            )
         )
         catalog = RemoteToolClientOptionsCatalog(
             storage_provider=sqlite_storage_provider(self.home),
@@ -348,7 +351,6 @@ class CustomRemoteSourceTests(unittest.TestCase):
             plugin_source_roots=self.roots,
             mounted_runtime=mounted,
         )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
         self.addCleanup(catalog.close)
         query = {"source_id": source.source_brane_id, "connection_id": source.connection_id}
         with patch("socket.getaddrinfo", side_effect=AssertionError("options did DNS")):
