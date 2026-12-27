@@ -101,6 +101,15 @@ PROVIDER_RESULT_FIELDS = {
     "trace_event_sequence",
 }
 
+_CLAIM_EVENTS = (
+    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+    MODEL_INVOCATION_STARTED_EVENT_TYPE,
+)
+_COMPLETION_EVENTS = (
+    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+)
+
 
 class AgentRunStrictModelChildTests(unittest.TestCase):
     def test_child_owns_two_writers_and_one_dispatch_read_without_raw_sessions(self):
@@ -205,15 +214,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
 
             events = child_events(fixture, child_invocation_id)
             self.assertEqual(captured_child_ids, [child_invocation_id])
-            self.assertEqual(
-                durable_prefixes_seen_at_dispatch,
-                [
-                    (
-                        AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                        MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                    )
-                ],
-            )
+            self.assertEqual(durable_prefixes_seen_at_dispatch, [_CLAIM_EVENTS])
             self.assertEqual(provider_call_count(fixture), 1)
             self.assertEqual(attempt.attempt_state, "succeeded")
             self.assertEqual(attempt.child_model_invocation_id, child_invocation_id)
@@ -228,12 +229,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             )
             self.assertEqual(
                 tuple(event.event_type for event in events),
-                (
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-                ),
+                _CLAIM_EVENTS + _COMPLETION_EVENTS,
             )
             self.assertEqual(len({event.id for event in events}), 4)
             self.assertEqual(
@@ -469,13 +465,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assertEqual(attempt.attempt_state, "authority_denied")
             self.assertEqual(attempt.child_model_invocation_id, child_invocation_id)
             self.assertEqual(events, (attempt.intent_event, attempt.started_event))
-            self.assertEqual(
-                tuple(event.event_type for event in events),
-                (
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                ),
-            )
+            self.assertEqual(tuple(event.event_type for event in events), _CLAIM_EVENTS)
             self.assertEqual(provider_call_count(fixture), 0)
             self.assertIsNone(attempt.terminal_event)
             self.assertIsNone(attempt.trace_event)
@@ -527,13 +517,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assertEqual(attempt.attempt_state, "unavailable")
             self.assertEqual(attempt.provider_result.invocation_state, "unavailable")
             self.assertEqual(provider_call_count(fixture), 0)
-            self.assertEqual(
-                tuple(event.event_type for event in events),
-                (
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                ),
-            )
+            self.assertEqual(tuple(event.event_type for event in events), _CLAIM_EVENTS)
             self.assertIsNone(attempt.terminal_event)
             self.assertIsNone(attempt.trace_event)
             self.assert_content_free(events)
@@ -619,13 +603,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assertEqual(attempt.attempt_state, "outcome_unknown")
             self.assertEqual(attempt.child_model_invocation_id, child_invocation_id)
             self.assertEqual(events, (attempt.intent_event, attempt.started_event))
-            self.assertEqual(
-                tuple(event.event_type for event in events),
-                (
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                ),
-            )
+            self.assertEqual(tuple(event.event_type for event in events), _CLAIM_EVENTS)
             self.assertIsNone(attempt.terminal_event)
             self.assertIsNone(attempt.trace_event)
             self.assertEqual(provider_call_count(fixture), 0)
@@ -633,29 +611,15 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
             self.assert_content_free(events)
 
     def test_known_rollback_at_each_stage_stops_without_reinvocation(self) -> None:
-        expected = {
-            "intent": ("unavailable", (), 0),
-            "started": ("unavailable", (), 0),
-            "terminal": (
-                "provenance_invalid",
-                (
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                ),
-                1,
-            ),
-            "trace": (
-                "provenance_invalid",
-                (
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                ),
-                1,
-            ),
-        }
+        expected = (
+            ("intent", "unavailable", (), 0),
+            ("started", "unavailable", (), 0),
+            ("terminal", "provenance_invalid", _CLAIM_EVENTS, 1),
+            ("trace", "provenance_invalid", _CLAIM_EVENTS, 1),
+        )
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = strict_leaf_fixture(Path(tmpdir))
-            for stage, (attempt_state, expected_types, expected_calls) in expected.items():
+            for stage, attempt_state, expected_types, expected_calls in expected:
                 with (
                     self.subTest(stage=stage),
                     prepared_child(fixture, input_text=f"known-{stage}") as prepared,
@@ -689,37 +653,12 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
     def test_commit_and_rollback_acknowledgement_uncertainty_stop_all_later_work(
         self,
     ) -> None:
-        prior_types = {
-            "intent": (),
-            "started": (),
-            "terminal": (
-                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                MODEL_INVOCATION_STARTED_EVENT_TYPE,
-            ),
-            "trace": (
-                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                MODEL_INVOCATION_STARTED_EVENT_TYPE,
-            ),
-        }
-        committed_types = {
-            "intent": (
-                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                MODEL_INVOCATION_STARTED_EVENT_TYPE,
-            ),
-            "started": (
-                AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                MODEL_INVOCATION_STARTED_EVENT_TYPE,
-            ),
-            "terminal": (
-                MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-            ),
-            "trace": (
-                MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-            ),
-        }
-        expected_calls = {"intent": 0, "started": 0, "terminal": 1, "trace": 1}
+        stages = (
+            ("intent", (), _CLAIM_EVENTS, 0),
+            ("started", (), _CLAIM_EVENTS, 0),
+            ("terminal", _CLAIM_EVENTS, _COMPLETION_EVENTS, 1),
+            ("trace", _CLAIM_EVENTS, _COMPLETION_EVENTS, 1),
+        )
         uncertainty_cases = (
             ("commit", TransactionCommitOutcomeUnknownError, True),
             ("rollback", TransactionRollbackOutcomeUnknownError, False),
@@ -727,7 +666,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = strict_leaf_fixture(Path(tmpdir))
             for uncertainty, error_type, persist_target in uncertainty_cases:
-                for stage in prior_types:
+                for stage, prior, committed, expected_calls in stages:
                     with (
                         self.subTest(uncertainty=uncertainty, stage=stage),
                         prepared_child(
@@ -748,9 +687,7 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                         ):
                             attempt = execute_child(prepared)
 
-                        expected_types = prior_types[stage]
-                        if persist_target:
-                            expected_types += committed_types[stage]
+                        expected_types = prior + committed if persist_target else prior
                         events = child_events(fixture, child_invocation_id)
                         self.assertEqual(attempt.attempt_state, "outcome_unknown")
                         self.assertEqual(
@@ -763,11 +700,11 @@ class AgentRunStrictModelChildTests(unittest.TestCase):
                         )
                         self.assertEqual(
                             provider_call_count(fixture) - calls_before,
-                            expected_calls[stage],
+                            expected_calls,
                         )
                         self.assertEqual(
                             tuple(event.event_type for event in known_attempt_facts(attempt)),
-                            prior_types[stage],
+                            prior,
                         )
                         self.assertIsNone(attempt.trace_event)
                         self.assertEqual(
