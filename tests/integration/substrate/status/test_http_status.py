@@ -5,7 +5,6 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
-from json import dumps
 from pathlib import Path
 from unittest.mock import patch
 
@@ -31,7 +30,9 @@ from branespace.kernel.domain.substrate.status import (
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
+from tests.support.extensions.http_plugins import runtime_register_count, write_runtime_module
 from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.cli import write_manifest
 from tests.support.substrate.home import initialized_home
 
 
@@ -460,58 +461,6 @@ class StackProbeStartupService:
 
     async def stop(self) -> None:
         pass
-
-
-def write_manifest(
-    path: Path,
-    *,
-    plugin_id: str,
-    entrypoints: dict[str, str] | None = None,
-    provides: tuple[str, ...] = (),
-    requires: tuple[str, ...] = (),
-    settings_schema: dict[str, object] | None = None,
-) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        dumps(
-            {
-                "id": plugin_id,
-                "name": plugin_id,
-                "version": "0.1.0",
-                "type": "feature",
-                "entrypoints": entrypoints if entrypoints is not None else {},
-                "capabilities": {
-                    "provides": [
-                        {
-                            "name": name,
-                            "risk_class": "low",
-                        }
-                        for name in provides
-                    ],
-                    "requires": list(requires),
-                },
-                "brane_types": [],
-                "relation_types": [],
-                "event_types": [],
-                "projections": [],
-                "streams": [],
-                "migrations": [],
-                "settings_schema": settings_schema if settings_schema is not None else {},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-
-def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> None:
-    plugin_dir.mkdir(parents=True, exist_ok=True)
-    (plugin_dir / f"{module_name}.py").write_text(source, encoding="utf-8")
-
-
-def runtime_register_count(marker_path: Path) -> int:
-    if not marker_path.exists():
-        return 0
-    return int(marker_path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
