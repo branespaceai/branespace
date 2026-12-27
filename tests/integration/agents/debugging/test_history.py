@@ -78,6 +78,7 @@ class AgentDebugHistoryTests(unittest.TestCase):
 
     def test_actual_model_round_survives_without_capture_and_is_profile_scoped(self):
         fixture, home, profile = self.function_run()
+        foreign = "preset_" + "f" * 32
         with (
             patch(
                 "branespace.bootstrap.adapters.object_store.local.store.LocalObjectStore.get",
@@ -93,8 +94,8 @@ class AgentDebugHistoryTests(unittest.TestCase):
             selected = _sqlite_model_round(home, profile, model["move_id"])
             self.assertEqual(selected["round"], model)
             self.assertEqual(selected["profile_revision"], fixture.turn.selection.preset_revision)
-            self.assertEqual(_sqlite_profile_runs(home, "preset_" + "f" * 32), ())
-            self.assertIsNone(_sqlite_model_round(home, "preset_" + "f" * 32, model["move_id"]))
+            self.assertEqual(_sqlite_profile_runs(home, foreign), ())
+            self.assertIsNone(_sqlite_model_round(home, foreign, model["move_id"]))
             self.assertIsNone(_sqlite_model_round(home, profile, str(uuid4())))
         self.assertFalse(run["rounds_limited"])
         self.assertEqual((model["ordinal"], model["sequence"], model["state"]), (1, 1, "completed"))
@@ -102,6 +103,18 @@ class AgentDebugHistoryTests(unittest.TestCase):
         self.assertFalse(model["metadata"]["payload_persisted"])
         self.assertNotIn("private model response", json.dumps(run))
         self.assertNotIn("private collection result", json.dumps(run))
+
+        with self.subTest("tampered preset cannot relabel history"):
+            with closing(connect_existing_database(database_path(home))) as connection:
+                connection.execute(
+                    "UPDATE conversation_agent_turns SET preset_id = ? WHERE turn_id = ?",
+                    (foreign, fixture.turn.turn_id),
+                )
+            self.assertEqual(_sqlite_profile_runs(home, profile), ())
+            with self.assertRaisesRegex(
+                history.AgentDebugHistoryUnavailable, "^agent_debug_history_unavailable$"
+            ):
+                _sqlite_profile_runs(home, foreign)
 
     def test_limit_marks_actual_omission_and_selected_move_cannot_escape_prefix(self):
         _, home, profile = self.function_run(tools=True)
@@ -120,19 +133,6 @@ class AgentDebugHistoryTests(unittest.TestCase):
                 history.recent_profile_runs(
                     home, profile, limit=limit, storage_provider=sqlite_storage_provider(home)
                 )
-
-    def test_canonical_profile_tamper_cannot_relabel_another_profiles_history(self):
-        fixture, home, profile = self.function_run()
-        with closing(connect_existing_database(database_path(home))) as connection:
-            connection.execute(
-                "UPDATE conversation_agent_turns SET preset_id = ? WHERE turn_id = ?",
-                ("preset_" + "f" * 32, fixture.turn.turn_id),
-            )
-        self.assertEqual(_sqlite_profile_runs(home, profile), ())
-        with self.assertRaisesRegex(
-            history.AgentDebugHistoryUnavailable, "^agent_debug_history_unavailable$"
-        ):
-            _sqlite_profile_runs(home, "preset_" + "f" * 32)
 
     def test_inspection_snapshot_defers_concurrent_commit_until_read_completion(self):
         _, home, profile = self.function_run()
