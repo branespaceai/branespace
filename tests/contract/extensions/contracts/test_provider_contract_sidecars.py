@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from collections.abc import Iterable
 from dataclasses import FrozenInstanceError, fields
 from typing import Any
 
@@ -181,12 +182,7 @@ class ProviderContractSidecarTests(unittest.TestCase):
         first = make_claim(contract_digest=SECOND_CONTRACT_DIGEST)
         second = make_claim(contract_digest=CONTRACT_DIGEST)
 
-        sidecars = materialize_provider_contract_sidecars(
-            claims=(first, second),
-            provider_descriptors=(make_descriptor(),),
-            activated_manifest_digest=MANIFEST_DIGEST,
-            runtime_artifact_revision=ARTIFACT_REVISION,
-        )
+        sidecars = _materialize((first, second), (make_descriptor(),))
 
         self.assertEqual(
             tuple(sidecar.contract_digest for sidecar in sidecars),
@@ -210,27 +206,14 @@ class ProviderContractSidecarTests(unittest.TestCase):
         )
 
     def test_materialization_returns_an_immutable_empty_tuple_for_no_claims(self) -> None:
-        self.assertEqual(
-            materialize_provider_contract_sidecars(
-                claims=(),
-                provider_descriptors=(),
-                activated_manifest_digest=MANIFEST_DIGEST,
-                runtime_artifact_revision=ARTIFACT_REVISION,
-            ),
-            (),
-        )
+        self.assertEqual(_materialize((), ()), ())
 
     def test_materialization_rejects_duplicate_and_excess_claim_identities(self) -> None:
         claim = make_claim()
         with self.assertRaisesRegex(
             ProviderContractSidecarValidationError, "identity must be unique"
         ):
-            materialize_provider_contract_sidecars(
-                claims=(claim, claim),
-                provider_descriptors=(make_descriptor(),),
-                activated_manifest_digest=MANIFEST_DIGEST,
-                runtime_artifact_revision=ARTIFACT_REVISION,
-            )
+            _materialize((claim, claim), (make_descriptor(),))
 
         claims = (
             make_claim(
@@ -240,86 +223,49 @@ class ProviderContractSidecarTests(unittest.TestCase):
             for index in range(MAX_PROVIDER_CONTRACT_CLAIMS + 1)
         )
         with self.assertRaisesRegex(ProviderContractSidecarValidationError, "per-plugin limit"):
-            materialize_provider_contract_sidecars(
-                claims=claims,
-                provider_descriptors=(make_descriptor(),),
-                activated_manifest_digest=MANIFEST_DIGEST,
-                runtime_artifact_revision=ARTIFACT_REVISION,
-            )
+            _materialize(claims, (make_descriptor(),))
 
     def test_materialization_requires_one_exact_provider_descriptor(self) -> None:
-        cases = (
-            ((), "exactly one provider descriptor"),
-            (
-                (make_descriptor(), make_descriptor()),
-                "exactly one provider descriptor",
-            ),
-        )
-        for descriptors, expected in cases:
+        for descriptors in ((), (make_descriptor(), make_descriptor())):
             with (
                 self.subTest(count=len(descriptors)),
-                self.assertRaisesRegex(ProviderContractSidecarValidationError, expected),
+                self.assertRaisesRegex(
+                    ProviderContractSidecarValidationError, "exactly one provider descriptor"
+                ),
             ):
-                materialize_provider_contract_sidecars(
-                    claims=(make_claim(),),
-                    provider_descriptors=descriptors,
-                    activated_manifest_digest=MANIFEST_DIGEST,
-                    runtime_artifact_revision=ARTIFACT_REVISION,
-                )
+                _materialize((make_claim(),), descriptors)
 
     def test_materialization_rejects_cross_plugin_batches(self) -> None:
         with self.assertRaisesRegex(ProviderContractSidecarValidationError, "one provider plugin"):
-            materialize_provider_contract_sidecars(
-                claims=(make_claim(), make_claim(provider_id=SECOND_PROVIDER_ID)),
-                provider_descriptors=(
+            _materialize(
+                (make_claim(), make_claim(provider_id=SECOND_PROVIDER_ID)),
+                (
                     make_descriptor(),
                     make_descriptor(
                         provider_id=SECOND_PROVIDER_ID,
                         provider_plugin_id=SECOND_PLUGIN_ID,
                     ),
                 ),
-                activated_manifest_digest=MANIFEST_DIGEST,
-                runtime_artifact_revision=ARTIFACT_REVISION,
             )
 
     def test_materialization_rejects_malformed_input_container_values(self) -> None:
-        cases = (
-            {
-                "claims": (object(),),
-                "provider_descriptors": (make_descriptor(),),
-                "expected": "ProviderContractClaim values",
-            },
-            {
-                "claims": (make_claim(),),
-                "provider_descriptors": (object(),),
-                "expected": "ActiveCapabilityProviderDescriptor values",
-            },
+        cases: tuple[tuple[Any, Any, str], ...] = (
+            ((object(),), (make_descriptor(),), "ProviderContractClaim values"),
+            ((make_claim(),), (object(),), "ActiveCapabilityProviderDescriptor values"),
         )
-        for case in cases:
+        for claims, descriptors, expected in cases:
             with (
-                self.subTest(expected=case["expected"]),
-                self.assertRaisesRegex(
-                    ProviderContractSidecarValidationError, str(case["expected"])
-                ),
+                self.subTest(expected=expected),
+                self.assertRaisesRegex(ProviderContractSidecarValidationError, expected),
             ):
-                materialize_provider_contract_sidecars(
-                    claims=case["claims"],  # type: ignore[arg-type]
-                    provider_descriptors=case["provider_descriptors"],  # type: ignore[arg-type]
-                    activated_manifest_digest=MANIFEST_DIGEST,
-                    runtime_artifact_revision=ARTIFACT_REVISION,
-                )
+                _materialize(claims, descriptors)
 
     def test_materialization_revalidates_forged_descriptor_scalars(self) -> None:
         descriptor = forged_descriptor(provider_id=HostileString("INVALID"))
         with self.assertRaisesRegex(
             ProviderContractSidecarValidationError, "lowercase dotted identifier"
         ):
-            materialize_provider_contract_sidecars(
-                claims=(make_claim(),),
-                provider_descriptors=(descriptor,),
-                activated_manifest_digest=MANIFEST_DIGEST,
-                runtime_artifact_revision=ARTIFACT_REVISION,
-            )
+            _materialize((make_claim(),), (descriptor,))
 
     def test_materialization_revalidates_host_digests(self) -> None:
         for field_name in ("activated_manifest_digest", "runtime_artifact_revision"):
@@ -337,6 +283,18 @@ class ProviderContractSidecarTests(unittest.TestCase):
                 ),
             ):
                 materialize_provider_contract_sidecars(**kwargs)  # type: ignore[arg-type]
+
+
+def _materialize(
+    claims: Iterable[ProviderContractClaim],
+    descriptors: Iterable[ActiveCapabilityProviderDescriptor],
+) -> tuple[ActiveCapabilityProviderContractSidecar, ...]:
+    return materialize_provider_contract_sidecars(
+        claims=claims,
+        provider_descriptors=descriptors,
+        activated_manifest_digest=MANIFEST_DIGEST,
+        runtime_artifact_revision=ARTIFACT_REVISION,
+    )
 
 
 class HostileString(str):
