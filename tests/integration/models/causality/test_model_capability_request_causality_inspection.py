@@ -28,66 +28,53 @@ from tests.support.substrate.home import initialized_home
 
 
 class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
-    def test_model_anchor_returns_requested_capability_metadata(self) -> None:
+    def test_both_anchors_return_the_same_model_capability_request(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
             recorded = record_causality(app_home, model_event.id, trace_event.id)
 
-            result = inspect_model_invocation_capability_request_links(
+            model = inspect_model_invocation_capability_request_links(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 model_invocation_event_id=model_event.id,
             )
-
-        self.assertIsNone(result.database_error)
-        self.assertEqual(result.model_invocation_event_id, model_event.id)
-        self.assertTrue(result.model_invocation_event.found)
-        self.assertEqual(result.model_invocation_event.terminal_state, "completed")
-        self.assertEqual(result.relation_count, 1)
-        relation = result.relations[0]
-        self.assertEqual(relation.relation_id, recorded.relation_id)
-        self.assertEqual(
-            relation.relation_type,
-            CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
-        )
-        self.assertEqual(relation.model_invocation_event_id, model_event.id)
-        self.assertEqual(relation.capability_invocation_trace_event_id, trace_event.id)
-        self.assertIsNone(relation.relation_error)
-        self.assertEqual(relation.model_invocation_event.selected_model_id, "deterministic.echo")
-        self.assertEqual(relation.trace_event.invocation_id, "capability-invocation-1")
-        self.assertEqual(relation.trace_event.invocation_state, "succeeded")
-        self.assertNotIn("private model output", repr(result))
-        self.assertNotIn("private capability result", repr(result))
-
-    def test_capability_anchor_returns_requesting_model_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            model_event = append_model_invocation_event(app_home, terminal_state="completed")
-            trace_event = append_capability_trace_event(app_home)
-            recorded = record_causality(app_home, model_event.id, trace_event.id)
-
-            result = inspect_capability_invocation_model_request_links(
+            capability = inspect_capability_invocation_model_request_links(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 capability_invocation_trace_event_id=trace_event.id,
             )
 
-        self.assertIsNone(result.database_error)
-        self.assertEqual(result.capability_invocation_trace_event_id, trace_event.id)
-        self.assertTrue(result.trace_event.found)
-        self.assertEqual(result.trace_event.invocation_state, "succeeded")
-        self.assertEqual(result.relation_count, 1)
-        relation = result.relations[0]
-        self.assertEqual(relation.relation_id, recorded.relation_id)
-        self.assertEqual(relation.model_invocation_event_id, model_event.id)
-        self.assertEqual(relation.capability_invocation_trace_event_id, trace_event.id)
-        self.assertIsNone(relation.relation_error)
-        self.assertEqual(relation.model_invocation_event.terminal_state, "completed")
-        self.assertEqual(relation.trace_event.capability_name, "fixture.search")
-        self.assertNotIn("private model output", repr(result))
-        self.assertNotIn("private capability result", repr(result))
+        self.assertEqual(model.model_invocation_event_id, model_event.id)
+        self.assertTrue(model.model_invocation_event.found)
+        self.assertEqual(model.model_invocation_event.terminal_state, "completed")
+        self.assertEqual(capability.capability_invocation_trace_event_id, trace_event.id)
+        self.assertTrue(capability.trace_event.found)
+        self.assertEqual(capability.trace_event.invocation_state, "succeeded")
+
+        for anchor, result in (("model", model), ("capability", capability)):
+            with self.subTest(anchor=anchor):
+                self.assertIsNone(result.database_error)
+                self.assertEqual(result.relation_count, 1)
+                relation = result.relations[0]
+                self.assertEqual(relation.relation_id, recorded.relation_id)
+                self.assertEqual(
+                    relation.relation_type,
+                    CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
+                )
+                self.assertEqual(relation.model_invocation_event_id, model_event.id)
+                self.assertEqual(relation.capability_invocation_trace_event_id, trace_event.id)
+                self.assertIsNone(relation.relation_error)
+                self.assertEqual(relation.model_invocation_event.terminal_state, "completed")
+                self.assertEqual(
+                    relation.model_invocation_event.selected_model_id, "deterministic.echo"
+                )
+                self.assertEqual(relation.trace_event.invocation_id, "capability-invocation-1")
+                self.assertEqual(relation.trace_event.invocation_state, "succeeded")
+                self.assertEqual(relation.trace_event.capability_name, "fixture.search")
+                self.assertNotIn("private model output", repr(result))
+                self.assertNotIn("private capability result", repr(result))
 
     def test_missing_database_does_not_create_home_for_model_anchor(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
