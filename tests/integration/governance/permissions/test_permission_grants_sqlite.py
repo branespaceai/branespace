@@ -26,6 +26,7 @@ from branespace.kernel.domain.governance.permissions import (
     PermissionRequest,
     RiskClass,
 )
+from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
     ActiveCapabilityRegistry,
@@ -39,6 +40,7 @@ from tests.integration.governance.permissions.grant_fixture import (
     grant_session,
     seed_filter_grants,
 )
+from tests.support.substrate.home import sqlite_schema_home
 
 _INSERT_GRANT = """
     INSERT INTO permission_grants (caller_plugin_id, capability_name, risk_class, granted_by)
@@ -329,72 +331,52 @@ class _CurrentPermissionReaderContract:
         self.assertEqual(self.store.get(**dict(self.key, caller_plugin_id="missing")), None)
 
     def test_projection_only_authority_is_not_effective(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         with self.transactions.transaction():
             raw = self.store.grant(**self.key, granted_by="grant-user")
             self.assertEqual(raw, self.store._get_projection(**self.key))
-        for read in (
-            lambda: self.store.get(**self.key),
-            self.store.list_grants,
-            self.store.list_active_grants,
-        ):
-            with self.assertRaises(PermissionGrantReadError):
-                read()
+        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
+        self.assertRaises(PermissionGrantReadError, self.store.list_grants)
+        self.assertRaises(PermissionGrantReadError, self.store.list_active_grants)
 
     def test_missing_projection_cannot_hide_canonical_active_authority(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         self.grant()
         with self.transactions.transaction():
             self.connection.execute("DELETE FROM permission_grants")
-        for read in (
-            lambda: self.store.get(**self.key),
-            self.store.list_grants,
-            self.store.list_active_grants,
-            lambda: self.store.list_filtered_grants(status="active"),
-        ):
-            with self.assertRaises(PermissionGrantReadError):
-                read()
+        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
+        self.assertRaises(PermissionGrantReadError, self.store.list_grants)
+        self.assertRaises(PermissionGrantReadError, self.store.list_active_grants)
+        self.assertRaises(
+            PermissionGrantReadError, self.store.list_filtered_grants, status="active"
+        )
 
     def test_projected_inactive_row_cannot_hide_current_grant(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         self.grant()
         with self.transactions.transaction():
             self.store.revoke(**self.key, revoked_by="unproven")
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.list_filtered_grants(status="active")
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.list_active_grants()
+        self.assertRaises(
+            PermissionGrantReadError, self.store.list_filtered_grants, status="active"
+        )
+        self.assertRaises(PermissionGrantReadError, self.store.list_active_grants)
 
     def test_canonical_revocation_cannot_be_hidden_by_active_projection(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         self.grant()
         self.append_fact(event_type="kernel.permission.revoked", actor_id="revoker")
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.list_filtered_grants(status="revoked")
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.get(**self.key)
+        self.assertRaises(
+            PermissionGrantReadError, self.store.list_filtered_grants, status="revoked"
+        )
+        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
 
     def test_exact_actor_and_source_are_required(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         self.grant()
         self.append_fact(actor_id="forged-actor")
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.get(**self.key)
+        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
         self.append_fact(source="untrusted.owner")
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.get(**self.key)
+        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
         audit = self.store.read_audit_after(after_sequence=0, limit=100)
         self.assertIsNone(audit[-1].event)
         self.assertEqual(audit[-1].error, "Permission audit event is invalid.")
 
     def test_malformed_audit_retains_only_fixed_diagnostic_and_cursor(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         self.grant()
         bad = self.append_fact(payload=dict(self.key, unexpected="private-content-sentinel"))
         records = self.store.read_audit_after(after_sequence=bad.sequence - 1, limit=1)
@@ -403,8 +385,7 @@ class _CurrentPermissionReaderContract:
         self.assertIsNone(records[0].event)
         self.assertNotIn("private-content-sentinel", repr(records))
         self.assertEqual(records[0].error, "Permission audit event is invalid.")
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.get(**self.key)
+        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
 
     def test_filtered_limit_has_stable_case_sensitive_order(self):
         for caller in ("a", "B", "A"):
@@ -435,17 +416,12 @@ class _CurrentPermissionReaderContract:
             self.assertEqual(self.store.list_filtered_grants(limit=2), expected[:2])
 
     def test_batch_preserves_unselected_malformed_candidate_limit(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         expected = self.grant(caller_plugin_id="A")
         self.append_fact(payload=dict(self.key, caller_plugin_id="Z", unexpected=True))
         self.assertEqual(self.store.list_filtered_grants(limit=1), (expected,))
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.list_filtered_grants(limit=2)
+        self.assertRaises(PermissionGrantReadError, self.store.list_filtered_grants, limit=2)
 
     def test_batch_rejects_malformed_canonical_only_coordinate(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         self.append_fact(payload={k: v for k, v in self.key.items() if k != "risk_class"})
         with self.assertRaises(PermissionGrantReadError):
             self.store.list_filtered_grants(
@@ -455,14 +431,13 @@ class _CurrentPermissionReaderContract:
             )
 
     def test_batch_revoked_record_requires_latest_grant_actor(self):
-        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-
         self.grant()
         self.service.revoke(**self.key, actor_id="revoker")
         self.append_fact(actor_id="different-grant-owner")
         self.append_fact(event_type="kernel.permission.revoked", actor_id="revoker")
-        with self.assertRaises(PermissionGrantReadError):
-            self.store.list_filtered_grants(status="revoked")
+        self.assertRaises(
+            PermissionGrantReadError, self.store.list_filtered_grants, status="revoked"
+        )
 
     def test_batch_preserves_full_unicode_key_and_exact_filter(self):
         caller = "fixture." + "é😀" * 2100
@@ -474,10 +449,9 @@ class _CurrentPermissionReaderContract:
 
 class SQLiteCurrentPermissionReaderTests(_CurrentPermissionReaderContract, unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = ensure_home(Path(temporary.name) / "home")
-        initialize_database(self.home)
+        self.home = sqlite_schema_home(
+            self.enterContext(tempfile.TemporaryDirectory()), directory="home"
+        )
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         self.transactions = SQLiteUnitOfWork(self.connection)
