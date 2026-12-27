@@ -39,7 +39,12 @@ def consent(connection_digest=None):
 
 
 class RememberedConsentHttpProjectionTests(unittest.TestCase):
-    def client(self, record):
+    def setUp(self):
+        self.services = services(None)
+        self.client = self.enterContext(TestClient(create_asgi_app(services=self.services)))
+
+    def _list_and_revoke(self, digest):
+        record = consent(digest)
         endpoint = Mock()
         endpoint.require_surface.return_value = {
             "authority_scope": "local-node:test",
@@ -56,46 +61,40 @@ class RememberedConsentHttpProjectionTests(unittest.TestCase):
             "state": "revoked",
             "revision": 2,
         }
-        app = create_asgi_app(services=replace(services(None), function_tool_web_endpoint=endpoint))
-        return TestClient(app), endpoint
+        self.client.app.state.services = replace(self.services, function_tool_web_endpoint=endpoint)
+        listed = self.client.get(ROOT, params={"profile_id": ID}, headers=HEADERS)
+        endpoint.remembered_consents.assert_called_once_with(
+            **endpoint.require_surface.return_value, profile_id=ID, after_id=None
+        )
+        endpoint.revoke_remembered_consent.assert_not_called()
+        revoked = self.client.post(
+            ROOT + "/" + OPAQUE + "/revoke",
+            json={"profile_id": ID, "expected_revision": 1},
+            headers=HEADERS,
+        )
+        endpoint.revoke_remembered_consent.assert_called_once_with(
+            **endpoint.require_surface.return_value,
+            profile_id=ID,
+            consent_id=OPAQUE,
+            expected_revision=1,
+        )
+        return listed, revoked
 
     def test_typed_null_and_existing_connection_digests_survive_list_and_revoke(self):
         for digest in (None, "sha256:" + "a" * 64):
             with self.subTest(connection_digest=digest):
-                client, endpoint = self.client(consent(digest))
-                with client:
-                    listed = client.get(ROOT, params={"profile_id": ID}, headers=HEADERS)
-                    self.assertEqual(listed.status_code, 200, listed.text)
-                    self.assertEqual(listed.json()["approvals"], [consent(digest)])
-                    self.assertEqual(listed.headers["cache-control"], "no-store")
-                    endpoint.revoke_remembered_consent.assert_not_called()
-                    revoked = client.post(
-                        ROOT + "/" + OPAQUE + "/revoke",
-                        json={"profile_id": ID, "expected_revision": 1},
-                        headers=HEADERS,
-                    )
-                    self.assertEqual(revoked.status_code, 200, revoked.text)
-                    self.assertEqual(
-                        revoked.json(), {**consent(digest), "state": "revoked", "revision": 2}
-                    )
-                    endpoint.revoke_remembered_consent.assert_called_once_with(
-                        **endpoint.require_surface.return_value,
-                        profile_id=ID,
-                        consent_id=OPAQUE,
-                        expected_revision=1,
-                    )
+                listed, revoked = self._list_and_revoke(digest)
+                self.assertEqual(listed.status_code, 200, listed.text)
+                self.assertEqual(listed.json()["approvals"], [consent(digest)])
+                self.assertEqual(listed.headers["cache-control"], "no-store")
+                self.assertEqual(revoked.status_code, 200, revoked.text)
+                self.assertEqual(
+                    revoked.json(), {**consent(digest), "state": "revoked", "revision": 2}
+                )
 
     def test_nullable_does_not_admit_malformed_connection_commitments(self):
         for digest in ("not-a-digest", 7, "sha256:" + "A" * 64):
             with self.subTest(connection_digest=digest):
-                client, _ = self.client(consent(digest))
-                with client:
-                    listed = client.get(ROOT, params={"profile_id": ID}, headers=HEADERS)
-                    self.assertEqual(listed.status_code, 503, listed.text)
-                    revoked = client.post(
-                        ROOT + "/" + OPAQUE + "/revoke",
-                        json={"profile_id": ID, "expected_revision": 1},
-                        headers=HEADERS,
-                    )
-                    self.assertEqual(revoked.status_code, 503, revoked.text)
-                    self.assertNotIn("connection_binding_digest", revoked.text)
+                for response in self._list_and_revoke(digest):
+                    self.assertEqual(response.status_code, 503, response.text)
+                    self.assertNotIn("connection_binding_digest", response.text)
