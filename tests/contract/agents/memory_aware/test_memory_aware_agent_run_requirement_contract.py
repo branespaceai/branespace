@@ -128,36 +128,29 @@ class MemoryAwareAgentRunRequirementDescriptorTests(unittest.TestCase):
             descriptor.payload,
         )
 
-    def test_descriptor_fixes_role_multiplicity_and_callback_limits(self) -> None:
-        payload = requirement_descriptor().payload
+        limits = {
+            "memory_recall_minimum_participants": AGENT_RUN_MEMORY_RECALL_MINIMUM_PARTICIPANTS,
+            "memory_recall_maximum_participants": AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
+            "memory_observe_minimum_participants": AGENT_RUN_MEMORY_OBSERVE_MINIMUM_PARTICIPANTS,
+            "memory_observe_maximum_participants": AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
+            "accepted_base_block_registration_attempts": (
+                AGENT_RUN_MEMORY_AWARE_ACCEPTED_BASE_BLOCK_REGISTRATION_ATTEMPTS
+            ),
+            "accepted_bound_recall_callback_attempts": AGENT_RUN_MEMORY_AWARE_ACCEPTED_BOUND_RECALL_CALLBACK_ATTEMPTS,
+            "accepted_bound_model_callback_attempts": AGENT_RUN_MEMORY_AWARE_ACCEPTED_BOUND_MODEL_CALLBACK_ATTEMPTS,
+        }
+        for field, expected in limits.items():
+            with self.subTest(field=field):
+                self.assertEqual(descriptor.payload[field], expected)
 
         self.assertEqual(
-            payload["memory_recall_minimum_participants"],
-            AGENT_RUN_MEMORY_RECALL_MINIMUM_PARTICIPANTS,
+            independent_digest(descriptor.payload),
+            MEMORY_AWARE_RUNTIME_REQUIREMENT_DIGEST,
         )
+        self.assertEqual(descriptor.digest, MEMORY_AWARE_RUNTIME_REQUIREMENT_DIGEST)
         self.assertEqual(
-            payload["memory_recall_maximum_participants"],
-            AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
-        )
-        self.assertEqual(
-            payload["memory_observe_minimum_participants"],
-            AGENT_RUN_MEMORY_OBSERVE_MINIMUM_PARTICIPANTS,
-        )
-        self.assertEqual(
-            payload["memory_observe_maximum_participants"],
-            AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
-        )
-        self.assertEqual(
-            payload["accepted_base_block_registration_attempts"],
-            AGENT_RUN_MEMORY_AWARE_ACCEPTED_BASE_BLOCK_REGISTRATION_ATTEMPTS,
-        )
-        self.assertEqual(
-            payload["accepted_bound_recall_callback_attempts"],
-            AGENT_RUN_MEMORY_AWARE_ACCEPTED_BOUND_RECALL_CALLBACK_ATTEMPTS,
-        )
-        self.assertEqual(
-            payload["accepted_bound_model_callback_attempts"],
-            AGENT_RUN_MEMORY_AWARE_ACCEPTED_BOUND_MODEL_CALLBACK_ATTEMPTS,
+            agent_run_memory_aware_runtime_requirement_digest(descriptor),
+            MEMORY_AWARE_RUNTIME_REQUIREMENT_DIGEST,
         )
 
     def test_descriptor_and_payload_are_immutable_and_own_their_snapshot(self) -> None:
@@ -175,22 +168,16 @@ class MemoryAwareAgentRunRequirementDescriptorTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             descriptor.payload["provider_id"] = "ai.example.agent.changed"
 
-    def test_closed_payload_rejects_missing_and_extra_fields(self) -> None:
+    def test_fixed_fields_reject_drift_and_wrong_types_including_bool(self) -> None:
+        class TextSubclass(str):
+            pass
+
         payload = golden_requirement_payload()
         missing = dict(payload)
         del missing["memory_recall_role"]
-        extra = {**payload, "move_limit": None}
-
-        for candidate in (missing, extra):
-            with (
-                self.subTest(candidate=candidate),
-                self.assertRaises(AgentRunMemoryAwareContractValidationError),
-            ):
-                AgentRunMemoryAwareRuntimeRequirementDescriptor.from_payload(candidate)
-
-    def test_fixed_fields_reject_drift_and_wrong_types_including_bool(self) -> None:
-        payload = golden_requirement_payload()
         mutations = (
+            missing,
+            {**payload, "move_limit": None},
             {**payload, "schema_id": "agent.run.runtime_requirement.v1"},
             {**payload, "schema_version": True},
             {**payload, "execution_profile": "agent.run.single_move.model_only.v1"},
@@ -207,21 +194,6 @@ class MemoryAwareAgentRunRequirementDescriptorTests(unittest.TestCase):
             {**payload, "accepted_base_block_registration_attempts": True},
             {**payload, "accepted_bound_recall_callback_attempts": 0},
             {**payload, "accepted_bound_model_callback_attempts": 2},
-        )
-
-        for mutation in mutations:
-            with (
-                self.subTest(mutation=mutation),
-                self.assertRaises(AgentRunMemoryAwareContractValidationError),
-            ):
-                AgentRunMemoryAwareRuntimeRequirementDescriptor.from_payload(mutation)
-
-    def test_provider_identities_are_bounded_exact_builtin_identifiers(self) -> None:
-        class TextSubclass(str):
-            pass
-
-        payload = golden_requirement_payload()
-        mutations = (
             {**payload, "provider_id": " Agent.Provider "},
             {**payload, "provider_plugin_id": "ai.example-agent"},
             {**payload, "provider_id": "a." + ("b" * 254)},
@@ -234,19 +206,6 @@ class MemoryAwareAgentRunRequirementDescriptorTests(unittest.TestCase):
                 self.assertRaises(AgentRunMemoryAwareContractValidationError),
             ):
                 AgentRunMemoryAwareRuntimeRequirementDescriptor.from_payload(mutation)
-
-    def test_golden_digest_is_exact_and_uses_canonical_payload(self) -> None:
-        descriptor = requirement_descriptor()
-
-        self.assertEqual(
-            independent_digest(descriptor.payload),
-            MEMORY_AWARE_RUNTIME_REQUIREMENT_DIGEST,
-        )
-        self.assertEqual(descriptor.digest, MEMORY_AWARE_RUNTIME_REQUIREMENT_DIGEST)
-        self.assertEqual(
-            agent_run_memory_aware_runtime_requirement_digest(descriptor),
-            MEMORY_AWARE_RUNTIME_REQUIREMENT_DIGEST,
-        )
 
 
 def requirement_descriptor() -> AgentRunMemoryAwareRuntimeRequirementDescriptor:
