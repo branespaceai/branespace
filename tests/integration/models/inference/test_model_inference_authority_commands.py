@@ -13,6 +13,7 @@ from branespace.app.services.models.inference import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from tests.support.capabilities.admission import INERT_CALLER_SOURCE, activate_capability_fixtures
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
     SCOPED_MODEL_CONNECTION_TYPE_ID,
@@ -22,10 +23,7 @@ from tests.support.models.scoped_authority import (
     SCOPED_MODEL_PROVIDER_PLUGIN_ID,
     scoped_fixture,
 )
-from tests.support.plugins.lifecycle import (
-    install_enable_activate_plugin,
-    write_manifest,
-)
+from tests.support.plugins.lifecycle import write_manifest
 
 NON_MODEL_CALLER_PLUGIN_ID = "ai.branespace.fixture.non_model_caller"
 
@@ -144,8 +142,8 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
 
     def test_grant_requires_active_caller_that_declares_model_infer(self) -> None:
         write_non_model_caller_fixture(self.plugin_source_root)
-        install_enable_activate_plugin(
-            self.app_home, NON_MODEL_CALLER_PLUGIN_ID, self.plugin_source_root
+        activate_capability_fixtures(
+            self.app_home, self.plugin_source_root, (NON_MODEL_CALLER_PLUGIN_ID,)
         )
 
         with self.assertRaisesRegex(
@@ -178,7 +176,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
         provider_id = "ai.branespace.fixture.no_authority_provider.default"
         plugin_id = "ai.branespace.fixture.no_authority_provider"
         write_model_provider_without_authority(self.plugin_source_root, plugin_id, provider_id)
-        install_enable_activate_plugin(self.app_home, plugin_id, self.plugin_source_root)
+        activate_capability_fixtures(self.app_home, self.plugin_source_root, (plugin_id,))
 
         with self.assertRaisesRegex(
             ModelInferenceAuthorityCommandError,
@@ -201,19 +199,7 @@ def write_non_model_caller_fixture(source_root: Path) -> Path:
         provides=[],
         requires=[],
     )
-    (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    return None",
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
+    (plugin_dir / f"{module_name}.py").write_text(INERT_CALLER_SOURCE, encoding="utf-8")
     return plugin_dir / "plugin.json"
 
 
@@ -232,27 +218,23 @@ def write_model_provider_without_authority(
         requires=[],
     )
     (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME",
-                "",
-                "",
-                "def handle_model_infer(request):",
-                "    return {'ok': True}",
-                "",
-                "",
-                "def register(context):",
-                "    context.provide_capability(",
-                f"        provider_id={provider_id!r},",
-                "        capability_name=MODEL_INFER_CAPABILITY_NAME,",
-                "        risk_class='high',",
-                "        handler=handle_model_infer,",
-                "    )",
-                "",
-            )
-        ),
+        f"""from __future__ import annotations
+
+from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+
+
+def handle_model_infer(request):
+    return {{'ok': True}}
+
+
+def register(context):
+    context.provide_capability(
+        provider_id={provider_id!r},
+        capability_name=MODEL_INFER_CAPABILITY_NAME,
+        risk_class='high',
+        handler=handle_model_infer,
+    )
+""",
         encoding="utf-8",
     )
     return plugin_dir / "plugin.json"
