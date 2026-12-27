@@ -36,6 +36,8 @@ _ORIGINAL_ENSURE_HOME = ensure_home
 _ORIGINAL_INITIALIZE_SELECTED_CORE = initialize_selected_core
 _ORIGINAL_ADMITTED_PROVIDER = admitted_provider
 _ORIGINAL_PUBLISH_BINDING = publish_binding
+_ORIGINAL_INITIALIZE_DATABASE = sqlite_manager.initialize_database
+_ORIGINAL_INITIALIZE_DATABASE_WITH_RESULT = sqlite_manager.initialize_database_with_result
 _ORIGINAL_LOAD_MIGRATIONS = load_migrations
 _ORIGINAL_RUN_MIGRATIONS = run_migrations
 _ORIGINAL_OS_REPLACE = os.replace
@@ -158,15 +160,27 @@ def sqlite_schema_home(root: Path | str, *, directory: str = ".branespace") -> P
     raw_home = root / directory
     eligible = _can_use_schema_template(root, raw_home)
     app_home = ensure_home(raw_home)
-    if not eligible or _home_has_existing_storage_state(app_home):
+    if (
+        not eligible
+        or sqlite_manager.initialize_database is not _ORIGINAL_INITIALIZE_DATABASE
+        or sqlite_manager.initialize_database_with_result
+        is not _ORIGINAL_INITIALIZE_DATABASE_WITH_RESULT
+        or sqlite_manager.connect_database is not connect_database
+        or _home_has_existing_storage_state(app_home)
+    ):
         sqlite_manager.initialize_database(app_home)
         return app_home
 
-    with (
-        _ensure_schema_template().open("rb") as source,
-        database_path(app_home).open("xb") as target,
-    ):
-        shutil.copyfileobj(source, target)
+    path = database_path(app_home)
+    with _ensure_schema_template().open("rb") as source:
+        target = path.open("xb")
+        try:
+            with target:
+                os.fchmod(target.fileno(), 0o600)
+                shutil.copyfileobj(source, target)
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
     return app_home
 
 
