@@ -258,33 +258,31 @@ class ComputerResourceContractTests(unittest.TestCase):
 
     def test_stream_rejects_noncanonical_base64_size_and_byte_count_drift(self) -> None:
         base = completed_response_payload(stdout=b"a")
-        invalid_base64 = ("YQ", "YQ===", "YQ==\n", "YR==", "_w==")
-        invalid: list[dict[str, object]] = []
-        for value in invalid_base64:
-            payload = completed_response_payload(stdout=b"a")
-            payload["stdout"]["data_base64"] = value  # type: ignore[index]
-            invalid.append(payload)
-        mismatched_count = completed_response_payload(stdout=b"a")
-        mismatched_count["stdout"]["byte_count"] = 0  # type: ignore[index]
-        invalid.append(mismatched_count)
-        bool_count = completed_response_payload(stdout=b"a")
-        bool_count["stdout"]["byte_count"] = True  # type: ignore[index]
-        invalid.append(bool_count)
-        overflow = completed_response_payload(
-            stdout=b"x" * (COMPUTER_EXECUTE_MAX_STREAM_BYTES + 1),
-        )
-        invalid.append(overflow)
-        invalid_complete = completed_response_payload(stdout=b"a")
-        invalid_complete["stdout"]["complete"] = 1  # type: ignore[index]
-        invalid.append(invalid_complete)
-
         self.assertEqual(base["stdout"]["data_base64"], "YQ==")  # type: ignore[index]
-        for index, payload in enumerate(invalid):
+        for field, value in (
+            ("data_base64", "YQ"),
+            ("data_base64", "YQ==="),
+            ("data_base64", "YQ==\n"),
+            ("data_base64", "YR=="),
+            ("data_base64", "_w=="),
+            ("byte_count", 0),
+            ("byte_count", True),
+            ("complete", 1),
+        ):
+            payload = completed_response_payload(stdout=b"a")
+            payload["stdout"][field] = value  # type: ignore[index]
             with (
-                self.subTest(case=index),
+                self.subTest(field=field, value=value),
                 self.assertRaises(ComputerExecutionContractValidationError),
             ):
                 validate_posix_computer_execution_response_payload(payload)
+
+        overflow = completed_response_payload(stdout=b"x" * (COMPUTER_EXECUTE_MAX_STREAM_BYTES + 1))
+        with (
+            self.subTest(case="stream overflow"),
+            self.assertRaises(ComputerExecutionContractValidationError),
+        ):
+            validate_posix_computer_execution_response_payload(overflow)
 
     def test_response_outcome_cross_field_matrix(self) -> None:
         valid = (
@@ -369,30 +367,29 @@ class ComputerResourceContractTests(unittest.TestCase):
         validate_windows_computer_execution_response_payload(exit_response)
 
     def test_termination_and_top_level_fields_are_strict(self) -> None:
-        invalid = []
-        for code in (-1, 256, 4_294_967_296, True):
+        for kind, code in (
+            ("exit_code", -1),
+            ("exit_code", 256),
+            ("exit_code", 4_294_967_296),
+            ("exit_code", True),
+            ("signal", 0),
+            ("signal", 128),
+            ("exception", 1),
+        ):
             payload = completed_response_payload()
-            payload["termination"] = {"kind": "exit_code", "code": code}
-            invalid.append(payload)
-        signal_zero = completed_response_payload()
-        signal_zero["termination"] = {"kind": "signal", "code": 0}
-        invalid.append(signal_zero)
-        signal_overflow = completed_response_payload()
-        signal_overflow["termination"] = {"kind": "signal", "code": 128}
-        invalid.append(signal_overflow)
-        wrong_kind = completed_response_payload()
-        wrong_kind["termination"] = {"kind": "exception", "code": 1}
-        invalid.append(wrong_kind)
-        extra = completed_response_payload()
-        extra["provider_id"] = "secret-provider"
-        invalid.append(extra)
-
-        for index, payload in enumerate(invalid):
+            payload["termination"] = {"kind": kind, "code": code}
             with (
-                self.subTest(case=index),
+                self.subTest(kind=kind, code=code),
                 self.assertRaises(ComputerExecutionContractValidationError),
             ):
                 validate_posix_computer_execution_response_payload(payload)
+
+        extra = completed_response_payload() | {"provider_id": "secret-provider"}
+        with (
+            self.subTest(case="extra field"),
+            self.assertRaises(ComputerExecutionContractValidationError),
+        ):
+            validate_posix_computer_execution_response_payload(extra)
 
         windows_dword = completed_response_payload()
         windows_dword["termination"] = {"kind": "exit_code", "code": 4_294_967_295}
