@@ -207,74 +207,41 @@ class WebShellProtocolTests(unittest.TestCase):
                     )
                 os.close(read_descriptor)
 
-    def test_duplicate_noncanonical_trailing_and_oversized_frames_fail(self) -> None:
-        cases = (
-            b'{"schema_id":"first","schema_id":"second"}',
-            json.dumps(
-                {
-                    "schema_id": "branespace.web_shell_server_ready.v1",
-                    "shell_origin": SHELL_ORIGIN,
-                },
-                indent=2,
-            ).encode(),
-        )
-        for payload in cases:
-            with self.subTest(payload=payload[:20]):
-                read_descriptor, write_descriptor = os.pipe()
-                os.write(write_descriptor, struct.pack(">I", len(payload)) + payload)
-                os.close(write_descriptor)
-                with self.assertRaises(WebShellProtocolError):
-                    receive_shell_ready_frame(
-                        read_descriptor,
-                        expected_shell_origin=SHELL_ORIGIN,
-                        timeout_seconds=1.0,
-                    )
-
-        read_descriptor, write_descriptor = os.pipe()
-        os.write(write_descriptor, struct.pack(">I", 20_000))
-        os.close(write_descriptor)
-        with self.assertRaisesRegex(WebShellProtocolError, "size"):
-            receive_shell_ready_frame(
-                read_descriptor,
-                expected_shell_origin=SHELL_ORIGIN,
-                timeout_seconds=1.0,
-            )
-
-        payload = (
+    def test_shell_ready_rejects_malformed_frames_and_times_out_on_open_pipes(self) -> None:
+        duplicate = b'{"schema_id":"first","schema_id":"second"}'
+        noncanonical = json.dumps(
+            {"schema_id": "branespace.web_shell_server_ready.v1", "shell_origin": SHELL_ORIGIN},
+            indent=2,
+        ).encode()
+        canonical = (
             b'{"schema_id":"branespace.web_shell_server_ready.v1",'
             b'"shell_origin":"http://127.0.0.1:49152"}'
         )
-        read_descriptor, write_descriptor = os.pipe()
-        os.write(write_descriptor, struct.pack(">I", len(payload)) + payload + b"x")
-        os.close(write_descriptor)
-        with self.assertRaisesRegex(WebShellProtocolError, "trailing"):
-            receive_shell_ready_frame(
-                read_descriptor,
-                expected_shell_origin=SHELL_ORIGIN,
-                timeout_seconds=1.0,
-            )
+        for label, size, payload, reason in (
+            ("duplicate", len(duplicate), duplicate, "not strict JSON"),
+            ("noncanonical", len(noncanonical), noncanonical, "not canonical JSON"),
+            ("oversized", 20_000, b"", "size"),
+            ("trailing", len(canonical), canonical + b"x", "trailing"),
+            ("truncated", 8, b"short", "ended early"),
+        ):
+            with self.subTest(frame=label):
+                read_fd, write_fd = os.pipe()
+                os.write(write_fd, struct.pack(">I", size) + payload)
+                os.close(write_fd)
+                with self.assertRaisesRegex(WebShellProtocolError, reason):
+                    receive_shell_ready_frame(
+                        read_fd, expected_shell_origin=SHELL_ORIGIN, timeout_seconds=1.0
+                    )
 
-    def test_truncated_and_timeout_frames_are_bounded(self) -> None:
-        read_descriptor, write_descriptor = os.pipe()
-        os.write(write_descriptor, struct.pack(">I", 8) + b"short")
-        os.close(write_descriptor)
-        with self.assertRaisesRegex(WebShellProtocolError, "ended early"):
-            receive_shell_ready_frame(
-                read_descriptor,
-                expected_shell_origin=SHELL_ORIGIN,
-                timeout_seconds=1.0,
-            )
-
-        read_descriptor, write_descriptor = os.pipe()
-        try:
-            with self.assertRaisesRegex(WebShellProtocolError, "timed out"):
-                receive_shell_ready_frame(
-                    read_descriptor,
-                    expected_shell_origin=SHELL_ORIGIN,
-                    timeout_seconds=0.01,
-                )
-        finally:
-            os.close(write_descriptor)
+        with self.subTest(frame="open silent pipe"):
+            read_fd, write_fd = os.pipe()
+            try:
+                with self.assertRaisesRegex(WebShellProtocolError, "timed out"):
+                    receive_shell_ready_frame(
+                        read_fd, expected_shell_origin=SHELL_ORIGIN, timeout_seconds=0.01
+                    )
+            finally:
+                os.close(write_fd)
 
     def test_parent_death_watcher_uses_pipe_eof(self) -> None:
         read_descriptor, write_descriptor = os.pipe()
