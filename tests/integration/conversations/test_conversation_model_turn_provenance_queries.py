@@ -60,109 +60,71 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
             app_home, turn = self._completed_turn(
                 Path(tmpdir), seed_text="seed provenance", input_text="private input text"
             )
+            message_id = turn.user_message_id or ""
+            original = sqlite_message_provenance(app_home, message_id)
+            output = sqlite_message_provenance(app_home, turn.model_output_message_id or "")
+            append_unrelated_relations(
+                app_home,
+                anchor_target_type="brane",
+                anchor_target_id=message_id,
+                count=MAX_CONVERSATION_LIMIT + 1,
+            )
+            filtered = sqlite_message_provenance(app_home, message_id)
 
-            input_result = sqlite_message_provenance(app_home, turn.user_message_id or "")
-            output_result = sqlite_message_provenance(app_home, turn.model_output_message_id or "")
+        for stage, result in (("original", original), ("filter before limit", filtered)):
+            with self.subTest(stage=stage):
+                self.assertIsNone(result.database_error)
+                self.assertTrue(result.found)
+                self.assertEqual(result.relation_count, 1)
+                relation = result.relations[0]
+                self.assertEqual(relation.relation_id, turn.input_provenance_relation_id)
+                self.assertEqual(
+                    relation.relation_type, "core.message.used_as_model_invocation_input"
+                )
+                self.assertEqual(relation.terminal_event_id, turn.terminal_event_id)
+                self.assertEqual(relation.terminal_event.terminal_state, "completed")
+                self.assertEqual(
+                    relation.terminal_event.selected_provider_id, SCOPED_MODEL_PROVIDER_ID
+                )
+                self.assertNotIn("private input text", repr(result))
 
-        self.assertIsNone(input_result.database_error)
-        self.assertTrue(input_result.found)
-        self.assertEqual(input_result.relation_count, 1)
+        self.assertEqual(output.relation_count, 1)
         self.assertEqual(
-            input_result.relations[0].relation_type,
-            "core.message.used_as_model_invocation_input",
+            output.relations[0].relation_type, "core.message.generated_by_model_invocation"
         )
-        self.assertEqual(input_result.relations[0].terminal_event_id, turn.terminal_event_id)
-        self.assertEqual(input_result.relations[0].terminal_event.terminal_state, "completed")
-        self.assertEqual(
-            input_result.relations[0].terminal_event.selected_provider_id,
-            SCOPED_MODEL_PROVIDER_ID,
-        )
-        self.assertEqual(output_result.relation_count, 1)
-        self.assertEqual(
-            output_result.relations[0].relation_type,
-            "core.message.generated_by_model_invocation",
-        )
-        self.assertNotIn("private input text", repr(input_result))
-        self.assertNotIn("scoped: private input text", repr(output_result))
+        self.assertNotIn("scoped: private input text", repr(output))
 
     def test_invocation_anchor_returns_linked_input_and_output_messages(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, turn = self._completed_turn(
                 Path(tmpdir), seed_text="seed invocation", input_text="invocation private text"
             )
-
-            result = sqlite_invocation_links(app_home, turn.terminal_event_id or "")
-
-        self.assertIsNone(result.database_error)
-        self.assertTrue(result.terminal_event.found)
-        self.assertEqual(result.terminal_event.terminal_state, "completed")
-        self.assertEqual(result.relation_count, 2)
-        self.assertEqual(
-            {relation.message_id for relation in result.relations},
-            {turn.user_message_id, turn.model_output_message_id},
-        )
-        self.assertNotIn("invocation private text", repr(result))
-        self.assertNotIn("scoped: invocation private text", repr(result))
-
-    def test_message_anchor_filters_provenance_relations_before_limit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, turn = self._completed_turn(
-                Path(tmpdir),
-                seed_text="seed noisy message",
-                input_text="noisy message private text",
-            )
-            append_unrelated_relations(
-                app_home,
-                anchor_target_type="brane",
-                anchor_target_id=turn.user_message_id or "",
-                count=MAX_CONVERSATION_LIMIT + 1,
-            )
-
-            result = sqlite_message_provenance(app_home, turn.user_message_id or "")
-
-        self.assertIsNone(result.database_error)
-        self.assertEqual(result.relation_count, 1)
-        self.assertEqual(
-            result.relations[0].relation_id,
-            turn.input_provenance_relation_id,
-        )
-        self.assertEqual(
-            result.relations[0].relation_type,
-            "core.message.used_as_model_invocation_input",
-        )
-        self.assertNotIn("noisy message private text", repr(result))
-
-    def test_invocation_anchor_filters_provenance_relations_before_limit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, turn = self._completed_turn(
-                Path(tmpdir),
-                seed_text="seed noisy invocation",
-                input_text="noisy invocation private text",
-            )
+            event_id = turn.terminal_event_id or ""
+            original = sqlite_invocation_links(app_home, event_id)
             append_unrelated_relations(
                 app_home,
                 anchor_target_type="event",
-                anchor_target_id=turn.terminal_event_id or "",
+                anchor_target_id=event_id,
                 count=MAX_CONVERSATION_LIMIT + 1,
             )
+            filtered = sqlite_invocation_links(app_home, event_id)
 
-            result = sqlite_invocation_links(app_home, turn.terminal_event_id or "")
-
-        self.assertIsNone(result.database_error)
-        self.assertEqual(result.relation_count, 2)
-        self.assertEqual(
-            {relation.relation_id for relation in result.relations},
-            {
-                turn.input_provenance_relation_id,
-                turn.output_provenance_relation_id,
-            },
-        )
-        self.assertEqual(
-            {relation.message_id for relation in result.relations},
-            {turn.user_message_id, turn.model_output_message_id},
-        )
-        self.assertNotIn("noisy invocation private text", repr(result))
-        self.assertNotIn("scoped: noisy invocation private text", repr(result))
+        for stage, result in (("original", original), ("filter before limit", filtered)):
+            with self.subTest(stage=stage):
+                self.assertIsNone(result.database_error)
+                self.assertTrue(result.terminal_event.found)
+                self.assertEqual(result.terminal_event.terminal_state, "completed")
+                self.assertEqual(result.relation_count, 2)
+                self.assertEqual(
+                    {relation.relation_id for relation in result.relations},
+                    {turn.input_provenance_relation_id, turn.output_provenance_relation_id},
+                )
+                self.assertEqual(
+                    {relation.message_id for relation in result.relations},
+                    {turn.user_message_id, turn.model_output_message_id},
+                )
+                self.assertNotIn("invocation private text", repr(result))
+                self.assertNotIn("scoped: invocation private text", repr(result))
 
     def test_missing_database_does_not_create_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
