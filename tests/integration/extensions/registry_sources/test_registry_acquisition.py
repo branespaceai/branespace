@@ -21,7 +21,7 @@ from branespace.app.runtime.registry_acquisition.profile import (
     encode,
 )
 from branespace.app.runtime.registry_acquisition.transport import RegistryFetcher
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -41,13 +41,13 @@ from branespace.app.services.extensions.registry_sources import (
     probe_plugin_registry_source,
     replace_plugin_registry_source,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.commands import CommandPolicyDenied
 from branespace.kernel.services.extensions.registry_acquisition.facts import (
     AcquisitionAuthorityError,
     read_state,
 )
+from tests.support.substrate.home import initialized_home
 from tests.unit.app.services.registry_acquisition.repository_fixture import (
     PLUGIN,
     REGISTRY,
@@ -66,12 +66,12 @@ def test_fetcher(origin):
 
 class RegistryAcquisitionTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory(prefix="branespace-acquisition-test-")
-        self.addCleanup(self.temporary.cleanup)
+        root = Path(
+            self.enterContext(tempfile.TemporaryDirectory(prefix="brane-acquisition-"))
+        ).resolve()
         if os.name == "nt":
-            self.addCleanup(shutil.rmtree, source_path_for_io(Path(self.temporary.name).resolve()))
-        self.home = ensure_home(Path(self.temporary.name).resolve() / "home")
-        initialize_selected_core(self.home)
+            self.addCleanup(shutil.rmtree, source_path_for_io(root))
+        self.home = initialized_home(root)
         selected = self.enterContext(select_core_storage(self.home))
         self.provider = selected.plugin_configuration_storage()
         self.repository = SignedRepository()
@@ -88,6 +88,7 @@ class RegistryAcquisitionTests(unittest.TestCase):
         )
         created = create_plugin_registry_source(
             home=self.home,
+            storage_provider=self.provider,
             kind=kind,
             base_url=origin,
             display_name="Disposable registry",
@@ -488,11 +489,13 @@ class RegistryAcquisitionTests(unittest.TestCase):
         )
         route = f"{PATH}/{self.source_id}/acquisition/"
         denied = TestClient(route_app(endpoint, allowed=False))
+        self.addCleanup(denied.close)
         response = denied.post(route + "install", content="not-json-private-sentinel")
         self.assertEqual(response.status_code, 401)
         self.assertEqual(self.repository.requests, [])
         self.trust()
         client = TestClient(route_app(endpoint))
+        self.addCleanup(client.close)
 
         def body():
             return {
