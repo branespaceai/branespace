@@ -63,16 +63,6 @@ class DomainRecordExternalAuthorityRuntimeFacetTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _descriptor(data_egress_class="local_process")
 
-    def test_registration_accepts_one_exact_context_provider(self) -> None:
-        context = _context()
-
-        _declare(context)
-
-        self.assertEqual(context.domain_record_external_authorities, (_descriptor(),))
-        authorities, error = typed_domain_record_external_authorities_from_context(context)
-        self.assertIsNone(error)
-        self.assertEqual(authorities, (_descriptor(),))
-
     def test_generic_registration_rejects_deferred_plugin_local_authority(self) -> None:
         context = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
 
@@ -107,6 +97,11 @@ class DomainRecordExternalAuthorityRuntimeFacetTests(unittest.TestCase):
     def test_runtime_contract_requires_exact_manifest_provider_handler_and_sidecar(self) -> None:
         context = _context()
         _declare(context)
+
+        self.assertEqual(context.domain_record_external_authorities, (_descriptor(),))
+        authorities, error = typed_domain_record_external_authorities_from_context(context)
+        self.assertIsNone(error)
+        self.assertEqual(authorities, (_descriptor(),))
 
         error = validate_domain_record_external_authority_runtime_contract(
             _activated(),
