@@ -38,10 +38,9 @@ from tests.unit.agents.runs._response_construction_fence import (
 class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        self.fixture = self._new_fixture("default")
 
     def test_success_claim_and_ack_scrub_without_result_publication(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         self.assertIs(
             fixture.production_owner._preproduction_result_destination(),
             fixture.result_destination,
@@ -84,7 +83,7 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         )
 
     def test_abandon_claim_and_ack_return_loss_replay_exact_evidence(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         exact_abandon = (
             abandonment._abandon_local_cli_sequential_response_construction_preproduction
         )
@@ -144,7 +143,7 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         self.assertEqual(fixture.result_destination._state, "abandoned")
 
     def test_result_journal_commit_before_state_and_owner_publication_replays(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         retained_journal = None
 
         def interrupted_deposit(
@@ -294,7 +293,7 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         self.assertIsNone(owner_fixture.owner._evidence)
 
     def test_foreign_destination_and_nonpristine_destination_reject_before_effects(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         foreign = self._new_fixture("foreign")
         with self.assertRaises(RuntimeError):
             _abandon_local_cli_sequential_response_construction_preproduction(
@@ -331,7 +330,7 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         self.assertIsNone(fixture.owner._shutdown_result)
 
     def test_premature_claim_and_incomplete_or_active_scope_retain_custody(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         with self.assertRaises(RuntimeError):
             fixture.claim()
         with self.assertRaises(TypeError):
@@ -361,7 +360,7 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
     def test_pending_and_acknowledged_abandon_replay_reject_foreign_lower_inputs(
         self,
     ) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         foreign = self._new_fixture("foreign-replay-inputs")
         self.assertTrue(fixture.abandon())
 
@@ -385,7 +384,7 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
             fixture.abandon()
 
     def test_wrong_thread_rejects_without_settlement(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         assert_foreign_thread_rejected(self, fixture.abandon, timeout=2)
         self.assertTrue(fixture.scope.active)
         self.assertIsNone(fixture.owner._shutdown_result)
@@ -399,10 +398,10 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
 
     @unittest.skipUnless(hasattr(os, "fork"), "fork is required")
     def test_forked_child_rejects_before_inherited_owner_lock(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         assert_fork_rejected(self, fixture.owner._lock, fixture.abandon)
 
-    def _new_fixture(self, name: str) -> _Fixture:
+    def _new_fixture(self, name: str = "default") -> _Fixture:
         return _Fixture(self, self.root / name)
 
 

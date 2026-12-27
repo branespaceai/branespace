@@ -53,10 +53,9 @@ PRIVATE_PATH_CANARY = "PRIVATE_RUNTIME_PATH_CANARY"
 class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
-        self.fixture = self._new_fixture("default")
 
     def test_success_orders_full_fence_and_rejects_premature_ack(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         events: list[str] = []
         original_begin = ComputerExecutionProcessGates.begin_shutdown
         original_finish = ComputerExecutionProcessGates.finish_shutdown
@@ -106,7 +105,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
             fixture.result_destination._claim_runtime_fence_result_retained_receipt()
 
     def test_destination_binding_is_mandatory_exact_and_bound_before_effects(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         foreign = self._new_fixture("foreign")
         self.assertIs(
             _require_local_cli_sequential_response_construction_process_gates(
@@ -152,7 +151,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         )
 
     def test_wrong_runtime_scope_gates_binding_and_destination_reject(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         other = self._new_fixture("other")
         exact = dict(
             binding=fixture.binding,
@@ -178,7 +177,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         self.assertIs(other.scope.active, True)
 
     def test_incomplete_process_gate_retains_runtime_until_retry(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         incomplete = ComputerExecutionProcessGateShutdownResult(
             state=ComputerExecutionProcessGateShutdownState.INCOMPLETE,
             active_http_leases=1,
@@ -198,7 +197,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         self.assertIs(fixture.settle(), True)
 
     def test_settle_withholds_proof_inside_exact_runtime_scope_callback(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         callback_events: list[str] = []
 
         def attempt_reentrant_settle() -> None:
@@ -274,7 +273,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         self.assertEqual(registry_cycles, 1)
 
     def test_extra_scope_interruption_is_retained_and_closed_on_retry(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         registry = fixture.binding._runtime_stop_binding._operation_scope_registry
         extra_scope = registry.open_scope()
         with _interrupt_revoke(extra_scope):
@@ -284,7 +283,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         self.assertEqual(self._registry_scope_count(fixture.binding), 0)
 
     def test_runtime_binding_stops_original_registry_after_runtime_field_swap(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         original_registry = fixture.binding._runtime_stop_binding._operation_scope_registry
         replacement_registry = PluginRuntimeOperationScopeRegistry()
         fixture.runtime._operation_scope_registry = replacement_registry
@@ -407,6 +406,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         self.assertIsNone(result_destination._result_retention_pair[1])
 
     def test_result_verifier_deposit_rejects_foreign_and_stale_inputs(self) -> None:
+        default = self._new_fixture()
         fence = RuntimeFence(self, self.root / PRIVATE_PATH_CANARY / "verifier-deposit")
         binding = fence.binding
         result_destination = _open_local_cli_response_construction_result_handoff()
@@ -427,7 +427,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         with self.assertRaises((TypeError, RuntimeError)):
             destination_binding._deposit_result_retention_verifier(
                 bootstrap_verifier=bootstrap_verifier,
-                fence_verifier=self.fixture.destination_binding._retention_verifier,
+                fence_verifier=default.destination_binding._retention_verifier,
                 retention_binding=destination_binding._retention_binding,
             )
         result_destination._bind_runtime_fence(runtime_binding=binding)
@@ -485,7 +485,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
                 self.assertTrue(owner._acknowledged)
 
     def test_foreign_or_unclaimed_evidence_is_rejected(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         other = self._new_fixture("evidence-foreign")
         self.assertIs(fixture.settle(), True)
         self.assertIs(other.settle(), True)
@@ -502,7 +502,7 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         fixture.require(evidence)
 
     def test_owner_objects_are_thread_local_noncopyable_and_redacted(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         assert_foreign_thread_rejected(self, fixture.settle)
         self.assertIs(fixture.settle(), True)
         evidence = fixture.claim()
@@ -528,23 +528,20 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
 
     @unittest.skipUnless(hasattr(os, "fork"), "fork is required")
     def test_forked_child_rejects_before_inherited_owner_lock(self) -> None:
-        fixture = self.fixture
+        fixture = self._new_fixture()
         assert_fork_rejected(self, fixture.owner._lock, fixture.settle)
 
     def test_contract_excludes_database_output_and_lower_private_repair(self) -> None:
+        owner = self._new_fixture().owner
         forbidden = {"event_connection", "database", "db", "output", "stdout", "stderr"}
-        self.assertTrue(
-            forbidden.isdisjoint(inspect.signature(self.fixture.owner._settle).parameters)
-        )
-        self.assertTrue(
-            forbidden.isdisjoint(inspect.signature(self.fixture.owner._bind).parameters)
-        )
+        self.assertTrue(forbidden.isdisjoint(inspect.signature(owner._settle).parameters))
+        self.assertTrue(forbidden.isdisjoint(inspect.signature(owner._bind).parameters))
         source = inspect.getsource(fence_module)
         self.assertNotIn("object.__getattribute__", source)
         self.assertNotIn("_repair_interrupted_runtime_registry", source)
         self.assertNotIn("_exact_runtime_stopped", source)
 
-    def _new_fixture(self, name: str) -> _Fixture:
+    def _new_fixture(self, name: str = "default") -> _Fixture:
         return _Fixture(self, self.root / PRIVATE_PATH_CANARY / name)
 
     @staticmethod
