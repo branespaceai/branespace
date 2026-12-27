@@ -106,60 +106,39 @@ class ModelInferenceContractTests(unittest.TestCase):
             )
 
     def test_request_rejects_semantic_drift_without_echoing_values(self) -> None:
-        invalid_payloads = (
-            {},
-            {"schema_version": 2, "input": [{"type": "text", "text": "hello"}]},
-            {"schema_version": True, "input": [{"type": "text", "text": "hello"}]},
-            {"schema_version": 1, "input": []},
-            {"schema_version": 1, "input": [{"type": "image", "text": "secret-token-123"}]},
-            {"schema_version": 1, "input": [{"type": "text", "text": ""}]},
-            {
-                "schema_version": 1,
-                "input": [{"type": "text", "text": "secret-token-123", "extra": True}],
-            },
-            {
-                "schema_version": 1,
-                "input": [{"type": "text", "text": "hello"}],
-                "generation": {"temperature": 0.0},
-            },
-            {
-                "schema_version": 1,
-                "input": [{"type": "text", "text": "hello"}],
-                "metadata": {"correlation_id": "secret-token-123"},
-            },
-            {
-                "schema_version": 1,
-                "input": [{"type": "text", "text": "hello"}],
-                "unexpected": "secret-token-123",
-            },
-        )
-
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(
-                    ModelInferenceContractValidationError,
-                ) as raised,
-            ):
-                ModelInferenceRequest.from_payload(payload)
-
-            self.assertNotIn("secret-token-123", str(raised.exception))
-
-    def test_request_rejects_lone_surrogates(self) -> None:
-        invalid_payloads = (
-            text_request_payload("invalid\ud800text"),
-            {
-                **text_request_payload(),
-                "model": {"requested_model_id": "invalid\udfffmodel"},
-            },
-        )
-
-        for payload in invalid_payloads:
-            with (
-                self.subTest(payload=payload),
-                self.assertRaises(ModelInferenceContractValidationError),
-            ):
-                ModelInferenceRequest.from_payload(payload)
+        for case, payload in (
+            ("empty request", {}),
+            ("schema version", {**text_request_payload(), "schema_version": 2}),
+            ("boolean version", {**text_request_payload(), "schema_version": True}),
+            ("empty inputs", {"schema_version": 1, "input": []}),
+            (
+                "image",
+                {"schema_version": 1, "input": [{"type": "image", "text": "secret-token-123"}]},
+            ),
+            ("empty text", text_request_payload("")),
+            (
+                "extra input field",
+                {
+                    "schema_version": 1,
+                    "input": [{"type": "text", "text": "secret-token-123", "extra": True}],
+                },
+            ),
+            ("generation", {**text_request_payload(), "generation": {"temperature": 0.0}}),
+            (
+                "metadata",
+                {**text_request_payload(), "metadata": {"correlation_id": "secret-token-123"}},
+            ),
+            ("unexpected", {**text_request_payload(), "unexpected": "secret-token-123"}),
+            ("text surrogate", text_request_payload("invalid\ud800text")),
+            (
+                "model surrogate",
+                {**text_request_payload(), "model": {"requested_model_id": "invalid\udfffmodel"}},
+            ),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaises(ModelInferenceContractValidationError) as raised:
+                    ModelInferenceRequest.from_payload(payload)
+                self.assertNotIn("secret-token-123", str(raised.exception))
 
     def test_response_accepts_text_output_and_freezes_it(self) -> None:
         payload = text_response_payload()
@@ -207,68 +186,46 @@ class ModelInferenceContractTests(unittest.TestCase):
             )
 
     def test_response_rejects_semantic_drift_without_echoing_values(self) -> None:
-        invalid_payloads = (
-            {},
-            {"schema_version": 2, "output": [{"type": "text", "text": "hello"}]},
-            {"schema_version": 1, "output": []},
-            {"schema_version": 1, "output": [{"type": "image", "text": "secret-token-123"}]},
-            {
-                "schema_version": 1,
-                "output": [{"type": "text", "text": "hello", "extra": "secret-token-123"}],
-            },
-            {
-                "schema_version": 1,
-                "output": [{"type": "text", "text": "hello"}],
-                "stop_reason": "secret-token-123",
-            },
-            {
-                "schema_version": 1,
-                "output": [{"type": "text", "text": "hello"}],
-                "usage": {"raw_secret": "secret-token-123"},
-            },
-            {
-                "schema_version": 1,
-                "output": [{"type": "text", "text": "hello"}],
-                "provider_trace": {"raw_header": "secret-token-123"},
-            },
-            {
-                "schema_version": 1,
-                "output": [{"type": "text", "text": "hello"}],
-                "raw_secret": "secret-token-123",
-            },
-        )
+        def output() -> dict[str, object]:
+            return {"schema_version": 1, "output": [{"type": "text", "text": "hello"}]}
 
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(
-                    ModelInferenceContractValidationError,
-                ) as raised,
-            ):
-                ModelInferenceResponse.from_payload(payload)
-
-            self.assertNotIn("secret-token-123", str(raised.exception))
-
-    def test_response_rejects_lone_surrogates(self) -> None:
-        invalid_payloads = (
-            text_response_payload("invalid\ud800text"),
-            {
-                **text_response_payload(),
-                "provider_trace": {
-                    "provider_id": "invalid\udfffprovider",
-                    "provider_plugin_id": "ai.branespace.fixture.provider",
-                    "request_schema": MODEL_INFER_REQUEST_SCHEMA_ID,
-                    "response_schema": MODEL_INFER_RESPONSE_SCHEMA_ID,
+        for case, payload in (
+            ("empty response", {}),
+            ("schema version", {**output(), "schema_version": 2}),
+            ("empty outputs", {"schema_version": 1, "output": []}),
+            (
+                "image",
+                {"schema_version": 1, "output": [{"type": "image", "text": "secret-token-123"}]},
+            ),
+            (
+                "extra output field",
+                {
+                    "schema_version": 1,
+                    "output": [{"type": "text", "text": "hello", "extra": "secret-token-123"}],
                 },
-            },
-        )
-
-        for payload in invalid_payloads:
-            with (
-                self.subTest(payload=payload),
-                self.assertRaises(ModelInferenceContractValidationError),
-            ):
-                ModelInferenceResponse.from_payload(payload)
+            ),
+            ("stop reason", {**output(), "stop_reason": "secret-token-123"}),
+            ("usage", {**output(), "usage": {"raw_secret": "secret-token-123"}}),
+            ("provider trace", {**output(), "provider_trace": {"raw_header": "secret-token-123"}}),
+            ("unexpected", {**output(), "raw_secret": "secret-token-123"}),
+            ("text surrogate", text_response_payload("invalid\ud800text")),
+            (
+                "provider surrogate",
+                {
+                    **text_response_payload(),
+                    "provider_trace": {
+                        "provider_id": "invalid\udfffprovider",
+                        "provider_plugin_id": "ai.branespace.fixture.provider",
+                        "request_schema": MODEL_INFER_REQUEST_SCHEMA_ID,
+                        "response_schema": MODEL_INFER_RESPONSE_SCHEMA_ID,
+                    },
+                },
+            ),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaises(ModelInferenceContractValidationError) as raised:
+                    ModelInferenceResponse.from_payload(payload)
+                self.assertNotIn("secret-token-123", str(raised.exception))
 
 
 if __name__ == "__main__":
