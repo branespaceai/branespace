@@ -33,6 +33,7 @@ from branespace.surfaces.http.features.extensions.domain_records.contracts impor
     DomainRecordTypeCatalogProjection,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
 
 from . import test_domain_record_commands as record_fixture
@@ -40,7 +41,7 @@ from . import test_domain_record_commands as record_fixture
 AUTHORIZATION = {"Authorization": "Bearer domain-record-test"}
 
 
-class HttpDomainRecordTests(unittest.TestCase):
+class HttpDomainRecordTests(LocalHttpTestCase):
     def test_multiline_notes_keep_canonical_text_through_create_replace_read_and_replay(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         app_home = initialized_home(root)
@@ -132,7 +133,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         endpoint = _Endpoint()
         endpoint.read = Mock(side_effect=DomainRecordEndpointConflict("private sentinel"))
         endpoint.replace = Mock(side_effect=DomainRecordEndpointConflict("private sentinel"))
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         expected = {
             "mode_id": "local",
             "settings_revision": None,
@@ -171,7 +172,7 @@ class HttpDomainRecordTests(unittest.TestCase):
 
     def test_catalog_is_joined_authorized_and_no_store(self) -> None:
         endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint)).get(
+        response = self.client(_route_app(endpoint)).get(
             "/api/v1/domain-record-types",
             headers=AUTHORIZATION,
         )
@@ -185,7 +186,7 @@ class HttpDomainRecordTests(unittest.TestCase):
 
     def test_authority_precedes_body_read_and_parse(self) -> None:
         endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint, allowed=False)).post(
+        response = self.client(_route_app(endpoint, allowed=False)).post(
             "/api/v1/domain-records/create",
             headers=AUTHORIZATION,
             content='{"private-sentinel":',
@@ -198,37 +199,47 @@ class HttpDomainRecordTests(unittest.TestCase):
 
     def test_create_uses_fixed_body_scope_and_exact_idempotency(self) -> None:
         endpoint = _Endpoint()
-        action_id = str(uuid.uuid4())
-        response = TestClient(_route_app(endpoint)).post(
-            "/api/v1/domain-records/create",
-            headers=AUTHORIZATION | {"Idempotency-Key": action_id},
-            json=_create_body(action_id),
-        )
+        client = self.client(_route_app(endpoint))
+        for matches in (False, True):
+            with self.subTest(idempotency_key_matches=matches):
+                endpoint.create_calls.clear()
+                action_id = str(uuid.uuid4())
+                key = action_id if matches else str(uuid.uuid4())
+                response = client.post(
+                    "/api/v1/domain-records/create",
+                    headers=AUTHORIZATION | {"Idempotency-Key": key},
+                    json=_create_body(action_id),
+                )
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                if not matches:
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertEqual(endpoint.create_calls, [])
+                    continue
 
-        self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertNotIn("example.item", str(response.request.url))
-        self.assertEqual(
-            response.json(),
-            {
-                "schema_version": 1,
-                "declaring_plugin_id": "ai.example.item",
-                "record_type_id": "example.item.v1",
-                "declaration_digest": "sha256:" + "a" * 64,
-                "action_id": action_id,
-                "result_state": "created",
-                "record_id": endpoint.record_id,
-                "revision": 1,
-                "lifecycle_state": "active",
-                "corpus_revision": 1,
-                "replayed": False,
-            },
-        )
-        self.assertEqual(endpoint.create_calls[0]["authority_scope"], "local-node:test")
+                self.assertEqual(response.status_code, 201, response.text)
+                self.assertNotIn("example.item", str(response.request.url))
+                self.assertEqual(
+                    response.json(),
+                    {
+                        "schema_version": 1,
+                        "declaring_plugin_id": "ai.example.item",
+                        "record_type_id": "example.item.v1",
+                        "declaration_digest": "sha256:" + "a" * 64,
+                        "action_id": action_id,
+                        "result_state": "created",
+                        "record_id": endpoint.record_id,
+                        "revision": 1,
+                        "lifecycle_state": "active",
+                        "corpus_revision": 1,
+                        "replayed": False,
+                    },
+                )
+                self.assertEqual(len(endpoint.create_calls), 1)
+                self.assertEqual(endpoint.create_calls[0]["authority_scope"], "local-node:test")
 
     def test_query_response_uses_records_and_omits_exhausted_cursor(self) -> None:
         endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint)).post(
+        response = self.client(_route_app(endpoint)).post(
             "/api/v1/domain-records/query",
             headers=AUTHORIZATION,
             json=_item_identity() | {"limit": 50},
@@ -241,7 +252,7 @@ class HttpDomainRecordTests(unittest.TestCase):
 
     def test_read_response_exposes_the_canonical_current_version_brane(self) -> None:
         endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint)).post(
+        response = self.client(_route_app(endpoint)).post(
             "/api/v1/domain-records/read",
             headers=AUTHORIZATION,
             json=_item_identity() | {"record_id": endpoint.record_id},
@@ -251,114 +262,56 @@ class HttpDomainRecordTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(response.json()["version_brane_id"], endpoint.version_brane_id)
 
-    def test_mutation_rejects_header_action_mismatch_without_dispatch(self) -> None:
-        endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint)).post(
-            "/api/v1/domain-records/create",
-            headers=AUTHORIZATION | {"Idempotency-Key": str(uuid.uuid4())},
-            json=_create_body(str(uuid.uuid4())),
-        )
-
-        self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(endpoint.create_calls, [])
-
     def test_inspect_action_uses_exact_read_only_correlation_and_no_store(self) -> None:
         endpoint = _Endpoint()
-        action_id = str(uuid.uuid4())
-        request_digest = "sha256:" + "b" * 64
-        authority_scope_digest = "sha256:" + "d" * 64
-        response = TestClient(_route_app(endpoint)).post(
-            "/api/v1/domain-records/inspect-action",
-            headers=AUTHORIZATION,
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "action_id": action_id,
-                "request_digest": request_digest,
-                "authority_scope_digest": authority_scope_digest,
-            },
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            endpoint.inspect_calls,
-            [
-                {
+        client = self.client(_route_app(endpoint))
+        for case in ("invalid scope", "missing", "tombstoned"):
+            with self.subTest(case=case):
+                endpoint.inspect_calls.clear()
+                endpoint.inspected_record = None
+                if case == "tombstoned":
+                    endpoint.inspected_record = DomainRecordActionInspectionRecordProjection(
+                        record_id=endpoint.record_id, revision=3, lifecycle_state="tombstoned"
+                    )
+                request = {
                     "declaring_plugin_id": "ai.example.item",
-                    "action_id": action_id,
-                    "request_digest": request_digest,
-                    "authority_scope_digest": authority_scope_digest,
+                    "action_id": str(uuid.uuid4()),
+                    "request_digest": "sha256:" + "b" * 64,
+                    "authority_scope_digest": "sha256:" + "d" * 64,
                 }
-            ],
-        )
-        self.assertEqual(
-            response.json(),
-            {
-                "schema_version": 1,
-                "declaring_plugin_id": "ai.example.item",
-                "authority_kind": "external_provider",
-                "action_id": action_id,
-                "request_digest": request_digest,
-                "authority_scope_digest": authority_scope_digest,
-                "inspection_state": "missing",
-                "corpus_revision": 7,
-            },
-        )
+                if case == "invalid scope":
+                    request["authority_scope_digest"] = "not-a-scope-digest"
+                response = client.post(
+                    "/api/v1/domain-records/inspect-action", headers=AUTHORIZATION, json=request
+                )
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                if case == "invalid scope":
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertEqual(endpoint.inspect_calls, [])
+                    continue
 
-    def test_inspect_action_rejects_invalid_scope_digest_before_endpoint(self) -> None:
-        endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint)).post(
-            "/api/v1/domain-records/inspect-action",
-            headers=AUTHORIZATION,
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "action_id": str(uuid.uuid4()),
-                "request_digest": "sha256:" + "b" * 64,
-                "authority_scope_digest": "not-a-scope-digest",
-            },
-        )
-
-        self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(endpoint.inspect_calls, [])
-
-    def test_inspect_action_record_is_strict_minimal_mutation_identity(self) -> None:
-        endpoint = _Endpoint()
-        endpoint.inspected_record = DomainRecordActionInspectionRecordProjection(
-            record_id=endpoint.record_id,
-            revision=3,
-            lifecycle_state="tombstoned",
-        )
-        action_id = str(uuid.uuid4())
-        response = TestClient(_route_app(endpoint)).post(
-            "/api/v1/domain-records/inspect-action",
-            headers=AUTHORIZATION,
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "action_id": action_id,
-                "request_digest": "sha256:" + "b" * 64,
-                "authority_scope_digest": "sha256:" + "d" * 64,
-            },
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            response.json()["record"],
-            {
-                "record_id": endpoint.record_id,
-                "revision": 3,
-                "lifecycle_state": "tombstoned",
-            },
-        )
-        self.assertNotIn("label", response.json()["record"])
-        self.assertNotIn("summary", response.json()["record"])
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(endpoint.inspect_calls, [request])
+                expected = {
+                    **request,
+                    "schema_version": 1,
+                    "authority_kind": "external_provider",
+                    "inspection_state": "missing",
+                    "corpus_revision": 7,
+                }
+                if case == "tombstoned":
+                    expected["record"] = {
+                        "record_id": endpoint.record_id,
+                        "revision": 3,
+                        "lifecycle_state": "tombstoned",
+                    }
+                self.assertEqual(response.json(), expected)
 
     def test_external_outcome_unknown_returns_exact_recovery_custody(self) -> None:
         endpoint = _Endpoint()
         endpoint.outcome_unknown = True
         action_id = str(uuid.uuid4())
-        response = TestClient(_route_app(endpoint)).post(
+        response = self.client(_route_app(endpoint)).post(
             "/api/v1/domain-records/create",
             headers=AUTHORIZATION | {"Idempotency-Key": action_id},
             json=_create_body(action_id),
@@ -390,7 +343,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         )
 
     def test_mutation_routes_document_the_typed_outcome_unknown_recovery(self) -> None:
-        schema = TestClient(_route_app(_Endpoint())).get("/openapi.json").json()
+        schema = self.client(_route_app(_Endpoint())).get("/openapi.json").json()
         expected_reference = "#/components/schemas/DomainRecordMutationOutcomeUnknownResponse"
         for operation in ("create", "replace", "tombstone"):
             with self.subTest(operation=operation):
@@ -407,7 +360,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         endpoint.outcome_unknown = True
         endpoint.request_digest = "invalid-correlation-must-not-escape"
         action_id = str(uuid.uuid4())
-        response = TestClient(_route_app(endpoint)).post(
+        response = self.client(_route_app(endpoint)).post(
             "/api/v1/domain-records/create",
             headers=AUTHORIZATION | {"Idempotency-Key": action_id},
             json=_create_body(action_id),
