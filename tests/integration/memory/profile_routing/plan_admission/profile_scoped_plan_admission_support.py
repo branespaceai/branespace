@@ -18,6 +18,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import dis
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.extensions.runtime import (
     MemoryActiveGenerationPinResolverReference,
+    PluginRuntimeLoadingResult,
     handler_ready_active_capabilities,
     load_plugin_runtime_providers,
     mount_plugin_runtime,
@@ -519,182 +520,60 @@ def _second_provider_callback_drift(
 
 
 def _equal_memory_route_reference_replacement(
-    fixture: _ProfilePinFixture,
-    *,
-    replacement_kind: str,
+    fixture: _ProfilePinFixture, *, replacement_kind: str
 ) -> _DriftControl:
+    runtime = fixture.runtime
+    plugin_id = pin_fixtures.MEMORY_PLUGIN_ID
+    provider_id = pin_fixtures.RECALL_PROVIDER_ID
     if replacement_kind == "provider":
-        registry = fixture.runtime.active_capabilities
-        buckets = object.__getattribute__(registry, "_descriptors_by_capability")
-        bucket = buckets[MEMORY_RECALL_CAPABILITY_NAME]
-        original = next(
-            descriptor
-            for descriptor in bucket
-            if descriptor.provider_id == pin_fixtures.RECALL_PROVIDER_ID
+        return _provider_replacement(runtime, MEMORY_RECALL_CAPABILITY_NAME, provider_id)
+    if replacement_kind == "activation":
+        activation = next(v for v in runtime.activated_manifest_digests if v.plugin_id == plugin_id)
+        return _tuple_reference_replacement(runtime, "activated_manifest_digests", activation)
+    if replacement_kind == "sidecar":
+        sidecar = next(
+            v
+            for v in runtime.provider_contract_sidecars
+            if v.provider_id == provider_id and v.contract_digest == MEMORY_RECALL_CONTRACT_DIGEST
         )
-        replacement = replace(original)
-
-        def mutate_provider() -> None:
-            bucket.remove(original)
-            bucket.add(replacement)
-
-        def restore_provider() -> None:
-            bucket.remove(replacement)
-            bucket.add(original)
-
-        control = _DriftControl(mutate=mutate_provider, restore=restore_provider)
-    elif replacement_kind == "activation":
-        original_values = fixture.runtime.activated_manifest_digests
-        original = next(
-            activation
-            for activation in original_values
-            if activation.plugin_id == pin_fixtures.MEMORY_PLUGIN_ID
-        )
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="activated_manifest_digests",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
-        )
-    elif replacement_kind == "sidecar":
-        original_values = fixture.runtime.provider_contract_sidecars
-        original = next(
-            sidecar
-            for sidecar in original_values
-            if sidecar.provider_id == pin_fixtures.RECALL_PROVIDER_ID
-            and sidecar.contract_digest == MEMORY_RECALL_CONTRACT_DIGEST
-        )
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="provider_contract_sidecars",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
-        )
-    elif replacement_kind == "load_result":
-        original_values = fixture.runtime.plugin_results
-        original = next(
-            result
-            for result in original_values
-            if result.plugin_id == pin_fixtures.MEMORY_PLUGIN_ID
-        )
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="plugin_results",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
-        )
-    elif replacement_kind == "handler":
-        original_values = fixture.runtime.provider_handlers
-        original = next(
-            handler
-            for handler in original_values
-            if handler.provider_id == pin_fixtures.RECALL_PROVIDER_ID
-        )
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="provider_handlers",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
-        )
-    else:
-        raise AssertionError(f"unsupported Memory route replacement: {replacement_kind}")
-    if replacement != original or replacement is original:
-        raise AssertionError("route replacement must be equal but identity-distinct")
-    return control
+        return _tuple_reference_replacement(runtime, "provider_contract_sidecars", sidecar)
+    if replacement_kind == "load_result":
+        result = next(v for v in runtime.plugin_results if v.plugin_id == plugin_id)
+        return _tuple_reference_replacement(runtime, "plugin_results", result)
+    if replacement_kind == "handler":
+        handler = next(v for v in runtime.provider_handlers if v.provider_id == provider_id)
+        return _tuple_reference_replacement(runtime, "provider_handlers", handler)
+    raise AssertionError(f"unsupported Memory route replacement: {replacement_kind}")
 
 
 def _equal_retention_route_reference_replacement(
-    fixture: _ProfilePinFixture,
-    *,
-    replacement_kind: str,
+    fixture: _ProfilePinFixture, *, replacement_kind: str
 ) -> _DriftControl:
+    runtime = fixture.runtime
+    plugin_id = MODEL_PROVIDER_PLUGIN_ID
     provider_id = MODEL_INFER_PROVIDER_ID
-    provider_plugin_id = MODEL_PROVIDER_PLUGIN_ID
     if replacement_kind == "provider":
-        registry = fixture.runtime.active_capabilities
-        buckets = object.__getattribute__(registry, "_descriptors_by_capability")
-        bucket = buckets[MODEL_INFER_CAPABILITY_NAME]
-        original = next(
-            descriptor for descriptor in bucket if descriptor.provider_id == provider_id
+        return _provider_replacement(runtime, MODEL_INFER_CAPABILITY_NAME, provider_id)
+    if replacement_kind == "activation":
+        activation = next(v for v in runtime.activated_manifest_digests if v.plugin_id == plugin_id)
+        return _tuple_reference_replacement(runtime, "activated_manifest_digests", activation)
+    if replacement_kind == "sidecar":
+        sidecar = next(
+            v for v in runtime.provider_contract_sidecars if v.provider_id == provider_id
         )
-        replacement = replace(original)
-
-        def mutate_provider() -> None:
-            bucket.remove(original)
-            bucket.add(replacement)
-
-        def restore_provider() -> None:
-            bucket.remove(replacement)
-            bucket.add(original)
-
-        control = _DriftControl(mutate=mutate_provider, restore=restore_provider)
-    elif replacement_kind == "activation":
-        original_values = fixture.runtime.activated_manifest_digests
-        original = next(value for value in original_values if value.plugin_id == provider_plugin_id)
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="activated_manifest_digests",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
+        return _tuple_reference_replacement(runtime, "provider_contract_sidecars", sidecar)
+    if replacement_kind == "load_result":
+        result = next(v for v in runtime.plugin_results if v.plugin_id == plugin_id)
+        return _tuple_reference_replacement(runtime, "plugin_results", result)
+    if replacement_kind == "authority":
+        authority = next(
+            v for v in runtime.model_inference_authorities if v.provider_id == provider_id
         )
-    elif replacement_kind == "sidecar":
-        original_values = fixture.runtime.provider_contract_sidecars
-        original = next(value for value in original_values if value.provider_id == provider_id)
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="provider_contract_sidecars",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
-        )
-    elif replacement_kind == "load_result":
-        original_values = fixture.runtime.plugin_results
-        original = next(value for value in original_values if value.plugin_id == provider_plugin_id)
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="plugin_results",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
-        )
-    elif replacement_kind == "handler":
-        original_values = fixture.runtime.provider_handlers
-        original = next(value for value in original_values if value.provider_id == provider_id)
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="provider_handlers",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
-        )
-    elif replacement_kind == "authority":
-        original_values = fixture.runtime.model_inference_authorities
-        original = next(value for value in original_values if value.provider_id == provider_id)
-        replacement = replace(original)
-        control = _tuple_reference_replacement(
-            fixture.runtime,
-            field_name="model_inference_authorities",
-            original_values=original_values,
-            original=original,
-            replacement=replacement,
-        )
-    elif replacement_kind == "handler_callable":
-        original = next(
-            value for value in fixture.runtime.provider_handlers if value.provider_id == provider_id
-        )
+        return _tuple_reference_replacement(runtime, "model_inference_authorities", authority)
+    if replacement_kind in ("handler", "handler_callable"):
+        original = next(v for v in runtime.provider_handlers if v.provider_id == provider_id)
+        if replacement_kind == "handler":
+            return _tuple_reference_replacement(runtime, "provider_handlers", original)
         original_callable = object.__getattribute__(original, "handler")
         replacement_callable = (
             (lambda _request, _context: None)
@@ -705,21 +584,40 @@ def _equal_retention_route_reference_replacement(
             mutate=lambda: object.__setattr__(original, "handler", replacement_callable),
             restore=lambda: object.__setattr__(original, "handler", original_callable),
         )
-    else:
-        raise AssertionError(f"unsupported retention route replacement: {replacement_kind}")
+    raise AssertionError(f"unsupported retention route replacement: {replacement_kind}")
+
+
+def _equal_copy(original: Any) -> Any:
+    replacement = replace(original)
     if replacement != original or replacement is original:
         raise AssertionError("route replacement must be equal but identity-distinct")
-    return control
+    return replacement
 
 
-def _tuple_reference_replacement(
-    owner: object,
-    *,
-    field_name: str,
-    original_values: tuple[Any, ...],
-    original: object,
-    replacement: object,
+def _provider_replacement(
+    runtime: PluginRuntimeLoadingResult, capability_name: str, provider_id: str
 ) -> _DriftControl:
+    buckets = object.__getattribute__(runtime.active_capabilities, "_descriptors_by_capability")
+    bucket = buckets[capability_name]
+    original = next(v for v in bucket if v.provider_id == provider_id)
+    replacement = _equal_copy(original)
+
+    def mutate() -> None:
+        bucket.remove(original)
+        bucket.add(replacement)
+
+    def restore() -> None:
+        bucket.remove(replacement)
+        bucket.add(original)
+
+    return _DriftControl(mutate=mutate, restore=restore)
+
+
+def _tuple_reference_replacement(owner: object, field_name: str, original: object) -> _DriftControl:
+    original_values = getattr(owner, field_name)
+    if not any(value is original for value in original_values):
+        raise AssertionError(f"route reference missing from {field_name}")
+    replacement = _equal_copy(original)
     replacement_values = tuple(
         replacement if value is original else value for value in original_values
     )
