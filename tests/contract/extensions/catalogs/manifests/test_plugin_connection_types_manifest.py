@@ -67,63 +67,33 @@ class PluginConnectionTypesManifestTests(unittest.TestCase):
         ):
             PluginManifest.from_source_mapping(connection_manifest_data(connection_types=[data]))
 
-    def test_manifest_rejects_connection_settings_schema_secret_like_api_key_property(
-        self,
-    ) -> None:
-        data = valid_connection_type()
-        data["settings_schema"] = {
+    def test_manifest_rejects_secret_like_connection_settings(self) -> None:
+        nested = {
             "type": "object",
             "additionalProperties": False,
-            "properties": {"api_key": {"type": "string"}},
+            "properties": {"password": {"type": "string"}},
             "required": [],
         }
-
-        with self.assertRaisesRegex(
-            PluginManifestValidationError,
-            "connection_types.settings_schema must not declare secret-like property names",
+        for name, properties in (
+            ("api_key", {"api_key": {"type": "string"}}),
+            ("token", {"token": {"type": "string"}}),
+            ("auth.password", {"auth": nested}),
         ):
-            PluginManifest.from_source_mapping(connection_manifest_data(connection_types=[data]))
-
-    def test_manifest_rejects_connection_settings_schema_secret_like_token_property(
-        self,
-    ) -> None:
-        data = valid_connection_type()
-        data["settings_schema"] = {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {"token": {"type": "string"}},
-            "required": [],
-        }
-
-        with self.assertRaisesRegex(
-            PluginManifestValidationError,
-            "connection_types.settings_schema must not declare secret-like property names",
-        ):
-            PluginManifest.from_source_mapping(connection_manifest_data(connection_types=[data]))
-
-    def test_manifest_rejects_connection_settings_schema_nested_secret_like_property(
-        self,
-    ) -> None:
-        data = valid_connection_type()
-        data["settings_schema"] = {
-            "type": "object",
-            "additionalProperties": False,
-            "properties": {
-                "auth": {
+            with self.subTest(property_path=name):
+                data = valid_connection_type()
+                data["settings_schema"] = {
                     "type": "object",
                     "additionalProperties": False,
-                    "properties": {"password": {"type": "string"}},
+                    "properties": properties,
                     "required": [],
                 }
-            },
-            "required": [],
-        }
-
-        with self.assertRaisesRegex(
-            PluginManifestValidationError,
-            "connection_types.settings_schema must not declare secret-like property names",
-        ):
-            PluginManifest.from_source_mapping(connection_manifest_data(connection_types=[data]))
+                with self.assertRaisesRegex(
+                    PluginManifestValidationError,
+                    "connection_types.settings_schema must not declare secret-like property names",
+                ):
+                    PluginManifest.from_source_mapping(
+                        connection_manifest_data(connection_types=[data])
+                    )
 
     def test_manifest_rejects_unknown_secret_requirement_fields(self) -> None:
         data = valid_connection_type()
