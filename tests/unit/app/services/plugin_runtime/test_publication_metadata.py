@@ -135,8 +135,15 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
 
     def test_private_host_inputs_copy_once_and_detect_backing_mutation(self):
         first = self.publication.host_source_inputs()
-        with patch.object(metadata, "_copy_validated_metadata", side_effect=AssertionError):
-            self.assertIs(self.publication.host_source_inputs(), first)
+        with (
+            patch.object(metadata, "_copy_validated_metadata", side_effect=AssertionError),
+            patch.object(metadata, "matches_validated_metadata", side_effect=AssertionError),
+            patch.object(metadata, "capture_validated_metadata", side_effect=AssertionError),
+            patch.object(metadata, "_private_metadata_guard", side_effect=AssertionError),
+        ):
+            for _ in range(20):
+                self.assertIs(self.publication.host_source_inputs(), first)
+
         first[0].records[0].manifest.settings_schema["properties"]["mode"]["enum"]._values = (
             "changed",
         )
@@ -148,16 +155,6 @@ class PublicationMetadataSelectionTests(unittest.TestCase):
             .manifest.settings_schema["properties"]["mode"]["enum"][0],
             "one",
         )
-
-    def test_unchanged_private_graph_does_not_rewalk_or_rebuild_its_witness(self):
-        first = self.publication.host_source_inputs()
-        with (
-            patch.object(metadata, "matches_validated_metadata", side_effect=AssertionError),
-            patch.object(metadata, "capture_validated_metadata", side_effect=AssertionError),
-            patch.object(metadata, "_private_metadata_guard", side_effect=AssertionError),
-        ):
-            for _ in range(20):
-                self.assertIs(self.publication.host_source_inputs(), first)
 
     def test_mapping_operator_callback_cannot_mutate_private_host_backing_unnoticed(self):
         from dataclasses import replace
