@@ -15,7 +15,6 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.requests import Request
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginLifecycleCommand,
     AppPluginListReader,
@@ -23,7 +22,6 @@ from branespace.app.server.features.extensions.plugin_management.composition imp
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
@@ -59,6 +57,7 @@ from tests.support.extensions.lifecycle_commands import (
 )
 from tests.support.http.fakes import SimpleAuthorityVerifier as FakeAuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_ID = "ai.branespace.fixture.http_lifecycle"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
@@ -741,12 +740,6 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertEqual(command.calls, [])
         for response in (extra, oversized):
             self.assertEqual(response.headers["cache-control"], "no-store")
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def write_manifest(path: Path, *, version: str = "0.1.0") -> None:
