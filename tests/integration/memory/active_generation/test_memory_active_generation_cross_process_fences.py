@@ -376,13 +376,17 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         self._assert_unavailable(raised.exception)
         self.assertEqual(scope.read_bytes(), before)
 
-    def test_provider_exclusive_waits_for_scope_shared_in_another_process(self) -> None:
-        shared = acquire_memory_active_generation_shared_scope_fence(
+    def _shared_scope(self, *, plugin_id: str = _PLUGIN_ID, scope_id: str = _SCOPE_ID):
+        custody = acquire_memory_active_generation_shared_scope_fence(
             app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
+            provider_plugin_id=plugin_id,
+            memory_scope_id=scope_id,
         )
-        self.addCleanup(shared.release)
+        self.addCleanup(custody.release)
+        return custody
+
+    def test_provider_exclusive_waits_for_scope_shared_in_another_process(self) -> None:
+        shared = self._shared_scope()
         exclusive = self._start_spawned_holder(mode="exclusive_provider")
 
         self._assert_child_is_blocked(exclusive)
@@ -390,12 +394,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         self._assert_child_released(exclusive)
 
     def test_same_scope_exclusive_waits_for_shared_in_another_process(self) -> None:
-        shared = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
-        )
-        self.addCleanup(shared.release)
+        shared = self._shared_scope()
         exclusive = self._start_spawned_holder(mode="exclusive_scope")
 
         self._assert_child_is_blocked(exclusive)
@@ -403,12 +402,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         self._assert_child_released(exclusive)
 
     def test_distinct_scope_exclusive_is_concurrent_with_shared_scope(self) -> None:
-        shared = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
-        )
-        self.addCleanup(shared.release)
+        self._shared_scope()
 
         other_scope = self._start_spawned_holder(
             mode="exclusive_scope",
@@ -418,12 +412,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         self._assert_child_released(other_scope)
 
     def test_provider_exclusive_is_independent_across_provider_plugins(self) -> None:
-        shared = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
-        )
-        self.addCleanup(shared.release)
+        self._shared_scope()
 
         other_provider = self._start_spawned_holder(
             mode="exclusive_provider",
@@ -474,12 +463,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
     def test_coordination_files_are_persistent_exact_and_identifier_opaque(self) -> None:
         plugin_id = "ai.branespace.memory.raw-private-provider-marker"
         scope_id = "raw-private-scope-marker/customer-421"
-        custody = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=plugin_id,
-            memory_scope_id=scope_id,
-        )
-        self.addCleanup(custody.release)
+        custody = self._shared_scope(plugin_id=plugin_id, scope_id=scope_id)
         files = self._coordination_files()
         self.assertEqual(len(files), 2)
         self.assertEqual(
@@ -508,12 +492,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
 
         custody.release()
         self.assertEqual(self._coordination_files(), files)
-        reacquired = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=plugin_id,
-            memory_scope_id=scope_id,
-        )
-        self.addCleanup(reacquired.release)
+        self._shared_scope(plugin_id=plugin_id, scope_id=scope_id)
         self.assertEqual(
             {
                 path.relative_to(self.home): (path.stat().st_dev, path.stat().st_ino)
@@ -522,88 +501,49 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
             identities,
         )
 
+    def _released_scope_path(self) -> Path:
+        self._shared_scope().release()
+        return next(path for path in self._coordination_files() if path.name.startswith("scope-"))
+
+    def _assert_scope_unavailable(self) -> None:
+        with self.assertRaises(MemoryActiveGenerationFenceUnavailable) as raised:
+            self._shared_scope()
+        self._assert_unavailable(raised.exception)
+
     def test_replaced_coordination_file_fails_closed(self) -> None:
-        custody = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
-        )
-        self.addCleanup(custody.release)
-        custody.release()
-        scope_path = next(
-            path for path in self._coordination_files() if path.name.startswith("scope-")
-        )
+        scope_path = self._released_scope_path()
         replacement = self.home / "replacement.lock"
         replacement.write_bytes(b"foreign lock identity")
         replacement.chmod(0o600)
         os.replace(replacement, scope_path)
 
-        with self.assertRaises(MemoryActiveGenerationFenceUnavailable) as raised:
-            acquire_memory_active_generation_shared_scope_fence(
-                app_home=self.home,
-                provider_plugin_id=_PLUGIN_ID,
-                memory_scope_id=_SCOPE_ID,
-            )
-        self._assert_unavailable(raised.exception)
+        self._assert_scope_unavailable()
 
     def test_swapped_managed_scope_file_fails_digest_closed(self) -> None:
-        first = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
-        )
-        self.addCleanup(first.release)
-        first.release()
+        self._shared_scope().release()
         original_files = set(self._coordination_files())
         original_scope_path = next(
             path for path in original_files if path.name.startswith("scope-")
         )
-        second = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_OTHER_SCOPE_ID,
-        )
-        self.addCleanup(second.release)
-        second.release()
+        self._shared_scope(scope_id=_OTHER_SCOPE_ID).release()
         other_scope_paths = set(self._coordination_files()) - original_files
         self.assertEqual(len(other_scope_paths), 1)
         other_scope_path = other_scope_paths.pop()
         self.assertTrue(other_scope_path.name.startswith("scope-"))
         os.replace(other_scope_path, original_scope_path)
 
-        with self.assertRaises(MemoryActiveGenerationFenceUnavailable) as raised:
-            acquire_memory_active_generation_shared_scope_fence(
-                app_home=self.home,
-                provider_plugin_id=_PLUGIN_ID,
-                memory_scope_id=_SCOPE_ID,
-            )
-        self._assert_unavailable(raised.exception)
+        self._assert_scope_unavailable()
 
     @unittest.skipUnless(os.name == "posix", "POSIX symbolic link fixture")
     def test_symlinked_coordination_file_fails_closed(self) -> None:
-        custody = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
-        )
-        self.addCleanup(custody.release)
-        custody.release()
-        scope_path = next(
-            path for path in self._coordination_files() if path.name.startswith("scope-")
-        )
+        scope_path = self._released_scope_path()
         target = self.home / "symlink-target.lock"
         target.touch()
         target.chmod(0o600)
         scope_path.unlink()
         scope_path.symlink_to(target)
 
-        with self.assertRaises(MemoryActiveGenerationFenceUnavailable) as raised:
-            acquire_memory_active_generation_shared_scope_fence(
-                app_home=self.home,
-                provider_plugin_id=_PLUGIN_ID,
-                memory_scope_id=_SCOPE_ID,
-            )
-        self._assert_unavailable(raised.exception)
+        self._assert_scope_unavailable()
 
     @unittest.skipUnless(os.name == "nt", "Native Windows file custody")
     def test_windows_custody_denies_replacement_and_rejects_unsafe_existing_files(self):
@@ -680,12 +620,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         "fork start method is not available",
     )
     def test_forked_child_rejects_inherited_custody_without_releasing_parent(self) -> None:
-        custody = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
-        )
-        self.addCleanup(custody.release)
+        custody = self._shared_scope()
         fork = multiprocessing.get_context("fork")
         receiver, sender = fork.Pipe(duplex=False)
         process = fork.Process(target=_forked_custody_probe, args=(custody, sender))
@@ -728,12 +663,7 @@ class MemoryActiveGenerationCrossProcessFenceTests(unittest.TestCase):
         process.close()
 
     def test_cross_thread_release_unblocks_writer_but_inspection_is_affine(self) -> None:
-        custody = acquire_memory_active_generation_shared_scope_fence(
-            app_home=self.home,
-            provider_plugin_id=_PLUGIN_ID,
-            memory_scope_id=_SCOPE_ID,
-        )
-        self.addCleanup(custody.release)
+        custody = self._shared_scope()
         inspection_outcome: list[tuple[type[BaseException] | None, str | None]] = []
         inspected = threading.Event()
 
