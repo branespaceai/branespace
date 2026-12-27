@@ -53,21 +53,19 @@ MISSING_JOB_ID = "123e4567-e89b-42d3-a456-426614174000"
 
 
 class MemoryRevectorizationStatusTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.home = self._fresh_home()
-
     def test_found_projection_is_exact_content_free_and_read_only(self) -> None:
-        parts, job, authorization = _create_job_authorization(self.home)
-        path = database_path(self.home)
+        home = self._fresh_home()
+        parts, job, authorization = _create_job_authorization(home)
+        path = database_path(home)
         before_hash = hashlib.sha256(path.read_bytes()).hexdigest()
-        before_counts = self._durable_counts(self.home)
+        before_counts = self._durable_counts(home)
 
         with patch.object(
             status_queries,
             "resolve_activated_connection_type",
             side_effect=AssertionError("status must not resolve or invoke a plugin"),
         ):
-            result = self._status(self.home, job.id)
+            result = self._status(home, job.id)
 
         payload = parts.metadata.payload
         target = payload["target_embedding"]
@@ -111,7 +109,7 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, rendered)
         self.assertNotIn(job.id, repr(result))
-        self.assertEqual(self._durable_counts(self.home), before_counts)
+        self.assertEqual(self._durable_counts(home), before_counts)
         self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), before_hash)
 
     def test_closed_job_and_authorization_state_matrix(self) -> None:
@@ -162,28 +160,29 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
                 self.assertEqual(result.authorization_state, "invalidated")
 
     def test_missing_wrong_type_and_invalid_inputs_are_closed(self) -> None:
-        missing = self._status(self.home, MISSING_JOB_ID)
-        malformed = self._status(self.home, "not-a-job-id")
-        noncanonical = self._status(self.home, MISSING_JOB_ID.upper())
-        with select_core_storage(self.home) as selected:
+        home = self._fresh_home()
+        missing = self._status(home, MISSING_JOB_ID)
+        malformed = self._status(home, "not-a-job-id")
+        noncanonical = self._status(home, MISSING_JOB_ID.upper())
+        with select_core_storage(home) as selected:
             invalid_home = get_memory_revectorization_status(
                 storage_provider=selected.conversation_storage(),
                 app_home="not-a-path",  # type: ignore[arg-type]
                 job_id=MISSING_JOB_ID,
             )
-        unavailable_home = self.home / "missing-home"
+        unavailable_home = home / "missing-home"
         unavailable = get_memory_revectorization_status(
             storage_provider=sqlite_storage_provider(unavailable_home),
             app_home=unavailable_home,
             job_id=MISSING_JOB_ID,
         )
         self.assertFalse(database_path(unavailable_home).exists())
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with closing(connect_existing_database(database_path(home))) as connection:
             wrong_type = SQLiteRuntimeStore(connection).create_job(
                 job_type="fixture.other.job",
                 payload={"private": "must-not-be-read-as-Memory"},
             )
-        wrong_type_result = self._status(self.home, wrong_type.id)
+        wrong_type_result = self._status(home, wrong_type.id)
 
         self.assertEqual(missing.result_state, "not_found")
         self.assertEqual(missing.job_id, MISSING_JOB_ID)
@@ -336,9 +335,7 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
             )
 
     def _fresh_home(self) -> Path:
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        return initialized_home(Path(temporary_directory.name))
+        return initialized_home(Path(self.enterContext(tempfile.TemporaryDirectory())))
 
     @staticmethod
     def _status(home: Path, job_id: str) -> MemoryRevectorizationStatusResult:
