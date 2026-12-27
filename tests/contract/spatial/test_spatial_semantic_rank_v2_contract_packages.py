@@ -178,17 +178,6 @@ class SpatialSemanticRankV2ContractPackageTests(unittest.TestCase):
 
 
 def _message_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], ...]:
-    base_request = {
-        "schema_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
-        "schema_version": 2,
-        "snapshot_id": _id(2),
-    }
-    base_response = {
-        "schema_id": SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
-        "schema_version": 2,
-        "snapshot_id": _id(2),
-        "provider_snapshot_id": "message-pin",
-    }
     items = [{"message_id": _id(10), "session_id": _id(1), "text": "focus"}]
     digest = spatial_semantic_neighborhood_focus_batch_digest(
         snapshot_id=_id(2),
@@ -197,77 +186,17 @@ def _message_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], .
         focus_items=items,
         final=True,
     )
-    return (
-        (
-            {**base_request, "operation": "open", "focus_session_id": _id(1)},
-            {**base_response, "operation": "open", "snapshot_generation": 0},
-        ),
-        (
-            {
-                **base_request,
-                "operation": "append_focus",
-                "provider_snapshot_id": "message-pin",
-                "snapshot_generation": 0,
-                "ordinal": 1,
-                "batch_digest": digest,
-                "focus_items": items,
-                "final": True,
-            },
-            {
-                **base_response,
-                "operation": "append_focus",
-                "snapshot_generation": 1,
-                "ordinal": 1,
-                "batch_digest": digest,
-                "final": True,
-            },
-        ),
-        (
-            {
-                **base_request,
-                "operation": "rank",
-                "provider_snapshot_id": "message-pin",
-                "snapshot_generation": 1,
-                "max_results": 256,
-                "candidate_items": [],
-            },
-            {
-                **base_response,
-                "operation": "rank",
-                "snapshot_generation": 1,
-                "complete": True,
-                "neighbors": [],
-            },
-        ),
-        (
-            {
-                **base_request,
-                "operation": "close",
-                "provider_snapshot_id": "message-pin",
-                "snapshot_generation": 1,
-            },
-            {
-                **base_response,
-                "operation": "close",
-                "snapshot_generation": 1,
-                "closed": True,
-            },
-        ),
+    return _rank_exchanges(
+        request_schema_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
+        response_schema_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
+        pin="message-pin",
+        items=items,
+        digest=digest,
+        rank_field="candidate_items",
     )
 
 
 def _record_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], ...]:
-    base_request = {
-        "schema_id": SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
-        "schema_version": 2,
-        "snapshot_id": _id(2),
-    }
-    base_response = {
-        "schema_id": SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
-        "schema_version": 2,
-        "snapshot_id": _id(2),
-        "provider_snapshot_id": "record-pin",
-    }
     items = [{"source_message_id": _id(10), "text": "focus"}]
     digest = spatial_semantic_record_neighborhood_focus_batch_digest(
         snapshot_id=_id(2),
@@ -276,6 +205,36 @@ def _record_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], ..
         focus_items=items,
         final=True,
     )
+    return _rank_exchanges(
+        request_schema_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
+        response_schema_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
+        pin="record-pin",
+        items=items,
+        digest=digest,
+        rank_field="record_items",
+    )
+
+
+def _rank_exchanges(
+    *,
+    request_schema_id: str,
+    response_schema_id: str,
+    pin: str,
+    items: list[dict[str, str]],
+    digest: str,
+    rank_field: str,
+) -> tuple[tuple[dict[str, object], dict[str, object]], ...]:
+    base_request = {
+        "schema_id": request_schema_id,
+        "schema_version": 2,
+        "snapshot_id": _id(2),
+    }
+    base_response = {
+        "schema_id": response_schema_id,
+        "schema_version": 2,
+        "snapshot_id": _id(2),
+        "provider_snapshot_id": pin,
+    }
     return (
         (
             {**base_request, "operation": "open", "focus_session_id": _id(1)},
@@ -285,7 +244,7 @@ def _record_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], ..
             {
                 **base_request,
                 "operation": "append_focus",
-                "provider_snapshot_id": "record-pin",
+                "provider_snapshot_id": pin,
                 "snapshot_generation": 0,
                 "ordinal": 1,
                 "batch_digest": digest,
@@ -305,10 +264,10 @@ def _record_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], ..
             {
                 **base_request,
                 "operation": "rank",
-                "provider_snapshot_id": "record-pin",
+                "provider_snapshot_id": pin,
                 "snapshot_generation": 1,
                 "max_results": 256,
-                "record_items": [],
+                rank_field: [],
             },
             {
                 **base_response,
@@ -322,7 +281,7 @@ def _record_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], ..
             {
                 **base_request,
                 "operation": "close",
-                "provider_snapshot_id": "record-pin",
+                "provider_snapshot_id": pin,
                 "snapshot_generation": 1,
             },
             {
