@@ -6,12 +6,10 @@ import unittest
 import uuid
 from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
-from pathlib import Path
 from threading import Lock, Thread
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures.commands import record_observation
 from branespace.app.services.operational_failures.fallback import observe_provider_invocation
@@ -43,7 +41,7 @@ from tests.integration.substrate.operational_failures._query_fixtures import (
     nonblocking_queries,
     private_conversation,
 )
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 def _settle_available(
@@ -71,10 +69,7 @@ def _settle_available(
 
 class QuerySettlementTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
         self.owner = object.__new__(ProductionRelevanceQueryService)
         self.owner._app_home = self.home
@@ -173,11 +168,7 @@ class QuerySettlementTests(unittest.TestCase):
         self.settle(record, succeeded=True)
         self.settle(self.operation(), succeeded=True)
         self.assertEqual(self.active(), failures)
-        with self.sessions.readonly() as connection:
-            self.assertIs(
-                SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id).state,
-                RelevanceQueryOperationState.OUTCOME_UNKNOWN,
-            )
+        self.assertIs(self.receipt(record).state, RelevanceQueryOperationState.OUTCOME_UNKNOWN)
         row = self.endpoint().status()["failures"][0]
         self.assertEqual(row["title"], "Related-item query outcome unconfirmed")
         self.assertIn("not been repeated", row["detail"])
@@ -486,10 +477,9 @@ class QuerySettlementTests(unittest.TestCase):
         self.assertNotIn(str(self.home), message)
         self.assertIsNone(logs.records[0].exc_info)
         self.assertEqual(self.active(), (failure,))
-        with self.sessions.readonly() as connection:
-            receipt = SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id)
-            self.assertEqual(receipt.state, RelevanceQueryOperationState.IN_FLIGHT)
-            self.assertFalse(receipt.availability_proven)
+        receipt = self.receipt(record)
+        self.assertEqual(receipt.state, RelevanceQueryOperationState.IN_FLIGHT)
+        self.assertFalse(receipt.availability_proven)
         self.assert_reporting_incomplete()
 
     def test_busy_settlement_preserves_receipt_and_route_without_replaying_query(self):
@@ -508,10 +498,7 @@ class QuerySettlementTests(unittest.TestCase):
         self.owner._recovery_lock = Lock()
         self.owner._recovered = False
         self.owner._recover_prior_runtime_once()
-        with self.sessions.readonly() as connection:
-            self.assertEqual(
-                SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id), record
-            )
+        self.assertEqual(self.receipt(record), record)
         with self.assertRaises(RelevanceQueryRouteBusy):
             self.operation()
 
@@ -522,10 +509,7 @@ class QuerySettlementTests(unittest.TestCase):
             patch.object(settlement._LOGGER, "warning", side_effect=RuntimeError("logger failed")),
         ):
             self.settle(record, succeeded=True)
-        with self.sessions.readonly() as connection:
-            self.assertEqual(
-                SQLiteRelevanceQueryOperationStore(connection).get(record.operation_id), record
-            )
+        self.assertEqual(self.receipt(record), record)
         self.assert_reporting_incomplete()
 
     def test_diagnostic_ignores_non_uuid_operation_identity(self):
