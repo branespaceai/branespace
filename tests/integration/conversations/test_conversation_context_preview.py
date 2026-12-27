@@ -51,38 +51,66 @@ _FOUR_MESSAGES = ("zq0z", "zq1z", "zq2z", "zq3z")
 
 class ConversationContextPreviewTests(unittest.TestCase):
     def test_preview_selects_newest_whole_messages_and_hides_text_by_default(self) -> None:
-        result = _preview_four_messages(reveal_selected_text=False)
+        with seeded_conversation(*_FOUR_MESSAGES) as (home, first):
+            conversation_id = first.conversation_id
+            before = read_events_after(database_path(home), after_sequence=0, limit=100)
+            with self.subTest("hidden text"):
+                result = preview_sqlite(
+                    home,
+                    conversation_id,
+                    message_limit=4,
+                    text_character_budget=8,
+                    reveal_selected_text=False,
+                )
+                self.assertIsNone(result.database_error)
+                self.assertTrue(result.found)
+                self.assertEqual(result.mode, "latest")
+                self.assertEqual(result.effective_message_limit, 4)
+                self.assertEqual(result.effective_text_character_budget, 8)
+                self.assertEqual(result.fetched_count, 4)
+                self.assertEqual(result.candidate_count, 4)
+                self.assertEqual(result.included_count, 2)
+                self.assertEqual(result.omitted_count, 2)
+                self.assertTrue(result.has_older is False)
+                self.assertEqual(
+                    [message.included for message in result.messages], [False, False, True, True]
+                )
+                self.assertEqual(
+                    [message.omission_reason for message in result.messages],
+                    ["text_budget_exceeded", "text_budget_exceeded", None, None],
+                )
+                self.assertEqual(
+                    [message.text_character_count for message in result.messages], [4, 4, 4, 4]
+                )
+                self.assertEqual(content_text_blocks(result), [(), (), (), ()])
+                for text in _FOUR_MESSAGES:
+                    self.assertNotIn(text, repr(result))
 
-        self.assertIsNone(result.database_error)
-        self.assertTrue(result.found)
-        self.assertEqual(result.mode, "latest")
-        self.assertEqual(result.effective_message_limit, 4)
-        self.assertEqual(result.effective_text_character_budget, 8)
-        self.assertEqual(result.fetched_count, 4)
-        self.assertEqual(result.candidate_count, 4)
-        self.assertEqual(result.included_count, 2)
-        self.assertEqual(result.omitted_count, 2)
-        self.assertTrue(result.has_older is False)
-        self.assertEqual(
-            [message.included for message in result.messages], [False, False, True, True]
-        )
-        self.assertEqual(
-            [message.omission_reason for message in result.messages],
-            ["text_budget_exceeded", "text_budget_exceeded", None, None],
-        )
-        self.assertEqual(
-            [message.text_character_count for message in result.messages], [4, 4, 4, 4]
-        )
-        self.assertEqual(content_text_blocks(result), [(), (), (), ()])
-        self.assertNotIn("zq0z", repr(result))
-        self.assertNotIn("zq1z", repr(result))
-        self.assertNotIn("zq2z", repr(result))
-        self.assertNotIn("zq3z", repr(result))
+            with self.subTest("explicit reveal"):
+                revealed = _preview_text(
+                    home, conversation_id, message_limit=4, text_character_budget=8
+                )
+                self.assertEqual(content_text_blocks(revealed), [(), (), ("zq2z",), ("zq3z",)])
+                for text in _FOUR_MESSAGES[:2]:
+                    self.assertNotIn(text, repr(revealed))
 
-    def test_preview_reveals_only_selected_text_when_explicitly_requested(self) -> None:
-        result = _preview_four_messages(reveal_selected_text=True)
+            with self.subTest("bounded latest adjacency"):
+                with patch.object(
+                    SQLiteRelationStore,
+                    "read_adjacency_window",
+                    autospec=True,
+                    side_effect=SQLiteRelationStore.read_adjacency_window,
+                ) as latest:
+                    bounded = preview_sqlite(
+                        home, conversation_id, message_limit=3, text_character_budget=6
+                    )
+                self.assertEqual([call.kwargs["limit"] for call in latest.call_args_list], [4])
+                self.assertEqual(bounded.fetched_count, 4)
+                self.assertEqual(bounded.candidate_count, 3)
 
-        self.assertEqual(content_text_blocks(result), [(), (), ("zq2z",), ("zq3z",)])
+            self.assertEqual(
+                before, read_events_after(database_path(home), after_sequence=0, limit=100)
+            )
 
     def test_preview_blocks_older_text_when_newest_valid_message_exceeds_budget(self) -> None:
         with seeded_conversation("old") as (app_home, created):
@@ -105,32 +133,6 @@ class ConversationContextPreviewTests(unittest.TestCase):
         self.assertEqual(content_text_blocks(result), [(), ()])
         self.assertIsNone(result.oldest_cursor)
         self.assertIsNone(result.newest_cursor)
-
-    def test_preview_uses_bounded_latest_adjacency_read_and_remains_read_only(self) -> None:
-        with seeded_conversation(*_FOUR_MESSAGES) as (app_home, created):
-            before_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
-            original_latest = SQLiteRelationStore.read_adjacency_window
-            observed_limits: list[int] = []
-
-            def recording_latest_window(*args, **kwargs):
-                observed_limits.append(kwargs["limit"])
-                return original_latest(*args, **kwargs)
-
-            with patch.object(
-                SQLiteRelationStore,
-                "read_adjacency_window",
-                autospec=True,
-                side_effect=recording_latest_window,
-            ):
-                result = preview_sqlite(
-                    app_home, created.conversation_id, message_limit=3, text_character_budget=6
-                )
-            after_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
-
-        self.assertEqual(observed_limits, [4])
-        self.assertEqual(result.fetched_count, 4)
-        self.assertEqual(result.candidate_count, 3)
-        self.assertEqual(before_events, after_events)
 
     def test_preview_rejects_invalid_origin_and_limits_without_creating_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -320,17 +322,6 @@ class ConversationContextPreviewTests(unittest.TestCase):
         )
         self.assertNotIn("first text", repr(result))
         self.assertNotIn("second secret text", repr(result))
-
-
-def _preview_four_messages(*, reveal_selected_text: bool):
-    with seeded_conversation(*_FOUR_MESSAGES) as (home, first):
-        return preview_sqlite(
-            home,
-            first.conversation_id,
-            message_limit=4,
-            text_character_budget=8,
-            reveal_selected_text=reveal_selected_text,
-        )
 
 
 def _preview_text(home, conversation_id, *, message_limit=1, text_character_budget=100):
