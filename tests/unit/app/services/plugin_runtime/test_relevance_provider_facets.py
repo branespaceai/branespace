@@ -310,7 +310,10 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
         )
         self.assertEqual(facet.route_supports[0].host_vector_space_digests, (VECTOR_SPACE_DIGEST,))
 
-        with self.assertRaisesRegex(TypeError, "host materializer"):
+        with (
+            self.subTest(case="direct construction"),
+            self.assertRaisesRegex(TypeError, "host materializer"),
+        ):
             RelevanceProviderRuntimeFacet(
                 provider=context.provider_descriptors[0],
                 provider_plugin_version="0.1.0",
@@ -321,6 +324,26 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
                 contract_sidecar=sidecar,
                 route_supports=facet.route_supports,
                 _guard=object(),
+            )
+
+        result = loaded_result(_relevance_provider_runtime_facets=(facet,))
+        contribution = runtime_contribution(
+            context,
+            result=result,
+            provider_contract_sidecars=(sidecar,),
+            relevance_provider_runtime_facets=(facet,),
+        )
+
+        with self.subTest(case="same facet in load result"):
+            self.assertEqual(
+                relevance_provider_runtime_facet_validation_failures_for((contribution,)),
+                {},
+            )
+        escaped = replace(contribution, plugin_result=loaded_result())
+        with self.subTest(case="facet missing from load result"):
+            self.assertIn(
+                PLUGIN_ID,
+                relevance_provider_runtime_facet_validation_failures_for((escaped,)),
             )
 
     def test_materializer_rejects_handler_outside_provider_subset(self) -> None:
@@ -375,43 +398,6 @@ class RelevanceProviderRuntimeMaterializationTests(unittest.TestCase):
                 runtime_artifact_snapshot=snapshot,
                 runtime_import_provenance=_provider_provenance(artifact.path),
             )
-
-    def test_publication_requires_same_facet_in_load_result_custody(self) -> None:
-        activated, snapshot, artifact = activated_fixture()
-        context = runtime_context()
-        declare_host_local_support(context)
-        sidecar = contract_sidecar()
-        facet = materialize_relevance_provider_runtime_facets(
-            activated,
-            providers=context.provider_descriptors,
-            handlers=context.provider_handlers,
-            sidecars=(sidecar,),
-            declarations=context.relevance_provider_runtime_declarations,
-            runtime_artifact_snapshot=snapshot,
-            runtime_import_provenance=_provider_provenance(artifact.path),
-        )[0]
-        result = loaded_result(_relevance_provider_runtime_facets=(facet,))
-        contribution = runtime_contribution(
-            context,
-            result=result,
-            provider_contract_sidecars=(sidecar,),
-            relevance_provider_runtime_facets=(facet,),
-        )
-
-        self.assertEqual(
-            relevance_provider_runtime_facet_validation_failures_for((contribution,)),
-            {},
-        )
-        escaped = RuntimeContribution(
-            **{
-                **contribution.__dict__,
-                "plugin_result": loaded_result(),
-            }
-        )
-        self.assertIn(
-            PLUGIN_ID,
-            relevance_provider_runtime_facet_validation_failures_for((escaped,)),
-        )
 
 
 def runtime_context() -> RuntimeRegistrationContext:
