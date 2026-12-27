@@ -9,6 +9,7 @@ from unittest.mock import patch
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
+from branespace.app.services.relevance.sources import domain_records
 from branespace.app.services.relevance.sources.catalog import (
     RelevanceSourceCatalogUnavailable,
     list_activated_relevance_sources,
@@ -76,6 +77,25 @@ from tests.unit.app.services.relevance._route_fixtures import (
 )
 
 
+def _implicit_local_source():
+    source = _source(
+        authority=None,
+        routes=(_route("local", RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
+    )
+    selected = ResolvedDomainRecordAuthority(
+        mode=DomainRecordAuthorityModeDeclaration(
+            id="local", kind=DomainRecordAuthorityKind.CORE_LOCAL
+        ),
+        settings_revision=None,
+    )
+    return source, selected
+
+
+def _remote_source(revision: str):
+    authority = _authority()
+    return _source(authority=authority), _selected(authority, "remote", revision)
+
+
 def _resolve_authority_query(source, selected, mounted):
     return resolve_relevance_route(
         source=source,
@@ -133,19 +153,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
 
     def test_implicit_and_declared_local_authorities_only_select_host_projection(self) -> None:
         cases = (
-            (
-                _source(
-                    authority=None,
-                    routes=(_route("local", RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
-                ),
-                ResolvedDomainRecordAuthority(
-                    mode=DomainRecordAuthorityModeDeclaration(
-                        id="local",
-                        kind=DomainRecordAuthorityKind.CORE_LOCAL,
-                    ),
-                    settings_revision=None,
-                ),
-            ),
+            _implicit_local_source(),
             (
                 _source(authority=_authority()),
                 _selected(_authority(), "local", "settings-8"),
@@ -227,17 +235,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             )
 
     def test_host_local_requires_exact_provider_query_mode_and_vector_space(self) -> None:
-        source = _source(
-            authority=None,
-            routes=(_route("local", RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
-        )
-        selected = ResolvedDomainRecordAuthority(
-            mode=DomainRecordAuthorityModeDeclaration(
-                id="local",
-                kind=DomainRecordAuthorityKind.CORE_LOCAL,
-            ),
-            settings_revision=None,
-        )
+        source, selected = _implicit_local_source()
         mounted = self._host_vector_runtime()
 
         for selection in (
@@ -305,9 +303,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         self.assertEqual(resolved.sealed_route.provider.provider_plugin_id, "host.relevance")
 
     def test_runtime_facet_must_remain_in_exact_mount_and_load_result_custody(self) -> None:
-        authority = _authority()
-        source = _source(authority=authority)
-        selected = _selected(authority, "remote", "settings-15")
+        source, selected = _remote_source("settings-15")
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
         mounted = mount_for_test(self)
         original = resolve_relevance_route(
@@ -363,9 +359,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             )
 
     def test_runtime_facet_artifact_or_support_drift_fences_preseal(self) -> None:
-        authority = _authority()
-        source = _source(authority=authority)
-        selected = _selected(authority, "remote", "settings-17")
+        source, selected = _remote_source("settings-17")
         for drift in ("artifact", "provider_identity", "support", "provider_class"):
             with self.subTest(drift=drift):
                 mounted = mount_for_test(self)
@@ -416,9 +410,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                     )
 
     def test_provider_class_is_sealed_into_operation_route_and_revalidated(self) -> None:
-        authority = _authority()
-        source = _source(authority=authority)
-        selected = _selected(authority, "remote", "settings-18")
+        source, selected = _remote_source("settings-18")
         mounted = mount_for_test(self)
         resolved = _resolve_authority_query(source, selected, mounted)
         assert resolved.sealed_route is not None
@@ -561,9 +553,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
     def test_declaration_coordinate_drift_changes_dataset_and_fences_old_seal(
         self,
     ) -> None:
-        authority = _authority()
-        source = _source(authority=authority)
-        selected = _selected(authority, "remote", "settings-14")
+        source, selected = _remote_source("settings-14")
         mounted = mount_for_test(
             self,
             supports=(
@@ -649,19 +639,14 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         mounted = mount_for_test(self)
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
         with (
-            patch(
-                "branespace.app.services.relevance.sources.domain_records."
-                "resolve_activated_domain_record_type",
-                return_value=activated,
+            patch.object(
+                domain_records, "resolve_activated_domain_record_type", return_value=activated
             ) as resolve_record,
-            patch(
-                "branespace.app.services.relevance.sources.domain_records."
-                "resolve_current_activated_relevance_source",
-                return_value=source,
+            patch.object(
+                domain_records, "resolve_current_activated_relevance_source", return_value=source
             ) as resolve_source,
-            patch(
-                "branespace.app.services.relevance.sources.domain_records.resolve_domain_record_authority",
-                return_value=selected,
+            patch.object(
+                domain_records, "resolve_domain_record_authority", return_value=selected
             ) as resolve_authority,
         ):
             resolved = resolve_domain_record_relevance_route(
@@ -705,14 +690,11 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             manifest_digest="sha256:" + "c" * 64,
         )
         with (
-            patch(
-                "branespace.app.services.relevance.sources.domain_records."
-                "resolve_activated_domain_record_type",
-                return_value=current,
+            patch.object(
+                domain_records, "resolve_activated_domain_record_type", return_value=current
             ),
-            patch(
-                "branespace.app.services.relevance.sources.domain_records."
-                "resolve_current_activated_relevance_source",
+            patch.object(
+                domain_records, "resolve_current_activated_relevance_source"
             ) as resolve_source,
             self.assertRaisesRegex(RelevanceRouteUnavailable, "no longer current"),
         ):
@@ -729,19 +711,15 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             source_plugin_id="foreign.records",
         )
         with (
-            patch(
-                "branespace.app.services.relevance.sources.domain_records."
-                "resolve_activated_domain_record_type",
-                return_value=activated,
+            patch.object(
+                domain_records, "resolve_activated_domain_record_type", return_value=activated
             ),
-            patch(
-                "branespace.app.services.relevance.sources.domain_records."
+            patch.object(
+                domain_records,
                 "resolve_current_activated_relevance_source",
                 return_value=foreign_source,
             ),
-            patch(
-                "branespace.app.services.relevance.sources.domain_records.resolve_domain_record_authority",
-            ) as resolve_authority,
+            patch.object(domain_records, "resolve_domain_record_authority") as resolve_authority,
             self.assertRaisesRegex(RelevanceRouteUnavailable, "do not belong"),
         ):
             resolve_domain_record_relevance_route(
