@@ -12,7 +12,6 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.governance.secrets import (
     SecretCommandError,
     SecretCommandOutcomeUnknown,
@@ -41,7 +40,7 @@ from branespace.kernel.domain.substrate.secrets import (
 )
 from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable
 from tests.support.connections.fixtures import LOCAL_HTTP_EVENT_ORIGIN
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 UNTRUSTED_ORIGIN = "plugin.runtime"
 SECRET_REF = "os:shared.openai.team"
@@ -377,12 +376,6 @@ class FailingSecretVault:
 
     def delete_secret(self, secret_ref: SecretRef) -> None:
         raise self.error
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def read_events(app_home: Path):
