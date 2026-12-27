@@ -43,15 +43,14 @@ from branespace.kernel.domain.computer.resources.execution_bindings import (
     parse_computer_execution_binding,
 )
 from branespace.kernel.domain.computer.resources.execution_limits_policies import (
-    ComputerExecutionLimits,
     seal_computer_execution_direct_policy,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_EXECUTION_BINDING_DIGEST_PROTOCOL,
     COMPUTER_EXECUTION_BINDING_SCHEMA_ID,
     COMPUTER_EXECUTION_DIRECT_POLICY_SCHEMA_ID,
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
 )
+from tests.support.computer.resources.execution import _limits
 from tests.support.computer.supervision.direct import (
     CHALLENGE_ID,
     DIGEST_2,
@@ -69,8 +68,7 @@ OTHER_ID = "00000000-0000-4000-8000-000000000008"
 
 
 class InspectionTests(unittest.TestCase):
-    def _inspection_parts(self):
-        limits, policy, binding = _resource_values()
+    def _intent(self, limits, policy, binding):
         plan = _plan(
             binding_digest=binding.digest,
             policy_digest=policy.digest,
@@ -87,10 +85,11 @@ class InspectionTests(unittest.TestCase):
             http_idempotency_request_digest=None,
             recorded_at=ISSUED_AT,
         )
-        return limits, policy, binding, authority, operation
+        return authority, operation
 
     def test_intent_inspection_requires_exact_quarantine_links(self) -> None:
-        limits, policy, binding, authority, operation = self._inspection_parts()
+        limits, policy, binding = _resource_values()
+        authority, operation = self._intent(limits, policy, binding)
         quarantine = computer_resource_quarantine_for_operation(operation)
         inspection = ComputerExecutionOperationInspection(
             schema_id=COMPUTER_EXECUTION_OPERATION_INSPECTION_SCHEMA_ID,
@@ -130,14 +129,15 @@ class InspectionTests(unittest.TestCase):
             )
 
     def test_terminal_inspection_rejects_quarantine(self) -> None:
-        limits, policy, binding, authority, operation = self._inspection_parts()
+        limits, policy, binding = _resource_values()
+        authority, operation = self._intent(limits, policy, binding)
         terminal = terminalize_computer_execution_operation(
             operation,
             terminal_event_id=TERMINAL_EVENT_ID,
             provider_outcome="completed",
             recorded_at=ISSUED_AT,
         )
-        ComputerExecutionOperationInspection(
+        inspection = ComputerExecutionOperationInspection(
             schema_id=COMPUTER_EXECUTION_OPERATION_INSPECTION_SCHEMA_ID,
             operation=terminal,
             authority=authority,
@@ -148,19 +148,11 @@ class InspectionTests(unittest.TestCase):
             terminal_present=True,
         )
         with self.assertRaises(ComputerExecutionSupervisionValidationError):
-            ComputerExecutionOperationInspection(
-                schema_id=COMPUTER_EXECUTION_OPERATION_INSPECTION_SCHEMA_ID,
-                operation=terminal,
-                authority=authority,
-                binding=binding,
-                policy=policy,
-                limits=limits,
-                quarantine=computer_resource_quarantine_for_operation(operation),
-                terminal_present=True,
-            )
+            replace(inspection, quarantine=computer_resource_quarantine_for_operation(operation))
 
     def test_operation_authority_digest_mismatch_is_rejected(self) -> None:
-        limits, policy, binding, authority, operation = self._inspection_parts()
+        limits, policy, binding = _resource_values()
+        authority, operation = self._intent(limits, policy, binding)
         mismatched = replace(operation, authority_digest=DIGEST_2)
         with self.assertRaises(ComputerExecutionSupervisionValidationError):
             ComputerExecutionOperationInspection(
@@ -176,18 +168,7 @@ class InspectionTests(unittest.TestCase):
 
     def test_inspection_rejects_limits_for_another_platform_even_when_digests_link(self) -> None:
         _, _, binding = _resource_values()
-        windows_limits = ComputerExecutionLimits(
-            schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-            deadline_milliseconds=120_000,
-            stdout_bytes=786_432,
-            stderr_bytes=786_432,
-            argument_count=128,
-            argument_bytes=8_192,
-            aggregate_argument_bytes=65_536,
-            command_line_limit=32_767,
-            command_line_unit="utf16_code_units",
-            concurrency=1,
-        )
+        windows_limits = _limits(platform_family="windows")
         windows_policy = seal_computer_execution_direct_policy(limits=windows_limits)
         binding_payload = dict(binding.payload)
         binding_payload["policy_digest"] = windows_policy.digest
@@ -203,22 +184,7 @@ class InspectionTests(unittest.TestCase):
             "sha256:" + hashlib.sha256(canonical_json_bytes(envelope)).hexdigest()
         )
         mismatched_binding = parse_computer_execution_binding(binding_payload)
-        plan = _plan(
-            binding_digest=mismatched_binding.digest,
-            policy_digest=windows_policy.digest,
-            limits_digest=windows_limits.digest,
-        )
-        challenge, authority = _consumed(
-            plan=plan,
-            physical_resource_lock_id=mismatched_binding.physical_resource_lock_id,
-        )
-        operation = create_intent_computer_execution_operation(
-            challenge=challenge,
-            authority=authority,
-            intent_event_id=INTENT_EVENT_ID,
-            http_idempotency_request_digest=None,
-            recorded_at=ISSUED_AT,
-        )
+        authority, operation = self._intent(windows_limits, windows_policy, mismatched_binding)
         with self.assertRaises(ComputerExecutionSupervisionValidationError):
             ComputerExecutionOperationInspection(
                 schema_id=COMPUTER_EXECUTION_OPERATION_INSPECTION_SCHEMA_ID,
