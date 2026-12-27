@@ -67,6 +67,15 @@ from ._query_v1_test_support import (
 )
 
 
+def _refresh_route_digest(request: dict[str, object]) -> None:
+    # Preserve the deliberately stale authority scope and operation seal.
+    route = request["route"]
+    assert isinstance(route, dict)
+    route["route_digest"] = relevance_query_route_digest(
+        {key: value for key, value in route.items() if key != "route_digest"}
+    )
+
+
 class RelevanceQueryV1ContractTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -179,30 +188,14 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
             "spatial.other.v1"
         )
         drift_scope = RelevanceQueryAuthorityScope.from_payload(caller_drift["authority_scope"])
-        drift_route = caller_drift["route"]
-        drift_route["authority_scope_digest"] = drift_scope.digest  # type: ignore[index]
-        drift_route_without_digest = {  # type: ignore[union-attr]
-            key: nested
-            for key, nested in drift_route.items()  # type: ignore[union-attr]
-            if key != "route_digest"
-        }
-        drift_route["route_digest"] = relevance_query_route_digest(  # type: ignore[index]
-            drift_route_without_digest
-        )
+        caller_drift["route"]["authority_scope_digest"] = drift_scope.digest  # type: ignore[index]
+        _refresh_route_digest(caller_drift)
         with self.assertRaisesRegex(RelevanceQueryContractValidationError, "does not match"):
             RelevanceQueryRequest.from_payload(caller_drift)
 
         scope_digest_drift = _authority_query_request()
         scope_digest_drift["route"]["authority_scope_digest"] = _sha("0")  # type: ignore[index]
-        drift_route = scope_digest_drift["route"]
-        drift_route_without_digest = {  # type: ignore[union-attr]
-            key: nested
-            for key, nested in drift_route.items()  # type: ignore[union-attr]
-            if key != "route_digest"
-        }
-        drift_route["route_digest"] = relevance_query_route_digest(  # type: ignore[index]
-            drift_route_without_digest
-        )
+        _refresh_route_digest(scope_digest_drift)
         with self.assertRaisesRegex(RelevanceQueryContractValidationError, "scope digest"):
             RelevanceQueryRequest.from_payload(scope_digest_drift)
 
@@ -439,6 +432,12 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
         ):
             RelevanceQueryRequest.from_payload(noncanonical)
 
+    def _assert_invalid_route(self, route: object, message: str) -> None:
+        assert isinstance(route, dict)
+        route.pop("route_digest")
+        with self.assertRaisesRegex(RelevanceQueryContractValidationError, message):
+            relevance_query_route_digest(route)
+
     def test_plugin_local_routes_are_connectionless_and_local_process(self) -> None:
         host_local_payload = _plugin_local_request(route_kind="host_local_projection")
         host_route = host_local_payload["route"]
@@ -478,53 +477,27 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
             "local_process",
         )
 
-        invalid_routes = []
-        plugin_connected = _plugin_local_request(route_kind="authority_local_provider")["route"]
-        plugin_connected["connection"] = {"kind": "bound", "binding_digest": _sha("c")}  # type: ignore[index]
-        invalid_routes.append((plugin_connected, "connection"))
+        def plugin_route(**changes: object) -> dict[str, object]:
+            route = _plugin_local_request(route_kind="authority_local_provider")["route"]
+            assert isinstance(route, dict)
+            route.update(changes)
+            return route
 
-        plugin_remote = _plugin_local_request(route_kind="authority_local_provider")["route"]
-        plugin_remote["destination"]["egress_class"] = "user_owned_remote"  # type: ignore[index]
-        invalid_routes.append((plugin_remote, "local_process"))
-
-        plugin_missing_settings = _plugin_local_request(route_kind="authority_local_provider")[
-            "route"
-        ]
-        plugin_missing_settings["settings"] = {"kind": "none"}  # type: ignore[index]
-        invalid_routes.append((plugin_missing_settings, "settings"))
-
-        plugin_missing_runtime = _plugin_local_request(route_kind="authority_local_provider")[
-            "route"
-        ]
-        plugin_missing_runtime["source_runtime"] = {"kind": "none"}  # type: ignore[index]
-        invalid_routes.append((plugin_missing_runtime, "runtime artifact"))
-
-        plugin_foreign_provider = _plugin_local_request(route_kind="authority_local_provider")[
-            "route"
-        ]
-        plugin_foreign_provider["provider_plugin_id"] = "ai.branespace.other"  # type: ignore[index]
-        invalid_routes.append((plugin_foreign_provider, "same-release"))
-
-        plugin_wrong_provider_class = _plugin_local_request(route_kind="authority_local_provider")[
-            "route"
-        ]
-        plugin_wrong_provider_class["provider_class"] = "cloud_api"  # type: ignore[index]
-        invalid_routes.append((plugin_wrong_provider_class, "local_runtime"))
-
-        core_wrong_provider_class = _host_local_authority_query_request()["route"]
-        core_wrong_provider_class["provider_class"] = "cloud_api"  # type: ignore[index]
-        invalid_routes.append((core_wrong_provider_class, "local_runtime"))
-
-        for invalid_route, message in invalid_routes:
-            invalid_route.pop("route_digest")  # type: ignore[union-attr]
-            with (
-                self.subTest(message=message),
-                self.assertRaisesRegex(
-                    RelevanceQueryContractValidationError,
-                    message,
-                ),
-            ):
-                relevance_query_route_digest(invalid_route)
+        remote = plugin_route()
+        remote["destination"]["egress_class"] = "user_owned_remote"  # type: ignore[index]
+        core = _host_local_authority_query_request()["route"]
+        core["provider_class"] = "cloud_api"  # type: ignore[index]
+        for route, message in (
+            (plugin_route(connection={"kind": "bound", "binding_digest": _sha("c")}), "connection"),
+            (remote, "local_process"),
+            (plugin_route(settings={"kind": "none"}), "settings"),
+            (plugin_route(source_runtime={"kind": "none"}), "runtime artifact"),
+            (plugin_route(provider_plugin_id="ai.branespace.other"), "same-release"),
+            (plugin_route(provider_class="cloud_api"), "local_runtime"),
+            (core, "local_runtime"),
+        ):
+            with self.subTest(message=message):
+                self._assert_invalid_route(route, message)
 
     def test_brane_references_are_generic_bounded_identities_not_forced_uuids(self) -> None:
         request_payload = _authority_query_request()
@@ -624,7 +597,7 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
     def test_request_rejects_shape_route_and_source_drift(self) -> None:
         extra = _authority_query_request()
         extra["query"]["provider_override"] = "forbidden"  # type: ignore[index]
-        with self.assertRaises(RelevanceQueryContractValidationError):
+        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "fields"):
             RelevanceQueryRequest.from_payload(extra)
 
         oversized_version = _authority_query_request()
@@ -662,12 +635,7 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
 
         authority_coordinate_drift = _route()
         authority_coordinate_drift["authority_id"] = _authority("ai.branespace.other", "supabase")
-        authority_coordinate_drift.pop("route_digest")
-        with self.assertRaisesRegex(
-            RelevanceQueryContractValidationError,
-            "source plugin and mode",
-        ):
-            relevance_query_route_digest(authority_coordinate_drift)
+        self._assert_invalid_route(authority_coordinate_drift, "source plugin and mode")
 
         mode_drift = _authority_query_request()
         mode_drift["route"]["query_mode"] = "host_vector"  # type: ignore[index]
@@ -675,14 +643,7 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
             "kind": "vector_space",
             "vector_space_digest": _sha("4"),
         }
-        route_without_digest = {  # type: ignore[union-attr]
-            key: nested
-            for key, nested in mode_drift["route"].items()  # type: ignore[union-attr]
-            if key != "route_digest"
-        }
-        mode_drift["route"]["route_digest"] = relevance_query_route_digest(  # type: ignore[index]
-            route_without_digest
-        )
+        _refresh_route_digest(mode_drift)
         with self.assertRaisesRegex(RelevanceQueryContractValidationError, "mode"):
             RelevanceQueryRequest.from_payload(mode_drift)
 
@@ -690,14 +651,7 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
         vector_space_drift["route"]["query_space"]["vector_space_digest"] = _sha(  # type: ignore[index]
             "5"
         )
-        vector_space_route = {  # type: ignore[union-attr]
-            key: nested
-            for key, nested in vector_space_drift["route"].items()  # type: ignore[union-attr]
-            if key != "route_digest"
-        }
-        vector_space_drift["route"]["route_digest"] = relevance_query_route_digest(  # type: ignore[index]
-            vector_space_route
-        )
+        _refresh_route_digest(vector_space_drift)
         with self.assertRaisesRegex(RelevanceQueryContractValidationError, "input space"):
             RelevanceQueryRequest.from_payload(vector_space_drift)
 
@@ -709,57 +663,39 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
             "destination_id": "ai.branespace.crm.simple.relevance",
             "egress_class": "local_process",
         }
-        connected_host_route.pop("route_digest")
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "connection"):
-            relevance_query_route_digest(connected_host_route)
+        self._assert_invalid_route(connected_host_route, "connection")
 
         core_default_without_record = _host_local_vector_request()["route"]
         core_default_without_record["settings"] = {"kind": "default_without_record"}  # type: ignore[index]
-        core_default_without_record.pop("route_digest")  # type: ignore[union-attr]
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "settings"):
-            relevance_query_route_digest(core_default_without_record)
+        self._assert_invalid_route(core_default_without_record, "settings")
 
         remote_host_route = _host_local_vector_request()["route"]
         remote_host_route["destination"]["egress_class"] = "external_provider"  # type: ignore[index]
-        remote_host_route.pop("route_digest")  # type: ignore[union-attr]
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "local_process"):
-            relevance_query_route_digest(remote_host_route)
+        self._assert_invalid_route(remote_host_route, "local_process")
 
         unbound_authority_route = _route()
         unbound_authority_route["connection"] = {"kind": "none"}
-        unbound_authority_route.pop("route_digest")
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "external"):
-            relevance_query_route_digest(unbound_authority_route)
+        self._assert_invalid_route(unbound_authority_route, "external")
 
         external_local_egress = _route()
         external_local_egress["destination"]["egress_class"] = "local_process"  # type: ignore[index]
-        external_local_egress.pop("route_digest")
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "local_process"):
-            relevance_query_route_digest(external_local_egress)
+        self._assert_invalid_route(external_local_egress, "local_process")
 
         external_missing_runtime = _route()
         external_missing_runtime["source_runtime"] = {"kind": "none"}
-        external_missing_runtime.pop("route_digest")
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "runtime artifact"):
-            relevance_query_route_digest(external_missing_runtime)
+        self._assert_invalid_route(external_missing_runtime, "runtime artifact")
 
         external_foreign_provider = _route()
         external_foreign_provider["provider_plugin_id"] = "ai.branespace.other"
-        external_foreign_provider.pop("route_digest")
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "same-release"):
-            relevance_query_route_digest(external_foreign_provider)
+        self._assert_invalid_route(external_foreign_provider, "same-release")
 
         core_authority_local_route = _route()
         core_authority_local_route["authority_kind"] = "core_local"
-        core_authority_local_route.pop("route_digest")
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "host-local"):
-            relevance_query_route_digest(core_authority_local_route)
+        self._assert_invalid_route(core_authority_local_route, "host-local")
 
         unconfigured_authority_route = _route()
         unconfigured_authority_route["settings"] = {"kind": "none"}
-        unconfigured_authority_route.pop("route_digest")
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "settings revision"):
-            relevance_query_route_digest(unconfigured_authority_route)
+        self._assert_invalid_route(unconfigured_authority_route, "settings revision")
 
     def test_response_rejects_rank_basis_score_and_freshness_drift(self) -> None:
         rank_drift = _response()
@@ -835,33 +771,27 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
     def test_exchange_rejects_provider_target_facet_and_result_bound_drift(self) -> None:
         request = RelevanceQueryRequest.from_payload(_authority_query_request(max_results=1))
 
+        def assert_rejected(payload: dict[str, object], message: str) -> None:
+            with self.assertRaisesRegex(RelevanceQueryContractValidationError, message):
+                validate_relevance_query_response_for_request(
+                    request, RelevanceQueryResponse.from_payload(payload)
+                )
+
         provider_drift = _response()
         provider_drift["provider_trace"]["provider_id"] = "ai.branespace.other"  # type: ignore[index]
         provider_drift["claims"][0]["basis"]["provider_id"] = "ai.branespace.other"  # type: ignore[index]
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "sealed route"):
-            validate_relevance_query_response_for_request(
-                request,
-                RelevanceQueryResponse.from_payload(provider_drift),
-            )
+        assert_rejected(provider_drift, "sealed route")
 
         ranking_drift = _response()
         ranking_drift["provider_trace"]["index_generation"] = 4  # type: ignore[index]
         ranking_drift["claims"][0]["basis"]["index_generation"] = 4  # type: ignore[index]
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "ranking trace"):
-            validate_relevance_query_response_for_request(
-                request,
-                RelevanceQueryResponse.from_payload(ranking_drift),
-            )
+        assert_rejected(ranking_drift, "ranking trace")
 
         target_drift = _response()
         target_drift["claims"][0]["target"]["authority_id"] = _authority(  # type: ignore[index]
             "ai.branespace.other", "local"
         )
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "foreign target"):
-            validate_relevance_query_response_for_request(
-                request,
-                RelevanceQueryResponse.from_payload(target_drift),
-            )
+        assert_rejected(target_drift, "foreign target")
 
         lineage_drift = _response()
         lineage_drift["claims"][0]["presentable_parent"]["authority_id"] = _authority(  # type: ignore[index]
@@ -870,22 +800,11 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
         lineage_drift["claims"][0]["source_lineage"][0]["source"][  # type: ignore[index]
             "authority_id"
         ] = _authority("ai.branespace.other", "local")
-        with self.assertRaisesRegex(
-            RelevanceQueryContractValidationError,
-            "foreign source-lineage",
-        ):
-            validate_relevance_query_response_for_request(
-                request,
-                RelevanceQueryResponse.from_payload(lineage_drift),
-            )
+        assert_rejected(lineage_drift, "foreign source-lineage")
 
         facet_drift = _response()
         facet_drift["claims"][0]["facet"]["facet_id"] = "crm.record.other.v1"  # type: ignore[index]
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "ineligible"):
-            validate_relevance_query_response_for_request(
-                request,
-                RelevanceQueryResponse.from_payload(facet_drift),
-            )
+        assert_rejected(facet_drift, "ineligible")
 
         too_many = _response(
             claims=[
@@ -893,11 +812,7 @@ class RelevanceQueryV1ContractTests(unittest.TestCase):
                 _claim(rank=2, stable=12, version=13),
             ]
         )
-        with self.assertRaisesRegex(RelevanceQueryContractValidationError, "result bound"):
-            validate_relevance_query_response_for_request(
-                request,
-                RelevanceQueryResponse.from_payload(too_many),
-            )
+        assert_rejected(too_many, "result bound")
 
 
 if __name__ == "__main__":
