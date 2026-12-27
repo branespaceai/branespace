@@ -30,17 +30,22 @@ def _scored_projection() -> dict[str, object]:
     return payload
 
 
-def _query(payload: dict[str, object]):
-    endpoint = _Endpoint(RelevanceFederationEndpointProjection(payload=payload))
-    with TestClient(_route_app(endpoint)) as client:
-        return client.post(
+class RelevanceFederationScoreDetailsHttpTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.endpoint = _Endpoint(_projection())
+        self.client = self.enterContext(TestClient(_route_app(self.endpoint)))
+
+    def _query(self, payload: dict[str, object]):
+        self.endpoint._projection = RelevanceFederationEndpointProjection(payload=payload)
+        self.endpoint.calls.clear()
+        response = self.client.post(
             PATH,
             headers=AUTHORIZATION,
             json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
         )
+        self.assertEqual(len(self.endpoint.calls), 1)
+        return response
 
-
-class RelevanceFederationScoreDetailsHttpTests(unittest.TestCase):
     def test_original_cosine_descriptor_survives_http_without_changing_fused_rank(self) -> None:
         for value in ("-1", "-0.25", "0", "0.64", "1"):
             with self.subTest(value=value):
@@ -48,7 +53,7 @@ class RelevanceFederationScoreDetailsHttpTests(unittest.TestCase):
                 details = payload["results"][0]["contributions"][0]["score_details"]
                 details["value"] = value
 
-                response = _query(payload)
+                response = self._query(payload)
 
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
@@ -71,7 +76,7 @@ class RelevanceFederationScoreDetailsHttpTests(unittest.TestCase):
                     contribution["score_details"].pop("metric")
                     contribution["score_details"]["value"] = "999999"
 
-                response = _query(payload)
+                response = self._query(payload)
 
                 self.assertEqual(response.status_code, 200, response.text)
                 details = response.json()["results"][0]["contributions"][0].get("score_details")
@@ -86,7 +91,7 @@ class RelevanceFederationScoreDetailsHttpTests(unittest.TestCase):
             with self.subTest(value=value):
                 payload = _scored_projection()
                 payload["results"][0]["contributions"][0]["score_details"]["value"] = value
-                response = _query(payload)
+                response = self._query(payload)
                 self.assertEqual(response.status_code, 503, response.text)
 
     def test_unknown_metric_or_mismatched_ranking_coordinates_fail_closed(self) -> None:
@@ -102,5 +107,5 @@ class RelevanceFederationScoreDetailsHttpTests(unittest.TestCase):
             with self.subTest(key=key):
                 payload = _scored_projection()
                 payload["results"][0]["contributions"][0]["score_details"][key] = value
-                response = _query(payload)
+                response = self._query(payload)
                 self.assertEqual(response.status_code, 503, response.text)
