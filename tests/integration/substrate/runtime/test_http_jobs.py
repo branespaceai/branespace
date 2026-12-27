@@ -4,7 +4,6 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -19,12 +18,12 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.substrate.runtime.test_runtime_adapters import runtime_client
 from tests.integration.substrate.runtime.test_runtime_sqlite import runtime_service
 from tests.support.http.local_server import LocalHttpTestCase
+from tests.support.substrate.home import initialized_home
 
 
 class HttpJobSurfaceTests(LocalHttpTestCase):
     def test_jobs_endpoint_returns_bounded_deterministic_runtime_slice(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
         first = create_job(
             app_home,
             job_type="user.request",
@@ -88,8 +87,7 @@ class HttpJobSurfaceTests(LocalHttpTestCase):
         self.assertFalse(database_path(app_home).exists())
 
     def test_jobs_endpoint_reports_invalid_persisted_payload_as_database_error(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
         with closing(connect_database(database_path(app_home))) as connection:
             connection.execute(
                 """
@@ -114,8 +112,7 @@ class HttpJobSurfaceTests(LocalHttpTestCase):
         self.assertEqual(response.json()["jobs"], [])
 
     def test_jobs_endpoint_does_not_echo_malformed_sqlite_text(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
         job = create_job(app_home, job_type="user.request", payload={})
         with closing(connect_database(database_path(app_home))) as connection:
             connection.execute(

@@ -4,7 +4,6 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -19,12 +18,12 @@ from branespace.kernel.domain.extensions.runtime import (
 from tests.integration.substrate.runtime.test_runtime_adapters import runtime_client
 from tests.integration.substrate.runtime.test_runtime_sqlite import runtime_service
 from tests.support.http.local_server import LocalHttpTestCase
+from tests.support.substrate.home import initialized_home
 
 
 class HttpRunSurfaceTests(LocalHttpTestCase):
     def test_runs_endpoint_returns_bounded_job_scoped_runtime_slice(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
         job = create_job(app_home, job_type="user.request")
         unrelated_job = create_job(app_home, job_type="maintenance.index")
         first = create_run(app_home, job_id=job.id)
@@ -83,16 +82,14 @@ class HttpRunSurfaceTests(LocalHttpTestCase):
         self.assertFalse(database_path(app_home).exists())
 
     def test_runs_endpoint_requires_job_id_query_parameter(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
 
         response = self.client(create_server_app(app_home=app_home)).get("/api/v1/runs")
 
         self.assertEqual(response.status_code, 422)
 
     def test_runs_endpoint_rejects_padded_job_id_without_server_error(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
 
         response = self.client(
             create_server_app(app_home=app_home),

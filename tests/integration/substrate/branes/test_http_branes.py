@@ -4,9 +4,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.application.main import create_server_app
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -18,12 +17,12 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.substrate.branes import Brane
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.http.local_server import LocalHttpTestCase
+from tests.support.substrate.home import initialized_home
 
 
 class HttpBraneSurfaceTests(LocalHttpTestCase):
     def test_branes_endpoint_returns_bounded_deterministic_registry_slice(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
         with (
             select_core_storage(app_home) as selected,
             selected.conversation_storage().session(readonly=True) as session,
@@ -61,8 +60,7 @@ class HttpBraneSurfaceTests(LocalHttpTestCase):
         )
 
     def test_branes_endpoint_bounds_invalid_persisted_brane(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
         with closing(connect_database(database_path(app_home))) as connection:
             source_event = SQLiteEventStore(connection).append(
                 event_type="kernel.invalid.brane.source",
@@ -86,8 +84,7 @@ class HttpBraneSurfaceTests(LocalHttpTestCase):
         self.assertEqual(response.json()["branes"], [])
 
     def test_branes_endpoint_does_not_echo_malformed_sqlite_text(self) -> None:
-        app_home = ensure_home(self.new_root() / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(self.new_root())
         brane = create_brane(app_home, brane_type="core.message")
         with closing(connect_database(database_path(app_home))) as connection:
             connection.execute(
