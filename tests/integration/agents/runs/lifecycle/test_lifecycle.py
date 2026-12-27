@@ -36,6 +36,7 @@ from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.agents.runs.invocation_fixtures import authorized_caller
 from tests.support.substrate.home import initialized_home
 
 BINDING_DIGEST = "sha256:" + ("1" * 64)
@@ -191,13 +192,7 @@ class AgentInvocationStorageOwnershipTests(unittest.TestCase):
         from tests.support.plugins import lifecycle as fixture
 
         for close_fails in (False, True):
-            with self.subTest(close_fails=close_fails), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                source = root / "plugins"
-                fixture.write_fixture_plugins(source, behavior="success")
-                home = fixture.initialized_home(root)
-                fixture.activate_fixture_plugins(home, source)
-                fixture.grant_fixture_authority(home, source)
+            with self.subTest(close_fails=close_fails), authorized_caller() as (home, source):
                 loaded, closed = [], []
                 original_load = invocation.load_plugin_runtime_providers
                 original_close = PluginRuntimeLoadingResult.close
@@ -253,41 +248,36 @@ class AgentInvocationStorageOwnershipTests(unittest.TestCase):
         )
         from tests.support.plugins import lifecycle as fixture
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root, source = Path(tmpdir), Path(tmpdir) / "plugins"
-            fixture.write_fixture_plugins(source, behavior="success")
-            home = fixture.initialized_home(root)
-            fixture.activate_fixture_plugins(home, source)
-            fixture.grant_fixture_authority(home, source)
-            with load_plugin_runtime_providers(home=home, plugin_source_roots=(source,)) as runtime:
-                original_close = PluginRuntimeLoadingResult.close
-                closed = []
+        with (
+            authorized_caller() as (home, source),
+            load_plugin_runtime_providers(home=home, plugin_source_roots=(source,)) as runtime,
+        ):
+            original_close = PluginRuntimeLoadingResult.close
+            closed = []
 
-                def close(current):
-                    closed.append(current)
-                    original_close(current)
+            def close(current):
+                closed.append(current)
+                original_close(current)
 
-                with patch.object(PluginRuntimeLoadingResult, "close", new=close):
-                    result = invoke_agent_run(
-                        home=home,
-                        caller_plugin_id=fixture.CALLER_PLUGIN_ID,
-                        request_payload={
-                            "schema_version": 1,
-                            "goal": [{"type": "text", "text": "fixture"}],
-                        },
-                        agent_provider_id=fixture.AGENT_PROVIDER_ID,
-                        model_provider_id=fixture.MODEL_PROVIDER_ID,
-                        model_id=fixture.MODEL_ID,
-                        command_origin=fixture.LOCAL_CLI_COMMAND_ORIGIN,
-                        plugin_source_roots=(source,),
-                        runtime_loading_result=runtime,
-                    )
-                self.assertEqual(result.invocation_state, "succeeded", result)
-                self.assertFalse(any(current is runtime for current in closed))
-                with runtime._publication_metadata.storage_provider.session(
-                    readonly=True
-                ) as session:
-                    self.assertTrue(session.events.list_events())
+            with patch.object(PluginRuntimeLoadingResult, "close", new=close):
+                result = invoke_agent_run(
+                    home=home,
+                    caller_plugin_id=fixture.CALLER_PLUGIN_ID,
+                    request_payload={
+                        "schema_version": 1,
+                        "goal": [{"type": "text", "text": "fixture"}],
+                    },
+                    agent_provider_id=fixture.AGENT_PROVIDER_ID,
+                    model_provider_id=fixture.MODEL_PROVIDER_ID,
+                    model_id=fixture.MODEL_ID,
+                    command_origin=fixture.LOCAL_CLI_COMMAND_ORIGIN,
+                    plugin_source_roots=(source,),
+                    runtime_loading_result=runtime,
+                )
+            self.assertEqual(result.invocation_state, "succeeded", result)
+            self.assertFalse(any(current is runtime for current in closed))
+            with runtime._publication_metadata.storage_provider.session(readonly=True) as session:
+                self.assertTrue(session.events.list_events())
 
 
 class SingleMoveAdmissionClosureContract:
