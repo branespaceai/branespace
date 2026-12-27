@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import fields
+from dataclasses import fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -341,7 +341,7 @@ class MemoryActiveGenerationPinRuntimeLoadingTests(unittest.TestCase):
             self.assertEqual(runtime.memory_active_generation_pin_resolvers, ())
 
     def test_exact_runtime_contract_requires_artifact_and_memory_sidecar(self) -> None:
-        activated = _activated_observe_provider()
+        activated = _activated_manifest(memory_manifest_mapping())
         provider = _observe_provider()
         reference = MemoryActiveGenerationPinResolverReference(
             provider_id=OBSERVE_PROVIDER_ID,
@@ -351,66 +351,32 @@ class MemoryActiveGenerationPinRuntimeLoadingTests(unittest.TestCase):
         )
         sidecar = _observe_sidecar()
 
-        self.assertIsNone(
-            contribution_publication.validate_memory_active_generation_pin_runtime_contract(
-                activated,
-                providers=(provider,),
-                resolvers=(reference,),
-                sidecars=(sidecar,),
+        for resolvers in ((reference,), ()):
+            self.assertIsNone(
+                contribution_publication.validate_memory_active_generation_pin_runtime_contract(
+                    activated,
+                    providers=(provider,),
+                    resolvers=resolvers,
+                    sidecars=(sidecar,),
+                )
             )
-        )
 
-        self.assertIsNone(
-            contribution_publication.validate_memory_active_generation_pin_runtime_contract(
-                activated,
-                providers=(provider,),
-                resolvers=(),
-                sidecars=(sidecar,),
-            )
-        )
-
-        cases = (
-            ((reference,), (), "sidecar"),
-            (
-                (reference,),
-                (
-                    ProviderContractSidecarResult(
-                        provider_id=OBSERVE_PROVIDER_ID,
-                        provider_plugin_id=PLUGIN_ID,
-                        capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
-                        activated_manifest_digest=MANIFEST_DIGEST,
-                        runtime_artifact_revision=ARTIFACT_REVISION,
-                        steward_plugin_id=MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
-                        contract_id=MEMORY_OBSERVE_CONTRACT_ID,
-                        contract_digest="sha256:" + "c" * 64,
-                    ),
-                ),
-                "sidecar",
-            ),
-        )
-        for resolvers, sidecars, expected in cases:
-            with self.subTest(expected=expected):
+        wrong_digest = replace(sidecar, contract_digest="sha256:" + "c" * 64)
+        for label, sidecars in (("missing", ()), ("wrong digest", (wrong_digest,))):
+            with self.subTest(sidecar=label):
                 error = (
                     contribution_publication.validate_memory_active_generation_pin_runtime_contract(
                         activated,
                         providers=(provider,),
-                        resolvers=resolvers,
+                        resolvers=(reference,),
                         sidecars=sidecars,
                     )
                 )
                 self.assertIsNotNone(error)
                 assert error is not None
-                self.assertIn(expected, error)
+                self.assertIn("sidecar", error)
 
-        missing_artifact = ActivatedPluginManifest(
-            plugin_id=activated.plugin_id,
-            name=activated.name,
-            version=activated.version,
-            manifest_path=activated.manifest_path,
-            manifest_digest=activated.manifest_digest,
-            manifest=activated.manifest,
-            runtime_artifact_revision=None,
-        )
+        missing_artifact = replace(activated, runtime_artifact_revision=None)
         error = contribution_publication.validate_memory_active_generation_pin_runtime_contract(
             missing_artifact,
             providers=(provider,),
@@ -422,7 +388,7 @@ class MemoryActiveGenerationPinRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("runtime artifact", error)
 
     def test_revectorize_resolver_requires_exact_revectorize_sidecar(self) -> None:
-        activated = _activated_revectorize_provider()
+        activated = _activated_manifest(revectorize_manifest_mapping())
         provider = _revectorize_provider()
         reference = MemoryActiveGenerationPinResolverReference(
             provider_id=REVECTORIZE_PROVIDER_ID,
@@ -440,12 +406,8 @@ class MemoryActiveGenerationPinRuntimeLoadingTests(unittest.TestCase):
             )
         )
 
-        wrong_sidecar = ProviderContractSidecarResult(
-            provider_id=REVECTORIZE_PROVIDER_ID,
-            provider_plugin_id=PLUGIN_ID,
-            capability_name=MEMORY_REVECTORIZE_CAPABILITY_NAME,
-            activated_manifest_digest=MANIFEST_DIGEST,
-            runtime_artifact_revision=ARTIFACT_REVISION,
+        wrong_sidecar = replace(
+            _revectorize_sidecar(),
             steward_plugin_id=MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
             contract_id=MEMORY_OBSERVE_CONTRACT_ID,
             contract_digest=MEMORY_OBSERVE_CONTRACT_DIGEST,
@@ -515,7 +477,7 @@ class MemoryActiveGenerationPinRuntimeLoadingTests(unittest.TestCase):
     def test_loader_tuple_appends_empty_pin_resolvers_without_shifting_old_indices(
         self,
     ) -> None:
-        manifest = PluginManifest.from_mapping(
+        activated = _activated_manifest(
             {
                 "id": PLUGIN_ID,
                 "name": "No runtime fixture",
@@ -530,16 +492,8 @@ class MemoryActiveGenerationPinRuntimeLoadingTests(unittest.TestCase):
                 "streams": [],
                 "settings_schema": {},
                 "migrations": [],
-            }
-        )
-        activated = ActivatedPluginManifest(
-            plugin_id=PLUGIN_ID,
-            name=manifest.name,
-            version=manifest.version,
-            manifest_path="/fixture/plugin.json",
-            manifest_digest=MANIFEST_DIGEST,
-            manifest=manifest,
-            runtime_artifact_revision=None,
+            },
+            revision=None,
         )
 
         loaded = runtime_loading.load_runtime_contribution(activated)
@@ -609,8 +563,10 @@ def _revectorize_sidecar() -> ProviderContractSidecarResult:
     )
 
 
-def _activated_observe_provider() -> ActivatedPluginManifest:
-    manifest = PluginManifest.from_mapping(memory_manifest_mapping())
+def _activated_manifest(
+    mapping: dict[str, object], *, revision: str | None = ARTIFACT_REVISION
+) -> ActivatedPluginManifest:
+    manifest = PluginManifest.from_mapping(mapping)
     return ActivatedPluginManifest(
         plugin_id=PLUGIN_ID,
         name=manifest.name,
@@ -618,20 +574,7 @@ def _activated_observe_provider() -> ActivatedPluginManifest:
         manifest_path="/fixture/plugin.json",
         manifest_digest=MANIFEST_DIGEST,
         manifest=manifest,
-        runtime_artifact_revision=ARTIFACT_REVISION,
-    )
-
-
-def _activated_revectorize_provider() -> ActivatedPluginManifest:
-    manifest = PluginManifest.from_mapping(revectorize_manifest_mapping())
-    return ActivatedPluginManifest(
-        plugin_id=PLUGIN_ID,
-        name=manifest.name,
-        version=manifest.version,
-        manifest_path="/fixture/plugin.json",
-        manifest_digest=MANIFEST_DIGEST,
-        manifest=manifest,
-        runtime_artifact_revision=ARTIFACT_REVISION,
+        runtime_artifact_revision=revision,
     )
 
 
