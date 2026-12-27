@@ -10,7 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
@@ -29,7 +29,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.initiali
     InitializedSequentialAgentSessionCustody,
     SequentialRunDelegationScopeSeed,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -87,6 +86,7 @@ from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from tests.support.substrate.home import initialized_home
 
 _DIGEST_1 = "sha256:" + ("1" * 64)
 _DIGEST_2 = "sha256:" + ("2" * 64)
@@ -123,7 +123,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
 
     def test_fixture_claim_uses_callers_provider_until_owner_closes(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(tmpdir)
             with select_core_storage(app_home) as selected:
                 provider = selected.conversation_storage()
                 initialized = _initialize(app_home, storage_provider=provider, binding=_binding())
@@ -143,7 +143,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
 
     def test_fixture_initialization_refuses_missing_provider(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(tmpdir)
             with self.assertRaisesRegex(TypeError, "retained storage provider"):
                 _initialize(app_home, storage_provider=None, binding=_binding())
 
@@ -582,16 +582,10 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             SequentialAgentRunBinding(bound)
 
 
-def _initialized_home(tmpdir: Path) -> Path:
-    app_home = ensure_home(tmpdir / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
-
-
 @contextmanager
 def _selected_home():
     with tempfile.TemporaryDirectory() as tmpdir:
-        app_home = _initialized_home(Path(tmpdir))
+        app_home = initialized_home(tmpdir)
         with select_core_storage(app_home) as selected:
             yield app_home, selected.conversation_storage()
 

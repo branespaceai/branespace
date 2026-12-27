@@ -3,7 +3,6 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import ExitStack
-from pathlib import Path
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
@@ -60,12 +59,12 @@ from branespace.kernel.domain.tools.capabilities.web_search_authority import Web
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,
     _initialize,
-    _initialized_home,
 )
 from tests.support.agents.storage_inspection.runs import (
     SequentialInspectionStructuralInvalid,
     _move_evidence,
 )
+from tests.support.substrate.home import initialized_home
 
 _DIGEST_1 = "sha256:" + ("a" * 64)
 _DIGEST_2 = "sha256:" + ("b" * 64)
@@ -75,7 +74,7 @@ _NOW = "2026-08-01T12:00:00Z"
 class SequentialNativeToolTerminalFactTests(unittest.TestCase):
     def test_sqlite_projection_accepts_only_exact_native_terminal_shapes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            app_home = _initialized_home(Path(temporary))
+            app_home = initialized_home(temporary)
             selected = resources.enter_context(select_core_storage(app_home))
             initialized = _initialize(
                 app_home,

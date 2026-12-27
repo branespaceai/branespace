@@ -55,8 +55,8 @@ from tests.integration.agents.function_tools.admission import (
 from tests.integration.agents.function_tools.admission import test_run_admission as fixture
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _initialize,
-    _initialized_home,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class FunctionToolExecutionFactsTests(unittest.TestCase):
@@ -341,7 +341,7 @@ class FunctionToolDurableLineageTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.binding = SequentialAgentRunBinding(function_session_binding())
-        app_home = _initialized_home(Path(temporary.name))
+        app_home = initialized_home(temporary.name)
         selected = self.enterContext(select_core_storage(app_home))
         initialized = _initialize(
             app_home, binding=self.binding, storage_provider=selected.conversation_storage()

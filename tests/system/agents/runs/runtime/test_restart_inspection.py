@@ -75,7 +75,6 @@ from branespace.kernel.ports.agents.sequential_run_delegations import (
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,
     _initialize,
-    _initialized_home,
 )
 from tests.support.agents.storage_inspection.runs import (
     SQLiteSequentialInspectionSnapshotReader,
@@ -88,6 +87,7 @@ from tests.support.computer.persistence.sqlite import (
 from tests.support.computer.persistence.sqlite import (
     _uuid as _computer_uuid,
 )
+from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _TERMINAL_AT = "2026-08-01T12:20:00Z"
@@ -105,8 +105,7 @@ _EMPTY_LIFECYCLE = SequentialMoveLifecycleSnapshot(
 class SequentialAgentRestartInspectionTests(unittest.TestCase):
     def setUp(self) -> None:
         self._temporary_directory = tempfile.TemporaryDirectory()
-        root = Path(self._temporary_directory.name)
-        self.app_home = _initialized_home(root)
+        self.app_home = initialized_home(self._temporary_directory.name)
         with select_core_storage(self.app_home) as selected:
             initialized = _initialize(
                 self.app_home,
@@ -556,7 +555,7 @@ class SequentialAgentCanonicalQuarantineInspectionTests(
             physical_resource_lock_id="restart-inspection-shared-resource",
         )
         self.lock_id = challenge.physical_resource_lock_id
-        self.app_home = _initialized_home(Path(self._temporary_directory.name))
+        self.app_home = initialized_home(self._temporary_directory.name)
         with select_core_storage(self.app_home) as selected:
             initialized = _initialize(
                 self.app_home,
