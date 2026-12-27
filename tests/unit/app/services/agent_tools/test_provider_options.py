@@ -59,8 +59,25 @@ MODULE = "branespace.app.services.agents.tools.native.provider_options"
 
 
 class AgentToolProviderOptionsTests(TestCase):
-    def setUp(self) -> None:
-        self.home = Path(self.enterContext(TemporaryDirectory()))
+    def _provider_arguments(
+        self,
+        queries: list[dict[str, object]],
+        *,
+        connection_type_id: str | None = None,
+        read_settings: bool = False,
+    ) -> dict[str, Any]:
+        home = Path(self.enterContext(TemporaryDirectory()))
+        runtime = _runtime(
+            home, queries, connection_type_id=connection_type_id, read_settings=read_settings
+        )
+        return dict(
+            home=home,
+            plugin_source_roots=(),
+            mounted_runtime=runtime,
+            capability_name=WEB_SEARCH_CAPABILITY_NAME,
+            provider_id=_PROVIDER_ID,
+            provider_plugin_id=_PLUGIN_ID,
+        )
 
     def test_unverified_is_explicit_v2_metadata_and_never_legacy_support(self):
         payload = {
@@ -90,15 +107,8 @@ class AgentToolProviderOptionsTests(TestCase):
 
     def test_lists_standalone_provider_target_without_leaf_model_coupling(self) -> None:
         captured_queries: list[dict[str, object]] = []
-        runtime = _runtime(self.home, captured_queries)
-
         resolved = list_available_agent_tool_provider_options(
-            home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=runtime,
-            capability_name=WEB_SEARCH_CAPABILITY_NAME,
-            provider_id=_PROVIDER_ID,
-            provider_plugin_id=_PLUGIN_ID,
+            **self._provider_arguments(captured_queries)
         )
 
         self.assertEqual(tuple(item.option.model_id for item in resolved), (_TOOL_TARGET,))
@@ -106,87 +116,46 @@ class AgentToolProviderOptionsTests(TestCase):
         self.assertIsNone(captured_queries[0]["requested_model_id"])
 
     def test_exact_resolution_does_not_substitute_an_independent_target(self) -> None:
-        runtime = _runtime(self.home, [])
-
         self.assertIsNone(
-            resolve_agent_tool_provider_option(
-                home=self.home,
-                plugin_source_roots=(),
-                mounted_runtime=runtime,
-                capability_name=WEB_SEARCH_CAPABILITY_NAME,
-                provider_id=_PROVIDER_ID,
-                provider_plugin_id=_PLUGIN_ID,
-                model_id="qwen3:8b",
-            )
+            resolve_agent_tool_provider_option(**self._provider_arguments([]), model_id="qwen3:8b")
         )
 
-    def test_omits_connection_bound_provider_when_required_secret_is_missing(self) -> None:
-        captured_queries: list[dict[str, object]] = []
-        runtime = _runtime(self.home, captured_queries, connection_type_id=_CONNECTION_TYPE_ID)
-        vault = _PresenceOnlyVault(present_refs={SecretRef.parse(_SECRET_REF)})
+    def test_connection_bound_provider_requires_both_secrets(self) -> None:
+        for complete in (False, True):
+            with self.subTest(both_secrets_present=complete):
+                queries: list[dict[str, object]] = []
+                arguments = self._provider_arguments(
+                    queries, connection_type_id=_CONNECTION_TYPE_ID
+                )
+                required = [SecretRef.parse(_SECRET_REF), SecretRef.parse(_SECOND_SECRET_REF)]
+                vault = _PresenceOnlyVault(
+                    present_refs=set(required) if complete else {required[0]}
+                )
 
-        with _ready_connection():
-            resolved = list_available_agent_tool_provider_options(
-                home=self.home,
-                plugin_source_roots=(),
-                mounted_runtime=runtime,
-                capability_name=WEB_SEARCH_CAPABILITY_NAME,
-                provider_id=_PROVIDER_ID,
-                provider_plugin_id=_PLUGIN_ID,
-                vault=vault,
-            )
+                with _ready_connection():
+                    resolved = list_available_agent_tool_provider_options(**arguments, vault=vault)
 
-        self.assertEqual(resolved, ())
-        self.assertEqual(captured_queries, [])
-        self.assertEqual(
-            vault.inspected,
-            [SecretRef.parse(_SECRET_REF), SecretRef.parse(_SECOND_SECRET_REF)],
-        )
-
-    def test_selects_connection_bound_provider_when_every_required_secret_exists(self) -> None:
-        captured_queries: list[dict[str, object]] = []
-        runtime = _runtime(self.home, captured_queries, connection_type_id=_CONNECTION_TYPE_ID)
-        vault = _PresenceOnlyVault(
-            present_refs={
-                SecretRef.parse(_SECRET_REF),
-                SecretRef.parse(_SECOND_SECRET_REF),
-            }
-        )
-
-        with _ready_connection():
-            resolved = list_available_agent_tool_provider_options(
-                home=self.home,
-                plugin_source_roots=(),
-                mounted_runtime=runtime,
-                capability_name=WEB_SEARCH_CAPABILITY_NAME,
-                provider_id=_PROVIDER_ID,
-                provider_plugin_id=_PLUGIN_ID,
-                vault=vault,
-            )
-
-        self.assertEqual(tuple(item.option.model_id for item in resolved), (_TOOL_TARGET,))
-        self.assertEqual(len(captured_queries), 1)
-        self.assertEqual(
-            vault.inspected,
-            [SecretRef.parse(_SECRET_REF), SecretRef.parse(_SECOND_SECRET_REF)],
-        )
+                self.assertEqual(vault.inspected, required)
+                if complete:
+                    self.assertEqual(
+                        tuple(item.option.model_id for item in resolved), (_TOOL_TARGET,)
+                    )
+                    self.assertEqual(len(queries), 1)
+                else:
+                    self.assertEqual(resolved, ())
+                    self.assertEqual(queries, [])
 
     def test_captured_source_keeps_connection_settings_and_secret_presence_fresh(self) -> None:
         queries: list[dict[str, object]] = []
-        runtime = _runtime(
-            self.home, queries, connection_type_id=_CONNECTION_TYPE_ID, read_settings=True
+        provider = self._provider_arguments(
+            queries, connection_type_id=_CONNECTION_TYPE_ID, read_settings=True
         )
         source = SourcePluginDiscovery()
         vault = _PresenceOnlyVault(
             present_refs={SecretRef.parse(_SECRET_REF), SecretRef.parse(_SECOND_SECRET_REF)}
         )
         arguments = dict(
-            home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=runtime,
-            capability_name=WEB_SEARCH_CAPABILITY_NAME,
-            provider_id=_PROVIDER_ID,
-            provider_plugin_id=_PLUGIN_ID,
+            **provider,
             model_id=_TOOL_TARGET,
             vault=vault,
             _source_discovery=source,
@@ -222,7 +191,7 @@ class AgentToolProviderOptionsTests(TestCase):
         )
 
     def test_native_preparation_forwards_only_its_explicit_source_observation(self) -> None:
-        runtime = _runtime(self.home, [])
+        provider = self._provider_arguments([])
         source = SourcePluginDiscovery()
         with patch(
             "branespace.app.services.agents.runs.sequential.callbacks.native.preparation.resolve_agent_tool_provider_option",
@@ -230,12 +199,7 @@ class AgentToolProviderOptionsTests(TestCase):
         ) as resolve:
             self.assertIsNone(
                 prepare_sequential_native_tool(
-                    home=self.home,
-                    plugin_source_roots=(),
-                    mounted_runtime=runtime,
-                    capability_name=WEB_SEARCH_CAPABILITY_NAME,
-                    provider_id=_PROVIDER_ID,
-                    provider_plugin_id=_PLUGIN_ID,
+                    **provider,
                     model_id=_TOOL_TARGET,
                     _source_discovery=source,
                     _activation_candidates=(),
