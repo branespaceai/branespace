@@ -16,6 +16,12 @@ from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.substrate.event_appender import RecordingEventAppender
 
 
+def _brane_participant(role: str, target_id: str, position: int) -> RelationParticipant:
+    return RelationParticipant(
+        role=role, target_type=RelationTargetType.BRANE, target_id=target_id, position=position
+    )
+
+
 class FakeEventAppender(RecordingEventAppender):
     created_at = "2026-06-10T00:00:00.000Z"
 
@@ -55,18 +61,8 @@ class BraneRegistryServiceTests(unittest.TestCase):
             self.service.create_relation(
                 relation_type="derived_from",
                 participants=(
-                    RelationParticipant(
-                        role="source",
-                        target_type=RelationTargetType.BRANE,
-                        target_id=brane.id,
-                        position=1,
-                    ),
-                    RelationParticipant(
-                        role="derived",
-                        target_type=RelationTargetType.BRANE,
-                        target_id="missing",
-                        position=2,
-                    ),
+                    _brane_participant("source", brane.id, position=1),
+                    _brane_participant("derived", "missing", position=2),
                 ),
                 actor_id="system",
             )
@@ -82,18 +78,8 @@ class BraneRegistryServiceTests(unittest.TestCase):
             self.service.create_relation(
                 relation_type="derived_from",
                 participants=(
-                    RelationParticipant(
-                        role="derived",
-                        target_type=RelationTargetType.BRANE,
-                        target_id=derived.id,
-                        position=2,
-                    ),
-                    RelationParticipant(
-                        role="source",
-                        target_type=RelationTargetType.BRANE,
-                        target_id=source.id,
-                        position=1,
-                    ),
+                    _brane_participant("derived", derived.id, position=2),
+                    _brane_participant("source", source.id, position=1),
                 ),
                 actor_id=None,
             )
@@ -117,18 +103,8 @@ class BraneRegistryServiceTests(unittest.TestCase):
         relation = self.service.create_relation(
             relation_type="derived_from",
             participants=(
-                RelationParticipant(
-                    role="source",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=source.id,
-                    position=1,
-                ),
-                RelationParticipant(
-                    role="derived",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=derived.id,
-                    position=2,
-                ),
+                _brane_participant("source", source.id, position=1),
+                _brane_participant("derived", derived.id, position=2),
             ),
             actor_id="system",
             weight=0.75,
@@ -214,18 +190,8 @@ class BraneRegistryServiceTests(unittest.TestCase):
                 scope=scope,
                 relation_type="core.conversation.has_message",
                 participants=(
-                    RelationParticipant(
-                        role="conversation",
-                        target_type=RelationTargetType.BRANE,
-                        target_id=conversation.id,
-                        position=1,
-                    ),
-                    RelationParticipant(
-                        role="message",
-                        target_type=RelationTargetType.BRANE,
-                        target_id=message.id,
-                        position=2,
-                    ),
+                    _brane_participant("conversation", conversation.id, position=1),
+                    _brane_participant("message", message.id, position=2),
                 ),
                 actor_id="user",
             )
@@ -265,12 +231,7 @@ class BraneRegistryServiceTests(unittest.TestCase):
         relation = self.service.create_relation(
             relation_type="derived_from",
             participants=(
-                RelationParticipant(
-                    role="source",
-                    target_type=RelationTargetType.BRANE,
-                    target_id=source.id,
-                    position=1,
-                ),
+                _brane_participant("source", source.id, position=1),
                 RelationParticipant(
                     role="cause",
                     target_type=RelationTargetType.EVENT,
