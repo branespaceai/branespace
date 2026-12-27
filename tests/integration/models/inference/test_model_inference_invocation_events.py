@@ -233,12 +233,17 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             return events[0].payload
 
 
+@contextmanager
+def _granted_model(**provider_options):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home, source, calls = scoped_fixture(Path(tmpdir), **provider_options)
+        grant_scoped_model_infer(home, model_id="deterministic.echo")
+        yield home, source, calls
+
+
 class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
     def test_scoped_model_success_records_started_and_completed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
+        with _granted_model() as (app_home, plugin_source_root, call_log_path):
             result = invoke_scoped_model(app_home, plugin_source_root, "hello")
 
             self.assertEqual(result.invocation_result.invocation_state, "succeeded")
@@ -249,10 +254,7 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
             )
 
     def test_scoped_model_provider_failure_records_started_and_failed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir), provider_raises=True)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
+        with _granted_model(provider_raises=True) as (app_home, plugin_source_root, _):
             result = invoke_scoped_model(app_home, plugin_source_root, "hello")
 
             self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
@@ -262,13 +264,11 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
             )
 
     def test_closed_provider_failure_code_agrees_in_generic_and_model_facts(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(
-                Path(tmpdir),
-                provider_failure_code="authentication_failed",
-            )
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
+        with _granted_model(provider_failure_code="authentication_failed") as (
+            app_home,
+            plugin_source_root,
+            _,
+        ):
             result = invoke_scoped_model(app_home, plugin_source_root, "hello")
 
             self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
@@ -297,10 +297,7 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
             )
 
     def test_scoped_model_response_invalid_records_started_and_response_invalid(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir), invalid_response=True)
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
+        with _granted_model(invalid_response=True) as (app_home, plugin_source_root, _):
             result = invoke_scoped_model(app_home, plugin_source_root, "hello")
 
             self.assertEqual(result.invocation_result.invocation_state, "response_invalid")
@@ -315,13 +312,7 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
     def test_scoped_model_generic_response_invalid_records_generic_terminal_reason(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(
-                Path(tmpdir),
-                generic_invalid_response=True,
-            )
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
+        with _granted_model(generic_invalid_response=True) as (app_home, plugin_source_root, _):
             result = invoke_scoped_model(app_home, plugin_source_root, "hello")
 
             self.assertEqual(result.invocation_result.invocation_state, "response_invalid")
@@ -339,12 +330,7 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
             )
 
     def test_started_append_failure_prevents_provider_call(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
-            from unittest.mock import patch
-
+        with _granted_model() as (app_home, plugin_source_root, call_log_path):
             with patch(
                 "branespace.app.services.models.inference.commands."
                 "record_model_invocation_started_event_in_current_transaction",
@@ -363,12 +349,7 @@ class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
     def test_terminal_append_failure_returns_provider_result_without_fake_terminal(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
-            from unittest.mock import patch
-
+        with _granted_model() as (app_home, plugin_source_root, call_log_path):
             with patch(
                 "branespace.app.services.models.inference.invocation_events."
                 "record_model_invocation_terminal_event",
