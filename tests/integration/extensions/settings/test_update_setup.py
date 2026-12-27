@@ -11,7 +11,6 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.settings import (
     get_plugin_settings,
 )
@@ -54,7 +53,7 @@ from branespace.kernel.services.composition_presets.sequential_agent_run import 
 )
 from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 from .update_setup_plugins import PluginReleaseFixture
 from .update_setup_relevance import relevance_owner, retained_relevance
@@ -100,8 +99,7 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
         temporary = TemporaryDirectory(prefix="update-setup-test-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.home = self.root / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.root)
         self.path = database_path(self.home)
         self.provider = sqlite_storage_provider(self.home)
         self.sources = self.root / "plugins"
