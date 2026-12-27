@@ -77,6 +77,8 @@ class PackageVerificationTests(unittest.TestCase):
 
     def test_real_http_signed_acquisition_and_inert_archive(self):
         repository = SignedRepository()
+        with self.subTest(confirmation="wrong"), self.assertRaises(AcquisitionRejected):
+            verify_bootstrap(repository.bootstrap, "0" * 64)
         verify_bootstrap(repository.bootstrap, digest(repository.bootstrap))
         with (
             repository.serve() as origin,
@@ -181,11 +183,6 @@ class PackageVerificationTests(unittest.TestCase):
             RegistryFetcher("http://127.0.0.1:8000")
         with self.assertRaises(AcquisitionRejected):
             RegistryFetcher("http://registry.invalid", allow_test_loopback=True)
-
-    def test_wrong_bootstrap_confirmation_rejected(self):
-        repository = SignedRepository()
-        with self.assertRaises(AcquisitionRejected):
-            verify_bootstrap(repository.bootstrap, "0" * 64)
 
     def test_malformed_compatibility_and_noncanonical_release_rejected(self):
         _, release, _ = example_package()
