@@ -6,8 +6,6 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from fastapi.testclient import TestClient
-
 from branespace.app.server.features.relevance_federation.composition import (
     AppRelevanceFederationEndpoint,
 )
@@ -39,12 +37,13 @@ from tests.integration.relevance.federation.test_http import (
     _projection,
     _route_app,
 )
+from tests.support.http.local_server import LocalHttpTestCase
 
 EMBEDDING_GRANT_PATH = "/api/v1/relevance-federations/embedding-authorizations/grant"
 BINDING = "sha256:" + "b" * 64
 
 
-class RelevanceEmbeddingAuthorizationHttpTests(unittest.TestCase):
+class RelevanceEmbeddingAuthorizationHttpTests(LocalHttpTestCase):
     def setUp(self) -> None:
         self.scope = ModelEmbeddingAuthorityScope.from_parts(
             provider_id="example.embedding",
@@ -71,7 +70,7 @@ class RelevanceEmbeddingAuthorizationHttpTests(unittest.TestCase):
             inspect=MagicMock(return_value=inspection),
             grant_embedding=MagicMock(return_value=inspection),
         )
-        self.client = TestClient(
+        self.http = self.client(
             _route_app(
                 AppRelevanceFederationEndpoint(
                     query_service=None,
@@ -87,7 +86,7 @@ class RelevanceEmbeddingAuthorizationHttpTests(unittest.TestCase):
         }
 
     def test_inspection_presents_exact_content_free_model_prerequisite(self) -> None:
-        response = self.client.get(MAINTENANCE_AUTHORIZATIONS_PATH, headers=AUTHORIZATION)
+        response = self.http.get(MAINTENANCE_AUTHORIZATIONS_PATH, headers=AUTHORIZATION)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(
@@ -115,7 +114,7 @@ class RelevanceEmbeddingAuthorizationHttpTests(unittest.TestCase):
                 ),
             )
         )
-        response = self.client.get(MAINTENANCE_AUTHORIZATIONS_PATH, headers=AUTHORIZATION)
+        response = self.http.get(MAINTENANCE_AUTHORIZATIONS_PATH, headers=AUTHORIZATION)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(
             response.json()["routes"],
@@ -135,7 +134,7 @@ class RelevanceEmbeddingAuthorizationHttpTests(unittest.TestCase):
         self.ceremony.grant_embedding.assert_not_called()
 
     def test_grant_requires_trusted_authority_exact_confirmation_and_closed_body(self) -> None:
-        self.assertEqual(self.client.post(EMBEDDING_GRANT_PATH, json=self.request).status_code, 401)
+        self.assertEqual(self.http.post(EMBEDDING_GRANT_PATH, json=self.request).status_code, 401)
         for invalid in (
             {**self.request, "authorize_exact_scope": False},
             {**self.request, "authorize_exact_scope": 1},
@@ -144,21 +143,21 @@ class RelevanceEmbeddingAuthorizationHttpTests(unittest.TestCase):
         ):
             with self.subTest(invalid=invalid):
                 self.assertEqual(
-                    self.client.post(
+                    self.http.post(
                         EMBEDDING_GRANT_PATH, headers=AUTHORIZATION, json=invalid
                     ).status_code,
                     422,
                 )
         self.ceremony.grant_embedding.assert_not_called()
-        response = self.client.post(EMBEDDING_GRANT_PATH, headers=AUTHORIZATION, json=self.request)
+        response = self.http.post(EMBEDDING_GRANT_PATH, headers=AUTHORIZATION, json=self.request)
         self.assertEqual(response.status_code, 200, response.text)
         self.ceremony.grant_embedding.assert_called_once_with(**self.request)
 
 
-class HttpRelevanceMaintenanceAuthorizationTests(unittest.TestCase):
+class HttpRelevanceMaintenanceAuthorizationTests(LocalHttpTestCase):
     def test_scoped_inspection_rejects_ambiguous_queries_before_calling_owner(self) -> None:
         endpoint = _MaintenanceAuthorizationEndpoint(_maintenance_authorization_projection())
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         source = "ai.branespace.crm.simple"
         response = client.get(
             MAINTENANCE_AUTHORIZATIONS_PATH,
@@ -198,7 +197,7 @@ class HttpRelevanceMaintenanceAuthorizationTests(unittest.TestCase):
                 ),
             ),
         )
-        client = TestClient(_route_app(_MaintenanceAuthorizationEndpoint(projection)))
+        client = self.client(_route_app(_MaintenanceAuthorizationEndpoint(projection)))
         response = client.get(
             MAINTENANCE_AUTHORIZATIONS_PATH,
             headers=AUTHORIZATION,
@@ -209,7 +208,7 @@ class HttpRelevanceMaintenanceAuthorizationTests(unittest.TestCase):
 
     def test_focus_free_inspection_is_authenticated_closed_and_no_store(self) -> None:
         endpoint = _MaintenanceAuthorizationEndpoint(_maintenance_authorization_projection())
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         response = client.get(MAINTENANCE_AUTHORIZATIONS_PATH, headers=AUTHORIZATION)
         denied = client.get(MAINTENANCE_AUTHORIZATIONS_PATH)
         self.assertEqual(response.status_code, 200, response.text)
@@ -223,7 +222,7 @@ class HttpRelevanceMaintenanceAuthorizationTests(unittest.TestCase):
 
     def test_grant_and_revoke_accept_only_the_exact_focus_free_coordinate(self) -> None:
         endpoint = _MaintenanceAuthorizationEndpoint(_maintenance_authorization_projection())
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         common = {
             "source_plugin_id": "ai.branespace.crm.simple",
             "authority_scope_digest": _digest("maintenance-scope"),
@@ -265,7 +264,12 @@ class HttpRelevanceMaintenanceAuthorizationTests(unittest.TestCase):
         )
 
 
-class HttpRelevanceFederationIntegrityTests(unittest.TestCase):
+class HttpRelevanceFederationIntegrityTests(LocalHttpTestCase):
+    def setUp(self) -> None:
+        self.source = _projection()
+        self.endpoint = _Endpoint(self.source)
+        self.http = self.client(_route_app(self.endpoint))
+
     def test_surface_returns_immutable_messages_without_version_lineage(self) -> None:
         response = self._response_for(self._immutable_message_payload())
         self.assertEqual(response.status_code, 200, response.text)
@@ -291,9 +295,8 @@ class HttpRelevanceFederationIntegrityTests(unittest.TestCase):
                         item["presentable_parent"] = copy.deepcopy(item["target"])
                     self.assertEqual(self._response_for(payload).status_code, 503)
 
-    @classmethod
-    def _immutable_message_payload(cls) -> dict[str, object]:
-        payload = cls._payload()
+    def _immutable_message_payload(self) -> dict[str, object]:
+        payload = self._payload()
         result = payload["results"][0]
         for item in (result, *result["contributions"]):
             target = item["target"]
@@ -362,18 +365,19 @@ class HttpRelevanceFederationIntegrityTests(unittest.TestCase):
         duplicate_rank["results"].append(second)
         self.assertEqual(self._response_for(duplicate_rank).status_code, 503)
 
-    @staticmethod
-    def _payload() -> dict[str, object]:
-        return copy.deepcopy(to_json_compatible(_projection().payload))
+    def _payload(self) -> dict[str, object]:
+        return to_json_compatible(self.source.payload)
 
-    @staticmethod
-    def _response_for(payload: dict[str, object]):
-        endpoint = _Endpoint(RelevanceFederationEndpointProjection(payload=payload))
-        return TestClient(_route_app(endpoint)).post(
+    def _response_for(self, payload: dict[str, object]):
+        self.endpoint._projection = RelevanceFederationEndpointProjection(payload=payload)
+        previous = len(self.endpoint.calls)
+        response = self.http.post(
             PATH,
             headers=AUTHORIZATION,
             json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
         )
+        self.assertEqual(len(self.endpoint.calls), previous + 1)
+        return response
 
 
 if __name__ == "__main__":
