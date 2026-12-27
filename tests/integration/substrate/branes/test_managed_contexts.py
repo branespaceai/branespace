@@ -10,12 +10,11 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 from uuid import uuid4
 
-from branespace.data_layer.sqlite.database.manager import connect_database, initialize_database
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.identity.contexts import SQLiteManagedContextStore
@@ -39,6 +38,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.kernel.services.branes.local_identity import LocalIdentityBootstrap
 from branespace.kernel.services.branes.managed_contexts import ManagedContextRegistry
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.substrate.home import sqlite_schema_home
 
 
 def identifier():
@@ -47,7 +47,8 @@ def identifier():
 
 class ManagedContextStorageTests(unittest.TestCase):
     def setUp(self):
-        self.path = initialize_database(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = database_path(sqlite_schema_home(root, directory="."))
         with closing(connect_database(self.path)) as connection:
             participants = self.participants(connection)
             self.local = LocalIdentityBootstrap(
