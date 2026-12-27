@@ -27,29 +27,14 @@ class DomainRecordSemanticAuthorityCompositionTests(unittest.TestCase):
         self.assertTrue(all(row.authority_coordinate_digest for row in snapshot.rows))
         self.assertRegex(snapshot.corpus_watermark or "", r"^sha256:[0-9a-f]{64}$")
 
-    def test_watermark_changes_when_any_authority_revision_changes(self) -> None:
-        first = compose_domain_record_semantic_authorities(
-            (_partition("a", 1, ()), _partition("b", 2, ())),
-            limit=3,
-        )
-        second = compose_domain_record_semantic_authorities(
-            (_partition("a", 1, ()), _partition("b", 3, ())),
-            limit=3,
-        )
+    def test_watermark_tracks_revisions_independently_of_authority_order(self) -> None:
+        a, b = _partition("a", 1, ()), _partition("b", 2, ())
+        baseline = compose_domain_record_semantic_authorities((a, b), limit=3)
+        reordered = compose_domain_record_semantic_authorities((b, a), limit=3)
+        changed = compose_domain_record_semantic_authorities((a, _partition("b", 3, ())), limit=3)
 
-        self.assertNotEqual(first.corpus_watermark, second.corpus_watermark)
-
-    def test_authority_order_does_not_change_the_canonical_watermark(self) -> None:
-        first = compose_domain_record_semantic_authorities(
-            (_partition("a", 1, ()), _partition("b", 2, ())),
-            limit=3,
-        )
-        second = compose_domain_record_semantic_authorities(
-            (_partition("b", 2, ()), _partition("a", 1, ())),
-            limit=3,
-        )
-
-        self.assertEqual(first.corpus_watermark, second.corpus_watermark)
+        self.assertEqual(baseline.corpus_watermark, reordered.corpus_watermark)
+        self.assertNotEqual(baseline.corpus_watermark, changed.corpus_watermark)
 
     def test_one_unavailable_authority_fails_the_combined_snapshot(self) -> None:
         with self.assertRaisesRegex(
@@ -68,60 +53,25 @@ class DomainRecordSemanticAuthorityCompositionTests(unittest.TestCase):
                 limit=3,
             )
 
-    def test_duplicate_stable_brane_id_fails_closed_in_either_order(self) -> None:
-        first = _partition("a", 1, (_row("same", 3),))
-        second = _partition(
-            "b",
-            2,
-            (_row("same", 4, version_brane_id=_uuid(2)),),
-        )
-
-        self._assert_collision_in_either_order(first, second, "duplicate stable")
-
-    def test_duplicate_version_brane_id_fails_closed_in_either_order(self) -> None:
-        version_brane_id = _uuid(3)
-        first = _partition(
-            "a",
-            1,
-            (_row("first", 3, version_brane_id=version_brane_id),),
-        )
-        second = _partition(
-            "b",
-            2,
-            (_row("second", 4, version_brane_id=version_brane_id),),
-        )
-
-        self._assert_collision_in_either_order(first, second, "duplicate version")
-
-    def test_stable_and_version_brane_id_overlap_fails_closed_in_either_order(self) -> None:
-        overlapping_brane_id = _uuid(4)
-        first = _partition("a", 1, (_row(overlapping_brane_id, 3),))
-        second = _partition(
-            "b",
-            2,
-            (_row("second", 4, version_brane_id=overlapping_brane_id),),
-        )
-
-        self._assert_collision_in_either_order(first, second, "overlap")
-
-    def _assert_collision_in_either_order(
-        self,
-        first: DomainRecordSemanticAuthorityPartition,
-        second: DomainRecordSemanticAuthorityPartition,
-        message: str,
-    ) -> None:
-        for partitions in ((first, second), (second, first)):
-            with (
-                self.subTest(partitions=tuple(item.authority_id for item in partitions)),
-                self.assertRaisesRegex(
-                    DomainRecordSemanticAuthorityError,
-                    message,
-                ),
-            ):
-                compose_domain_record_semantic_authorities(
-                    partitions,
-                    limit=3,
-                )
+    def test_brane_id_collisions_fail_closed_in_either_order(self) -> None:
+        version = _uuid(3)
+        overlap = _uuid(4)
+        for message, left, right in (
+            ("duplicate stable", _row("same", 3), _row("same", 4, version_brane_id=_uuid(2))),
+            (
+                "duplicate version",
+                _row("first", 3, version_brane_id=version),
+                _row("second", 4, version_brane_id=version),
+            ),
+            ("overlap", _row(overlap, 3), _row("second", 4, version_brane_id=overlap)),
+        ):
+            a, b = _partition("a", 1, (left,)), _partition("b", 2, (right,))
+            for partitions in ((a, b), (b, a)):
+                with (
+                    self.subTest(collision=message, first=partitions[0].authority_id),
+                    self.assertRaisesRegex(DomainRecordSemanticAuthorityError, message),
+                ):
+                    compose_domain_record_semantic_authorities(partitions, limit=3)
 
 
 def _partition(
