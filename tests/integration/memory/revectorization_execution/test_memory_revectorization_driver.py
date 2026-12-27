@@ -97,10 +97,10 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.addCleanup(lambda: asyncio.run(self.mounted_runtime.stop()))
 
     def test_startup_recovery_uses_one_bounded_snapshot(self) -> None:
-        jobs = tuple(self._create_live_job(index=index)[0] for index in range(65))
+        jobs = self._startup_jobs(65)
 
         def acquire_then_unavailable(**kwargs: Any) -> _MemoryRevectorizationRunnerResult:
-            with closing(connect_existing_database(database_path(self.home))) as connection:
+            with self._connection() as connection:
                 store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
                 record = store.get(kwargs["job_id"])
                 assert record is not None
@@ -121,7 +121,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.assertEqual(result.candidate_count, 64)
         self.assertEqual(result.live_unavailable_count, 64)
         self.assertEqual(len(runner.calls), 64)
-        expected_ids = tuple(sorted((job.id for job in jobs), key=self._job_ordering_key)[:64])
+        expected_ids = self._expected_ids(jobs, limit=64)
         self.assertEqual(tuple(job_id for job_id, _lane in runner.calls), expected_ids)
 
         omitted_id = next(job.id for job in jobs if job.id not in expected_ids)
@@ -138,13 +138,13 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.assertEqual(len(runner.calls), 1)
 
     def test_startup_discovery_returns_one_bounded_hidden_snapshot_without_driving(self) -> None:
-        jobs = tuple(self._create_live_job(index=index)[0] for index in range(3))
+        jobs = self._startup_jobs(3)
         runner = _live_unavailable_runner()
         driver = self._driver(runner)
 
         discovery = driver.discover_startup_job_ids(limit=2)
 
-        expected_ids = tuple(sorted((job.id for job in jobs), key=self._job_ordering_key)[:2])
+        expected_ids = self._expected_ids(jobs, limit=2)
         self.assertIs(
             discovery.state,
             _MemoryRevectorizationStartupDiscoveryState.COMPLETED,
@@ -152,7 +152,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.assertEqual(discovery.job_ids, expected_ids)
         self.assertEqual(runner.calls, [])
         self.assertNotIn(expected_ids[0], repr(discovery))
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with self._connection() as connection:
             store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
             for job_id in expected_ids:
                 record = store.get(job_id)
@@ -349,7 +349,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
 
     def test_direct_active_invalidation_cannot_fabricate_runner_completion(self) -> None:
         job, authorization, _ = self._create_live_job(index=1)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with self._connection() as connection:
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
                 job_id=job.id,
                 authorization_digest=authorization.digest,
@@ -526,29 +526,39 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             _runner=runner,
         )
 
-    def _create_live_job(
-        self,
-        *,
+    def _connection(self):
+        return closing(connect_existing_database(database_path(self.home)))
+
+    def _startup_jobs(self, count: int) -> tuple[Job, ...]:
+        with self._connection() as connection:
+            return tuple(self._insert_live_job(connection, index)[0] for index in range(count))
+
+    def _create_live_job(self, *, index: int):
+        with self._connection() as connection:
+            return self._insert_live_job(connection, index)
+
+    @staticmethod
+    def _insert_live_job(
+        connection,
         index: int,
     ) -> tuple[Job, MemoryRevectorizeJobAuthorization, _AuthorizationParts]:
         parts = _parts(
             memory_scope_id=f"agent.memory.scope.driver_{index}.v1",
             memory_scope_digest=_digest(format(index % 16, "x")),
         )
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            job = SQLiteRuntimeStore(connection).create_job(
-                job_type=MEMORY_REVECTORIZE_JOB_TYPE,
-                payload=parts.metadata.payload,
-            )
-            authorization = parts.authorization(job_id=job.id)
-            SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
-                authorization=authorization,
-                now=NOW,
-            )
+        job = SQLiteRuntimeStore(connection).create_job(
+            job_type=MEMORY_REVECTORIZE_JOB_TYPE,
+            payload=parts.metadata.payload,
+        )
+        authorization = parts.authorization(job_id=job.id)
+        SQLiteMemoryRevectorizeJobAuthorizationStore(connection).create(
+            authorization=authorization,
+            now=NOW,
+        )
         return job, authorization, parts
 
     def _corrupt_authorization_digest(self, job: Job) -> None:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with self._connection() as connection:
             connection.execute(
                 "DROP TRIGGER memory_revectorization_job_authorizations_identity_immutable"
             )
@@ -566,7 +576,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         job: Job,
         authorization: MemoryRevectorizeJobAuthorization,
     ) -> None:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with self._connection() as connection:
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
                 job_id=job.id,
                 authorization_digest=authorization.digest,
@@ -582,7 +592,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         authorization: MemoryRevectorizeJobAuthorization,
         parts: _AuthorizationParts,
     ) -> None:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with self._connection() as connection:
             SQLitePluginSettingsStore(connection).upsert(
                 plugin_id=parts.binding.provider_plugin_id,
                 plugin_version="1.0.0",
@@ -602,7 +612,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         job: Job,
         authorization: MemoryRevectorizeJobAuthorization,
     ) -> None:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with self._connection() as connection:
             store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
             cutover = store.acquire(
                 job_id=job.id,
@@ -628,7 +638,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         job: Job,
         authorization: MemoryRevectorizeJobAuthorization,
     ) -> None:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with self._connection() as connection:
             store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
             cancelled = store.acquire(
                 job_id=job.id,
@@ -655,7 +665,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         authorization: MemoryRevectorizeJobAuthorization,
         parts: _AuthorizationParts,
     ) -> None:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with self._connection() as connection:
             SQLitePluginSettingsStore(connection).upsert(
                 plugin_id=parts.binding.provider_plugin_id,
                 plugin_version="1.0.0",
@@ -694,11 +704,16 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             runtime.update_job_state(job_id=job.id, state=JobState.RUNNING)
             runtime.update_job_state(job_id=job.id, state=JobState.COMPLETED)
 
-    def _job_ordering_key(self, job_id: str) -> tuple[str, str]:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            job = SQLiteRuntimeStore(connection).get_job(job_id)
-        assert job is not None
-        return job.created_at, job.id
+    def _expected_ids(self, jobs: tuple[Job, ...], *, limit: int) -> tuple[str, ...]:
+        with self._connection() as connection:
+            store = SQLiteRuntimeStore(connection)
+            keys = []
+            for job in jobs:
+                stored = store.get_job(job.id)
+                assert stored is not None
+                self.assertEqual(stored.id, job.id)
+                keys.append((stored.created_at, stored.id))
+        return tuple(job_id for _, job_id in sorted(keys)[:limit])
 
 
 class MemoryRevectorizationEmbeddingReplayTests(unittest.TestCase):
