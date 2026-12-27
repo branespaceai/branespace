@@ -150,6 +150,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 ) as deps,
             ):
                 self.assertEqual(self._reconcile(deps), "blocked")
+                deps.inspect_currentness.assert_called_once()
                 deps.replace_settings.assert_not_called()
                 deps.replace_preset.assert_not_called()
 
