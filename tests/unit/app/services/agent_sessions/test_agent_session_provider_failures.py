@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import unittest
+from collections.abc import Mapping
 from dataclasses import replace
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
@@ -453,6 +455,35 @@ def _sequential_turn() -> AgentSessionTurnView:
     )
 
 
+def _terminal_payload(
+    *, provider_failure_code: str, capability_name: str, authority_scope_digest: str
+) -> Mapping[str, Any]:
+    return model_invocation_terminal_payload(
+        invocation_id=_MODEL_INVOCATION_ID,
+        caller_plugin_id="ai.branespace.agent",
+        capability_name=capability_name,
+        selected_provider_id=_MODEL_PROVIDER_ID,
+        selected_provider_plugin_id=_MODEL_PROVIDER_PLUGIN_ID,
+        selected_model_id=_MODEL_ID,
+        request_schema_id="model.infer.request.v1",
+        response_schema_id="model.infer.response.v1",
+        provider_class="test",
+        data_egress_class="none",
+        connection_type_id=None,
+        authority_scope_schema_id="model.infer.authority_scope.v1",
+        authority_scope_digest=authority_scope_digest,
+        terminal_state="failed",
+        terminal_reason="model_provider_failed",
+        provider_error_type="provider_error",
+        provider_error_reason=provider_failure_code,
+        response_error=None,
+        usage_summary={},
+        provider_trace_summary={},
+        payload_persisted=False,
+        response_data_persisted=False,
+    )
+
+
 def _facts(*, provider_failure_code: str) -> AgentRunFactValidationResult:
     terminal = Event(
         sequence=2,
@@ -460,29 +491,10 @@ def _facts(*, provider_failure_code: str) -> AgentRunFactValidationResult:
         event_type=MODEL_INVOCATION_FAILED_EVENT_TYPE,
         actor_id=_MODEL_PROVIDER_PLUGIN_ID,
         source=MODEL_INVOCATION_EVENT_SOURCE,
-        payload=model_invocation_terminal_payload(
-            invocation_id=_MODEL_INVOCATION_ID,
-            caller_plugin_id="ai.branespace.agent",
+        payload=_terminal_payload(
+            provider_failure_code=provider_failure_code,
             capability_name="model.infer",
-            selected_provider_id=_MODEL_PROVIDER_ID,
-            selected_provider_plugin_id=_MODEL_PROVIDER_PLUGIN_ID,
-            selected_model_id=_MODEL_ID,
-            request_schema_id="model.infer.request.v1",
-            response_schema_id="model.infer.response.v1",
-            provider_class="test",
-            data_egress_class="none",
-            connection_type_id=None,
-            authority_scope_schema_id="model.infer.authority_scope.v1",
             authority_scope_digest="sha256:" + ("a" * 64),
-            terminal_state="failed",
-            terminal_reason="model_provider_failed",
-            provider_error_type="provider_error",
-            provider_error_reason=provider_failure_code,
-            response_error=None,
-            usage_summary={},
-            provider_trace_summary={},
-            payload_persisted=False,
-            response_data_persisted=False,
         ),
         created_at=_TIMESTAMP,
     )
@@ -597,29 +609,10 @@ def _sequential_terminal(*, provider_failure_code: str) -> Event:
         event_type=MODEL_INVOCATION_FAILED_EVENT_TYPE,
         actor_id="ai.branespace.agent",
         source=MODEL_INVOCATION_EVENT_SOURCE,
-        payload=model_invocation_terminal_payload(
-            invocation_id=_MODEL_INVOCATION_ID,
-            caller_plugin_id="ai.branespace.agent",
+        payload=_terminal_payload(
+            provider_failure_code=provider_failure_code,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
-            selected_provider_id=_MODEL_PROVIDER_ID,
-            selected_provider_plugin_id=_MODEL_PROVIDER_PLUGIN_ID,
-            selected_model_id=_MODEL_ID,
-            request_schema_id="model.infer.request.v1",
-            response_schema_id="model.infer.response.v1",
-            provider_class="test",
-            data_egress_class="none",
-            connection_type_id=None,
-            authority_scope_schema_id="model.infer.authority_scope.v1",
             authority_scope_digest=_DIGEST,
-            terminal_state="failed",
-            terminal_reason="model_provider_failed",
-            provider_error_type="provider_error",
-            provider_error_reason=provider_failure_code,
-            response_error=None,
-            usage_summary={},
-            provider_trace_summary={},
-            payload_persisted=False,
-            response_data_persisted=False,
         ),
         created_at=_TIMESTAMP,
     )
