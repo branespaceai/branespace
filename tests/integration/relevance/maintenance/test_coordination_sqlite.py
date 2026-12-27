@@ -4,13 +4,8 @@ import tempfile
 import threading
 import unittest
 from dataclasses import replace
-from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-    initialize_database,
-)
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
@@ -42,13 +37,13 @@ from tests.integration.relevance.maintenance._fixtures import (
 from tests.integration.relevance.maintenance._fixtures import (
     metadata as _metadata,
 )
+from tests.support.substrate.home import sqlite_schema_home
 
 
 class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary_directory = tempfile.TemporaryDirectory()
-        self.home = Path(self.temporary_directory.name)
-        initialize_database(self.home)
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.home = sqlite_schema_home(root, directory=".")
         self.connection = connect_database(database_path(self.home))
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.runtime = SQLiteRuntimeStore(self.connection)
@@ -59,7 +54,6 @@ class SQLiteHostProjectionCoordinationTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.connection.close()
-        self.temporary_directory.cleanup()
 
     def test_recoverable_work_rotates_to_the_least_recently_acquired_job(self):
         self._create(_metadata(1, source_plugin_id="example.first"), target=1)
