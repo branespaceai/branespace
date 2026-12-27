@@ -28,6 +28,12 @@ PLUGIN_ID = "ai.branespace.fixture.composite"
 PROVIDER_ID = "ai.branespace.fixture.composite.default"
 SECOND_PROVIDER_ID = "ai.branespace.fixture.composite.second"
 PROFILE = MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE
+INVALID_REQUIREMENT_FIELDS = (
+    ("execution_profile", "model.infer.composite.unknown.v1", "profile is not supported"),
+    ("role", "model.infer.other", "role must be model.infer"),
+    ("capability_name", "model.chat.infer", "capability_name must be model.infer"),
+    ("required", False, "requirement is required"),
+)
 
 
 def context_handler(request, context):
@@ -77,10 +83,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
     def test_registration_collects_closed_downstream_requirement(self) -> None:
         context = registered_model_context()
 
-        context.declare_model_inference_downstream_requirement(
-            provider_id=PROVIDER_ID,
-            execution_profile=PROFILE,
-        )
+        declare_downstream_requirement(context)
 
         self.assertEqual(len(context.model_inference_downstream_requirements), 1)
         requirement = context.model_inference_downstream_requirements[0]
@@ -92,21 +95,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         self.assertEqual(requirement.execution_profile, PROFILE)
 
     def test_descriptor_rejects_every_open_contract_field(self) -> None:
-        invalid_fields = (
-            (
-                "execution_profile",
-                "model.infer.composite.unknown.v1",
-                "profile is not supported",
-            ),
-            ("role", "model.infer.other", "role must be model.infer"),
-            (
-                "capability_name",
-                "model.chat.infer",
-                "capability_name must be model.infer",
-            ),
-            ("required", False, "requirement is required"),
-        )
-        for field_name, field_value, expected_detail in invalid_fields:
+        for field_name, field_value, expected_detail in INVALID_REQUIREMENT_FIELDS:
             with self.subTest(field_name=field_name):
                 values = {
                     "provider_id": PROVIDER_ID,
@@ -120,10 +109,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
     def test_registration_rejects_missing_or_non_model_provider(self) -> None:
         missing = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
         with self.assertRaisesRegex(CapabilityRegistrationError, "not registered exactly once"):
-            missing.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(missing)
 
         non_model = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
         non_model.provide_capability(
@@ -133,25 +119,16 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
             handler=context_handler,
         )
         with self.assertRaisesRegex(CapabilityRegistrationError, "must provide model.infer"):
-            non_model.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(non_model)
 
     def test_registration_rejects_missing_or_legacy_handler(self) -> None:
         handlerless = registered_model_context(handler=None)
         with self.assertRaisesRegex(CapabilityRegistrationError, "exactly one handler"):
-            handlerless.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(handlerless)
 
         legacy = registered_model_context(handler=legacy_handler)
         with self.assertRaisesRegex(CapabilityRegistrationError, "must accept context"):
-            legacy.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(legacy)
 
     def test_registration_rejects_unknown_profile_and_duplicate(self) -> None:
         context = registered_model_context()
@@ -161,24 +138,15 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
                 execution_profile="model.infer.composite.unknown.v1",
             )
 
-        context.declare_model_inference_downstream_requirement(
-            provider_id=PROVIDER_ID,
-            execution_profile=PROFILE,
-        )
+        declare_downstream_requirement(context)
         with self.assertRaisesRegex(CapabilityRegistrationError, "already declared"):
-            context.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(context)
 
     def test_loading_carries_and_publishes_valid_requirement(self) -> None:
         def register(context: RuntimeRegistrationContext) -> None:
             register_model_provider(context)
             declare_composite_authority(context)
-            context.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(context)
 
         loaded = load_contribution(register=register)
         (
@@ -255,10 +223,8 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
     def test_loading_rejects_requirement_without_composite_authority(self) -> None:
         def register(context: RuntimeRegistrationContext) -> None:
             register_model_provider(context)
-            context.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(context)
+            self.assertEqual(len(context.model_inference_downstream_requirements), 1)
 
         loaded = load_contribution(
             register=register,
@@ -278,10 +244,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
                 provider_class="local_runtime",
                 data_egress_class="local_process",
             )
-            context.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(context)
 
         loaded = load_contribution(register=register)
 
@@ -299,10 +262,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
     def test_loading_rejects_declaration_when_manifest_does_not_require_model(self) -> None:
         def register(context: RuntimeRegistrationContext) -> None:
             register_model_provider(context)
-            context.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(context)
 
         loaded = load_contribution(register=register, requires=())
 
@@ -318,10 +278,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         def register(context: RuntimeRegistrationContext) -> None:
             register_model_provider(context)
             register_model_provider(context, provider_id=SECOND_PROVIDER_ID)
-            context.declare_model_inference_downstream_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_downstream_requirement(context)
 
         loaded = load_contribution(register=register)
 
@@ -364,13 +321,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
         )
 
     def test_loading_revalidates_every_staged_contract_field(self) -> None:
-        invalid_fields = (
-            ("execution_profile", "model.infer.composite.unknown.v1"),
-            ("role", "model.infer.other"),
-            ("capability_name", "model.chat.infer"),
-            ("required", False),
-        )
-        for field_name, field_value in invalid_fields:
+        for field_name, field_value, _ in INVALID_REQUIREMENT_FIELDS:
             with self.subTest(field_name=field_name):
 
                 def register(
@@ -391,21 +342,7 @@ class ModelInferenceDownstreamRequirementTests(unittest.TestCase):
                 )
 
     def test_loading_classifies_direct_invalid_descriptor_as_provider_validation(self) -> None:
-        invalid_fields = (
-            (
-                "execution_profile",
-                "model.infer.composite.unknown.v1",
-                "profile is not supported",
-            ),
-            ("role", "model.infer.other", "role must be model.infer"),
-            (
-                "capability_name",
-                "model.chat.infer",
-                "capability_name must be model.infer",
-            ),
-            ("required", False, "requirement is required"),
-        )
-        for field_name, field_value, expected_detail in invalid_fields:
+        for field_name, field_value, expected_detail in INVALID_REQUIREMENT_FIELDS:
             with self.subTest(field_name=field_name):
 
                 def register(
@@ -513,6 +450,13 @@ def register_model_provider(
         capability_name=MODEL_INFER_CAPABILITY_NAME,
         risk_class="high",
         handler=handler,
+    )
+
+
+def declare_downstream_requirement(context: RuntimeRegistrationContext) -> None:
+    context.declare_model_inference_downstream_requirement(
+        provider_id=PROVIDER_ID,
+        execution_profile=PROFILE,
     )
 
 
