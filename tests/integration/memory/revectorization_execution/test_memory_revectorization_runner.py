@@ -231,7 +231,7 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         )
         self.assertIs(result.terminal_job_state, JobState.COMPLETED)
 
-    def test_valid_response_without_private_proof_leaves_job_live(self) -> None:
+    def _install_activated_response(self) -> None:
         _install_handler(
             self.fixture,
             lambda _request, _context: {
@@ -239,6 +239,8 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
                 "outcome": "activated",
             },
         )
+
+    def _assert_active_batch_unavailable(self) -> None:
         with self._patched_current_target():
             result = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
 
@@ -246,17 +248,15 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             result.state,
             _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
         )
+
+    def test_valid_response_without_private_proof_leaves_job_live(self) -> None:
+        self._install_activated_response()
+        self._assert_active_batch_unavailable()
         self.assertEqual(_job_state(self.fixture, self.job_id), JobState.RUNNING.value)
         self.assertEqual(_authorization_row(self.fixture, self.job_id)[0], "active")
 
     def test_wrong_phase_private_outcome_never_terminalizes(self) -> None:
-        _install_handler(
-            self.fixture,
-            lambda _request, _context: {
-                "schema_version": 1,
-                "outcome": "activated",
-            },
-        )
+        self._install_activated_response()
         with (
             self._patched_current_target(),
             patch.object(
@@ -283,24 +283,12 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             raise RuntimeError("ordinary provider failure")
 
         _install_handler(self.fixture, handler)
-        with self._patched_current_target():
-            result = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
+        self._assert_active_batch_unavailable()
         self.assertEqual(_job_state(self.fixture, self.job_id), JobState.RUNNING.value)
         self.assertEqual(_authorization_row(self.fixture, self.job_id)[0], "active")
 
     def test_private_database_unknown_maps_outcome_unknown_without_terminalization(self) -> None:
-        _install_handler(
-            self.fixture,
-            lambda _request, _context: {
-                "schema_version": 1,
-                "outcome": "activated",
-            },
-        )
+        self._install_activated_response()
         original = MemoryProviderDatabaseOperation.freeze_and_revoke
         unknown = MemoryProviderDatabaseOperationSnapshot(
             sessions=(
@@ -406,19 +394,8 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
 
         self.assertIn("context", interrupts)
         self.assertIn("database", interrupts)
-        _install_handler(
-            self.fixture,
-            lambda _request, _context: {
-                "schema_version": 1,
-                "outcome": "activated",
-            },
-        )
-        with self._patched_current_target():
-            retry = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-        self.assertIs(
-            retry.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
+        self._install_activated_response()
+        self._assert_active_batch_unavailable()
 
     def test_live_attempt_detects_monotonic_cancel_race_without_sleeping(self) -> None:
         def handler(_request: object, _context: object) -> object:
@@ -552,9 +529,6 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
     def test_escaped_generator_cleanup_blocks_runtime_stop(self) -> None:
         cleanup_started = Event()
         release_cleanup = Event()
-        stop_returned = Event()
-        runner_returned = Event()
-        result_holder: list[Any] = []
 
         def handler(_request: object, _context: object) -> object:
             def escaped():
@@ -568,39 +542,12 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             next(result)
             return result
 
-        def run_job() -> None:
-            result_holder.append(self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH))
-            runner_returned.set()
-
-        def stop_runtime() -> None:
-            asyncio.run(self.fixture.mounted_runtime.stop())
-            stop_returned.set()
-
         _install_handler(self.fixture, handler)
-        with self._patched_current_target():
-            runner_thread = Thread(target=run_job)
-            runner_thread.start()
-            self.assertTrue(cleanup_started.wait(timeout=5))
-            stop_thread = Thread(target=stop_runtime)
-            stop_thread.start()
-            self.assertFalse(stop_returned.wait(timeout=0.05))
-            release_cleanup.set()
-            runner_thread.join(timeout=5)
-            stop_thread.join(timeout=5)
-
-        self.assertTrue(runner_returned.is_set())
-        self.assertTrue(stop_returned.is_set())
-        self.assertEqual(len(result_holder), 1)
-        self.assertIs(
-            result_holder[0].state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
+        self._assert_stop_blocked(cleanup_started, release_cleanup)
 
     def test_provider_response_materialization_blocks_runtime_stop(self) -> None:
         validation_started = Event()
         release_validation = Event()
-        stop_returned = Event()
-        result_holder: list[Any] = []
 
         class BlockingResponse(Mapping[str, object]):
             _payload = {"schema_version": 1, "outcome": "activated"}
@@ -616,25 +563,37 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             def __len__(self) -> int:
                 return len(self._payload)
 
+        _install_handler(self.fixture, lambda _request, _context: BlockingResponse())
+        self._assert_stop_blocked(validation_started, release_validation)
+
+    def _assert_stop_blocked(self, started: Event, release: Event) -> None:
+        stop_returned = Event()
+        runner_returned = Event()
+        result_holder: list[Any] = []
+
         def run_job() -> None:
             result_holder.append(self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH))
+            runner_returned.set()
 
         def stop_runtime() -> None:
             asyncio.run(self.fixture.mounted_runtime.stop())
             stop_returned.set()
 
-        _install_handler(self.fixture, lambda _request, _context: BlockingResponse())
         with self._patched_current_target():
             runner_thread = Thread(target=run_job)
-            runner_thread.start()
-            self.assertTrue(validation_started.wait(timeout=5))
             stop_thread = Thread(target=stop_runtime)
-            stop_thread.start()
-            self.assertFalse(stop_returned.wait(timeout=0.05))
-            release_validation.set()
-            runner_thread.join(timeout=5)
-            stop_thread.join(timeout=5)
+            runner_thread.start()
+            try:
+                self.assertTrue(started.wait(timeout=5))
+                stop_thread.start()
+                self.assertFalse(stop_returned.wait(timeout=0.05))
+            finally:
+                release.set()
+                runner_thread.join(timeout=5)
+                if stop_thread.ident is not None:
+                    stop_thread.join(timeout=5)
 
+        self.assertTrue(runner_returned.is_set())
         self.assertTrue(stop_returned.is_set())
         self.assertEqual(len(result_holder), 1)
         self.assertIs(
@@ -663,14 +622,8 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             return result
 
         _install_handler(self.fixture, handler)
-        with self._patched_current_target():
-            result = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-
+        self._assert_active_batch_unavailable()
         self.assertEqual(cleanup, ["started", "finished"])
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
 
     def test_foreign_loop_async_generator_is_poisoned_when_cleanup_cannot_finish(
         self,
@@ -775,94 +728,56 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             return value
 
         _install_handler(self.fixture, coroutine_handler)
-        with self._patched_current_target():
-            coroutine_run = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        self._assert_active_batch_unavailable()
         coroutine = values[-1][1]
         self.assertIsNone(coroutine.cr_frame)  # type: ignore[union-attr]
-        self.assertIs(
-            coroutine_run.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
-
-        loop = asyncio.new_event_loop()
 
         async def task_result() -> None:
             await asyncio.sleep(60)
 
-        def task_handler(_request: object, _context: object) -> object:
-            value = loop.create_task(task_result())
-            values.append(("task", value))
-            return value
+        with closing(asyncio.new_event_loop()) as loop:
 
-        _install_handler(self.fixture, task_handler)
-        with self._patched_current_target():
-            task_run = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-        task = values[-1][1]
-        self.assertTrue(task.done())  # type: ignore[union-attr]
-        self.assertTrue(task.cancelled())  # type: ignore[union-attr]
-        loop.close()
-        self.assertIs(
-            task_run.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
+            def task_handler(_request: object, _context: object) -> object:
+                value = loop.create_task(task_result())
+                values.append(("task", value))
+                return value
+
+            _install_handler(self.fixture, task_handler)
+            self._assert_active_batch_unavailable()
+            task = values[-1][1]
+            self.assertTrue(task.done())  # type: ignore[union-attr]
+            self.assertTrue(task.cancelled())  # type: ignore[union-attr]
 
         closed_loop = asyncio.new_event_loop()
         closed_loop_task = closed_loop.create_task(task_result())
         closed_loop.close()
         _install_handler(self.fixture, lambda _request, _context: closed_loop_task)
-        with self._patched_current_target():
-            closed_loop_run = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        self._assert_active_batch_unavailable()
         self.assertIsNone(closed_loop_task.get_coro().cr_frame)  # type: ignore[union-attr]
-        self.assertIs(
-            closed_loop_run.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
 
         failed_loop = asyncio.new_event_loop()
         failed_future = failed_loop.create_future()
         failed_future.set_exception(RuntimeError("PRIVATE_FUTURE_FAILURE"))
         failed_loop.close()
         _install_handler(self.fixture, lambda _request, _context: failed_future)
-        with self._patched_current_target():
-            failed_future_run = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        self._assert_active_batch_unavailable()
         self.assertFalse(failed_future._log_traceback)  # type: ignore[attr-defined]
-        self.assertIs(
-            failed_future_run.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
 
         custom = CustomAwaitable()
         _install_handler(self.fixture, lambda _request, _context: custom)
-        with self._patched_current_target():
-            custom_run = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        self._assert_active_batch_unavailable()
         self.assertTrue(custom.closed)
-        self.assertIs(
-            custom_run.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
 
         async_close = AsyncCloseAwaitable()
         _install_handler(self.fixture, lambda _request, _context: async_close)
-        with self._patched_current_target():
-            async_close_run = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
+        self._assert_active_batch_unavailable()
         self.assertTrue(async_close.closed)
-        self.assertIs(
-            async_close_run.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
 
         for asynchronous in (False, True):
             failing_cancel = FailingCancelAwaitable(asynchronous=asynchronous)
             _install_handler(self.fixture, lambda _request, _context, value=failing_cancel: value)
-            with self._patched_current_target():
-                failing_cancel_run = self._run(
-                    _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
-                )
+            self._assert_active_batch_unavailable()
             self.assertTrue(failing_cancel.closed)
-            self.assertIs(
-                failing_cancel_run.state,
-                _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-            )
 
     def _run(
         self,
