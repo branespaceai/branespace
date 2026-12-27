@@ -25,7 +25,7 @@ from tests.integration.relevance.maintenance._fixtures import metadata
 from tests.integration.relevance.native_vectors import test_outcomes as workflows
 from tests.integration.relevance.storage.fixture import select_initialized_native_provider
 from tests.integration.relevance.storage.native_oracle_fixture import NativeOracleVectorFixture
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.integration.substrate.operational_failures import test_relevance as operational
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 
@@ -56,10 +56,7 @@ class NativePreconditionReportingTests(unittest.TestCase):
                 self.assertEqual(current.checkpoint, record.checkpoint)
                 self.assertEqual(current.lifecycle_state, record.lifecycle_state)
                 self.assertIsNone(current.inflight_operation)
-                failure = commands.read_active_failure(
-                    relevance.problem_key(record),
-                    storage_provider=sqlite_storage_provider(self.home),
-                )
+                failure = operational._active_failure(self.home, relevance.problem_key(record))
                 self.assertEqual(failure.diagnostic_code, "resource_unavailable")
                 self.assertEqual(failure.outcome, "failed")
                 self.assertEqual(failure.revision, revision)
@@ -95,9 +92,7 @@ class NativePreconditionReportingTests(unittest.TestCase):
         owner = maintenance._MaintenanceHarness(home=self.home, current_revision=1)
         with patch.object(owner, "_drive_acquired", side_effect=NativeVectorLayoutOutcomeUnknown()):
             self.assertEqual(owner.run_once().state, State.OUTCOME_UNKNOWN)
-        previous = commands.read_active_failure(
-            relevance.problem_key(record), storage_provider=sqlite_storage_provider(self.home)
-        )
+        previous = operational._active_failure(self.home, relevance.problem_key(record))
         with (
             patch.object(
                 owner, "_drive_acquired", side_effect=NativeVectorLayoutPreconditionUnavailable()
@@ -105,9 +100,7 @@ class NativePreconditionReportingTests(unittest.TestCase):
             self.assertNoLogs(diagnostics._LOGGER, level="WARNING"),
         ):
             self.assertEqual(owner.run_once().state, State.RETRY)
-        failure = commands.read_active_failure(
-            relevance.problem_key(record), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = operational._active_failure(self.home, relevance.problem_key(record))
         self.assertEqual(failure.failure_id, previous.failure_id)
         self.assertEqual(failure.revision, previous.revision + 1)
         self.assertEqual(failure.diagnostic_code, "indexing_outcome_unknown")
@@ -138,9 +131,7 @@ class NativePreconditionReportingTests(unittest.TestCase):
                 record.job_id,
             ),
         )
-        failure = commands.read_active_failure(
-            relevance.problem_key(record), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = operational._active_failure(self.home, relevance.problem_key(record))
         self.assertEqual(failure.diagnostic_code, "indexing_outcome_unknown")
         self.assertEqual(failure.outcome, "outcome_unknown")
         self.assertEqual([action.mode for action in failure.actions], ["reconcile"])
@@ -162,10 +153,7 @@ class NativePreconditionReportingTests(unittest.TestCase):
             ):
                 attempt = owner.run_once()
                 self.assertEqual(attempt.state, State.RETRY)
-                failure = commands.read_active_failure(
-                    relevance.problem_key(record),
-                    storage_provider=sqlite_storage_provider(self.home),
-                )
+                failure = operational._active_failure(self.home, relevance.problem_key(record))
                 self.assertEqual(failure.diagnostic_code, expected)
                 self.assertEqual(failure.outcome, "failed")
                 self.assertEqual([action.mode for action in failure.actions], ["retry"])

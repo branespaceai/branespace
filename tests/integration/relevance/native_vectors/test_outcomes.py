@@ -27,7 +27,6 @@ from tests.integration.relevance.storage.fixture import (
 )
 from tests.integration.relevance.storage.native_oracle_fixture import NativeOracleVectorFixture
 from tests.integration.substrate.operational_failures import test_relevance as operational
-from tests.support.substrate.home import sqlite_storage_provider
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 
@@ -51,9 +50,7 @@ class NativeOutcomeReportingTests(unittest.TestCase):
         self.assertEqual(current.lifecycle_state, record.lifecycle_state)
         self.assertIsNone(current.inflight_operation)
         self.assertEqual(owner.requests, [])
-        failure = commands.read_active_failure(
-            relevance.problem_key(record), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = operational._active_failure(self.home, relevance.problem_key(record))
         self.assertEqual(failure.outcome, "outcome_unknown")
         self.assertEqual(failure.diagnostic_code, "indexing_outcome_unknown")
         self.assertEqual([action.mode for action in failure.actions], ["reconcile"])
@@ -73,9 +70,7 @@ class NativeOutcomeReportingTests(unittest.TestCase):
             self.assertLogs(diagnostics._LOGGER, level="WARNING"),
         ):
             self.assertEqual(owner.run_once().state, State.RETRY)
-        failure = commands.read_active_failure(
-            relevance.problem_key(record), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = operational._active_failure(self.home, relevance.problem_key(record))
         self.assertEqual(failure.outcome, "outcome_unknown")
         self.assertEqual([action.mode for action in failure.actions], ["reconcile"])
 
@@ -87,9 +82,7 @@ class NativeOutcomeReportingTests(unittest.TestCase):
             self.assertLogs(diagnostics._LOGGER, level="WARNING"),
         ):
             self.assertEqual(owner.run_once().state, State.RETRY)
-        failure = commands.read_active_failure(
-            relevance.problem_key(record), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = operational._active_failure(self.home, relevance.problem_key(record))
         self.assertEqual(failure.outcome, "failed")
         self.assertEqual([action.mode for action in failure.actions], ["retry"])
 
