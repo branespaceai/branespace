@@ -5,7 +5,6 @@ from contextlib import closing, contextmanager
 from unittest import TestCase
 from unittest.mock import patch
 
-from branespace.app.services.operational_failures import commands
 from branespace.app.services.operational_failures.relevance import problem_key
 from branespace.app.services.relevance.maintenance.contracts import (
     ProjectionReadAdmissionBusy,
@@ -123,7 +122,6 @@ class _AuthorizedOwner(_MaintenanceHarness):
 
 
 class MaintenanceDatabaseContentionTests(TestCase):
-    setUpClass = classmethod(operational.RelevanceOperationalFailureTests.setUpClass.__func__)
     _record = authority.HostProjectionMaintenanceAuthorizationTests._record
     _create = authority.HostProjectionMaintenanceAuthorizationTests._create
     _grant = authority.HostProjectionMaintenanceAuthorizationTests._grant
@@ -177,12 +175,7 @@ class MaintenanceDatabaseContentionTests(TestCase):
             self._assert_waiting(self.owner.run_once())
             opened = self._record(self.record.job_id).inflight_operation
             self._assert_waiting(self.owner.run_once())
-            self.assertIsNone(
-                commands.read_active_failure(
-                    problem_key(self.record),
-                    storage_provider=sqlite_storage_provider(self.home),
-                )
-            )
+            self.assertIsNone(operational._active_failure(self.home, problem_key(self.record)))
         self.assertIsNotNone(opened)
         self.assertEqual(self._record(self.record.job_id).inflight_operation, opened)
         self.assertEqual(phases, ["execute", "recover_receipt"])
@@ -198,21 +191,13 @@ class MaintenanceDatabaseContentionTests(TestCase):
                 self.assertIsNone(current.inflight_operation)
                 self.assertEqual(current.checkpoint.revision, 0)
                 self.assertEqual(self.owner.requests, [])
-                self.assertIsNone(
-                    commands.read_active_failure(
-                        problem_key(current), storage_provider=sqlite_storage_provider(self.home)
-                    )
-                )
+                self.assertIsNone(operational._active_failure(self.home, problem_key(current)))
         self.assertEqual(
             [self.owner.run_once().state for _ in range(4)],
             [State.APPLIED, State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
         )
         self.assertEqual(len(self.owner.requests), 2)
-        self.assertIsNone(
-            commands.read_active_failure(
-                problem_key(self.record), storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(operational._active_failure(self.home, problem_key(self.record)))
 
     def test_source_growth_during_planning_yields_without_failure_and_resumes(self):
         with (
@@ -232,11 +217,7 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.assertIsNone(current.inflight_operation)
         self.assertEqual(current.checkpoint, self.record.checkpoint)
         self.assertEqual(self.owner.requests, [])
-        self.assertIsNone(
-            commands.read_active_failure(
-                problem_key(current), storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(operational._active_failure(self.home, problem_key(current)))
         self.assertEqual(
             [self.owner.run_once().state for _ in range(4)],
             [State.APPLIED, State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
@@ -265,11 +246,7 @@ class MaintenanceDatabaseContentionTests(TestCase):
             self.assertEqual(current.lifecycle_state, before.lifecycle_state)
             self.assertIsNone(current.inflight_operation)
             self.assertEqual(self.owner.requests, requests)
-            self.assertIsNone(
-                commands.read_active_failure(
-                    problem_key(current), storage_provider=sqlite_storage_provider(self.home)
-                )
-            )
+            self.assertIsNone(operational._active_failure(self.home, problem_key(current)))
             self.assertEqual(self.owner.run_once().state, expected)
         self.assertEqual(len(self.owner.requests), 2)
 
@@ -300,11 +277,7 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.assertEqual(settled.checkpoint.indexed_through_revision, 1)
         self.assertEqual(settled.checkpoint.target_corpus_revision, 1)
         self.assertIsNotNone(settled.checkpoint.provider_receipt_digest)
-        self.assertIsNone(
-            commands.read_active_failure(
-                problem_key(settled), storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(operational._active_failure(self.home, problem_key(settled)))
         self.assertEqual(
             [self.owner.run_once().state for _ in range(5)],
             [
@@ -378,11 +351,7 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.assertIsNone(current.inflight_operation)
         self.assertEqual(current.checkpoint.indexed_through_revision, 1)
         self.assertIsNotNone(current.checkpoint.provider_receipt_digest)
-        self.assertIsNone(
-            commands.read_active_failure(
-                problem_key(current), storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNone(operational._active_failure(self.home, problem_key(current)))
         self.assertEqual(
             [self.owner.run_once().state for _ in range(3)],
             [State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
@@ -423,11 +392,7 @@ class MaintenanceDatabaseContentionTests(TestCase):
                 self.assertIsNotNone(record.inflight_operation)
                 self.assertEqual(record.checkpoint.revision, 0)
                 self.assertEqual(self.owner.requests[-1]["phase"], phase)
-                self.assertIsNone(
-                    commands.read_active_failure(
-                        problem_key(record), storage_provider=sqlite_storage_provider(self.home)
-                    )
-                )
+                self.assertIsNone(operational._active_failure(self.home, problem_key(record)))
             operation = record.inflight_operation
         self._revoke()
         self.assertEqual(self.owner.run_once().state, State.RECOVERED)
@@ -459,16 +424,12 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.owner.fail_next_execute = True
         self.assertEqual(self.owner.run_once().state, State.RETRY)
         before = self._record(self.record.job_id)
-        failure = commands.read_active_failure(
-            problem_key(before), storage_provider=sqlite_storage_provider(self.home)
-        )
+        failure = operational._active_failure(self.home, problem_key(before))
         self.assertIsNotNone(failure)
         self._assert_waiting(self._contended_attempt("acquire"))
         self.assertEqual(self._record(self.record.job_id), before)
         self.assertEqual(
-            commands.read_active_failure(
-                problem_key(before), storage_provider=sqlite_storage_provider(self.home)
-            ),
+            operational._active_failure(self.home, problem_key(before)),
             failure,
         )
         self.assertEqual(len(self.owner.requests), 1)
@@ -488,11 +449,7 @@ class MaintenanceDatabaseContentionTests(TestCase):
         ):
             attempt = self.owner.run_once()
         self.assertEqual(attempt.reason_code, "relevance.maintenance.retry")
-        self.assertIsNotNone(
-            commands.read_active_failure(
-                problem_key(self.record), storage_provider=sqlite_storage_provider(self.home)
-            )
-        )
+        self.assertIsNotNone(operational._active_failure(self.home, problem_key(self.record)))
         self.assertEqual(self.owner.requests, [])
 
     def test_admission_marker_from_planner_or_provider_does_not_become_safe_waiting(self):
