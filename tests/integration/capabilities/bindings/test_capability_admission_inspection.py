@@ -29,7 +29,6 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import PermissionValidationError
 from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from tests.support.capabilities.admission import (
-    BROKEN_RUNTIME_PLUGIN_ID,
     BROWSER_CAPABILITY_NAME,
     BROWSER_PROVIDER_ID,
     BROWSER_PROVIDER_PLUGIN_ID,
@@ -56,6 +55,7 @@ from tests.support.capabilities.admission import (
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
     activate_diagnostic_providers,
     activate_probe,
+    broken_runtime_home,
     event_types,
     grant_and_revoke_permission_gate,
     grant_keys,
@@ -64,7 +64,6 @@ from tests.support.capabilities.admission import (
     initialized_permission_gate_home,
     lifecycle_states,
     remove_canonical_grant_projection,
-    write_broken_runtime_fixture,
     write_caller_fixture,
     write_provider_fixture,
 )
@@ -495,15 +494,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_runtime_import_failure_for_requested_capability_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_broken_runtime_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                BROKEN_RUNTIME_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = broken_runtime_home(Path(tmpdir))
 
             result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
 

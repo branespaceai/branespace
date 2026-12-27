@@ -277,7 +277,9 @@ def write_inert_caller(plugin_dir: Path, plugin_id: str, capability_name: str) -
     return plugin_dir / "plugin.json"
 
 
-def write_broken_runtime_fixture(source_root: Path) -> Path:
+def broken_runtime_home(root: Path) -> tuple[Path, Path]:
+    home = initialized_home(root)
+    source_root = root / "plugins"
     plugin_dir = source_root / "broken_runtime"
     plugin_dir.mkdir(parents=True)
     _write_manifest(
@@ -287,7 +289,8 @@ def write_broken_runtime_fixture(source_root: Path) -> Path:
         provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
         requires=[],
     )
-    return plugin_dir / "plugin.json"
+    activate_capability_fixtures(home, source_root, (BROKEN_RUNTIME_PLUGIN_ID,))
+    return home, source_root
 
 
 def handlerless_home(root: Path) -> tuple[Path, Path]:

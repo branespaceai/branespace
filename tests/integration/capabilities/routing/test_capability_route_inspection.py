@@ -11,7 +11,6 @@ from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteValidationError,
 )
 from tests.support.capabilities.admission import (
-    BROKEN_RUNTIME_PLUGIN_ID,
     BROWSER_CAPABILITY_NAME,
     BROWSER_PROVIDER_ID,
     BROWSER_PROVIDER_PLUGIN_ID,
@@ -28,9 +27,9 @@ from tests.support.capabilities.admission import (
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
     activate_diagnostic_providers,
+    broken_runtime_home,
     event_types,
     lifecycle_states,
-    write_broken_runtime_fixture,
     write_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_once, write_manifest
@@ -327,15 +326,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
 
     def test_runtime_import_failure_reports_unavailable_without_route_decision(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_broken_runtime_fixture(plugin_source_root)
-            install_enable_activate_once(
-                app_home,
-                BROKEN_RUNTIME_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = broken_runtime_home(Path(tmpdir))
 
             result = inspect_capability_route(
                 home=app_home,

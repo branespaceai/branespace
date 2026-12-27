@@ -25,7 +25,6 @@ from branespace.kernel.domain.governance.commands import (
 from branespace.kernel.domain.governance.permissions import PermissionValidationError
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from tests.support.capabilities.admission import (
-    BROKEN_RUNTIME_PLUGIN_ID,
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
     HIGH_CALLER_PLUGIN_ID,
@@ -45,6 +44,7 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     activate_probe,
+    broken_runtime_home,
     event_types,
     grant_keys,
     handlerless_home,
@@ -52,7 +52,6 @@ from tests.support.capabilities.admission import (
     lifecycle_states,
     raising_handler_home,
     remove_canonical_grant_projection,
-    write_broken_runtime_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
@@ -481,15 +480,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_runtime_import_failure_for_requested_capability_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_broken_runtime_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                BROKEN_RUNTIME_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = broken_runtime_home(Path(tmpdir))
 
             result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
 

@@ -26,7 +26,6 @@ from branespace.kernel.domain.governance.permissions import (
 )
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from tests.support.capabilities.admission import (
-    BROKEN_RUNTIME_PLUGIN_ID,
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
     GRANT_MATCHED_REASON,
@@ -46,11 +45,11 @@ from tests.support.capabilities.admission import (
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
     activate_probe,
+    broken_runtime_home,
     event_types,
     grant_and_revoke_permission_gate,
     high_risk_inputs,
     lifecycle_states,
-    write_broken_runtime_fixture,
 )
 from tests.support.plugins.lifecycle import (
     initialized_home,
@@ -336,15 +335,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_runtime_import_failure_reports_unavailable_without_broker_denial(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_broken_runtime_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                BROKEN_RUNTIME_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = broken_runtime_home(Path(tmpdir))
 
             result = inspect_probe(app_home, plugin_source_roots=(plugin_source_root,))
 
