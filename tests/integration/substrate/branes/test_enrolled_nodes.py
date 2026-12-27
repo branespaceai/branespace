@@ -19,11 +19,9 @@ from threading import Barrier
 from types import SimpleNamespace
 from uuid import uuid4
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -46,6 +44,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.kernel.services.branes.enrolled_nodes import EnrolledNodeRegistry
 from branespace.kernel.services.branes.managed_identity import ManagedIdentityRegistry
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.substrate.home import sqlite_schema_home
 
 
 def identifier():
@@ -556,10 +555,8 @@ class EnrolledNodeIntegrationTests(EnrolledNodeContract, unittest.TestCase):
     projection_error = sqlite3.IntegrityError
 
     def initialize_storage(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = ensure_home(Path(directory.name) / "managed")
-        initialize_database(self.home)
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.home = sqlite_schema_home(root, directory="managed")
         self.path = database_path(self.home)
 
     def open_connection(self):
