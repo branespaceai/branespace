@@ -125,16 +125,20 @@ class NotificationHttpTests(unittest.TestCase):
         self.assertEqual(endpoint.mock_calls, [])
 
     def test_missing_storage_or_endpoint_never_looks_like_empty_success(self):
-        response = _client(None).get(INBOX, headers=AUTH)
-        self.assertEqual(response.status_code, 503, response.text)
+        with closing(_client(None)) as missing:
+            response = missing.get(INBOX, headers=AUTH)
+            self.assertEqual(response.status_code, 503, response.text)
+        endpoint = _endpoint()
+        client = self.enterContext(closing(_client(endpoint)))
         for error, expected in (
             (NotificationCenterUnavailable, 503),
             (NotificationCenterNotFound, 404),
             (NotificationCenterInvalidRequest, 422),
         ):
-            endpoint = _endpoint()
+            endpoint.reset_mock()
+            client.cookies.clear()
             endpoint.attention.side_effect = error("private-sentinel")
-            response = _client(endpoint).post(ATTENTION, headers=AUTH, json={"action": "read"})
+            response = client.post(ATTENTION, headers=AUTH, json={"action": "read"})
             self.assertEqual(response.status_code, expected, response.text)
             self.assertNotIn("private-sentinel", response.text)
 
