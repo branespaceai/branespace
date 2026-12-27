@@ -128,34 +128,12 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
 
             self.assertFalse(app_home.exists())
 
-    def test_app_service_reserve_uses_existing_database_and_passes_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            scope = command_scope(requested_provider_id="provider.requested")
-
-            result = reserve_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=scope,
-                idempotency_key="request-1",
-                request_digest=digest_for(scope, value=1),
-                selected_provider_id="provider.selected",
-                invocation_id="invocation-1",
-                now=NOW,
-                expires_at=EXPIRES_AT,
-            )
-
-        self.assertEqual(result.state, CommandIdempotencyReservationState.RESERVED)
-        self.assertIsNotNone(result.record)
-        assert result.record is not None
-        self.assertEqual(result.record.selected_provider_id, "provider.selected")
-        self.assertEqual(result.record.invocation_id, "invocation-1")
-
     def test_app_service_duplicate_reserve_does_not_overwrite_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             scope = command_scope(requested_provider_id="provider.requested")
             digest = digest_for(scope, value=1)
-            reserve_command_idempotency(
+            initial = reserve_command_idempotency(
                 storage_provider=sqlite_storage_provider(app_home),
                 scope=scope,
                 idempotency_key="request-1",
@@ -177,14 +155,15 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
                 expires_at=EXPIRES_AT,
             )
 
-        self.assertEqual(
-            duplicate.state,
-            CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS,
-        )
-        self.assertIsNotNone(duplicate.record)
-        assert duplicate.record is not None
-        self.assertEqual(duplicate.record.selected_provider_id, "provider.selected")
-        self.assertEqual(duplicate.record.invocation_id, "invocation-1")
+        for result, state in (
+            (initial, CommandIdempotencyReservationState.RESERVED),
+            (duplicate, CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS),
+        ):
+            with self.subTest(state=state):
+                self.assertEqual(result.state, state)
+                self.assertIsNotNone(result.record)
+                self.assertEqual(result.record.selected_provider_id, "provider.selected")
+                self.assertEqual(result.record.invocation_id, "invocation-1")
 
     def test_app_service_complete_updates_existing_record(self) -> None:
         with self._reserved_command() as (app_home, scope, reservation):
