@@ -4,13 +4,12 @@ import tempfile
 import unittest
 from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 from threading import Event as ThreadEvent
 from threading import Lock, RLock, Thread, current_thread
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins import snapshot_imports
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
@@ -39,7 +38,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterBootstrap,
     WebShellPresenterSession,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
@@ -85,14 +83,14 @@ from tests.integration.agents.runs.sequential.computer.web_operation_fixtures im
     _TimestampSequence,
     _WebPreparation,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
     def setUp(self) -> None:
         self.operation_limits = None
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.app_home = ensure_home(Path(directory) / ".branespace")
-        initialize_selected_core(self.app_home)
+        self.app_home = initialized_home(directory)
         self.connection = self.enterContext(
             closing(connect_existing_database(database_path(self.app_home)))
         )
