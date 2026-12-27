@@ -22,10 +22,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
-    HIGH_CALLER_PLUGIN_ID,
-    HIGH_CAPABILITY_NAME,
     HIGH_PROVIDER_ID,
-    HIGH_PROVIDER_PLUGIN_ID,
     LOW_HANDLERLESS_CALLER_PLUGIN_ID,
     LOW_HANDLERLESS_CAPABILITY_NAME,
     PLUGIN_SOURCE_ROOT,
@@ -37,9 +34,8 @@ from tests.support.capabilities.admission import (
     event_types,
     grant_keys,
     handlerless_home,
+    high_risk_inputs,
     lifecycle_states,
-    write_caller_fixture,
-    write_provider_fixture,
 )
 from tests.support.capabilities.invocation import (
     CAPTURING_CALLER_PLUGIN_ID,
@@ -438,36 +434,25 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertIsNone(handler_missing.response_envelope)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home = initialized_home(Path(tmpdir))
+            inputs = high_risk_inputs(app_home)
 
             denied = invoke_capability_provider(
+                **inputs,
                 storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 provider_id=HIGH_PROVIDER_ID,
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
             )
             self.assertEqual(denied.invocation_state, "admission_denied")
             self.assertIsNone(denied.response_envelope)
 
             not_routed = invoke_capability_provider(
+                **inputs,
                 storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 provider_id="ai.branespace.fixture.missing.default",
                 payload={},
-                plugin_source_roots=(plugin_source_root,),
             )
             self.assertEqual(not_routed.invocation_state, "not_routed")
             self.assertIsNone(not_routed.response_envelope)
