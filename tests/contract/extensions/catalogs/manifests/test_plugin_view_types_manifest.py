@@ -253,27 +253,44 @@ class PluginViewTypesManifestTests(unittest.TestCase):
         self.assertEqual(manifest_contract_digest(with_view), manifest_contract_digest(reordered))
         self.assertNotEqual(manifest_contract_digest(with_view), manifest_contract_digest(changed))
 
-    def test_manifest_rejects_unknown_or_missing_closed_fields(self) -> None:
-        unknown_view = {**valid_view_type(), "route": "/entries"}
-        missing_view = valid_view_type()
-        missing_view.pop("script_path")
-        unknown_access = valid_view_type()
-        unknown_access["record_access"] = [
-            {
-                "record_type_id": "fixture.entry.v1",
-                "operations": ["query"],
-                "permission": "all",
-            }
-        ]
-        missing_access = valid_view_type()
-        missing_access["record_access"] = [{"record_type_id": "fixture.entry.v1"}]
-
-        for declaration in (unknown_view, missing_view, unknown_access, missing_access):
-            with (
-                self.subTest(declaration=declaration),
-                self.assertRaises(PluginManifestValidationError),
-            ):
+    def test_manifest_rejects_invalid_view_declarations(self) -> None:
+        def reject(case: str, declaration: dict[str, object]) -> None:
+            with self.subTest(case=case), self.assertRaises(PluginManifestValidationError):
                 PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
+
+        reject("unknown field", valid_view_type() | {"route": "/entries"})
+        missing_script = valid_view_type()
+        del missing_script["script_path"]
+        reject("missing script", missing_script)
+
+        for case, entries in (
+            (
+                "unknown access field",
+                [valid_record_access() | {"operations": ["query"], "permission": "all"}],
+            ),
+            ("missing operations", [{"record_type_id": "fixture.entry.v1"}]),
+            (
+                "too many records",
+                [
+                    {"record_type_id": f"fixture.entry_{index}.v1", "operations": ["query"]}
+                    for index in range(9)
+                ],
+            ),
+            ("duplicate record", [valid_record_access(), valid_record_access()]),
+            ("empty operations", [valid_record_access() | {"operations": []}]),
+            ("duplicate operation", [valid_record_access() | {"operations": ["query", "query"]}]),
+            ("unknown operation", [valid_record_access() | {"operations": ["mutate"]}]),
+        ):
+            reject(case, valid_view_type() | {"record_access": entries})
+
+        reject("undeclared script", valid_view_type() | {"script_path": "web/missing.js"})
+        reject("undeclared style", valid_view_type() | {"style_path": "web/missing.css"})
+        reject("style equals script", valid_view_type() | {"style_path": "web/entries.js"})
+        reject("null style", valid_view_type() | {"style_path": None})
+        reject("long title", valid_view_type() | {"title": "x" * 129})
+        reject("long description", valid_view_type() | {"description": "x" * 1_025})
+        reject("padded title", valid_view_type() | {"title": " Padded "})
+        reject("multiline description", valid_view_type() | {"description": "line one\nline two"})
 
     def test_manifest_bounds_and_uniquely_identifies_view_types(self) -> None:
         too_many = [
@@ -290,39 +307,6 @@ class PluginViewTypesManifestTests(unittest.TestCase):
             PluginManifest.from_source_mapping(
                 manifest_data(view_types=[valid_view_type(), valid_view_type()])
             )
-
-    def test_manifest_rejects_invalid_record_access_lists(self) -> None:
-        invalid_access_lists = (
-            [
-                {
-                    "record_type_id": f"fixture.entry_{index}.v1",
-                    "operations": ["query"],
-                }
-                for index in range(9)
-            ],
-            [valid_record_access(), valid_record_access()],
-            [{"record_type_id": "fixture.entry.v1", "operations": []}],
-            [
-                {
-                    "record_type_id": "fixture.entry.v1",
-                    "operations": ["query", "query"],
-                }
-            ],
-            [
-                {
-                    "record_type_id": "fixture.entry.v1",
-                    "operations": ["mutate"],
-                }
-            ],
-        )
-
-        for record_access in invalid_access_lists:
-            declaration = {**valid_view_type(), "record_access": record_access}
-            with (
-                self.subTest(record_access=record_access),
-                self.assertRaises(PluginManifestValidationError),
-            ):
-                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
 
     def test_record_access_must_reference_same_manifest_record_type(self) -> None:
         declaration = valid_view_type()
@@ -487,21 +471,6 @@ class PluginViewTypesManifestTests(unittest.TestCase):
             ):
                 PluginManifest.from_source_mapping(data | {"view_types": [declaration]})
 
-    def test_asset_paths_must_name_distinct_declared_runtime_artifacts(self) -> None:
-        invalid_values = (
-            {**valid_view_type(), "script_path": "web/missing.js"},
-            {**valid_view_type(), "style_path": "web/missing.css"},
-            {**valid_view_type(), "style_path": "web/entries.js"},
-            {**valid_view_type(), "style_path": None},
-        )
-
-        for declaration in invalid_values:
-            with (
-                self.subTest(declaration=declaration),
-                self.assertRaises(PluginManifestValidationError),
-            ):
-                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
-
     def test_style_asset_is_optional(self) -> None:
         declaration = valid_view_type()
         declaration.pop("style_path")
@@ -518,21 +487,6 @@ class PluginViewTypesManifestTests(unittest.TestCase):
             "style_path",
             manifest_contract_payload(manifest)["view_types"][0],
         )
-
-    def test_manifest_bounds_plain_text(self) -> None:
-        invalid_values = (
-            {**valid_view_type(), "title": "x" * 129},
-            {**valid_view_type(), "description": "x" * 1_025},
-            {**valid_view_type(), "title": " Padded "},
-            {**valid_view_type(), "description": "line one\nline two"},
-        )
-
-        for declaration in invalid_values:
-            with (
-                self.subTest(declaration=declaration),
-                self.assertRaises(PluginManifestValidationError),
-            ):
-                PluginManifest.from_source_mapping(manifest_data(view_types=[declaration]))
 
     def test_activation_allows_empty_entrypoint_only_for_exact_view_asset_set(self) -> None:
         manifest = PluginManifest.from_mapping(manifest_data(view_types=[valid_view_type()]))
