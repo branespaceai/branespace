@@ -108,10 +108,15 @@ class PluginViewOperationTests(unittest.TestCase):
         self.assertEqual([view["bridge_version"] for view in self.views], [2, 3, 5])
         for index in (0, 1, 2):
             with self.subTest(index=index):
+                request = self.request(index)
                 self.assertEqual(
-                    self.invoke(self.request(index)),
+                    self.invoke(request),
                     {"outcome": "completed", "result": {"value": 3}},
                 )
+                if index == 0:
+                    with self.subTest(replay=True):
+                        self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
+                        self.assertEqual(self.calls(), 1)
         self.assertEqual(self.calls(), 3)
 
     def test_invalid_undeclared_foreign_or_stale_requests_never_enter_handlers(self):
@@ -145,12 +150,6 @@ class PluginViewOperationTests(unittest.TestCase):
         self.assertEqual({item.observation.outcome for item in active}, {"outcome_unknown"})
         self.assertIn("response_invalid", {item.diagnostic_code for item in active})
         self.assertNotIn("private-sentinel", repr(active))
-
-    def test_completed_duplicate_never_repeats_effect(self):
-        request = self.request()
-        self.assertEqual(self.invoke(request)["outcome"], "completed")
-        self.invoke(request)
-        self.assertEqual(self.calls(), 1)
 
     def test_disable_fences_dispatch(self):
         disable_plugin(
