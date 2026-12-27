@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Callable
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from json import dumps
 from pathlib import Path
 from typing import Any
@@ -155,11 +155,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                         self.assertEqual(accepted.status_code, 200, accepted.text)
 
     def test_four_routes_share_real_commands_and_preserve_distinct_phases(self) -> None:
-        with _plugin_home() as (app_home, source_root):
-            initial_events = all_events(app_home)
-            write_manifest(source_root / "http-lifecycle" / "plugin.json")
-            client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
-
+        with _catalog_client() as (app_home, initial_events, client):
             catalog = client.get("/api/v1/plugins")
             source_only = plugin_entry(catalog.json())
             installed = post_transition(client, "install", source_only)
@@ -334,10 +330,15 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
     def test_newer_source_preserves_installed_activation_history_only_until_replacement(
         self,
     ) -> None:
-        with _plugin_home() as (app_home, source_root):
+        with _plugin_home() as (app_home, source_root), ExitStack() as clients:
+
+            def open_client():
+                app = real_route_app(app_home=app_home, source_root=source_root)
+                return clients.enter_context(closing(TestClient(app)))
+
             manifest_path = source_root / "http-lifecycle" / "plugin.json"
             write_manifest(manifest_path)
-            client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
+            client = open_client()
             for operation in ("install", "enable", "activate"):
                 entry = plugin_entry(client.get("/api/v1/plugins").json())
                 result = post_transition(client, operation, entry)
@@ -349,10 +350,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             self.assertNotIn("bundled_starter", entry)
 
             write_manifest(manifest_path, version="0.2.0")
-            for current in (
-                client,
-                TestClient(real_route_app(app_home=app_home, source_root=source_root)),
-            ):
+            for current in (client, open_client()):
                 entry = plugin_entry(current.get("/api/v1/plugins").json())
                 self.assertEqual(entry["source_version"], "0.2.0")
                 self.assertEqual(entry["lifecycle_version"], "0.1.0")
@@ -610,10 +608,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertEqual(rollovers, [])
 
     def test_stale_catalog_identity_conflicts_without_a_second_transition(self) -> None:
-        with _plugin_home() as (app_home, source_root):
-            initial_events = all_events(app_home)
-            write_manifest(source_root / "http-lifecycle" / "plugin.json")
-            client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
+        with _catalog_client() as (app_home, initial_events, client):
             stale = plugin_entry(client.get("/api/v1/plugins").json())
 
             first = post_transition(client, "install", stale)
@@ -631,14 +626,16 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
 
     def test_authority_precedes_path_body_and_command_work(self) -> None:
         command = RecordingLifecycleCommand()
-        denied = TestClient(route_app(command=command, verifier=FakeAuthorityVerifier(False)))
+        denied = self.enterContext(
+            closing(TestClient(route_app(command=command, verifier=FakeAuthorityVerifier(False))))
+        )
         unauthorized = denied.post(
             "/api/v1/plugins/private%24sentinel/install",
             headers=AUTHORIZATION,
             content="private-sentinel-not-json",
         )
 
-        allowed = TestClient(route_app(command=command))
+        allowed = self.enterContext(closing(TestClient(route_app(command=command))))
         duplicate = allowed.post(
             f"/api/v1/plugins/{PLUGIN_ID}/install",
             headers=[
@@ -657,7 +654,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
 
     def test_body_is_bounded_strict_and_sanitized_before_command_work(self) -> None:
         command = RecordingLifecycleCommand()
-        client = TestClient(route_app(command=command))
+        client = self.enterContext(closing(TestClient(route_app(command=command))))
         extra = client.post(
             f"/api/v1/plugins/{PLUGIN_ID}/install",
             headers=AUTHORIZATION,
@@ -683,6 +680,15 @@ def _plugin_home():
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
         yield initialized_home(root), root / "plugins"
+
+
+@contextmanager
+def _catalog_client():
+    with _plugin_home() as (home, sources):
+        initial_events = all_events(home)
+        write_manifest(sources / "http-lifecycle" / "plugin.json")
+        with closing(TestClient(real_route_app(app_home=home, source_root=sources))) as client:
+            yield home, initial_events, client
 
 
 @contextmanager
