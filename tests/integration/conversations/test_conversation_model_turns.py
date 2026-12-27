@@ -53,7 +53,9 @@ from tests.support.models.scoped_authority import (
 from tests.support.substrate.cli import LocalCliTestCase
 
 
-def _run_echo_turn(home, storage, roots, conversation_id, text, **options):
+def _run_echo_turn(
+    home, storage, roots, conversation_id, text, *, provider_id=SCOPED_MODEL_PROVIDER_ID, **options
+):
     return run_conversation_model_turn(
         home=home,
         storage_provider=storage,
@@ -61,7 +63,7 @@ def _run_echo_turn(home, storage, roots, conversation_id, text, **options):
         conversation_id=conversation_id,
         input_text=text,
         caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-        provider_id=SCOPED_MODEL_PROVIDER_ID,
+        provider_id=provider_id,
         model_id="deterministic.echo",
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         **options,
@@ -188,63 +190,27 @@ class ConversationModelTurnTests(unittest.TestCase):
         self.assertEqual(message_text_blocks(window), ("seed",))
 
     def test_missing_provider_id_fails_before_user_message_append(self) -> None:
-        input_text = "implicit provider must not route"
-        with model_turn_home("seed") as (app_home, storage, plugin_source_roots, seed):
-            result = run_conversation_model_turn(
-                storage_provider=storage,
-                home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                conversation_id=seed.conversation_id,
-                input_text=input_text,
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                provider_id=None,  # type: ignore[arg-type]
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                reveal_output=True,
-            )
+        self._assert_provider_rejected(None, "implicit provider must not route", reveal_output=True)
 
-            window = content_window(app_home, storage, seed.conversation_id)
+    def test_empty_or_padded_provider_id_fails_before_user_message_append(self) -> None:
+        for provider_id in ("", " " + SCOPED_MODEL_PROVIDER_ID):
+            with self.subTest(provider_id=provider_id):
+                self._assert_provider_rejected(provider_id, "invalid provider id must not append")
+
+    def _assert_provider_rejected(self, provider_id, text, **options):
+        with model_turn_home("seed") as (home, storage, roots, seed):
+            result = _run_echo_turn(
+                home, storage, roots, seed.conversation_id, text, provider_id=provider_id, **options
+            )
+            window = content_window(home, storage, seed.conversation_id)
 
         self.assertEqual(result.state, "failed")
-        self.assertEqual(
-            result.reason,
-            "conversation model turn pre-admission failed.",
-        )
+        self.assertEqual(result.reason, "conversation model turn pre-admission failed.")
         self.assertIsNone(result.user_message_id)
         self.assertIsNone(result.model_output_message_id)
         self.assertEqual(window.returned_count, 1)
         self.assertEqual(message_text_blocks(window), ("seed",))
-        self.assertNotIn(input_text, str(result))
-
-    def test_empty_or_padded_provider_id_fails_before_user_message_append(self) -> None:
-        for provider_id in ("", " " + SCOPED_MODEL_PROVIDER_ID):
-            with (
-                self.subTest(provider_id=provider_id),
-                model_turn_home("seed") as (app_home, storage, plugin_source_roots, seed),
-            ):
-                result = run_conversation_model_turn(
-                    storage_provider=storage,
-                    home=app_home,
-                    plugin_source_roots=plugin_source_roots,
-                    conversation_id=seed.conversation_id,
-                    input_text="invalid provider id must not append",
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=provider_id,
-                    model_id="deterministic.echo",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-
-                window = content_window(app_home, storage, seed.conversation_id)
-
-            self.assertEqual(result.state, "failed")
-            self.assertEqual(
-                result.reason,
-                "conversation model turn pre-admission failed.",
-            )
-            self.assertIsNone(result.user_message_id)
-            self.assertIsNone(result.model_output_message_id)
-            self.assertEqual(window.returned_count, 1)
-            self.assertEqual(message_text_blocks(window), ("seed",))
+        self.assertNotIn(text, str(result))
 
     def test_missing_provenance_source_contract_appends_no_user_message(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
@@ -267,16 +233,12 @@ class ConversationModelTurnTests(unittest.TestCase):
                 ConversationCommandError,
                 "core conversations source contract is unavailable.",
             ):
-                run_conversation_model_turn(
-                    storage_provider=storage,
-                    home=app_home,
-                    plugin_source_roots=stale_plugin_source_roots,
-                    conversation_id=seed.conversation_id,
-                    input_text="must not append",
-                    caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                    provider_id=SCOPED_MODEL_PROVIDER_ID,
-                    model_id="deterministic.echo",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                _run_echo_turn(
+                    app_home,
+                    storage,
+                    stale_plugin_source_roots,
+                    seed.conversation_id,
+                    "must not append",
                 )
 
             window = content_window(app_home, storage, seed.conversation_id)
