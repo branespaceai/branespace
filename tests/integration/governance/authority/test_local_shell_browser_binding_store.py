@@ -13,7 +13,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     BINDING_REGISTERED_EVENT_TYPE,
@@ -25,6 +24,7 @@ from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import
     SQLiteLocalShellBrowserBindingStore,
 )
 from tests.integration.substrate.restore.native import fixture as native_fixture
+from tests.support.substrate.home import initialized_home, sqlite_schema_home
 
 BINDING_ID = "10000000-0000-4000-8000-000000000001"
 BINDING_BRANE_ID = "10000000-0000-4000-8000-000000000002"
@@ -39,10 +39,7 @@ PUBLIC_SPKI = "A" * 122
 
 class LocalShellBrowserBindingStoreTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.app_home = ensure_home(Path(self.temporary.name) / ".branespace")
-        initialize_selected_core(self.app_home)
+        self.app_home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = SQLiteLocalShellBrowserBindingStore(database_path(self.app_home))
 
     def test_registration_is_one_transaction_and_exact_retry_is_idempotent(self) -> None:
@@ -720,10 +717,8 @@ class SQLiteNativeBrowserBindingTests(NativeBrowserBindingContract, unittest.Tes
     adapter_module = "branespace.data_layer.sqlite.governance.local_shell_browser_bindings.store"
 
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.app_home = ensure_home(Path(self.temporary.name) / ".branespace")
-        initialize_database(self.app_home)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.app_home = sqlite_schema_home(self.root)
         self.store = self.reopen()
 
     def reopen(self):
@@ -748,7 +743,7 @@ class SQLiteNativeBrowserBindingTests(NativeBrowserBindingContract, unittest.Tes
         from branespace.app.runtime.storage.selection import select_core_storage
         from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
 
-        home = ensure_home(Path(self.temporary.name) / "selected-home")
+        home = ensure_home(self.root / "selected-home")
         initialize_selected_core(home)
         selected = self.enterContext(select_core_storage(home))
         store = selected.browser_binding_storage()
