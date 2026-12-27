@@ -46,10 +46,12 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
-from tests.support.agents.runs.invocation_fixtures import authorized_caller
+from tests.support.agents.runs.invocation_fixtures import (
+    activate_fixture_plugins,
+    authorized_caller,
+)
 from tests.support.plugins import lifecycle as support_plugin_lifecycle
 from tests.support.plugins.lifecycle import (
-    activate_fixture_plugins,
     grant_fixture_authority,
     initialized_home,
     invoke_fixture,

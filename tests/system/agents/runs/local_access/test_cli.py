@@ -42,13 +42,13 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from tests.support.agents.runs.invocation_fixtures import activate_fixture_plugins
 from tests.support.plugins.lifecycle import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     CALLER_PLUGIN_ID,
     MODEL_ID,
     MODEL_PROVIDER_ID,
-    activate_fixture_plugins,
     write_fixture_plugins,
 )
 from tests.support.substrate.cli import LocalCliTestCase

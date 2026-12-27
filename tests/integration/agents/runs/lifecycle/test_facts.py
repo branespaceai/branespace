@@ -76,13 +76,11 @@ from tests.support.agents.runs.facts import (
     _remove_move_relations,
     _rewind_completed_to_running,
 )
+from tests.support.agents.runs.invocation_fixtures import prepare_authorized_caller
 from tests.support.plugins.lifecycle import (
     CALLER_PLUGIN_ID,
-    activate_fixture_plugins,
-    grant_fixture_authority,
     initialized_home,
     invoke_fixture,
-    write_fixture_plugins,
 )
 
 _EXPECTED_LIFECYCLE_TYPES = (
@@ -871,11 +869,7 @@ class AgentCandidateWindowTests(unittest.TestCase):
 
 
 def _invoke(root: Path, *, behavior: str):
-    source_root = root / "plugins"
-    write_fixture_plugins(source_root, behavior=behavior)
-    home = initialized_home(root)
-    activate_fixture_plugins(home, source_root)
-    grant_fixture_authority(home, source_root)
+    home, source_root = prepare_authorized_caller(root, behavior=behavior)
     result = invoke_fixture(home, source_root)
     if result.job_id is None or result.run_id is None or result.move_id is None:
         raise AssertionError(f"fixture did not create a lifecycle: {result}")

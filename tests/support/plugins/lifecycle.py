@@ -222,11 +222,6 @@ def invoke_fixture(app_home: Path, source_root: Path):
     )
 
 
-def activate_fixture_plugins(app_home: Path, source_root: Path) -> None:
-    for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID, CALLER_PLUGIN_ID):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
-
-
 def grant_fixture_authority(app_home: Path, source_root: Path) -> None:
     grant_model_authority(app_home, source_root)
     grant_composed_agent_authority(app_home, source_root)

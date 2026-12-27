@@ -54,6 +54,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from tests.support.agents.runs.invocation_fixtures import (
+    activate_fixture_plugins,
     authorized_caller,
     direct_plugins,
     invocation_home,
@@ -65,7 +66,6 @@ from tests.support.plugins.lifecycle import (
     CALLER_PLUGIN_ID,
     MODEL_ID,
     MODEL_PROVIDER_ID,
-    activate_fixture_plugins,
     grant_composed_agent_authority,
     grant_model_authority,
     invoke_fixture,

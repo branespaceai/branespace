@@ -83,21 +83,15 @@ from tests.integration.agents.runs.lifecycle.test_terminalization import (
     lose_terminal_commit_acknowledgement,
 )
 from tests.support.agents.runs.bindings import _profile, prepared_binding
+from tests.support.agents.runs.invocation_fixtures import prepare_authorized_caller
 from tests.support.plugins.lifecycle import (
-    activate_fixture_plugins,
-    grant_fixture_authority,
     initialized_home,
     invoke_fixture,
-    write_fixture_plugins,
 )
 
 
 def _invoke_model_only(root: Path, *, behavior: str):
-    source_root = root / "plugins"
-    write_fixture_plugins(source_root, behavior=behavior)
-    app_home = initialized_home(root)
-    activate_fixture_plugins(app_home, source_root)
-    grant_fixture_authority(app_home, source_root)
+    app_home, source_root = prepare_authorized_caller(root, behavior=behavior)
     original = agent_run_terminal_facts.require_closure_eligible_running_facts
 
     with patch.object(

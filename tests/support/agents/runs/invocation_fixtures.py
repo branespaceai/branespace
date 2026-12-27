@@ -9,21 +9,24 @@ from pathlib import Path
 from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.plugins.lifecycle import (
     AGENT_PLUGIN_ID,
+    CALLER_PLUGIN_ID,
     MODEL_PLUGIN_ID,
-    activate_fixture_plugins,
     grant_fixture_authority,
     initialized_home,
     write_fixture_plugins,
 )
 
 
+def _plugin_home(root: Path, behavior: str) -> tuple[Path, Path]:
+    source_root = root / "plugins"
+    write_fixture_plugins(source_root, behavior=behavior)
+    return initialized_home(root), source_root
+
+
 @contextmanager
 def invocation_home(behavior: str = "success"):
     with tempfile.TemporaryDirectory() as temporary:
-        root = Path(temporary)
-        source_root = root / "plugins"
-        write_fixture_plugins(source_root, behavior=behavior)
-        yield initialized_home(root), source_root
+        yield _plugin_home(Path(temporary), behavior)
 
 
 @contextmanager
@@ -33,9 +36,20 @@ def direct_plugins():
         yield home, source_root
 
 
+def activate_fixture_plugins(app_home: Path, source_root: Path) -> None:
+    activate_capability_fixtures(
+        app_home, source_root, (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID, CALLER_PLUGIN_ID)
+    )
+
+
+def prepare_authorized_caller(root: Path, *, behavior: str) -> tuple[Path, Path]:
+    home, source_root = _plugin_home(root, behavior)
+    activate_fixture_plugins(home, source_root)
+    grant_fixture_authority(home, source_root)
+    return home, source_root
+
+
 @contextmanager
 def authorized_caller(behavior: str = "success"):
-    with invocation_home(behavior) as (home, source_root):
-        activate_fixture_plugins(home, source_root)
-        grant_fixture_authority(home, source_root)
-        yield home, source_root
+    with tempfile.TemporaryDirectory() as temporary:
+        yield prepare_authorized_caller(Path(temporary), behavior=behavior)

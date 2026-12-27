@@ -34,12 +34,9 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 )
 from branespace.kernel.services.agent_runs import AGENT_RUN_FACTS_UNAVAILABLE_REASON
 from tests.support.agents.runs.facts import _rewind_completed_to_running
+from tests.support.agents.runs.invocation_fixtures import prepare_authorized_caller
 from tests.support.plugins.lifecycle import (
-    activate_fixture_plugins,
-    grant_fixture_authority,
-    initialized_home,
     invoke_fixture,
-    write_fixture_plugins,
 )
 from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -630,11 +627,7 @@ class AgentRunInspectionTests(unittest.TestCase):
 
 
 def _invoke(root: Path, *, behavior: str):
-    source_root = root / "plugins"
-    write_fixture_plugins(source_root, behavior=behavior)
-    home = initialized_home(root)
-    activate_fixture_plugins(home, source_root)
-    grant_fixture_authority(home, source_root)
+    home, source_root = prepare_authorized_caller(root, behavior=behavior)
     result = invoke_fixture(home, source_root)
     if result.job_id is None:
         raise AssertionError(f"fixture did not create a lifecycle: {result}")
