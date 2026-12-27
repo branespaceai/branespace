@@ -48,8 +48,42 @@ from tests.integration.agents.runs.sequential.admission.test_initial_challenge i
 
 
 class SequentialAgentCliApprovalTests(unittest.TestCase):
-    def test_approval_applies_only_the_durable_cas(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
+    def _assert_approved_packet_cannot_be_reused(self, fixture: _Fixture) -> None:
+        durable = _durable(fixture)
+        self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
+        _assert_no_lifecycle(self, fixture.app_home)
+
+        terminal = _PacketApprovalTerminal(fixture, approve=True)
+        replay = _approve(fixture, terminal)
+        self.assertIs(replay.state, SequentialRunApprovalDecisionResultState.ALREADY_DECIDED)
+        self.assertEqual((terminal.read_calls, terminal.present_calls), (1, 0))
+        self.assertEqual(_durable(fixture), durable)
+        _assert_no_lifecycle(self, fixture.app_home)
+
+    def test_stale_and_reused_packets_never_present_twice(self) -> None:
+        with (
+            self.subTest("expired packet"),
+            tempfile.TemporaryDirectory() as tmpdir,
+            ExitStack() as resources,
+        ):
+            stale = _prepared_fixture(Path(tmpdir) / "stale", resources=resources)
+            stale_terminal = _PacketApprovalTerminal(stale, approve=True)
+            stale_result = _approve(stale, stale_terminal, timestamp=_EXPIRES)
+            self.assertIs(
+                stale_result.state,
+                SequentialRunApprovalDecisionResultState.EXPIRED,
+            )
+            self.assertEqual(
+                (stale_terminal.read_calls, stale_terminal.present_calls),
+                (1, 0),
+            )
+            _assert_no_lifecycle(self, stale.app_home)
+
+        with (
+            self.subTest("approval applies only the durable CAS and cannot be reused"),
+            tempfile.TemporaryDirectory() as tmpdir,
+            ExitStack() as resources,
+        ):
             fixture = _prepared_fixture(Path(tmpdir), resources=resources)
             terminal = _PacketApprovalTerminal(fixture, approve=True)
 
@@ -79,9 +113,7 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
                 self.assertNotIn(forbidden, str(result))
             runtime_mount.assert_not_called()
             self.assertEqual((terminal.read_calls, terminal.present_calls), (1, 1))
-            durable = _durable(fixture)
-            self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
-            _assert_no_lifecycle(self, fixture.app_home)
+            self._assert_approved_packet_cannot_be_reused(fixture)
 
     def test_wrong_phrase_denies_without_lifecycle_or_runtime_mount(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
@@ -107,36 +139,6 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             self.assertEqual((terminal.read_calls, terminal.present_calls), (1, 1))
             runtime_mount.assert_not_called()
             _assert_no_lifecycle(self, fixture.app_home)
-
-    def test_stale_and_reused_packets_never_present_twice(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            stale = _prepared_fixture(Path(tmpdir) / "stale", resources=resources)
-            stale_terminal = _PacketApprovalTerminal(stale, approve=True)
-            stale_result = _approve(stale, stale_terminal, timestamp=_EXPIRES)
-            self.assertIs(
-                stale_result.state,
-                SequentialRunApprovalDecisionResultState.EXPIRED,
-            )
-            self.assertEqual(
-                (stale_terminal.read_calls, stale_terminal.present_calls),
-                (1, 0),
-            )
-            _assert_no_lifecycle(self, stale.app_home)
-
-            reused = _prepared_fixture(Path(tmpdir) / "reused", resources=resources)
-            first = _approve(reused, _PacketApprovalTerminal(reused, approve=True))
-            self.assertIs(first.state, SequentialRunApprovalDecisionResultState.APPROVED)
-            replay_terminal = _PacketApprovalTerminal(reused, approve=True)
-            replay = _approve(reused, replay_terminal)
-            self.assertIs(
-                replay.state,
-                SequentialRunApprovalDecisionResultState.ALREADY_DECIDED,
-            )
-            self.assertEqual(
-                (replay_terminal.read_calls, replay_terminal.present_calls),
-                (1, 0),
-            )
-            _assert_no_lifecycle(self, reused.app_home)
 
     def test_malformed_and_oversize_packets_leave_row_unchanged(self) -> None:
         packet_cases = (
@@ -214,21 +216,7 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
                 result.state,
                 SequentialRunApprovalDecisionResultState.OUTCOME_UNKNOWN,
             )
-            self.assertIs(
-                _durable(fixture).state,
-                SequentialRunSupervisedChallengeState.APPROVED,
-            )
-            replay_terminal = _PacketApprovalTerminal(fixture, approve=True)
-            replay = _approve(fixture, replay_terminal)
-            self.assertIs(
-                replay.state,
-                SequentialRunApprovalDecisionResultState.ALREADY_DECIDED,
-            )
-            self.assertEqual(
-                (replay_terminal.read_calls, replay_terminal.present_calls),
-                (1, 0),
-            )
-            _assert_no_lifecycle(self, fixture.app_home)
+            self._assert_approved_packet_cannot_be_reused(fixture)
 
     def test_post_presentation_cas_loser_reports_already_decided(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
