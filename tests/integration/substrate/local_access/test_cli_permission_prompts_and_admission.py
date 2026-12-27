@@ -226,18 +226,37 @@ class BranespaceCliTests(LocalCliTestCase):
             plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             self.install_probe_plugins(app_home, plugin_source_root)
 
-            stdout = self.assert_cli_success(
-                probe_args("capability-admissions", "inspect", app_home, plugin_source_root)
-            )
-            self.assertIn("Capability admission: admitted", stdout)
-            self.assertIn("reason: declared low-risk capability allowed.", stdout)
-            self.assertIn("route_state: selected", stdout)
-            self.assertIn("permission_allowed: yes", stdout)
-            self.assertIn(
-                "selected_provider_id: ai.branespace.system.provider_probe.default",
-                stdout,
-            )
-            self.assertIn("provider_omitted_count: 0", stdout)
+            before = permission_grants_and_event_types(app_home)
+
+            def inspect(command: str, action: str) -> str:
+                output = self.assert_cli_success(
+                    probe_args(command, action, app_home, plugin_source_root)
+                )
+                self.assertEqual(permission_grants_and_event_types(app_home), before)
+                self.assertIn("reason: declared low-risk capability allowed.", output)
+                self.assertIn("route_state: selected", output)
+                self.assertIn("permission_allowed: yes", output)
+                self.assertIn(
+                    "selected_provider_id: ai.branespace.system.provider_probe.default", output
+                )
+                return output
+
+            with self.subTest("admission"):
+                admission = inspect("capability-admissions", "inspect")
+                self.assertIn("Capability admission: admitted", admission)
+                self.assertIn("provider_omitted_count: 0", admission)
+
+            with self.subTest("invocation preflight"):
+                preflight = inspect("capability-invocations", "preflight")
+                self.assertIn("Capability invocation preflight: ready", preflight)
+                self.assertIn("command_name: kernel.capability_invocations.invoke", preflight)
+                self.assertIn("command_origin: local.cli", preflight)
+                self.assertIn("command_allowed: yes", preflight)
+                self.assertIn("admission_state: admitted", preflight)
+                self.assertIn("handler_ready: yes", preflight)
+                self.assertIn("selected_provider_handler_registered: yes", preflight)
+                self.assertIn("provider_handler_count: 1", preflight)
+                self.assertIn("    handler_registered: yes", preflight)
 
     def _inspect_probe(self, command: str, action: str, home: Path) -> tuple[int, str, str]:
         return self.run_cli(probe_args(command, action, home, CONFORMANCE_PLUGIN_SOURCE_ROOT))
@@ -302,34 +321,6 @@ class BranespaceCliTests(LocalCliTestCase):
 
     def test_capability_admissions_inspect_rejects_invalid_input(self) -> None:
         self.assert_padded_caller_rejected("capability-admissions", "inspect")
-
-    def test_capability_invocations_preflight_reports_ready_probe_request(self) -> None:
-        with self.initialized_cli_home() as app_home:
-            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
-            self.install_probe_plugins(app_home, plugin_source_root)
-
-            stdout = self.assert_cli_success(
-                probe_args("capability-invocations", "preflight", app_home, plugin_source_root)
-            )
-            self.assertIn("Capability invocation preflight: ready", stdout)
-            self.assertIn("reason: declared low-risk capability allowed.", stdout)
-            self.assertIn(
-                "command_name: kernel.capability_invocations.invoke",
-                stdout,
-            )
-            self.assertIn("command_origin: local.cli", stdout)
-            self.assertIn("command_allowed: yes", stdout)
-            self.assertIn("admission_state: admitted", stdout)
-            self.assertIn("route_state: selected", stdout)
-            self.assertIn("permission_allowed: yes", stdout)
-            self.assertIn(
-                "selected_provider_id: ai.branespace.system.provider_probe.default",
-                stdout,
-            )
-            self.assertIn("handler_ready: yes", stdout)
-            self.assertIn("selected_provider_handler_registered: yes", stdout)
-            self.assertIn("provider_handler_count: 1", stdout)
-            self.assertIn("    handler_registered: yes", stdout)
 
     def test_capability_invocations_preflight_reports_handler_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
