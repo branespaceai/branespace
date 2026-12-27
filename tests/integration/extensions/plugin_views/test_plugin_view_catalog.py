@@ -37,6 +37,15 @@ from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifes
 from tests.support.plugins.lifecycle import initialized_home
 
 PLUGIN_ID = "ai.example.board"
+VIEW_COORDINATE_FIELDS = (
+    "declaring_plugin_id",
+    "plugin_version",
+    "view_type_id",
+    "declaration_digest",
+    "manifest_digest",
+    "activation_lifecycle_revision",
+    "runtime_artifact_revision",
+)
 
 
 class PluginViewCatalogTests(unittest.TestCase):
@@ -74,18 +83,7 @@ class PluginViewCatalogTests(unittest.TestCase):
             )
             value = activated_plugin_view_type_value(admitted)
             self.assertEqual((value["bridge_version"], value["agent_access"]), (6, access))
-            coordinate = {
-                field: value[field]
-                for field in (
-                    "declaring_plugin_id",
-                    "plugin_version",
-                    "view_type_id",
-                    "declaration_digest",
-                    "manifest_digest",
-                    "activation_lifecycle_revision",
-                    "runtime_artifact_revision",
-                )
-            }
+            coordinate = {field: value[field] for field in VIEW_COORDINATE_FIELDS}
 
             def prepare(selected):
                 return prepare_app_document_tools(
@@ -153,18 +151,7 @@ class PluginViewCatalogTests(unittest.TestCase):
             self.assertTrue(view["worker_access"])
             self.assertNotIn("resource_id", view["assets"][0])
             asset = next(item for item in view["assets"] if item.get("resource_id") == "mesh")
-            coordinate = {
-                key: view[key]
-                for key in (
-                    "declaring_plugin_id",
-                    "plugin_version",
-                    "view_type_id",
-                    "declaration_digest",
-                    "manifest_digest",
-                    "activation_lifecycle_revision",
-                    "runtime_artifact_revision",
-                )
-            }
+            coordinate = {field: view[field] for field in VIEW_COORDINATE_FIELDS}
             coordinate.update(
                 {
                     "asset_role": asset["role"],
@@ -261,9 +248,7 @@ class PluginViewCatalogTests(unittest.TestCase):
             self.assertEqual(view.record_access, ())
             self.assertEqual(tuple(asset.role for asset in view.assets), ("script",))
             asset = view.assets[0]
-            read = read_activated_plugin_view_asset(
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
+            coordinate = dict(
                 declaring_plugin_id=view.declaring_plugin_id,
                 plugin_version=view.plugin_version,
                 view_type_id=view.view_type_id,
@@ -275,26 +260,19 @@ class PluginViewCatalogTests(unittest.TestCase):
                 path=asset.path,
                 size_bytes=asset.size_bytes,
                 content_digest=asset.content_digest,
+            )
+            read = read_activated_plugin_view_asset(
+                app_home=app_home,
+                plugin_source_roots=(source_root,),
                 storage_provider=storage,
+                **coordinate,
             )
             self.assertEqual(read.content, b"globalThis.branespaceView = {};\n")
             projected = AppPluginViewEndpoint(
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
                 storage_provider=storage,
-            ).read_asset(
-                declaring_plugin_id=view.declaring_plugin_id,
-                plugin_version=view.plugin_version,
-                view_type_id=view.view_type_id,
-                declaration_digest=view.declaration_digest,
-                manifest_digest=view.manifest_digest,
-                activation_lifecycle_revision=view.activation_lifecycle_revision,
-                runtime_artifact_revision=view.runtime_artifact_revision,
-                asset_role=asset.role,
-                path=asset.path,
-                size_bytes=asset.size_bytes,
-                content_digest=asset.content_digest,
-            )
+            ).read_asset(**coordinate)
             self.assertEqual(
                 base64.b64decode(projected.bytes_base64, validate=True),
                 read.content,
@@ -304,18 +282,8 @@ class PluginViewCatalogTests(unittest.TestCase):
                 read_activated_plugin_view_asset(
                     app_home=app_home,
                     plugin_source_roots=(source_root,),
-                    declaring_plugin_id=view.declaring_plugin_id,
-                    plugin_version=view.plugin_version,
-                    view_type_id=view.view_type_id,
-                    declaration_digest=view.declaration_digest,
-                    manifest_digest=view.manifest_digest,
-                    activation_lifecycle_revision=view.activation_lifecycle_revision,
-                    runtime_artifact_revision=view.runtime_artifact_revision,
-                    asset_role=asset.role,
-                    path="../view.js",
-                    size_bytes=asset.size_bytes,
-                    content_digest=asset.content_digest,
                     storage_provider=storage,
+                    **(coordinate | {"path": "../view.js"}),
                 )
 
             manifest_path = source_root / "board" / "plugin.json"
@@ -445,24 +413,14 @@ def _write_plugin(
 
 
 def _activate(app_home: Path, source_root: Path, *, plugin_id: str = PLUGIN_ID):
-    install_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(source_root,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
     arguments = dict(
         home=app_home,
         plugin_id=plugin_id,
         plugin_source_roots=(source_root,),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+    install_plugin(**arguments)
+    enable_plugin(**arguments)
     result = activate_plugin(**arguments)
     from branespace.kernel.services.extensions.plugins.activation import (
         ACTIVATION_RECORD_SCHEMA_REQUIRED,
