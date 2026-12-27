@@ -71,6 +71,10 @@ from tests.support.models.embedding_provider import (
 )
 
 
+def _events_of_type(fixture, *event_types):
+    return tuple(event for event in all_events(fixture) if event.event_type in event_types)
+
+
 @contextmanager
 def _granted_query():
     with granted_embedding() as fixture:
@@ -115,11 +119,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
         )
 
     def assert_revalidation_failure(self, fixture):
-        terminal = tuple(
-            event
-            for event in all_events(fixture)
-            if event.event_type == MODEL_EMBEDDING_FAILED_EVENT_TYPE
-        )[-1]
+        terminal = _events_of_type(fixture, MODEL_EMBEDDING_FAILED_EVENT_TYPE)[-1]
         self.assertEqual(
             terminal.payload["terminal_reason"],
             MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
@@ -265,17 +265,12 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                         MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
                     ),
                 )
-                embedding_events = tuple(
-                    event
-                    for event in all_events(fixture)
-                    if event.event_type
-                    in (MODEL_EMBEDDING_STARTED_EVENT_TYPE, MODEL_EMBEDDING_COMPLETED_EVENT_TYPE)
+                embedding_events = _events_of_type(
+                    fixture,
+                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
+                    MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
                 )
-                trace_events = tuple(
-                    event
-                    for event in all_events(fixture)
-                    if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-                )
+                trace_events = _events_of_type(fixture, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
                 self.assertEqual(len(trace_events), 1)
                 self.assertEqual(
                     {
@@ -333,14 +328,10 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 )
 
                 self.assertEqual(result.invocation_state, "succeeded")
-                embedding_events = tuple(
-                    event
-                    for event in all_events(fixture)
-                    if event.event_type
-                    in (
-                        MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                        MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
-                    )
+                embedding_events = _events_of_type(
+                    fixture,
+                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
+                    MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
                 )
                 self.assertEqual(len(embedding_events), 2)
                 self.assertEqual(
@@ -375,12 +366,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertIsNotNone(result.response)
             self.assertEqual(fixture.provider_call_count, 1)
             trace.assert_called_once()
-            self.assertFalse(
-                any(
-                    event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-                    for event in all_events(fixture)
-                )
-            )
+            self.assertFalse(_events_of_type(fixture, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE))
 
     def test_missing_exact_grant_denies_before_request_validation_or_disclosure(self) -> None:
         with embedding_case() as fixture:
@@ -634,11 +620,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 1)
             self.assert_failed_events(fixture)
-            trace = tuple(
-                event
-                for event in all_events(fixture)
-                if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-            )[-1]
+            trace = _events_of_type(fixture, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)[-1]
             self.assertEqual(trace.payload["invocation_state"], "provider_failed")
             self.assertEqual(
                 trace.payload["invocation_reason"],
@@ -662,12 +644,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 0)
             self.assert_failed_events(fixture)
-            self.assertFalse(
-                any(
-                    event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-                    for event in all_events(fixture)
-                )
-            )
+            self.assertFalse(_events_of_type(fixture, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE))
 
     def test_typed_sink_pre_effect_denial_is_not_labeled_provider_failure(self) -> None:
         with _granted_query() as (fixture, child):
@@ -695,11 +672,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(fixture.provider_call_count, 0)
             self.assert_failed_events(fixture)
             self.assert_revalidation_failure(fixture)
-            trace = tuple(
-                event
-                for event in all_events(fixture)
-                if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-            )[-1]
+            trace = _events_of_type(fixture, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)[-1]
             self.assertEqual(trace.payload["invocation_state"], "unavailable")
             self.assertIsNone(trace.payload["provider_error_type"])
             self.assertIsNone(trace.payload["provider_error_reason"])
@@ -812,11 +785,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             ):
                 result = _invoke_private_query(fixture)
             self.assertEqual(result.invocation_state, "outcome_unknown")
-            trace = [
-                e
-                for e in all_events(fixture)
-                if e.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-            ][-1]
+            trace = _events_of_type(fixture, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)[-1]
             self.assertEqual(trace.payload["provider_error_reason"], "timeout")
 
     def test_provider_base_exception_propagates_after_started_prefix(self) -> None:
