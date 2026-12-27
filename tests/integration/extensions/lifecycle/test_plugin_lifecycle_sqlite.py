@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -35,146 +35,145 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourcePluginDiscovery,
     SourcePluginRecord,
 )
+from tests.support.substrate.home import sqlite_schema_home
+
+
+@contextmanager
+def _lifecycle_database(*, directory: str = ".branespace"):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home = sqlite_schema_home(tmpdir, directory=directory)
+        with closing(connect_database(database_path(home))) as connection:
+            yield connection
 
 
 class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
     def test_failed_uninstall_rolls_back_disablement_removal_and_events(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory) / "home")
-            initialize_database(home)
-            with closing(connect_database(database_path(home))) as db:
-                events = SQLiteEventStore(db)
-                store = SQLitePluginLifecycleStore(db)
-                service = PluginLifecycleService(
-                    lifecycle=store, events=events, transactions=SQLiteUnitOfWork(db)
-                )
-                source = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
-                plugin_id = source.records[0].manifest.id
-                service.install_from_source_catalog(
-                    plugin_id=plugin_id, source_catalog=source, actor_id=None
-                )
-                enabled = service.enable_plugin(plugin_id=plugin_id, actor_id=None)
-                history = events.list_events()
-                append = events.append
+        with _lifecycle_database(directory="home") as db:
+            events = SQLiteEventStore(db)
+            store = SQLitePluginLifecycleStore(db)
+            service = PluginLifecycleService(
+                lifecycle=store, events=events, transactions=SQLiteUnitOfWork(db)
+            )
+            source = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
+            plugin_id = source.records[0].manifest.id
+            service.install_from_source_catalog(
+                plugin_id=plugin_id, source_catalog=source, actor_id=None
+            )
+            enabled = service.enable_plugin(plugin_id=plugin_id, actor_id=None)
+            history = events.list_events()
+            append = events.append
 
-                def fail_removal_event(**kwargs):
-                    if kwargs["event_type"] == "kernel.plugin.uninstalled":
-                        raise RuntimeError("injected event write failure")
-                    return append(**kwargs)
+            def fail_removal_event(**kwargs):
+                if kwargs["event_type"] == "kernel.plugin.uninstalled":
+                    raise RuntimeError("injected event write failure")
+                return append(**kwargs)
 
-                with (
-                    patch.object(events, "append", side_effect=fail_removal_event),
-                    self.assertRaisesRegex(RuntimeError, "injected"),
-                ):
-                    service.uninstall_plugin(plugin_id=plugin_id, actor_id=None)
-                self.assertEqual(store.get(plugin_id), enabled)
-                self.assertEqual(events.list_events(), history)
+            with (
+                patch.object(events, "append", side_effect=fail_removal_event),
+                self.assertRaisesRegex(RuntimeError, "injected"),
+            ):
+                service.uninstall_plugin(plugin_id=plugin_id, actor_id=None)
+            self.assertEqual(store.get(plugin_id), enabled)
+            self.assertEqual(events.list_events(), history)
 
     def test_installed_activation_history_rejects_inactive_or_unmatched_latest_outcomes(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection)
-                service = PluginLifecycleService(
-                    lifecycle=SQLitePluginLifecycleStore(connection),
-                    events=events,
-                    transactions=SQLiteUnitOfWork(connection),
-                )
-                catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
-                source = catalog.records[0]
-                installed = service.install_from_source_catalog(
-                    plugin_id=source.manifest.id, source_catalog=catalog, actor_id=None
-                )
-                enabled = service.enable_plugin(plugin_id=installed.plugin_id, actor_id=None)
-                payload = {
-                    "plugin_id": installed.plugin_id,
-                    "name": installed.name,
-                    "version": installed.version,
-                    "manifest_path": installed.manifest_path,
-                    "manifest_digest": manifest_contract_digest(source.manifest),
-                }
-                events.append(
-                    event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    actor_id=None,
-                    source=PLUGIN_EVENT_SOURCE,
-                    payload=payload,
-                )
-                statuses = activation_statuses_from_events(events.list_events())
-                success = statuses[installed.plugin_id]
+        with _lifecycle_database() as connection:
+            events = SQLiteEventStore(connection)
+            service = PluginLifecycleService(
+                lifecycle=SQLitePluginLifecycleStore(connection),
+                events=events,
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
+            source = catalog.records[0]
+            installed = service.install_from_source_catalog(
+                plugin_id=source.manifest.id, source_catalog=catalog, actor_id=None
+            )
+            enabled = service.enable_plugin(plugin_id=installed.plugin_id, actor_id=None)
+            payload = {
+                "plugin_id": installed.plugin_id,
+                "name": installed.name,
+                "version": installed.version,
+                "manifest_path": installed.manifest_path,
+                "manifest_digest": manifest_contract_digest(source.manifest),
+            }
+            events.append(
+                event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                actor_id=None,
+                source=PLUGIN_EVENT_SOURCE,
+                payload=payload,
+            )
+            statuses = activation_statuses_from_events(events.list_events())
+            success = statuses[installed.plugin_id]
 
-                def projected(record, outcomes):
-                    return plugin_list_entry(
-                        plugin_id=installed.plugin_id,
-                        source_record=source,
-                        lifecycle_record=record,
-                        lifecycle_unavailable=False,
-                        activation_statuses=outcomes,
-                        runtime_loaded_plugin_ids=frozenset((installed.plugin_id,)),
-                    ).installed_release_activated
+            def projected(record, outcomes):
+                return plugin_list_entry(
+                    plugin_id=installed.plugin_id,
+                    source_record=source,
+                    lifecycle_record=record,
+                    lifecycle_unavailable=False,
+                    activation_statuses=outcomes,
+                    runtime_loaded_plugin_ids=frozenset((installed.plugin_id,)),
+                ).installed_release_activated
 
-                self.assertTrue(projected(enabled, statuses))
-                for label, record, outcome in (
-                    ("uninstalled", None, success),
-                    ("installed", installed, success),
-                    ("disabled", replace(enabled, state=PluginLifecycleState.DISABLED), success),
-                    ("wrong plugin", enabled, replace(success, plugin_id="ai.branespace.other")),
-                    ("wrong version", enabled, replace(success, version="0.2.0")),
-                    ("wrong path", enabled, replace(success, manifest_path="/other/plugin.json")),
-                    ("missing", enabled, None),
-                ):
-                    with self.subTest(label=label):
-                        outcomes = {} if outcome is None else {installed.plugin_id: outcome}
-                        self.assertFalse(projected(record, outcomes))
+            self.assertTrue(projected(enabled, statuses))
+            for label, record, outcome in (
+                ("uninstalled", None, success),
+                ("installed", installed, success),
+                ("disabled", replace(enabled, state=PluginLifecycleState.DISABLED), success),
+                ("wrong plugin", enabled, replace(success, plugin_id="ai.branespace.other")),
+                ("wrong version", enabled, replace(success, version="0.2.0")),
+                ("wrong path", enabled, replace(success, manifest_path="/other/plugin.json")),
+                ("missing", enabled, None),
+            ):
+                with self.subTest(label=label):
+                    outcomes = {} if outcome is None else {installed.plugin_id: outcome}
+                    self.assertFalse(projected(record, outcomes))
 
-                events.append(
-                    event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                    actor_id=None,
-                    source=PLUGIN_EVENT_SOURCE,
-                    payload={
-                        **payload,
-                        "failure_code": "activation_manifest_invalid",
-                        "failure_detail": "fixture rejection",
-                    },
-                )
-                self.assertFalse(
-                    projected(enabled, activation_statuses_from_events(events.list_events()))
-                )
+            events.append(
+                event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                actor_id=None,
+                source=PLUGIN_EVENT_SOURCE,
+                payload={
+                    **payload,
+                    "failure_code": "activation_manifest_invalid",
+                    "failure_detail": "fixture rejection",
+                },
+            )
+            self.assertFalse(
+                projected(enabled, activation_statuses_from_events(events.list_events()))
+            )
 
     def test_install_enable_disable_round_trip_appends_events(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+        with _lifecycle_database() as connection:
+            store = SQLitePluginLifecycleStore(connection)
+            service = PluginLifecycleService(
+                lifecycle=store,
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            catalog = source_catalog_with(
+                plugin_id="ai.branespace.fixture.provider",
+                name="Fixture Provider",
+            )
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                service = PluginLifecycleService(
-                    lifecycle=store,
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
-                )
-                catalog = source_catalog_with(
-                    plugin_id="ai.branespace.fixture.provider",
-                    name="Fixture Provider",
-                )
-
-                installed = service.install_from_source_catalog(
-                    plugin_id="ai.branespace.fixture.provider",
-                    source_catalog=catalog,
-                    actor_id="user",
-                )
-                enabled = service.enable_plugin(
-                    plugin_id=installed.plugin_id,
-                    actor_id="user",
-                )
-                disabled = service.disable_plugin(
-                    plugin_id=installed.plugin_id,
-                    actor_id="user",
-                )
-                persisted = store.get(installed.plugin_id)
-                events = SQLiteEventStore(connection).list_events()
+            installed = service.install_from_source_catalog(
+                plugin_id="ai.branespace.fixture.provider",
+                source_catalog=catalog,
+                actor_id="user",
+            )
+            enabled = service.enable_plugin(
+                plugin_id=installed.plugin_id,
+                actor_id="user",
+            )
+            disabled = service.disable_plugin(
+                plugin_id=installed.plugin_id,
+                actor_id="user",
+            )
+            persisted = store.get(installed.plugin_id)
+            events = SQLiteEventStore(connection).list_events()
 
         self.assertEqual(installed.state, PluginLifecycleState.INSTALLED)
         self.assertEqual(enabled.state, PluginLifecycleState.ENABLED)
@@ -191,34 +190,30 @@ class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
         )
 
     def test_exact_release_reinstall_preserves_row_and_appends_no_event(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                service = PluginLifecycleService(
-                    lifecycle=store,
-                    events=events,
-                    transactions=SQLiteUnitOfWork(connection),
-                )
-                catalog = source_catalog_with(
-                    plugin_id="ai.branespace.fixture.provider",
-                    name="Fixture Provider",
-                )
-                first = service.install_from_source_catalog_with_outcome(
-                    plugin_id="ai.branespace.fixture.provider",
-                    source_catalog=catalog,
-                    actor_id="user",
-                )
-                second = service.install_from_source_catalog_with_outcome(
-                    plugin_id="ai.branespace.fixture.provider",
-                    source_catalog=catalog,
-                    actor_id="user",
-                )
-                persisted = store.get("ai.branespace.fixture.provider")
-                event_types = tuple(event.event_type for event in events.list_events())
+        with _lifecycle_database() as connection:
+            store = SQLitePluginLifecycleStore(connection)
+            events = SQLiteEventStore(connection)
+            service = PluginLifecycleService(
+                lifecycle=store,
+                events=events,
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            catalog = source_catalog_with(
+                plugin_id="ai.branespace.fixture.provider",
+                name="Fixture Provider",
+            )
+            first = service.install_from_source_catalog_with_outcome(
+                plugin_id="ai.branespace.fixture.provider",
+                source_catalog=catalog,
+                actor_id="user",
+            )
+            second = service.install_from_source_catalog_with_outcome(
+                plugin_id="ai.branespace.fixture.provider",
+                source_catalog=catalog,
+                actor_id="user",
+            )
+            persisted = store.get("ai.branespace.fixture.provider")
+            event_types = tuple(event.event_type for event in events.list_events())
 
         self.assertTrue(second.already_installed)
         self.assertFalse(second.release_replaced)
@@ -227,45 +222,41 @@ class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
         self.assertEqual(event_types, ("kernel.plugin.installed",))
 
     def test_release_replacement_from_enabled_is_atomic_and_preserves_install_time(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+        with _lifecycle_database() as connection:
             plugin_id = "ai.branespace.fixture.provider"
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                service = PluginLifecycleService(
-                    lifecycle=store,
-                    events=events,
-                    transactions=SQLiteUnitOfWork(connection),
-                )
-                installed = service.install_from_source_catalog(
+            store = SQLitePluginLifecycleStore(connection)
+            events = SQLiteEventStore(connection)
+            service = PluginLifecycleService(
+                lifecycle=store,
+                events=events,
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            installed = service.install_from_source_catalog(
+                plugin_id=plugin_id,
+                source_catalog=source_catalog_with(
                     plugin_id=plugin_id,
-                    source_catalog=source_catalog_with(
-                        plugin_id=plugin_id,
-                        name="Fixture Provider",
-                        version="0.1.0",
-                    ),
-                    actor_id="user",
-                )
-                enabled = service.enable_plugin(plugin_id=plugin_id, actor_id="user")
+                    name="Fixture Provider",
+                    version="0.1.0",
+                ),
+                actor_id="user",
+            )
+            enabled = service.enable_plugin(plugin_id=plugin_id, actor_id="user")
 
-                outcome = service.install_from_source_catalog_with_outcome(
+            outcome = service.install_from_source_catalog_with_outcome(
+                plugin_id=plugin_id,
+                source_catalog=source_catalog_with(
                     plugin_id=plugin_id,
-                    source_catalog=source_catalog_with(
-                        plugin_id=plugin_id,
-                        name="Fixture Provider 0.1.1",
-                        version="0.1.1",
-                        source_root="/fixture/plugins-next",
-                        manifest_path="/fixture/plugins-next/provider/plugin.json",
-                    ),
-                    actor_id="user",
-                )
-                persisted = store.get(plugin_id)
-                replacement_event = events.list_events()[-1]
+                    name="Fixture Provider 0.1.1",
+                    version="0.1.1",
+                    source_root="/fixture/plugins-next",
+                    manifest_path="/fixture/plugins-next/provider/plugin.json",
+                ),
+                actor_id="user",
+            )
+            persisted = store.get(plugin_id)
+            replacement_event = events.list_events()[-1]
 
-                explicitly_enabled = service.enable_plugin(plugin_id=plugin_id, actor_id="user")
+            explicitly_enabled = service.enable_plugin(plugin_id=plugin_id, actor_id="user")
 
         self.assertTrue(outcome.release_replaced)
         self.assertFalse(outcome.already_installed)
@@ -306,119 +297,107 @@ class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
         self.assertEqual(explicitly_enabled.state, PluginLifecycleState.ENABLED)
 
     def test_store_release_replacement_validates_every_input_and_requires_row(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                with self.assertRaisesRegex(
-                    PluginLifecycleValidationError,
-                    "plugin is not installed",
-                ):
-                    store.replace_release(
-                        plugin_id="ai.branespace.fixture.missing",
-                        name="Fixture",
-                        version="0.1.1",
-                        source_root="/fixture/plugins",
-                        manifest_path="/fixture/plugins/missing/plugin.json",
-                    )
-                connection.rollback()
-
-                original = store.install(
-                    plugin_id="ai.branespace.fixture.provider",
-                    name="Fixture Provider",
-                    version="0.1.0",
+        with _lifecycle_database() as connection:
+            store = SQLitePluginLifecycleStore(connection)
+            with self.assertRaisesRegex(
+                PluginLifecycleValidationError,
+                "plugin is not installed",
+            ):
+                store.replace_release(
+                    plugin_id="ai.branespace.fixture.missing",
+                    name="Fixture",
+                    version="0.1.1",
                     source_root="/fixture/plugins",
-                    manifest_path="/fixture/plugins/provider/plugin.json",
+                    manifest_path="/fixture/plugins/missing/plugin.json",
                 )
-                valid = {
-                    "plugin_id": original.plugin_id,
-                    "name": "Fixture Provider",
-                    "version": "0.1.1",
-                    "source_root": "/fixture/plugins",
-                    "manifest_path": "/fixture/plugins/provider/plugin.json",
-                }
-                invalid_values = {
-                    "plugin_id": "not dotted",
-                    "name": " ",
-                    "version": "next",
-                    "source_root": "",
-                    "manifest_path": " padded ",
-                }
-                for field_name, invalid_value in invalid_values.items():
-                    with self.subTest(field_name=field_name):
-                        arguments = dict(valid)
-                        arguments[field_name] = invalid_value
-                        with self.assertRaises(PluginLifecycleValidationError):
-                            store.replace_release(**arguments)
+            connection.rollback()
 
-                persisted = store.get(original.plugin_id)
+            original = store.install(
+                plugin_id="ai.branespace.fixture.provider",
+                name="Fixture Provider",
+                version="0.1.0",
+                source_root="/fixture/plugins",
+                manifest_path="/fixture/plugins/provider/plugin.json",
+            )
+            valid = {
+                "plugin_id": original.plugin_id,
+                "name": "Fixture Provider",
+                "version": "0.1.1",
+                "source_root": "/fixture/plugins",
+                "manifest_path": "/fixture/plugins/provider/plugin.json",
+            }
+            invalid_values = {
+                "plugin_id": "not dotted",
+                "name": " ",
+                "version": "next",
+                "source_root": "",
+                "manifest_path": " padded ",
+            }
+            for field_name, invalid_value in invalid_values.items():
+                with self.subTest(field_name=field_name):
+                    arguments = dict(valid)
+                    arguments[field_name] = invalid_value
+                    with self.assertRaises(PluginLifecycleValidationError):
+                        store.replace_release(**arguments)
+
+            persisted = store.get(original.plugin_id)
 
         self.assertEqual(persisted, original)
 
     def test_release_replacement_rolls_back_when_event_append_fails(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+        with _lifecycle_database() as connection:
             plugin_id = "ai.branespace.fixture.provider"
+            store = SQLitePluginLifecycleStore(connection)
+            setup_service = PluginLifecycleService(
+                lifecycle=store,
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            setup_service.install_from_source_catalog(
+                plugin_id=plugin_id,
+                source_catalog=source_catalog_with(plugin_id=plugin_id),
+                actor_id=None,
+            )
+            before = setup_service.enable_plugin(plugin_id=plugin_id, actor_id=None)
+            replacing_service = PluginLifecycleService(
+                lifecycle=store,
+                events=FailingEventAppender(),
+                transactions=SQLiteUnitOfWork(connection),
+            )
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                setup_service = PluginLifecycleService(
-                    lifecycle=store,
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
-                )
-                setup_service.install_from_source_catalog(
+            with self.assertRaisesRegex(RuntimeError, "event append failed"):
+                replacing_service.install_from_source_catalog_with_outcome(
                     plugin_id=plugin_id,
-                    source_catalog=source_catalog_with(plugin_id=plugin_id),
+                    source_catalog=source_catalog_with(
+                        plugin_id=plugin_id,
+                        version="0.1.1",
+                    ),
                     actor_id=None,
                 )
-                before = setup_service.enable_plugin(plugin_id=plugin_id, actor_id=None)
-                replacing_service = PluginLifecycleService(
-                    lifecycle=store,
-                    events=FailingEventAppender(),
-                    transactions=SQLiteUnitOfWork(connection),
-                )
 
-                with self.assertRaisesRegex(RuntimeError, "event append failed"):
-                    replacing_service.install_from_source_catalog_with_outcome(
-                        plugin_id=plugin_id,
-                        source_catalog=source_catalog_with(
-                            plugin_id=plugin_id,
-                            version="0.1.1",
-                        ),
-                        actor_id=None,
-                    )
-
-                persisted = store.get(plugin_id)
+            persisted = store.get(plugin_id)
 
         self.assertEqual(persisted, before)
 
     def test_store_lists_records_in_plugin_id_order(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+        with _lifecycle_database() as connection:
+            store = SQLitePluginLifecycleStore(connection)
+            store.install(
+                plugin_id="ai.branespace.z",
+                name="Z Plugin",
+                version="0.1.0",
+                source_root="/fixture/plugins",
+                manifest_path="/fixture/plugins/z/plugin.json",
+            )
+            store.install(
+                plugin_id="ai.branespace.a",
+                name="A Plugin",
+                version="0.1.0",
+                source_root="/fixture/plugins",
+                manifest_path="/fixture/plugins/a/plugin.json",
+            )
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                store.install(
-                    plugin_id="ai.branespace.z",
-                    name="Z Plugin",
-                    version="0.1.0",
-                    source_root="/fixture/plugins",
-                    manifest_path="/fixture/plugins/z/plugin.json",
-                )
-                store.install(
-                    plugin_id="ai.branespace.a",
-                    name="A Plugin",
-                    version="0.1.0",
-                    source_root="/fixture/plugins",
-                    manifest_path="/fixture/plugins/a/plugin.json",
-                )
-
-                records = store.list_records()
+            records = store.list_records()
 
         self.assertEqual(
             [record.plugin_id for record in records],
@@ -426,34 +405,30 @@ class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
         )
 
     def test_source_manifest_capability_declarations_do_not_become_active_providers(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+        with _lifecycle_database() as connection:
+            store = SQLitePluginLifecycleStore(connection)
+            service = PluginLifecycleService(
+                lifecycle=store,
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            catalog = source_catalog_with(
+                plugin_id="ai.branespace.fixture.provider",
+                provides=("fixture.echo",),
+            )
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                service = PluginLifecycleService(
-                    lifecycle=store,
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
-                )
-                catalog = source_catalog_with(
-                    plugin_id="ai.branespace.fixture.provider",
-                    provides=("fixture.echo",),
-                )
+            service.install_from_source_catalog(
+                plugin_id="ai.branespace.fixture.provider",
+                source_catalog=catalog,
+                actor_id=None,
+            )
+            service.enable_plugin(
+                plugin_id="ai.branespace.fixture.provider",
+                actor_id=None,
+            )
 
-                service.install_from_source_catalog(
-                    plugin_id="ai.branespace.fixture.provider",
-                    source_catalog=catalog,
-                    actor_id=None,
-                )
-                service.enable_plugin(
-                    plugin_id="ai.branespace.fixture.provider",
-                    actor_id=None,
-                )
-
-                rows = connection.execute("SELECT COUNT(*) FROM plugin_lifecycle").fetchone()[0]
-                active_registry = ActiveCapabilityRegistry()
+            rows = connection.execute("SELECT COUNT(*) FROM plugin_lifecycle").fetchone()[0]
+            active_registry = ActiveCapabilityRegistry()
 
         self.assertEqual(rows, 1)
         self.assertEqual(active_registry.providers_for("fixture.echo"), ())
