@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -56,11 +57,7 @@ from tests.unit.relevance.test_host_projection_maintenance_authority import _sco
 
 class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
     def test_selected_mutation_checks_its_source_and_preserves_full_response(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            home = ensure_home(Path(temporary))
-            initialize_selected_core(home)
-            scope = _scope()
-            ceremony = _ceremony(home, scope)
+        with _temporary_ceremony() as (home, scope, ceremony):
             planner = ceremony._planner
             sources, records = planner.source_catalogs.return_value
             other = SimpleNamespace(
@@ -118,11 +115,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             planner.prepare_current_route.assert_not_called()
 
     def test_combined_review_adapter_grants_current_index_scope_without_indexing(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            home = ensure_home(Path(temporary))
-            initialize_selected_core(home)
-            scope = _scope()
-            ceremony = _ceremony(home, scope)
+        with _temporary_ceremony() as (home, scope, ceremony):
             adapter = RelevancePermissions(ceremony, None)
             target = item(
                 "semantic_indexing",
@@ -149,11 +142,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
 
     def test_review_custody_is_checked_before_write_and_before_commit(self):
         for fail_at in (1, 2):
-            with self.subTest(check=fail_at), tempfile.TemporaryDirectory() as temporary:
-                home = ensure_home(Path(temporary))
-                initialize_selected_core(home)
-                scope = _scope()
-                ceremony = _ceremony(home, scope)
+            with self.subTest(check=fail_at), _temporary_ceremony() as (home, scope, ceremony):
                 checks = []
 
                 def require_current(fail_at=fail_at, checks=checks, *, storage_session):
@@ -174,11 +163,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
                 self.assertEqual(ceremony.read_grant_state(scope.grant), (None, None))
 
     def test_returned_grant_proof_is_the_writer_occurrence_before_concurrent_regrant(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            home = ensure_home(Path(temporary))
-            initialize_selected_core(home)
-            scope = _scope()
-            ceremony = _ceremony(home, scope)
+        with _temporary_ceremony() as (home, scope, ceremony):
             original = ceremony._require_postcondition
 
             def regrant_after_writer(**values):
@@ -261,11 +246,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
                         self.assertIsNotNone(ceremony.read_grant_state(scope.grant)[0])
 
     def test_reviewed_grant_occurrence_rejects_revoke_regrant_cycles(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            home = ensure_home(Path(temporary))
-            initialize_selected_core(home)
-            scope = _scope()
-            ceremony = _ceremony(home, scope)
+        with _temporary_ceremony() as (home, scope, ceremony):
             arguments = dict(
                 source_plugin_id=scope.source_plugin_id,
                 authority_scope_digest=scope.digest,
@@ -293,10 +274,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             self.assertEqual(ceremony.read_grant_state(scope.grant), current)
 
     def test_stale_settings_identify_the_relevance_plugin_without_offering_a_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            home = ensure_home(Path(temporary))
-            initialize_selected_core(home)
-            ceremony = _ceremony(home, _scope())
+        with _temporary_ceremony() as (home, _, ceremony):
             review = RelevanceSettingsReview("example.vector", "1.0.0", "1.1.0")
             ceremony._planner.prepare_authorization_route.side_effect = (
                 RelevanceSettingsReviewNeeded(review)
@@ -309,11 +287,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             self.assertEqual(read_scoped_permission_grants(database_path(home)), ())
 
     def test_missing_model_permission_is_actionable_and_grants_only_exact_model(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            home = ensure_home(Path(temporary))
-            initialize_selected_core(home)
-            scope = _scope()
-            ceremony = _ceremony(home, scope)
+        with _temporary_ceremony() as (home, scope, ceremony):
             prepared = ceremony._planner.prepare_authorization_route.return_value
             model_scope = ModelEmbeddingAuthorityScope.from_parts(
                 provider_id="example.embedding",
@@ -478,6 +452,15 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             )
             self.assertNotIn("private", route.reason_code)
             self.assertIsNone(route.authority_scope_digest)
+
+
+@contextmanager
+def _temporary_ceremony():
+    with tempfile.TemporaryDirectory() as temporary:
+        home = ensure_home(Path(temporary))
+        initialize_selected_core(home)
+        scope = _scope()
+        yield home, scope, _ceremony(home, scope)
 
 
 def _read_authority(ceremony, read, **values):
