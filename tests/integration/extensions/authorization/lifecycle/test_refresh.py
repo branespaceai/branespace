@@ -45,6 +45,26 @@ def revoke_refresh_grant(session, authority):
     ).revoke(**refresh_grant_key(authority), actor_id="local.node.operator")
 
 
+class RefreshExpiryTests(unittest.TestCase):
+    def test_known_cancellation_uses_committed_time_to_avoid_reviving_an_expired_credential(self):
+        from branespace.data_layer.common.authorization_journal.ceremony.commands.refresh import (
+            refresh_no_effect_target,
+        )
+
+        validation = SimpleNamespace(
+            digest="candidate",
+            payload={"candidate_metadata": {"expires_at_epoch_ms": 1000}},
+        )
+        pointer = {"validation_fact_digest": "candidate"}
+        self.assertEqual(
+            refresh_no_effect_target(pointer, (validation,), "1970-01-01T00:00:00.999Z"), "ready"
+        )
+        for timestamp in ("1970-01-01T00:00:01.000Z", "1970-01-01T00:00:02.000Z"):
+            self.assertEqual(
+                refresh_no_effect_target(pointer, (validation,), timestamp), "action_required"
+            )
+
+
 class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
     def _revoke_stored_refresh_grant(self, authority):
         with closing(connect_existing_database(database_path(self.home))) as db:
@@ -170,28 +190,6 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(audited.effects, interrupted.effects)
         self.assert_durable_current(result, history=audited)
         self.assertEqual(len(self.sockets), 1)
-
-    def test_known_cancellation_uses_committed_time_to_avoid_reviving_an_expired_credential(self):
-        from branespace.data_layer.common.authorization_journal.ceremony.commands.refresh import (
-            refresh_no_effect_target,
-        )
-
-        validation = SimpleNamespace(
-            digest="candidate",
-            payload={
-                "candidate_metadata": {
-                    "expires_at_epoch_ms": 1000,
-                }
-            },
-        )
-        pointer = {"validation_fact_digest": "candidate"}
-        self.assertEqual(
-            refresh_no_effect_target(pointer, (validation,), "1970-01-01T00:00:00.999Z"), "ready"
-        )
-        for timestamp in ("1970-01-01T00:00:01.000Z", "1970-01-01T00:00:02.000Z"):
-            self.assertEqual(
-                refresh_no_effect_target(pointer, (validation,), timestamp), "action_required"
-            )
 
     def test_revocation_after_dispatch_retains_the_rotated_candidate_without_publication(self):
         previous, vault = self.initial()
