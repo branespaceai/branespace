@@ -125,12 +125,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             inputs = context_invocation_inputs(Path(tmpdir))
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
-            result = invoke_capability_provider(
-                **inputs,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                vault=vault,
-            )
+            result = invoke_capability_provider(**inputs, vault=vault)
 
         self.assertEqual(result.invocation_state, "succeeded")
         self.assertEqual(
@@ -147,12 +142,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             inputs = context_invocation_inputs(Path(tmpdir), returns_revealed_secret=True)
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
-            result = invoke_capability_provider(
-                **inputs,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                vault=vault,
-            )
+            result = invoke_capability_provider(**inputs, vault=vault)
 
         self.assertEqual(result.invocation_state, "response_invalid")
         self.assertEqual(result.invocation_reason, "provider response was not a valid JSON object.")
@@ -194,12 +184,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 inputs = context_invocation_inputs(Path(tmpdir), activity_text_fragments=fragments)
                 vault = InvocationRecordingVault({"env:OPENAI_API_KEY": canary})
                 emitted: list[tuple[str, dict[str, str]]] = []
-                prepared = prepare_capability_provider_invocation(
-                    **inputs,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload={},
-                    vault=vault,
-                )
+                prepared = prepare_capability_provider_invocation(**inputs, vault=vault)
                 stdout = io.StringIO()
                 stderr = io.StringIO()
 
@@ -232,12 +217,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
-            result = invoke_capability_provider(
-                **inputs,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                vault=vault,
-            )
+            result = invoke_capability_provider(**inputs, vault=vault)
 
         self.assertEqual(result.invocation_state, "response_invalid")
         self.assertEqual(result.invocation_reason, "provider response was not a valid JSON object.")
@@ -258,12 +238,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
-            result = invoke_capability_provider(
-                **inputs,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                vault=vault,
-            )
+            result = invoke_capability_provider(**inputs, vault=vault)
 
         self.assertEqual(result.invocation_state, "provider_failed")
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
@@ -288,12 +263,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             inputs = context_invocation_inputs(Path(tmpdir))
             vault = InvocationRecordingVault({})
 
-            result = invoke_capability_provider(
-                **inputs,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                vault=vault,
-            )
+            result = invoke_capability_provider(**inputs, vault=vault)
 
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
         self.assertEqual(result.invocation_state, "provider_failed")

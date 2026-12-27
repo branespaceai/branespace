@@ -233,12 +233,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             inputs = context_invocation_inputs(Path(tmpdir))
             vault = InvocationRecordingVault({})
 
-            result = invoke_capability_provider_with_trace(
-                **inputs,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                vault=vault,
-            )
+            result = invoke_capability_provider_with_trace(**inputs, vault=vault)
             trace_event = read_events(inputs["home"])[-1]
 
         self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
@@ -257,12 +252,7 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
             )
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
-            result = invoke_capability_provider_with_trace(
-                **inputs,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                vault=vault,
-            )
+            result = invoke_capability_provider_with_trace(**inputs, vault=vault)
             trace_event = read_events(inputs["home"])[-1]
             traces = list_capability_invocation_traces(
                 storage_provider=pinned_sqlite_provider(inputs["home"]), home=inputs["home"]

@@ -343,12 +343,8 @@ def context_invocation_inputs(root: Path, **provider_options):
         home, source, (CONTEXT_PROVIDER_PLUGIN_ID, CONTEXT_CALLER_PLUGIN_ID)
     )
     create_context_default_connection(home, source)
-    return dict(
-        storage_provider=pinned_sqlite_provider(home),
-        home=home,
-        caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-        capability_name=CONTEXT_CAPABILITY_NAME,
-        plugin_source_roots=(source,),
+    return _pinned_invocation_inputs(
+        home, source, CONTEXT_CALLER_PLUGIN_ID, CONTEXT_CAPABILITY_NAME, {}
     )
 
 
