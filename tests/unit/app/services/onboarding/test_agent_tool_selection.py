@@ -63,111 +63,58 @@ class StandardAgentToolSelectionTests(TestCase):
             {"example.provider.native.image", "example.provider.native.web"},
         )
 
-    def test_selects_one_ready_independent_web_search_provider(self) -> None:
-        model_plugin_id = "example.provider.ollama"
-        brave = _authority(
-            provider_id="example.search.brave.web",
-            provider_plugin_id="example.search.brave",
-            capability_name="web.search",
-        )
-        runtime = _runtime(brave)
-        target = SimpleNamespace(option=SimpleNamespace(model_id="brave-llm-context-v1"))
-
-        with (
-            patch(
-                f"{MODULE}.resolve_agent_tool_provider_option",
-                return_value=None,
-            ),
-            patch(
-                f"{MODULE}.list_available_agent_tool_provider_options",
-                return_value=(target,),
-            ) as list_options,
+    def test_independent_web_search_requires_one_available_target(self) -> None:
+        for case, targets, selected in (
+            ("ready", ("brave-llm-context-v1",), "brave-llm-context-v1"),
+            ("unconfigured", (), None),
+            ("ambiguous", ("search-target-a", "search-target-b"), None),
         ):
-            selections = resolve_standard_agent_tool_selections(
-                home=None,
-                plugin_source_roots=(),
-                mounted_runtime=runtime,
-                model_provider_plugin_id=model_plugin_id,
-                model_id="qwen3:8b",
-            )
+            with self.subTest(case=case):
+                brave = _authority(
+                    provider_id="example.search.brave.web",
+                    provider_plugin_id="example.search.brave",
+                    capability_name="web.search",
+                )
+                runtime = _runtime(brave)
+                options = tuple(
+                    SimpleNamespace(option=SimpleNamespace(model_id=target)) for target in targets
+                )
+                with (
+                    patch(f"{MODULE}.resolve_agent_tool_provider_option", return_value=None),
+                    patch(
+                        f"{MODULE}.list_available_agent_tool_provider_options", return_value=options
+                    ) as list_options,
+                ):
+                    selections = resolve_standard_agent_tool_selections(
+                        home=None,
+                        plugin_source_roots=(),
+                        mounted_runtime=runtime,
+                        model_provider_plugin_id="example.provider.ollama",
+                        model_id="qwen3:8b",
+                    )
 
-        self.assertEqual(selections["image_generation_provider_id"], None)
-        self.assertEqual(selections["web_search_provider_id"], brave.provider_id)
-        self.assertEqual(selections["web_search_provider_plugin_id"], brave.provider_plugin_id)
-        self.assertEqual(selections["web_search_model_id"], "brave-llm-context-v1")
-        list_options.assert_called_once_with(
-            home=None,
-            plugin_source_roots=(),
-            mounted_runtime=runtime,
-            capability_name="web.search",
-            provider_id=brave.provider_id,
-            provider_plugin_id=brave.provider_plugin_id,
-            vault=None,
-        )
-
-    def test_omits_unconfigured_optional_independent_tool_provider(self) -> None:
-        brave = _authority(
-            provider_id="example.search.brave.web",
-            provider_plugin_id="example.search.brave",
-            capability_name="web.search",
-        )
-        runtime = _runtime(brave)
-
-        with (
-            patch(
-                f"{MODULE}.resolve_agent_tool_provider_option",
-                return_value=None,
-            ),
-            patch(
-                f"{MODULE}.list_available_agent_tool_provider_options",
-                return_value=(),
-            ),
-        ):
-            selections = resolve_standard_agent_tool_selections(
-                home=None,
-                plugin_source_roots=(),
-                mounted_runtime=runtime,
-                model_provider_plugin_id="example.provider.ollama",
-                model_id="qwen3:8b",
-            )
-
-        self.assertIsNone(selections["image_generation_provider_id"])
-        self.assertIsNone(selections["web_search_provider_id"])
-        self.assertIsNone(selections["web_search_provider_plugin_id"])
-        self.assertIsNone(selections["web_search_model_id"])
-
-    def test_omits_ambiguous_independent_tool_targets(self) -> None:
-        runtime = _runtime(
-            _authority(
-                provider_id="example.search.brave.web",
-                provider_plugin_id="example.search.brave",
-                capability_name="web.search",
-            )
-        )
-        options = (
-            SimpleNamespace(option=SimpleNamespace(model_id="search-target-a")),
-            SimpleNamespace(option=SimpleNamespace(model_id="search-target-b")),
-        )
-
-        with (
-            patch(
-                f"{MODULE}.resolve_agent_tool_provider_option",
-                return_value=None,
-            ),
-            patch(
-                f"{MODULE}.list_available_agent_tool_provider_options",
-                return_value=options,
-            ),
-        ):
-            selections = resolve_standard_agent_tool_selections(
-                home=None,
-                plugin_source_roots=(),
-                mounted_runtime=runtime,
-                model_provider_plugin_id="example.provider.ollama",
-                model_id="qwen3:8b",
-            )
-
-        self.assertIsNone(selections["web_search_provider_id"])
+                list_options.assert_called_once_with(
+                    home=None,
+                    plugin_source_roots=(),
+                    mounted_runtime=runtime,
+                    capability_name="web.search",
+                    provider_id=brave.provider_id,
+                    provider_plugin_id=brave.provider_plugin_id,
+                    vault=None,
+                )
+                self.assertEqual(
+                    selections,
+                    {
+                        "image_generation_provider_id": None,
+                        "image_generation_provider_plugin_id": None,
+                        "image_generation_model_id": None,
+                        "web_search_provider_id": brave.provider_id if selected else None,
+                        "web_search_provider_plugin_id": brave.provider_plugin_id
+                        if selected
+                        else None,
+                        "web_search_model_id": selected,
+                    },
+                )
 
     def test_omits_ambiguous_available_provider_owned_routes(self) -> None:
         plugin_id = "example.provider.native"
