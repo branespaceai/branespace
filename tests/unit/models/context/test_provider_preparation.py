@@ -38,6 +38,17 @@ def prepare(request, context):
     return {}
 
 
+def _estimate(request, facts):
+    return prepared_native_model_request(
+        core_request=request.payload,
+        native_request=request.payload,
+        facts=facts,
+        input_tokens=10,
+        kind="estimated",
+        method="fixture",
+    )
+
+
 class ProviderPreparationTests(unittest.TestCase):
     def test_static_discovery_counts_only_the_real_request_and_keeps_disclosure_guard(self):
         facts = ModelContextFacts("capacity-unreported")
@@ -197,14 +208,7 @@ class ProviderPreparationTests(unittest.TestCase):
 
         def native(request, context):
             calls.append(request.payload)
-            return prepared_native_model_request(
-                core_request=request.payload,
-                native_request=request.payload,
-                facts=facts[0],
-                input_tokens=10,
-                kind="estimated",
-                method="fixture",
-            )
+            return _estimate(request, facts[0])
 
         def build():
             session, payload = self.measurement_session(native, current)
@@ -243,15 +247,11 @@ class ProviderPreparationTests(unittest.TestCase):
 
         def native(request, context):
             calls.append(1)
-            return prepared_native_model_request(
-                core_request=request.payload,
-                native_request=request.payload,
-                facts=ModelContextFacts(
+            return _estimate(
+                request,
+                ModelContextFacts(
                     "live", runtime_context_tokens=800, requires_runtime_allocation=True
                 ),
-                input_tokens=10,
-                kind="estimated",
-                method="fixture",
             )
 
         for _ in range(2):
@@ -278,14 +278,7 @@ class ProviderPreparationTests(unittest.TestCase):
             calls.append("native")
             if revoke_inside:
                 state["allowed"] = False
-            return prepared_native_model_request(
-                core_request=request.payload,
-                native_request=request.payload,
-                facts=ModelContextFacts("f1", context_window_tokens=1000),
-                input_tokens=10,
-                kind="estimated",
-                method="fixture",
-            )
+            return _estimate(request, ModelContextFacts("f1", context_window_tokens=1000))
 
         session, payload = self.measurement_session(native, current)
         if denied_initially:
@@ -328,14 +321,7 @@ class ProviderPreparationTests(unittest.TestCase):
                 raise ContextBudgetError("authority changed")
 
         def prepare_native(request, context):
-            return prepared_native_model_request(
-                core_request=request.payload,
-                native_request=request.payload,
-                facts=ModelContextFacts("f1", context_window_tokens=1000),
-                input_tokens=10,
-                kind="estimated",
-                method="fixture",
-            )
+            return _estimate(request, ModelContextFacts("f1", context_window_tokens=1000))
 
         session, payload = self.measurement_session(prepare_native, current)
         session._dispatch_current = lambda: calls.append("role admission")
@@ -396,14 +382,7 @@ class ProviderPreparationTests(unittest.TestCase):
                 raise ContextBudgetError("model authority changed")
 
         def native(request, context):
-            return prepared_native_model_request(
-                core_request=request.payload,
-                native_request=request.payload,
-                facts=ModelContextFacts("f1", context_window_tokens=1000),
-                input_tokens=10,
-                kind="estimated",
-                method="fixture",
-            )
+            return _estimate(request, ModelContextFacts("f1", context_window_tokens=1000))
 
         session, payload = self.measurement_session(
             native,
