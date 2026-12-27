@@ -89,25 +89,10 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
 
     def test_explicit_repeated_metadata_operator_runs_at_both_ordinals(self) -> None:
         before_durable = durable_snapshot(self.fixture.app_home)
-        metadata_calls = construction_operator_call_count(
-            self.fixture,
-            METADATA_PROVIDER_ID,
-        )
-        geometry_calls = construction_operator_call_count(
-            self.fixture,
-            GEOMETRY_PROVIDER_ID,
-        )
-        external_calls = construction_operator_call_count(
-            self.fixture,
-            EXTERNAL_METADATA_PROVIDER_ID,
-        )
+        metadata_calls, geometry_calls, external_calls = self._call_counts()
 
-        result = self._construct(
-            _metadata_request(
-                classification="internal",
-                title="Quarterly plan",
-                provider_ids=(METADATA_PROVIDER_ID, METADATA_PROVIDER_ID),
-            )
+        result = self._construct_metadata(
+            "Quarterly plan", provider_ids=(METADATA_PROVIDER_ID, METADATA_PROVIDER_ID)
         )
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.RELEASED)
@@ -183,12 +168,9 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                 side_effect=original_retain,
             ) as retain_snapshot,
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Thirty-two repeated construction ordinals",
-                    provider_ids=(METADATA_PROVIDER_ID,) * 32,
-                )
+            result = self._construct_metadata(
+                "Thirty-two repeated construction ordinals",
+                provider_ids=(METADATA_PROVIDER_ID,) * 32,
             )
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.RELEASED)
@@ -225,12 +207,9 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                 wraps=exact_subject_evidence_module._seal_admitted_mounted_construction_route,
             ) as seal_mounted_route,
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Two distinct admitted construction providers",
-                    provider_ids=(METADATA_PROVIDER_ID, EXTERNAL_METADATA_PROVIDER_ID),
-                )
+            result = self._construct_metadata(
+                "Two distinct admitted construction providers",
+                provider_ids=(METADATA_PROVIDER_ID, EXTERNAL_METADATA_PROVIDER_ID),
             )
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.RELEASED)
@@ -255,13 +234,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                     METADATA_PROVIDER_ID,
                 )
                 with drift(self.fixture) as triggered:
-                    result = self._construct(
-                        _metadata_request(
-                            classification="internal",
-                            title=f"Reject {label} drift before reveal",
-                            provider_ids=(METADATA_PROVIDER_ID,),
-                        )
-                    )
+                    result = self._construct_metadata(f"Reject {label} drift before reveal")
 
                 self.assertTrue(triggered())
                 self.assertIs(
@@ -295,19 +268,9 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                     METADATA_PROVIDER_ID,
                 )
                 with drift(self.fixture) as triggered:
-                    pinned = self._construct(
-                        _metadata_request(
-                            classification="internal",
-                            title=f"Pinned bytes survive {label} drift",
-                            provider_ids=(METADATA_PROVIDER_ID,),
-                        )
-                    )
-                    next_operation = self._construct(
-                        _metadata_request(
-                            classification="internal",
-                            title=f"Next operation rejects {label} drift",
-                            provider_ids=(METADATA_PROVIDER_ID,),
-                        )
+                    pinned = self._construct_metadata(f"Pinned bytes survive {label} drift")
+                    next_operation = self._construct_metadata(
+                        f"Next operation rejects {label} drift"
                     )
 
                 self.assertTrue(triggered())
@@ -334,13 +297,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
         )
 
         with _drift_sidecar_after_operator_success(self.fixture) as triggered:
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Never release after post-operator evidence drift",
-                    provider_ids=(METADATA_PROVIDER_ID,),
-                )
-            )
+            result = self._construct_metadata("Never release after post-operator evidence drift")
 
         self.assertTrue(triggered())
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
@@ -360,13 +317,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
         before_calls = self._call_counts()
 
         with _replace_runtime_artifact_snapshot_content(self.fixture, METADATA_PROVIDER_ID):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Reject retained helper-byte mismatch",
-                    provider_ids=(METADATA_PROVIDER_ID,),
-                )
-            )
+            result = self._construct_metadata("Reject retained helper-byte mismatch")
 
         self.assertIs(
             result.disposition,
@@ -382,25 +333,11 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
         before_durable = durable_snapshot(self.fixture.app_home)
         before_calls = self._call_counts()
 
-        owner_then_external = self._construct(
-            _metadata_request(
-                classification="internal",
-                title="Publication",
-                provider_ids=(
-                    METADATA_PROVIDER_ID,
-                    EXTERNAL_METADATA_PROVIDER_ID,
-                ),
-            )
+        owner_then_external = self._construct_metadata(
+            "Publication", provider_ids=(METADATA_PROVIDER_ID, EXTERNAL_METADATA_PROVIDER_ID)
         )
-        external_then_owner = self._construct(
-            _metadata_request(
-                classification="internal",
-                title="Publication",
-                provider_ids=(
-                    EXTERNAL_METADATA_PROVIDER_ID,
-                    METADATA_PROVIDER_ID,
-                ),
-            )
+        external_then_owner = self._construct_metadata(
+            "Publication", provider_ids=(EXTERNAL_METADATA_PROVIDER_ID, METADATA_PROVIDER_ID)
         )
 
         self.assertIs(
@@ -441,18 +378,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
 
     def test_same_operation_constructs_integer_geometry_subject(self) -> None:
         before_durable = durable_snapshot(self.fixture.app_home)
-        metadata_calls = construction_operator_call_count(
-            self.fixture,
-            METADATA_PROVIDER_ID,
-        )
-        geometry_calls = construction_operator_call_count(
-            self.fixture,
-            GEOMETRY_PROVIDER_ID,
-        )
-        external_calls = construction_operator_call_count(
-            self.fixture,
-            EXTERNAL_METADATA_PROVIDER_ID,
-        )
+        metadata_calls, geometry_calls, external_calls = self._call_counts()
 
         result = self._construct(
             _geometry_request(
@@ -495,13 +421,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
         before_durable = durable_snapshot(self.fixture.app_home)
         before_calls = self._call_counts()
 
-        result = self._construct(
-            _metadata_request(
-                classification="internal",
-                title="Unchanged candidate",
-                provider_ids=(),
-            )
-        )
+        result = self._construct_metadata("Unchanged candidate", provider_ids=())
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.RELEASED)
         self.assertIsNotNone(result.subject)
@@ -525,12 +445,8 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
         before_durable = durable_snapshot(self.fixture.app_home)
         before_calls = self._call_counts()
 
-        result = self._construct(
-            _metadata_request(
-                classification="not-declared-by-the-contract",
-                title="Must not escape",
-                provider_ids=(METADATA_PROVIDER_ID,),
-            )
+        result = self._construct_metadata(
+            "Must not escape", classification="not-declared-by-the-contract"
         )
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
@@ -547,12 +463,8 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
 
         for provider_id in (GEOMETRY_PROVIDER_ID, FRONTEND_PLUGIN_ID):
             with self.subTest(provider_id=provider_id):
-                result = self._construct(
-                    _metadata_request(
-                        classification="internal",
-                        title="Must not reach an unbound participant",
-                        provider_ids=(provider_id,),
-                    )
+                result = self._construct_metadata(
+                    "Must not reach an unbound participant", provider_ids=(provider_id,)
                 )
                 self.assertIs(
                     result.disposition,
@@ -582,13 +494,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                     handler,
                 ),
             ):
-                result = self._construct(
-                    _metadata_request(
-                        classification="internal",
-                        title="Last good candidate must not escape",
-                        provider_ids=(METADATA_PROVIDER_ID,),
-                    )
-                )
+                result = self._construct_metadata("Last good candidate must not escape")
                 self.assertIs(
                     result.disposition,
                     ExactConstructionSubjectDisposition.WITHHELD,
@@ -618,13 +524,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                     handler,
                 ),
             ):
-                result = self._construct(
-                    _metadata_request(
-                        classification="internal",
-                        title="Fatal provider failure must stay contained",
-                        provider_ids=(METADATA_PROVIDER_ID,),
-                    )
-                )
+                result = self._construct_metadata("Fatal provider failure must stay contained")
 
                 self.assertIs(
                     result.disposition,
@@ -650,13 +550,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
             autospec=True,
             side_effect=MemoryError("source runtime canary"),
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Source host failure",
-                    provider_ids=(METADATA_PROVIDER_ID,),
-                )
-            )
+            result = self._construct_metadata("Source host failure")
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
         self.assertIsNone(result.subject)
@@ -678,13 +572,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
             autospec=True,
             side_effect=RuntimeError("operator runtime canary"),
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Operator codec host failure",
-                    provider_ids=(METADATA_PROVIDER_ID,),
-                )
-            )
+            result = self._construct_metadata("Operator codec host failure")
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
         self.assertIsNone(result.subject)
@@ -716,13 +604,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                 autospec=True,
             ) as sink_claim,
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Gate codec host failure",
-                    provider_ids=(),
-                )
-            )
+            result = self._construct_metadata("Gate codec host failure", provider_ids=())
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
         self.assertIsNone(result.subject)
@@ -756,12 +638,8 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
             autospec=True,
             side_effect=release,
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Unknown sink materialization outcome",
-                    provider_ids=(),
-                )
+            result = self._construct_metadata(
+                "Unknown sink materialization outcome", provider_ids=()
             )
 
         self.assertEqual(release_calls, 2)
@@ -802,13 +680,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                     patch.object(plugin_runtime_queries, "_field", new=field),
                     _after_next_decode(fail_currentness) as triggered,
                 ):
-                    result = self._construct(
-                        _metadata_request(
-                            classification="internal",
-                            title="Host currentness failure",
-                            provider_ids=(METADATA_PROVIDER_ID,),
-                        )
-                    )
+                    result = self._construct_metadata("Host currentness failure")
 
                 self.assertTrue(triggered())
                 self.assertIs(
@@ -848,12 +720,8 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
             return result
 
         with patch.object(ExactConstructionSubjectCodec, "release", new=release):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Reject gate-to-sink cached envelope mutation",
-                    provider_ids=(),
-                )
+            result = self._construct_metadata(
+                "Reject gate-to-sink cached envelope mutation", provider_ids=()
             )
 
         self.assertEqual(release_calls, 2)
@@ -875,13 +743,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
             "approved_release_commitment",
             side_effect=RuntimeError("sink runtime canary"),
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Sink host failure",
-                    provider_ids=(),
-                )
-            )
+            result = self._construct_metadata("Sink host failure", provider_ids=())
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
         self.assertIsNone(result.subject)
@@ -908,13 +770,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
             autospec=True,
             side_effect=failure,
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Canonical overflow must not release X0",
-                    provider_ids=(METADATA_PROVIDER_ID,),
-                )
-            )
+            result = self._construct_metadata("Canonical overflow must not release X0")
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
         self.assertIsNone(result.subject)
@@ -945,13 +801,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                 autospec=True,
             ) as sink_claim,
         ):
-            result = self._construct(
-                _metadata_request(
-                    classification="internal",
-                    title="Gate-owned result preflight",
-                    provider_ids=(),
-                )
-            )
+            result = self._construct_metadata("Gate-owned result preflight", provider_ids=())
 
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
         self.assertIsNone(result.subject)
@@ -960,6 +810,17 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
         sink_claim.assert_not_called()
         self.assertEqual(self._call_counts(), before_calls)
         self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
+
+    def _construct_metadata(
+        self,
+        title: str,
+        *,
+        provider_ids: tuple[str, ...] = (METADATA_PROVIDER_ID,),
+        classification: str = "internal",
+    ):
+        return self._construct(
+            _metadata_request(classification=classification, title=title, provider_ids=provider_ids)
+        )
 
     def _construct(self, request: ExactConstructionSubjectRequest):
         return construct_exact_subject(
