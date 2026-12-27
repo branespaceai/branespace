@@ -3,6 +3,7 @@ from __future__ import annotations
 import unittest
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 
 from branespace.kernel.domain.extensions.plugins import (
     PluginLifecycleRecord,
@@ -19,6 +20,8 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
 )
 from tests.support.substrate.event_appender import RecordingEventAppender
 
+PLUGIN_ID = "ai.branespace.fixture.provider"
+
 
 class FakeEventAppender(RecordingEventAppender):
     created_at = "2026-06-13T00:00:00.000Z"
@@ -32,24 +35,24 @@ def lifecycle_fixture():
     return service, store, events, transactions
 
 
+def _installed_fixture():
+    service, store, events, transactions = lifecycle_fixture()
+    service.install_from_source_catalog(
+        plugin_id=PLUGIN_ID, source_catalog=source_catalog_with(), actor_id=None
+    )
+    return service, store, events, transactions
+
+
 class PluginLifecycleServiceTests(unittest.TestCase):
     def test_install_from_source_catalog_persists_and_appends_event_once(self) -> None:
         service, store, events, transactions = lifecycle_fixture()
-        catalog = source_catalog_with(
-            plugin_id="ai.branespace.fixture.provider",
-            name="Fixture Provider",
-            version="0.1.0",
-        )
+        catalog = source_catalog_with(name="Fixture Provider")
 
         installed = service.install_from_source_catalog(
-            plugin_id="ai.branespace.fixture.provider",
-            source_catalog=catalog,
-            actor_id="user",
+            plugin_id=PLUGIN_ID, source_catalog=catalog, actor_id="user"
         )
         installed_again = service.install_from_source_catalog(
-            plugin_id="ai.branespace.fixture.provider",
-            source_catalog=catalog,
-            actor_id="user",
+            plugin_id=PLUGIN_ID, source_catalog=catalog, actor_id="user"
         )
 
         self.assertEqual(installed.plugin_id, "ai.branespace.fixture.provider")
@@ -75,17 +78,13 @@ class PluginLifecycleServiceTests(unittest.TestCase):
 
     def test_exact_release_reinstall_reports_idempotency_without_mutation(self) -> None:
         service, store, events, transactions = lifecycle_fixture()
-        catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
+        catalog = source_catalog_with()
 
         first = service.install_from_source_catalog_with_outcome(
-            plugin_id="ai.branespace.fixture.provider",
-            source_catalog=catalog,
-            actor_id="user",
+            plugin_id=PLUGIN_ID, source_catalog=catalog, actor_id="user"
         )
         second = service.install_from_source_catalog_with_outcome(
-            plugin_id="ai.branespace.fixture.provider",
-            source_catalog=catalog,
-            actor_id="user",
+            plugin_id=PLUGIN_ID, source_catalog=catalog, actor_id="user"
         )
 
         self.assertFalse(first.already_installed)
@@ -98,24 +97,18 @@ class PluginLifecycleServiceTests(unittest.TestCase):
 
     def test_changed_release_replaces_enabled_record_and_appends_bounded_event(self) -> None:
         service, store, events, transactions = lifecycle_fixture()
-        plugin_id = "ai.branespace.fixture.provider"
         initial = service.install_from_source_catalog(
-            plugin_id=plugin_id,
-            source_catalog=source_catalog_with(
-                plugin_id=plugin_id,
-                name="Fixture Provider",
-                version="0.1.0",
-            ),
+            plugin_id=PLUGIN_ID,
+            source_catalog=source_catalog_with(name="Fixture Provider"),
             actor_id="user",
         )
-        enabled = service.enable_plugin(plugin_id=plugin_id, actor_id="user")
+        enabled = service.enable_plugin(plugin_id=PLUGIN_ID, actor_id="user")
         events.appended.clear()
         transactions.calls.clear()
 
         outcome = service.install_from_source_catalog_with_outcome(
-            plugin_id=plugin_id,
+            plugin_id=PLUGIN_ID,
             source_catalog=source_catalog_with(
-                plugin_id=plugin_id,
                 name="Fixture Provider Next",
                 version="0.1.1",
                 source_root="/fixture/plugins-next",
@@ -145,9 +138,9 @@ class PluginLifecycleServiceTests(unittest.TestCase):
                 "actor_id": "user",
                 "source": "kernel.plugins",
                 "payload": {
-                    "plugin_id": plugin_id,
+                    "plugin_id": PLUGIN_ID,
                     "before": {
-                        "plugin_id": plugin_id,
+                        "plugin_id": PLUGIN_ID,
                         "name": "Fixture Provider",
                         "version": "0.1.0",
                         "source_root": "/fixture/plugins",
@@ -155,7 +148,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
                         "state": "enabled",
                     },
                     "after": {
-                        "plugin_id": plugin_id,
+                        "plugin_id": PLUGIN_ID,
                         "name": "Fixture Provider Next",
                         "version": "0.1.1",
                         "source_root": "/fixture/plugins-next",
@@ -167,27 +160,21 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         )
 
     def test_release_replacement_works_from_every_durable_state(self) -> None:
-        plugin_id = "ai.branespace.fixture.provider"
         for initial_state in (
             PluginLifecycleState.INSTALLED,
             PluginLifecycleState.ENABLED,
             PluginLifecycleState.DISABLED,
         ):
             with self.subTest(initial_state=initial_state.value):
-                service, _, _, _ = lifecycle_fixture()
-                service.install_from_source_catalog(
-                    plugin_id=plugin_id,
-                    source_catalog=source_catalog_with(plugin_id=plugin_id),
-                    actor_id=None,
-                )
+                service, _, _, _ = _installed_fixture()
                 if initial_state is not PluginLifecycleState.INSTALLED:
-                    service.enable_plugin(plugin_id=plugin_id, actor_id=None)
+                    service.enable_plugin(plugin_id=PLUGIN_ID, actor_id=None)
                 if initial_state is PluginLifecycleState.DISABLED:
-                    service.disable_plugin(plugin_id=plugin_id, actor_id=None)
+                    service.disable_plugin(plugin_id=PLUGIN_ID, actor_id=None)
 
                 outcome = service.install_from_source_catalog_with_outcome(
-                    plugin_id=plugin_id,
-                    source_catalog=source_catalog_with(plugin_id=plugin_id, version="0.1.1"),
+                    plugin_id=PLUGIN_ID,
+                    source_catalog=source_catalog_with(version="0.1.1"),
                     actor_id=None,
                 )
 
@@ -195,30 +182,20 @@ class PluginLifecycleServiceTests(unittest.TestCase):
                 self.assertEqual(outcome.record.state, PluginLifecycleState.INSTALLED)
 
     def test_each_changed_release_identity_field_triggers_replacement(self) -> None:
-        plugin_id = "ai.branespace.fixture.provider"
         changed_catalogs = {
-            "name": source_catalog_with(plugin_id=plugin_id, name="Renamed Fixture"),
-            "version": source_catalog_with(plugin_id=plugin_id, version="0.1.1"),
-            "source_root": source_catalog_with(
-                plugin_id=plugin_id,
-                source_root="/fixture/alternate",
-            ),
+            "name": source_catalog_with(name="Renamed Fixture"),
+            "version": source_catalog_with(version="0.1.1"),
+            "source_root": source_catalog_with(source_root="/fixture/alternate"),
             "manifest_path": source_catalog_with(
-                plugin_id=plugin_id,
-                manifest_path="/fixture/plugins/alternate/plugin.json",
+                manifest_path="/fixture/plugins/alternate/plugin.json"
             ),
         }
         for field_name, changed_catalog in changed_catalogs.items():
             with self.subTest(field_name=field_name):
-                service, store, _, _ = lifecycle_fixture()
-                service.install_from_source_catalog(
-                    plugin_id=plugin_id,
-                    source_catalog=source_catalog_with(plugin_id=plugin_id),
-                    actor_id=None,
-                )
+                service, store, _, _ = _installed_fixture()
 
                 outcome = service.install_from_source_catalog_with_outcome(
-                    plugin_id=plugin_id,
+                    plugin_id=PLUGIN_ID,
                     source_catalog=changed_catalog,
                     actor_id=None,
                 )
@@ -227,28 +204,13 @@ class PluginLifecycleServiceTests(unittest.TestCase):
                 self.assertEqual(store.release_replacement_count, 1)
 
     def test_enable_and_disable_installed_plugin_append_state_events(self) -> None:
-        service, store, events, transactions = lifecycle_fixture()
-        catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
-        service.install_from_source_catalog(
-            plugin_id="ai.branespace.fixture.provider",
-            source_catalog=catalog,
-            actor_id=None,
-        )
+        service, _, events, transactions = _installed_fixture()
         events.appended.clear()
         transactions.calls.clear()
 
-        enabled = service.enable_plugin(
-            plugin_id="ai.branespace.fixture.provider",
-            actor_id="user",
-        )
-        disabled = service.disable_plugin(
-            plugin_id="ai.branespace.fixture.provider",
-            actor_id="user",
-        )
-        enabled_again = service.enable_plugin(
-            plugin_id="ai.branespace.fixture.provider",
-            actor_id="user",
-        )
+        enabled = service.enable_plugin(plugin_id=PLUGIN_ID, actor_id="user")
+        disabled = service.disable_plugin(plugin_id=PLUGIN_ID, actor_id="user")
+        enabled_again = service.enable_plugin(plugin_id=PLUGIN_ID, actor_id="user")
 
         self.assertEqual(enabled.state, PluginLifecycleState.ENABLED)
         self.assertEqual(disabled.state, PluginLifecycleState.DISABLED)
@@ -256,6 +218,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         self.assertEqual(
             transactions.calls, ["begin", "commit", "begin", "commit", "begin", "commit"]
         )
+        self.assertEqual([event["actor_id"] for event in events.appended], ["user"] * 3)
         self.assertEqual(
             [event["event_type"] for event in events.appended],
             [
@@ -286,23 +249,14 @@ class PluginLifecycleServiceTests(unittest.TestCase):
         )
 
     def test_enable_and_disable_are_idempotent_when_state_already_matches(self) -> None:
-        service, store, events, transactions = lifecycle_fixture()
-        catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
-        service.install_from_source_catalog(
-            plugin_id="ai.branespace.fixture.provider",
-            source_catalog=catalog,
-            actor_id=None,
-        )
-        service.enable_plugin(plugin_id="ai.branespace.fixture.provider", actor_id=None)
+        service, _, events, transactions = _installed_fixture()
+        service.enable_plugin(plugin_id=PLUGIN_ID, actor_id=None)
         events.appended.clear()
         transactions.calls.clear()
 
-        enabled = service.enable_plugin(plugin_id="ai.branespace.fixture.provider", actor_id=None)
-        disabled = service.disable_plugin(plugin_id="ai.branespace.fixture.provider", actor_id=None)
-        disabled_again = service.disable_plugin(
-            plugin_id="ai.branespace.fixture.provider",
-            actor_id=None,
-        )
+        enabled = service.enable_plugin(plugin_id=PLUGIN_ID, actor_id=None)
+        disabled = service.disable_plugin(plugin_id=PLUGIN_ID, actor_id=None)
+        disabled_again = service.disable_plugin(plugin_id=PLUGIN_ID, actor_id=None)
 
         self.assertEqual(enabled.state, PluginLifecycleState.ENABLED)
         self.assertEqual(disabled.state, PluginLifecycleState.DISABLED)
@@ -326,9 +280,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(PluginLifecycleValidationError, "source catalog has errors"):
             service.install_from_source_catalog(
-                plugin_id="ai.branespace.fixture.provider",
-                source_catalog=catalog,
-                actor_id=None,
+                plugin_id=PLUGIN_ID, source_catalog=catalog, actor_id=None
             )
 
         self.assertEqual(transactions.calls, [])
@@ -351,9 +303,7 @@ class PluginLifecycleServiceTests(unittest.TestCase):
 
         with self.assertRaisesRegex(PluginLifecycleValidationError, "source catalog has conflicts"):
             service.install_from_source_catalog(
-                plugin_id="ai.branespace.fixture.provider",
-                source_catalog=catalog,
-                actor_id=None,
+                plugin_id=PLUGIN_ID, source_catalog=catalog, actor_id=None
             )
 
         self.assertEqual(transactions.calls, [])
@@ -410,14 +360,13 @@ class FakePluginLifecycleStore:
     ) -> PluginLifecycleRecord:
         record = self.records[plugin_id]
         self.release_replacement_count += 1
-        updated = PluginLifecycleRecord(
-            plugin_id=record.plugin_id,
+        updated = replace(
+            record,
             name=name,
             version=version,
             state=PluginLifecycleState.INSTALLED,
             source_root=source_root,
             manifest_path=manifest_path,
-            installed_at=record.installed_at,
             updated_at="2026-06-13T00:00:02.000Z",
         )
         self.records[plugin_id] = updated
@@ -430,14 +379,9 @@ class FakePluginLifecycleStore:
         state: PluginLifecycleState,
     ) -> PluginLifecycleRecord:
         record = self.records[plugin_id]
-        updated = PluginLifecycleRecord(
-            plugin_id=record.plugin_id,
-            name=record.name,
-            version=record.version,
+        updated = replace(
+            record,
             state=state,
-            source_root=record.source_root,
-            manifest_path=record.manifest_path,
-            installed_at=record.installed_at,
             updated_at="2026-06-13T00:00:01.000Z",
         )
         self.records[plugin_id] = updated
@@ -465,19 +409,18 @@ class FakeTransactionManager:
 
 def source_catalog_with(
     *,
-    plugin_id: str,
     name: str = "Fixture Plugin",
     version: str = "0.1.0",
     source_root: str = "/fixture/plugins",
     manifest_path: str | None = None,
 ) -> SourcePluginDiscovery:
-    source_dir = plugin_id.removeprefix("ai.branespace.")
+    source_dir = PLUGIN_ID.removeprefix("ai.branespace.")
     return SourcePluginDiscovery(
         records=(
             SourcePluginRecord(
                 source_root=source_root,
                 manifest_path=(manifest_path or f"{source_root}/{source_dir}/plugin.json"),
-                manifest=plugin_manifest(plugin_id=plugin_id, name=name, version=version),
+                manifest=plugin_manifest(plugin_id=PLUGIN_ID, name=name, version=version),
             ),
         )
     )
