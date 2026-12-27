@@ -48,92 +48,51 @@ class AgentRunArtifactContractTests(unittest.TestCase):
         self.assertEqual(response.artifacts, provider.artifacts)
         self.assertEqual(response.payload["job_id"], "job-id")
 
-    def test_provider_result_rejects_noncanonical_base64_and_duplicate_names(self) -> None:
+    def test_provider_result_rejects_invalid_artifacts(self) -> None:
         valid = {
             "display_name": "report.pdf",
             "media_type": "application/pdf",
             "content_base64": "",
         }
-        invalid_payloads = (
-            {
-                "schema_version": 1,
-                "output": [{"type": "text", "text": "Created."}],
-                "artifacts": [{**valid, "content_base64": "YQ"}],
-            },
-            {
-                "schema_version": 1,
-                "output": [{"type": "text", "text": "Created."}],
-                "artifacts": [valid, valid],
-            },
-        )
-        for payload in invalid_payloads:
-            with self.subTest(payload=payload), self.assertRaises(AgentRunContractValidationError):
-                AgentRunArtifactProviderResult.from_payload(payload)
-
-    def test_provider_result_rejects_unsafe_names_media_parameters_and_oversize(self) -> None:
-        invalid_artifacts = (
-            {
-                "display_name": "../report.pdf",
-                "media_type": "application/pdf",
-                "content_base64": "",
-            },
-            {
-                "display_name": "report.pdf",
-                "media_type": "application/pdf;charset=utf-8",
-                "content_base64": "",
-            },
-            {
-                "display_name": "report.pdf",
-                "media_type": "application/pdf",
-                "content_base64": base64.b64encode(b"x" * 786_433).decode("ascii"),
-            },
-        )
-        for artifact in invalid_artifacts:
+        oversized = base64.b64encode(b"x" * 786_433).decode("ascii")
+        for label, artifacts, reason in (
+            ("missing padding", [dict(valid, content_base64="YQ")], "content is invalid"),
+            ("noncanonical", [dict(valid, content_base64="YR==")], "not canonical base64"),
+            ("duplicate", [valid, valid], "display names must be unique"),
+            ("traversal", [dict(valid, display_name="../report.pdf")], "display name is invalid"),
+            (
+                "parameters",
+                [dict(valid, media_type="application/pdf;charset=utf-8")],
+                "media type is invalid",
+            ),
+            ("oversized", [dict(valid, content_base64=oversized)], "content is invalid"),
+        ):
             with (
-                self.subTest(artifact=artifact),
-                self.assertRaises(AgentRunContractValidationError),
+                self.subTest(case=label),
+                self.assertRaisesRegex(AgentRunContractValidationError, reason),
             ):
                 AgentRunArtifactProviderResult.from_payload(
                     {
                         "schema_version": 1,
                         "output": [{"type": "text", "text": "Created."}],
-                        "artifacts": [artifact],
+                        "artifacts": artifacts,
                     }
                 )
 
-    def test_in_process_drafts_require_exact_integer_positions(self) -> None:
-        with self.assertRaises(AgentRunContractValidationError):
-            validate_agent_run_artifact_drafts(
-                (
-                    AgentRunArtifactDraft(
-                        position=True,  # type: ignore[arg-type]
-                        display_name="generated.png",
-                        media_type="image/png",
-                        content=b"image",
-                    ),
-                )
-            )
-
     def test_generic_draft_limit_remains_exactly_786432_bytes(self) -> None:
-        exact = AgentRunArtifactDraft(
-            position=1,
-            display_name="generic.bin",
-            media_type="application/octet-stream",
-            content=b"x" * AGENT_RUN_ARTIFACT_MAX_CONTENT_BYTES,
-        )
-
+        self.assertEqual(AGENT_RUN_ARTIFACT_MAX_CONTENT_BYTES, 786_432)
+        exact = AgentRunArtifactDraft(1, "generic.bin", "application/octet-stream", b"x" * 786_432)
         self.assertEqual(validate_agent_run_artifact_drafts((exact,)), (exact,))
-        with self.assertRaises(AgentRunContractValidationError):
-            validate_agent_run_artifact_drafts(
-                (
-                    AgentRunArtifactDraft(
-                        position=1,
-                        display_name="generated.png",
-                        media_type="image/png",
-                        content=_png_of_size(AGENT_RUN_ARTIFACT_MAX_CONTENT_BYTES + 1),
-                    ),
-                )
-            )
+        for label, position, content, reason in (
+            ("boolean position", True, b"image", "positions are invalid"),
+            ("oversized PNG", 1, _png_of_size(786_433), "content exceeds its limit"),
+        ):
+            with (
+                self.subTest(case=label),
+                self.assertRaisesRegex(AgentRunContractValidationError, reason),
+            ):
+                draft = AgentRunArtifactDraft(position, "generated.png", "image/png", content)
+                validate_agent_run_artifact_drafts((draft,))
 
     def test_native_image_draft_accepts_eight_mebibytes_and_rejects_plus_one(self) -> None:
         exact = AgentRunArtifactDraft(
