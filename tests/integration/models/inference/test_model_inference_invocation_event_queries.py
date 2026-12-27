@@ -59,6 +59,19 @@ from tests.support.models.inference_provider import (
 from tests.support.substrate.home import sqlite_storage_provider
 
 
+def _record_completed(app_home, prepared, context):
+    return record_model_invocation_terminal_event(
+        runtime_snapshot=prepared.runtime_loading_result,
+        app_home=app_home,
+        context=context,
+        terminal_state="completed",
+        terminal_reason=MODEL_RESPONSE_VALID_REASON,
+        provider_error_type=None,
+        provider_error_reason=None,
+        response_error=None,
+    )
+
+
 class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
     def test_completed_terminal_event_after_captured_sequence_returns_terminal_result(self) -> None:
         with prepared_scoped_invocation() as (app_home, prepared):
@@ -68,26 +81,10 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
             after_sequence = read_latest_event_sequence(db_path)
 
             for number in range(75):
-                record_model_invocation_terminal_event(
-                    runtime_snapshot=prepared.runtime_loading_result,
-                    app_home=app_home,
-                    context=replace(context, invocation_id=f"unrelated-{number}"),
-                    terminal_state="completed",
-                    terminal_reason=MODEL_RESPONSE_VALID_REASON,
-                    provider_error_type=None,
-                    provider_error_reason=None,
-                    response_error=None,
+                _record_completed(
+                    app_home, prepared, replace(context, invocation_id=f"unrelated-{number}")
                 )
-            completed = record_model_invocation_terminal_event(
-                runtime_snapshot=prepared.runtime_loading_result,
-                app_home=app_home,
-                context=context,
-                terminal_state="completed",
-                terminal_reason=MODEL_RESPONSE_VALID_REASON,
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
+            completed = _record_completed(app_home, prepared, context)
 
             result = read_model_invocation_terminal_event_after(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -154,16 +151,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
         with prepared_scoped_invocation() as (app_home, prepared):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
-            completed = record_model_invocation_terminal_event(
-                runtime_snapshot=prepared.runtime_loading_result,
-                app_home=app_home,
-                context=context,
-                terminal_state="completed",
-                terminal_reason=MODEL_RESPONSE_VALID_REASON,
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-            )
+            completed = _record_completed(app_home, prepared, context)
 
             after_result = read_model_invocation_terminal_event_after(
                 storage_provider=sqlite_storage_provider(app_home),
@@ -263,6 +251,10 @@ def _link_events(
         relation_type=CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
         participants=participants,
     )
+
+
+def _relation(result, relation_id):
+    return next(relation for relation in result.relations if relation.relation_id == relation_id)
 
 
 class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
@@ -367,11 +359,7 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
             result = _inspect_parent(app_home, parent_event_id)
 
         self.assertEqual(result.relation_count, 2)
-        malformed = next(
-            relation
-            for relation in result.relations
-            if relation.relation_id == "malformed-delegated-model-relation"
-        )
+        malformed = _relation(result, "malformed-delegated-model-relation")
         self.assertEqual(
             malformed.relation_error,
             "child model inference trace event participant missing",
@@ -404,11 +392,7 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
 
             result = _inspect_parent(app_home, parent_event_id)
 
-        invalid = next(
-            relation
-            for relation in result.relations
-            if relation.relation_id == "invalid-intent-delegated-model-relation"
-        )
+        invalid = _relation(result, "invalid-intent-delegated-model-relation")
         self.assertEqual(invalid.relation_error, "delegation intent event invalid")
         self.assertTrue(invalid.delegation_intent_event.found)
         self.assertEqual(
@@ -457,11 +441,7 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
 
             result = _inspect_parent(app_home, parent_event_id)
 
-        wrong_capability = next(
-            relation
-            for relation in result.relations
-            if relation.relation_id == "wrong-capability-delegated-model-relation"
-        )
+        wrong_capability = _relation(result, "wrong-capability-delegated-model-relation")
         self.assertEqual(
             wrong_capability.relation_error,
             "child trace event capability unsupported",
@@ -487,11 +467,7 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
 
             result = _inspect_parent(app_home, parent_event_id)
 
-        missing_child = next(
-            relation
-            for relation in result.relations
-            if relation.relation_id == "missing-child-delegated-model-relation"
-        )
+        missing_child = _relation(result, "missing-child-delegated-model-relation")
         self.assertEqual(missing_child.relation_error, "child trace event not found")
         self.assertFalse(missing_child.child_trace_event.found)
         self.assertEqual(
@@ -516,11 +492,7 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
 
             result = _inspect_child(app_home, child_trace_event_id)
 
-        missing_parent = next(
-            relation
-            for relation in result.relations
-            if relation.relation_id == "missing-parent-delegated-model-relation"
-        )
+        missing_parent = _relation(result, "missing-parent-delegated-model-relation")
         self.assertEqual(
             missing_parent.relation_error,
             "parent model invocation event not found",
@@ -567,15 +539,9 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
             child_anchor = _inspect_child(app_home, child_trace_event_id)
             invalid_child_anchor = _inspect_child(app_home, invalid_child.id)
 
-        invalid_parent_relation = next(
-            relation
-            for relation in child_anchor.relations
-            if relation.relation_id == "invalid-parent-delegated-model-relation"
-        )
-        invalid_child_relation = next(
-            relation
-            for relation in invalid_child_anchor.relations
-            if relation.relation_id == "invalid-child-delegated-model-relation"
+        invalid_parent_relation = _relation(child_anchor, "invalid-parent-delegated-model-relation")
+        invalid_child_relation = _relation(
+            invalid_child_anchor, "invalid-child-delegated-model-relation"
         )
         self.assertEqual(
             invalid_parent_relation.relation_error,
