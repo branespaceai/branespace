@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,20 +66,17 @@ _PROVIDER_IDENTITY, _RUNTIME = _provider_runtime(_PROVIDER_PLUGIN_ID)
 
 class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
     def test_streams_all_focus_and_pages_provider_authored_record_rank(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            pages = _focus_pages(home)
-            declaration = _activated_declaration()
+        with _page_fixture() as (home, pages, declaration):
             record_snapshot = _record_snapshot(declaration, truncated=True)
             observed: list[dict[str, object]] = []
             storage = _page_storage(home, pages)
             preflight = Mock(wraps=_preflight)
             invoke = Mock(wraps=_provider(observed))
             service = _service(
-                home=home,
-                pages=pages,
+                home,
+                pages,
+                declaration,
                 storage_provider=storage,
-                declaration=declaration,
                 record_snapshot_reader=lambda **_: record_snapshot,
                 provider_preflight_inspector=preflight,
                 provider_invoker=invoke,
@@ -124,11 +122,8 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
         for timeout_phase in ("read", "materialize"):
             with (
                 self.subTest(timeout_phase=timeout_phase),
-                tempfile.TemporaryDirectory() as directory,
+                _page_fixture() as (home, pages, declaration),
             ):
-                home = Path(directory)
-                pages = _focus_pages(home)
-                declaration = _activated_declaration()
                 observed: list[dict[str, object]] = []
                 timeline = {"now": 0.0}
                 cursor_store = _RecordingCursorStore()
@@ -159,9 +154,9 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                     return ()
 
                 service = _service(
-                    home=home,
-                    pages=pages,
-                    declaration=declaration,
+                    home,
+                    pages,
+                    declaration,
                     provider_invoker=_provider(observed),
                     page_cursor_store=cursor_store,
                     focus_page_reader=read_focus,
@@ -182,10 +177,8 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 self.assertEqual(cursor_store.retain_calls, 0)
 
     def test_cursor_is_bound_to_verified_caller_coordinate(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            declaration = _activated_declaration()
-            service = _service(home=home, pages=_focus_pages(home), declaration=declaration)
+        with _page_fixture() as (home, pages, declaration):
+            service = _service(home, pages, declaration)
             first = service.paged_query(_query(page_size=1))
 
             with self.assertRaises(SpatialSemanticRecordNeighborhoodConflict):
@@ -196,21 +189,14 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 )
 
     def test_record_authority_watermark_change_makes_cursor_stale(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            declaration = _activated_declaration()
+        with _page_fixture() as (home, pages, declaration):
             original = _record_snapshot(declaration)
             current = original
 
             def read_records(**_: object) -> DomainRecordSemanticSnapshot:
                 return current
 
-            service = _service(
-                home=home,
-                pages=_focus_pages(home),
-                declaration=declaration,
-                record_snapshot_reader=read_records,
-            )
+            service = _service(home, pages, declaration, record_snapshot_reader=read_records)
             first = service.paged_query(_query(page_size=1))
             current = replace(
                 original,
@@ -221,21 +207,14 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 service.paged_query(_query(page_size=None, cursor=first.next_cursor))
 
     def test_evicted_process_local_snapshot_reports_expired_cursor(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            declaration = _activated_declaration()
+        with _page_fixture() as (home, pages, declaration):
             now = 0.0
             store = SpatialSemanticPageCursorStore(
                 key=b"e" * 32,
                 ttl_seconds=1,
                 clock=lambda: now,
             )
-            service = _service(
-                home=home,
-                pages=_focus_pages(home),
-                declaration=declaration,
-                page_cursor_store=store,
-            )
+            service = _service(home, pages, declaration, page_cursor_store=store)
             first = service.paged_query(_query(page_size=1))
             now = 2.0
 
@@ -243,13 +222,11 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 service.paged_query(_query(page_size=None, cursor=first.next_cursor))
 
     def test_provider_source_outside_complete_focus_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            declaration = _activated_declaration()
+        with _page_fixture() as (home, pages, declaration):
             service = _service(
-                home=home,
-                pages=_focus_pages(home),
-                declaration=declaration,
+                home,
+                pages,
+                declaration,
                 provider_invoker=_provider([], source_message_id=_id(999)),
             )
 
@@ -258,10 +235,7 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
 
     def test_focus_reader_cannot_inject_foreign_oversized_or_reordered_records(self) -> None:
         for defect in ("foreign_session", "oversized", "reordered", "wrong_exact_turn"):
-            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
-                home = Path(directory)
-                declaration = _activated_declaration()
-                original = _focus_pages(home)
+            with self.subTest(defect=defect), _page_fixture() as (home, original, declaration):
                 first = original[0]
                 focus_turn_id = None
                 if defect == "foreign_session":
@@ -285,11 +259,7 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                         records=(first.records[1],),
                         next_cursor=None,
                     )
-                service = _service(
-                    home=home,
-                    pages=(first, original[1]),
-                    declaration=declaration,
-                )
+                service = _service(home, (first, original[1]), declaration)
 
                 with self.assertRaises(SpatialSemanticRecordNeighborhoodUnavailable):
                     service.paged_query(_query(focus_turn_id=focus_turn_id))
@@ -299,16 +269,11 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
             {"envelope_provider_id": "example.wrong.provider"},
             {"envelope_capability_name": "example.wrong.capability"},
         ):
-            with (
-                self.subTest(**envelope_overrides),
-                tempfile.TemporaryDirectory() as directory,
-            ):
-                home = Path(directory)
-                declaration = _activated_declaration()
+            with self.subTest(**envelope_overrides), _page_fixture() as (home, pages, declaration):
                 service = _service(
-                    home=home,
-                    pages=_focus_pages(home),
-                    declaration=declaration,
+                    home,
+                    pages,
+                    declaration,
                     provider_invoker=_provider([], **envelope_overrides),
                 )
 
@@ -327,6 +292,13 @@ def _query(
     )
 
 
+@contextmanager
+def _page_fixture():
+    with tempfile.TemporaryDirectory() as directory:
+        home = Path(directory)
+        yield home, _focus_pages(home), _activated_declaration()
+
+
 def _page_storage(home, pages):
     return ProjectionOnlyStorage(
         (_id(1),), home=home, records=(*pages[0].records, *pages[1].records)
@@ -334,10 +306,10 @@ def _page_storage(home, pages):
 
 
 def _service(
-    *,
     home: Path,
     pages: tuple[SpatialSemanticFocusPage, SpatialSemanticFocusPage],
     declaration: ActivatedDomainRecordType,
+    *,
     record_snapshot_reader=None,
     storage_provider=None,
     provider_preflight_inspector=None,
