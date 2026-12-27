@@ -49,6 +49,7 @@ from tests.support.models.scoped_authority import (
     grant_scoped_model_infer,
     scoped_fixture,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class NativeHandleTestCase(unittest.TestCase):
@@ -75,8 +76,7 @@ class NativeHandleTestCase(unittest.TestCase):
 
 class RuntimeConsumerStorageTests(NativeHandleTestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        selection.initialize_selected_core(self.home, engine="sqlite")
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
 
     def inspect(self, provider=None):
         return inspect_model_inference_downstream_binding(
@@ -280,8 +280,7 @@ class StandaloneInferenceStorageTests(NativeHandleTestCase):
                 traces.trace_capability_provider_invocation_result(result).trace_state, "recorded"
             )
         self.assert_all_closed(handles)
-        other = self.root / "other-home"
-        selection.initialize_selected_core(other, engine="sqlite")
+        other = initialized_home(self.root / "other-home")
         with (
             self.observe() as handles,
             patch.object(selection, "_selected_provider", side_effect=AssertionError),
