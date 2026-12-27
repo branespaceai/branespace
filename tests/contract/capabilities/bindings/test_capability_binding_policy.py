@@ -48,85 +48,59 @@ class CapabilityBindingPolicyTests(unittest.TestCase):
         self.assertEqual(binding.selected_provider.capability_name, "context.composer")
         self.assertEqual(binding.selected_provider.risk_class, "high")
 
-    def test_single_available_required_role_without_binding_is_blocked_unbound(self) -> None:
-        registry = registry_with(
-            ProviderSpec(
-                "context.composer.default",
-                plugin_id="context.composer.plugin",
-                capability="context.composer",
-            )
+    def test_available_roles_without_explicit_binding(self) -> None:
+        composer = "context.composer"
+        single = ProviderSpec("context.composer.default", "context.composer.plugin", composer)
+        zed = ProviderSpec("context.composer.zed.default", "context.composer.zed", composer)
+        alpha = ProviderSpec(
+            "context.composer.alpha.default", "context.composer.alpha", composer, RiskClass.HIGH
         )
-
-        plan = CapabilityBindingPolicy(registry).plan(
-            [CapabilityRoleBindingRequirement(capability_name="context.composer")]
+        auditor = ProviderSpec(
+            "context.auditor.default", "context.auditor.plugin", "context.auditor"
         )
-
-        self.assertIs(plan.state, CapabilityBindingPlanState.BLOCKED)
-        self.assertEqual(plan.reason, "one or more capability roles could not be bound.")
-        self.assertEqual(len(plan.bindings), 1)
-        binding = plan.bindings[0]
-        self.assertIs(binding.state, CapabilityRoleBindingState.UNBOUND_REQUIRED)
-        self.assertEqual(
-            binding.reason,
-            "required capability role has available providers but no binding.",
-        )
-        self.assertEqual(binding.provider_count, 1)
-        self.assertIsNone(binding.selected_provider)
-
-    def test_multiple_required_role_providers_without_binding_are_ambiguous(self) -> None:
-        registry = registry_with(
-            ProviderSpec(
-                "context.composer.zed.default",
-                plugin_id="context.composer.zed",
-                capability="context.composer",
+        for role, specs, candidates, state, reason in (
+            (
+                CapabilityRoleBindingRequirement(composer),
+                (single,),
+                (single.provider_id,),
+                CapabilityRoleBindingState.UNBOUND_REQUIRED,
+                "required capability role has available providers but no binding.",
             ),
-            ProviderSpec(
-                "context.composer.alpha.default",
-                plugin_id="context.composer.alpha",
-                capability="context.composer",
-                risk_class=RiskClass.HIGH,
+            (
+                CapabilityRoleBindingRequirement(composer),
+                (zed, alpha),
+                (alpha.provider_id, zed.provider_id),
+                CapabilityRoleBindingState.AMBIGUOUS,
+                "required capability role has multiple providers.",
             ),
-        )
-
-        plan = CapabilityBindingPolicy(registry).plan(
-            [CapabilityRoleBindingRequirement(capability_name="context.composer")]
-        )
-
-        self.assertIs(plan.state, CapabilityBindingPlanState.BLOCKED)
-        binding = plan.bindings[0]
-        self.assertIs(binding.state, CapabilityRoleBindingState.AMBIGUOUS)
-        self.assertEqual(binding.reason, "required capability role has multiple providers.")
-        self.assertEqual(binding.provider_count, 2)
-        self.assertIsNone(binding.selected_provider)
-        self.assertEqual(
-            tuple(provider.provider_id for provider in binding.providers),
-            ("context.composer.alpha.default", "context.composer.zed.default"),
-        )
-
-    def test_optional_role_without_explicit_binding_is_omitted_even_when_available(self) -> None:
-        registry = registry_with(
-            ProviderSpec(
-                "context.auditor.default",
-                plugin_id="context.auditor.plugin",
-                capability="context.auditor",
-            )
-        )
-
-        plan = CapabilityBindingPolicy(registry).plan(
-            [
-                CapabilityRoleBindingRequirement(
-                    capability_name="context.auditor",
-                    required=False,
-                )
-            ]
-        )
-
-        self.assertIs(plan.state, CapabilityBindingPlanState.READY)
-        binding = plan.bindings[0]
-        self.assertIs(binding.state, CapabilityRoleBindingState.OMITTED)
-        self.assertEqual(binding.reason, "optional capability role was not explicitly bound.")
-        self.assertEqual(binding.provider_count, 1)
-        self.assertIsNone(binding.selected_provider)
+            (
+                CapabilityRoleBindingRequirement("context.auditor", required=False),
+                (auditor,),
+                (auditor.provider_id,),
+                CapabilityRoleBindingState.OMITTED,
+                "optional capability role was not explicitly bound.",
+            ),
+        ):
+            with self.subTest(state=state):
+                plan = CapabilityBindingPolicy(registry_with(*specs)).plan([role])
+                if state is CapabilityRoleBindingState.OMITTED:
+                    self.assertIs(plan.state, CapabilityBindingPlanState.READY)
+                    self.assertEqual(plan.reason, "all required capability roles are bound.")
+                else:
+                    self.assertIs(plan.state, CapabilityBindingPlanState.BLOCKED)
+                    self.assertEqual(
+                        plan.reason, "one or more capability roles could not be bound."
+                    )
+                self.assertEqual(len(plan.bindings), 1)
+                binding = plan.bindings[0]
+                self.assertIs(binding.state, state)
+                self.assertEqual(binding.reason, reason)
+                self.assertEqual(binding.capability_name, role.capability_name)
+                self.assertIs(binding.required, role.required)
+                self.assertIsNone(binding.requested_provider_id)
+                self.assertIsNone(binding.selected_provider)
+                self.assertEqual(binding.provider_count, len(candidates))
+                self.assertEqual(tuple(p.provider_id for p in binding.providers), candidates)
 
     def test_explicit_invalid_provider_and_capability_mismatch_block_plan(self) -> None:
         registry = registry_with(
