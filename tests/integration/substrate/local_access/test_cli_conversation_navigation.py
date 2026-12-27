@@ -57,64 +57,53 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertEqual(stderr, "")
         self.assertIn("preview", stdout)
 
-    def _preview(self, *options: str):
-        with self.initialized_cli_home() as app_home:
-            created = self.create_cli_text(app_home, "m0")
-            for text in ("m1", "m2", "m3"):
-                self.append_cli_text(app_home, created["conversation_id"], text)
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "context",
-                    "preview",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                    "--message-limit",
-                    "4",
-                    "--text-character-budget",
-                    "4",
-                    *options,
-                ]
-            )
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        return created, loads(stdout)
-
     def test_conversations_context_preview_returns_metadata_without_text_by_default(
         self,
     ) -> None:
-        created, payload = self._preview()
-        self.assertEqual(payload["command_name"], "kernel.conversations.context.preview")
-        self.assertEqual(payload["conversation_id"], created["conversation_id"])
-        self.assertEqual(payload["included_count"], 2)
-        self.assertEqual(payload["omitted_count"], 2)
-        self.assertEqual(
-            [message["included"] for message in payload["messages"]],
-            [False, False, True, True],
-        )
-        text_blocks = [
-            text
-            for message in payload["messages"]
-            for content in message["content_objects"]
-            for text in content["text_blocks"]
-        ]
-        self.assertEqual(text_blocks, [])
+        with self.initialized_cli_home() as home:
+            conversation_id = self.create_cli_text(home, "m0")["conversation_id"]
+            for text in ("m1", "m2", "m3"):
+                self.append_cli_text(home, conversation_id, text)
 
-    def test_conversations_context_preview_reveals_selected_text_only_when_requested(
-        self,
-    ) -> None:
-        _, payload = self._preview("--reveal-selected-text")
-        self.assertEqual(
-            [
-                content["text_blocks"]
-                for message in payload["messages"]
-                for content in message["content_objects"]
-            ],
-            [[], [], ["m2"], ["m3"]],
-        )
+            args = [
+                "conversations",
+                "context",
+                "preview",
+                conversation_id,
+                "--home",
+                str(home),
+                "--message-limit",
+                "4",
+                "--text-character-budget",
+                "4",
+            ]
+            for reveal in (False, True):
+                with self.subTest(reveal_selected_text=reveal):
+                    stdout = self.assert_cli_success(
+                        [*args, "--reveal-selected-text"] if reveal else args
+                    )
+                    payload = loads(stdout)
+                    self.assertEqual(
+                        payload["command_name"], "kernel.conversations.context.preview"
+                    )
+                    self.assertEqual(payload["conversation_id"], conversation_id)
+                    self.assertIs(payload["reveal_selected_text"], reveal)
+                    self.assertEqual(payload["included_count"], 2)
+                    self.assertEqual(payload["omitted_count"], 2)
+                    self.assertEqual(
+                        [message["included"] for message in payload["messages"]],
+                        [False, False, True, True],
+                    )
+                    self.assertEqual(
+                        [
+                            content["text_blocks"]
+                            for message in payload["messages"]
+                            for content in message["content_objects"]
+                        ],
+                        [[], [], ["m2"], ["m3"]] if reveal else [[], [], [], []],
+                    )
+                    for text in ("m0", "m1") if reveal else ("m0", "m1", "m2", "m3"):
+                        self.assertNotIn(f'"{text}"', stdout)
 
     def test_conversations_context_preview_rejects_invalid_budget_without_home_creation(
         self,
