@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 from unittest import TestCase
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.app.services.relevance.query.invocations import (
     RelevanceProviderInvocationLane,
     invoke_relevance_query,
@@ -50,7 +51,7 @@ from tests.contract.relevance._query_v1_test_support import (
     _plugin_local_request,
     _sha,
 )
-from tests.integration.relevance.storage.fixture import SQLiteVectorFixture
+from tests.support.substrate.home import initialized_home
 from tests.unit.app.services.relevance._route_fixtures import (
     mount_for_test,
 )
@@ -345,13 +346,13 @@ def _sealed_route(
     return mounted, resolved.sealed_route
 
 
-class SelectedInvocationFixture(SQLiteVectorFixture, TestCase):
+class SelectedInvocationFixture(TestCase):
     """Invocation, connection custody and local projections share one disposable store."""
 
     def setUp(self):
-        super().setUp()
-        with self.provider.session() as session, session.transaction() as scope:
-            initialize_local_identity_in_session(session, scope=scope)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
+        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
+        with self.provider.session() as session, session.transaction():
             connections = ConnectionLifecycleService(
                 connections=session.connections,
                 events=session.events,
