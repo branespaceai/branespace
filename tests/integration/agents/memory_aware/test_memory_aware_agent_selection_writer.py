@@ -9,7 +9,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.runs.core.lifecycle import (
     AgentRunLifecycle,
     initialize_memory_aware_agent_run_lifecycle,
@@ -25,7 +24,6 @@ from branespace.app.services.agents.runs.memory_aware.selection import (
     _AgentRunMemorySelectionWriteResult,
     _write_agent_run_memory_selection,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
@@ -77,6 +75,7 @@ from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixtur
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.support.agents.runs.bindings import _profile
+from tests.support.substrate.home import initialized_home
 
 _CALLER_PLUGIN_ID = "ai.example.caller"
 _PRIVATE_SENTINELS = (
@@ -535,8 +534,7 @@ class _Fixture:
 
     @classmethod
     def create(cls, root: Path, *, recall_required: tuple[bool, ...]) -> _Fixture:
-        app_home = ensure_home(root / ".branespace")
-        initialize_selected_core(app_home)
+        app_home = initialized_home(root)
         provider = _pinned_provider(SQLiteConversationStorageProvider(database_path(app_home)))
         binding, authority = _profile(recall_required=recall_required)
         invocation_id = str(uuid.uuid4())
