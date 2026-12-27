@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 import sys
-import tempfile
 import unittest
-from contextlib import ExitStack
-from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
-from branespace.bootstrap.home.paths import ensure_home
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 from tests.integration.extensions.runtime_core.runtime_fixtures import (
     handlerless_provider_source,
+    plugin_tree,
     write_chat_manifest,
 )
 from tests.support.extensions.runtime_loading import (
@@ -19,16 +16,12 @@ from tests.support.extensions.runtime_loading import (
     write_runtime_module,
     write_runtime_package,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_isolates_dotted_module_cache_per_plugin_directory(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             one_dir = plugin_root / "one"
             two_dir = plugin_root / "two"
             write_runtime_package(
@@ -49,7 +42,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             two_path = write_chat_manifest(
                 two_dir, "ai.branespace.fixture.two", "shared_runtime.entry:register"
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, one_path, two_path)
 
             result = load_runtime(app_home, plugin_root, cleanup)
@@ -85,12 +78,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_package_runtime_entrypoint_supports_plugin_local_lazy_import(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             plugin_dir = plugin_root / "lazy"
             write_runtime_package(
                 plugin_dir,
@@ -116,7 +104,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             manifest_path = write_chat_manifest(
                 plugin_dir, "ai.branespace.fixture.lazy", "runtime_pkg.entry:register"
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, manifest_path)
 
             result = load_runtime(app_home, plugin_root, cleanup)
@@ -136,12 +124,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(result.plugin_results[0].provider_ids, ("fixture.lazy.chat",))
 
     def test_runtime_loading_restores_sys_path_after_runtime_mutation(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             plugin_dir = plugin_root / "path-mutating"
             (plugin_dir / "helpers").mkdir(parents=True, exist_ok=True)
             write_runtime_module(
@@ -168,7 +151,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             manifest_path = write_chat_manifest(
                 plugin_dir, "ai.branespace.fixture.path_mutating", "path_mutating_runtime:register"
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, manifest_path)
 
             original_sys_path = tuple(sys.path)
@@ -193,12 +176,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_isolates_lazy_helper_imports_per_plugin_directory(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             one_dir = plugin_root / "one"
             two_dir = plugin_root / "two"
             for plugin_dir, provider_id in (
@@ -237,7 +215,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             two_path = write_chat_manifest(
                 two_dir, "ai.branespace.fixture.lazy_two", "runtime_pkg.entry:register"
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, one_path, two_path)
 
             result = load_runtime(app_home, plugin_root, cleanup)
@@ -295,12 +273,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_duplicate_provider_ids_fail_only_involved_plugins(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             plugin_specs = (
                 ("valid", "ai.branespace.fixture.valid", "fixture.valid.chat"),
                 ("duplicate-a", "ai.branespace.fixture.duplicate_a", "fixture.duplicate.chat"),
@@ -317,7 +290,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 manifest_paths.append(
                     write_chat_manifest(plugin_dir, plugin_id, "runtime:register")
                 )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, *manifest_paths)
 
             result = load_runtime(app_home, plugin_root, cleanup)
@@ -358,12 +331,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_same_plugin_duplicate_provider_ids_fail_that_plugin_only(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             valid_dir = plugin_root / "valid"
             duplicate_dir = plugin_root / "same-duplicate"
             write_runtime_module(
@@ -393,7 +361,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     duplicate_dir, "ai.branespace.fixture.same_duplicate", "runtime:register"
                 ),
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, *manifest_paths)
 
             result = load_runtime(app_home, plugin_root, cleanup)
@@ -419,12 +387,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_provider_id_collision_fails_only_descriptor_owner(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             valid_dir = plugin_root / "valid-collision"
             bad_dir = plugin_root / "bad-collision"
             valid_plugin_id = "ai.branespace.fixture.valid_collision"
@@ -444,7 +407,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     bad_dir, "ai.branespace.fixture.bad_collision", "runtime:register"
                 ),
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, *manifest_paths)
 
             result = load_runtime(app_home, plugin_root, cleanup)
@@ -476,12 +439,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_non_plugin_local_entrypoint_without_importing(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             plugin_dir = plugin_root / "activated"
             external_dir = root / "external"
             external_dir.mkdir()
@@ -503,7 +461,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             manifest_path = write_chat_manifest(
                 plugin_dir, "ai.branespace.fixture.external_entrypoint", "external_runtime:register"
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, manifest_path)
 
             original_sys_path = tuple(sys.path)
@@ -531,12 +489,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_namespace_package_entrypoint_escape(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             plugin_dir = plugin_root / "activated"
             plugin_runtime_dir = plugin_dir / "runtime_pkg"
             plugin_runtime_dir.mkdir(parents=True)
@@ -571,7 +524,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             manifest_path = write_chat_manifest(
                 plugin_dir, "ai.branespace.fixture.namespace_escape", "runtime_pkg.entry:register"
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, manifest_path)
 
             original_sys_path = tuple(sys.path)
@@ -596,12 +549,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_rejects_symlinked_parent_package_init_escape(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             plugin_dir = plugin_root / "activated"
             plugin_runtime_dir = plugin_dir / "runtime_pkg"
             plugin_runtime_dir.mkdir(parents=True)
@@ -634,7 +582,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 "ai.branespace.fixture.symlink_parent_escape",
                 "runtime_pkg.entry:register",
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, manifest_path)
 
             result = load_runtime(app_home, plugin_root, cleanup)
@@ -654,17 +602,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("plugin-local package", plugin_result.detail)
 
     def test_runtime_loading_reports_import_failure_without_active_provider(self) -> None:
-        from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
-
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
-            root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
-            plugin_root = root / "plugins"
+        with plugin_tree() as (root, plugin_root, cleanup):
             plugin_dir = plugin_root / "broken"
             manifest_path = write_chat_manifest(
                 plugin_dir, "ai.branespace.fixture.broken", "missing_runtime:register"
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, manifest_path)
 
             result = load_runtime(app_home, plugin_root, cleanup)

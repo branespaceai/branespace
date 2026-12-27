@@ -1,9 +1,19 @@
 from __future__ import annotations
 
+import tempfile
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from textwrap import dedent
 
 from tests.support.extensions.runtime_loading import write_manifest
+
+
+@contextmanager
+def plugin_tree() -> Iterator[tuple[Path, Path, ExitStack]]:
+    with tempfile.TemporaryDirectory() as directory, ExitStack() as cleanup:
+        root = Path(directory)
+        yield root, root / "plugins", cleanup
 
 
 def handlerless_provider_source(
