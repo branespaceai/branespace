@@ -156,31 +156,9 @@ def register(registration):
 
 
 class BasicContextRuntimeTests(unittest.TestCase):
-    def test_model_and_context_boundaries_share_one_fresh_read_each(self):
+    def test_three_turns_reuse_compaction_through_registered_providers(self):
         from branespace.data_layer.common.transactions.connections import StorageVisitCounter
 
-        original, boundaries = composition.prepare_conversation_request, []
-
-        def compose(**values):
-            for name in ("read_model_context_current", "read_model_context_dispatch"):
-                callback = values[name]
-
-                def measured(request, callback=callback):
-                    counter = StorageVisitCounter()
-                    with counter.capture():
-                        result = callback(request)
-                    boundaries.append(counter.snapshot()["visits"])
-                    return result
-
-                values[name] = measured
-            return original(**values)
-
-        with patch.object(composition, "prepare_conversation_request", compose):
-            self.test_three_turns_reuse_compaction_through_registered_providers()
-        self.assertGreater(len(boundaries), 3)
-        self.assertEqual(set(boundaries), {1})
-
-    def test_three_turns_reuse_compaction_through_registered_providers(self):
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as cleanup:
             root = Path(temporary)
             plugins, log = root / "plugins", root / "calls.log"
@@ -258,10 +236,22 @@ class BasicContextRuntimeTests(unittest.TestCase):
                 poll_seconds=0.01,
                 activity_hub=hub,
             )
+            boundaries = []
             failures = []
             real_prepare = composition.prepare_conversation_request
 
             def observe(**kwargs):
+                for name in ("read_model_context_current", "read_model_context_dispatch"):
+                    callback = kwargs[name]
+
+                    def measured(request, callback=callback):
+                        counter = StorageVisitCounter()
+                        with counter.capture():
+                            result = callback(request)
+                        boundaries.append(counter.snapshot()["visits"])
+                        return result
+
+                    kwargs[name] = measured
                 try:
                     return real_prepare(**kwargs)
                 except Exception as error:
@@ -324,3 +314,5 @@ class BasicContextRuntimeTests(unittest.TestCase):
                 if item.kind == "context_compaction"
             ]
             self.assertIn("compacting", [item.payload["phase"] for item in progress])
+            self.assertGreater(len(boundaries), 3)
+            self.assertEqual(set(boundaries), {1})
