@@ -11,7 +11,7 @@ from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime.loading.runtime_loading import (
     load_plugin_runtime_providers,
 )
@@ -49,6 +49,7 @@ from tests.integration.relevance.custody.test_selected_projection_coordination i
 )
 from tests.integration.relevance.maintenance._fixtures import NOW, metadata
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.home import initialized_home
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 
 
@@ -418,8 +419,7 @@ class SelectedJobCustodyContract:
 
 class SQLiteSelectedJobCustodyTests(SelectedJobCustodyContract, unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.binding = {"storage_provider": self.storage}
 
