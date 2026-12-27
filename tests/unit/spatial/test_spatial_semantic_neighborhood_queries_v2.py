@@ -42,41 +42,12 @@ from tests.support.conversations.fixtures import ProjectionOnlyStorage
 class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
     def test_streams_all_focus_pages_and_preserves_validated_cursor_page(self) -> None:
         focus_session_id = _id(1)
-        focus_records = tuple(
-            _record(base, session_id=focus_session_id)
-            for base in (90, 80, 70, 60, 50, 40, 30, 20, 10)
-        )
+        focus_records = _focus_records(focus_session_id)
         candidate_records = (
             _record(200, session_id=_id(3)),
             _record(210, session_id=_id(4)),
         )
-        focus_cursor = SpatialSemanticFocusPageCursor(
-            _focus_session_id=focus_session_id,
-            _focus_turn_id=None,
-            _corpus_revision=7,
-            _accepted_event_sequence=focus_records[7].accepted_event_sequence,
-            _turn_id=focus_records[7].turn_id,
-        )
-        focus_pages = {
-            None: SpatialSemanticFocusPage(
-                focus_session_id=focus_session_id,
-                focus_turn_id=None,
-                corpus_revision=7,
-                focus_archived=False,
-                focus_title="Focus",
-                records=focus_records[:8],
-                next_cursor=focus_cursor,
-            ),
-            focus_cursor: SpatialSemanticFocusPage(
-                focus_session_id=focus_session_id,
-                focus_turn_id=None,
-                corpus_revision=7,
-                focus_archived=False,
-                focus_title="Focus",
-                records=focus_records[8:],
-                next_cursor=None,
-            ),
-        }
+        focus_pages = _focus_pages(focus_session_id, focus_records)
 
         service = _Service(
             focus_page_reader=lambda **kwargs: focus_pages[kwargs["cursor"]],
@@ -161,30 +132,7 @@ class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
         self,
     ) -> None:
         focus_session_id = _id(1)
-        focus_records = tuple(
-            _record(base, session_id=focus_session_id)
-            for base in (90, 80, 70, 60, 50, 40, 30, 20, 10)
-        )
-        focus_cursor = SpatialSemanticFocusPageCursor(
-            _focus_session_id=focus_session_id,
-            _focus_turn_id=None,
-            _corpus_revision=7,
-            _accepted_event_sequence=focus_records[7].accepted_event_sequence,
-            _turn_id=focus_records[7].turn_id,
-        )
-        focus_pages = {
-            None: _focus_page(
-                focus_session_id=focus_session_id,
-                focus_turn_id=None,
-                records=focus_records[:8],
-                next_cursor=focus_cursor,
-            ),
-            focus_cursor: _focus_page(
-                focus_session_id=focus_session_id,
-                focus_turn_id=None,
-                records=focus_records[8:],
-            ),
-        }
+        focus_pages = _focus_pages(focus_session_id, _focus_records(focus_session_id))
 
         for timeout_phase in ("read", "materialize"):
             with self.subTest(timeout_phase=timeout_phase):
@@ -332,10 +280,7 @@ class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
 
     def test_rejects_unbound_overbound_or_malformed_focus_pages_before_decoding(self) -> None:
         focus_session_id = _id(1)
-        ordered_records = tuple(
-            _record(base, session_id=focus_session_id)
-            for base in (90, 80, 70, 60, 50, 40, 30, 20, 10)
-        )
+        ordered_records = _focus_records(focus_session_id)
         exact_turn_id = ordered_records[0].turn_id
         foreign_cursor = SpatialSemanticFocusPageCursor(
             _focus_session_id=_id(999),
@@ -347,39 +292,22 @@ class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
         cases = (
             (
                 "foreign session record",
-                _focus_page(
-                    focus_session_id=focus_session_id,
-                    focus_turn_id=None,
-                    records=(_record(100, session_id=_id(2)),),
-                ),
+                _focus_page(focus_session_id, (_record(100, session_id=_id(2)),)),
                 None,
             ),
             (
                 "foreign exact turn record",
-                _focus_page(
-                    focus_session_id=focus_session_id,
-                    focus_turn_id=exact_turn_id,
-                    records=(ordered_records[1],),
-                ),
+                _focus_page(focus_session_id, (ordered_records[1],), focus_turn_id=exact_turn_id),
                 exact_turn_id,
             ),
             (
                 "overbound page",
-                _focus_page(
-                    focus_session_id=focus_session_id,
-                    focus_turn_id=None,
-                    records=ordered_records,
-                ),
+                _focus_page(focus_session_id, ordered_records),
                 None,
             ),
             (
                 "foreign next cursor",
-                _focus_page(
-                    focus_session_id=focus_session_id,
-                    focus_turn_id=None,
-                    records=ordered_records[:8],
-                    next_cursor=foreign_cursor,
-                ),
+                _focus_page(focus_session_id, ordered_records[:8], next_cursor=foreign_cursor),
                 None,
             ),
             (
@@ -397,11 +325,7 @@ class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
             ),
             (
                 "noncanonical order",
-                _focus_page(
-                    focus_session_id=focus_session_id,
-                    focus_turn_id=None,
-                    records=tuple(reversed(ordered_records[:2])),
-                ),
+                _focus_page(focus_session_id, tuple(reversed(ordered_records[:2]))),
                 None,
             ),
         )
@@ -625,11 +549,33 @@ def _record(base: int, *, session_id: str) -> SpatialSemanticCandidateRecord:
     )
 
 
+def _focus_records(session_id: str) -> tuple[SpatialSemanticCandidateRecord, ...]:
+    return tuple(
+        _record(base, session_id=session_id) for base in (90, 80, 70, 60, 50, 40, 30, 20, 10)
+    )
+
+
+def _focus_pages(
+    session_id: str, records: tuple[SpatialSemanticCandidateRecord, ...]
+) -> dict[object, SpatialSemanticFocusPage]:
+    cursor = SpatialSemanticFocusPageCursor(
+        _focus_session_id=session_id,
+        _focus_turn_id=None,
+        _corpus_revision=7,
+        _accepted_event_sequence=records[7].accepted_event_sequence,
+        _turn_id=records[7].turn_id,
+    )
+    return {
+        None: _focus_page(session_id, records[:8], next_cursor=cursor),
+        cursor: _focus_page(session_id, records[8:]),
+    }
+
+
 def _focus_page(
-    *,
     focus_session_id: str,
-    focus_turn_id: str | None,
     records: tuple[SpatialSemanticCandidateRecord, ...],
+    *,
+    focus_turn_id: str | None = None,
     next_cursor: SpatialSemanticFocusPageCursor | None = None,
 ) -> SpatialSemanticFocusPage:
     return SpatialSemanticFocusPage(
