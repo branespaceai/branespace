@@ -93,21 +93,6 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertNotIn("do not echo this message", stderr)
         self.assertNotIn("do not echo this argument", stderr)
 
-    def test_conversations_list_reports_metadata_without_text(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-            self.create_cli_text(app_home, "cli list hidden text")
-
-            code, stdout, stderr = self.run_cli(["conversations", "list", "--home", str(app_home)])
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
-        self.assertEqual(payload["returned_count"], 1)
-        self.assertEqual(payload["conversations"][0]["brane_type"], "core.conversation")
-        self.assertNotIn("cli list hidden text", stdout)
-
     def test_conversations_list_limit_parse_errors_do_not_echo_values(self) -> None:
         code, stdout, stderr = self.run_cli(
             [
@@ -123,70 +108,46 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertEqual(code, 1)
         self.assertIn("limit must be an integer.", stderr)
 
-    def test_conversations_inspect_reports_message_link_without_text(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-            created = self.create_cli_text(app_home, "cli inspect hidden text")
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "inspect",
-                    created["conversation_id"],
-                    "--home",
-                    str(app_home),
-                ]
-            )
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
-        self.assertTrue(payload["found"])
-        self.assertEqual(payload["conversation_id"], created["conversation_id"])
-        self.assertEqual(payload["messages"][0]["message_id"], created["message_id"])
-        self.assertNotIn("cli inspect hidden text", stdout)
-
     def test_conversations_message_inspect_requires_explicit_content_reveal(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.init_cli_home(app_home)
-            created = self.create_cli_text(app_home, "cli reveal text")
+        with self.initialized_cli_home() as home:
+            text = "cli reveal text"
+            created = self.create_cli_text(home, text)
 
-            metadata_code, metadata_stdout, metadata_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "messages",
-                    "inspect",
-                    created["message_id"],
-                    "--home",
-                    str(app_home),
-                ]
-            )
-            reveal_code, reveal_stdout, reveal_stderr = self.run_cli(
-                [
-                    "conversations",
-                    "messages",
-                    "inspect",
-                    created["message_id"],
-                    "--home",
-                    str(app_home),
-                    "--include-content",
-                ]
-            )
+            def metadata(*args: str):
+                stdout = self.assert_cli_success(["conversations", *args, "--home", str(home)])
+                self.assertNotIn(text, stdout)
+                return loads(stdout)
 
-        self.assertEqual(metadata_code, 0, metadata_stdout + metadata_stderr)
-        self.assertEqual(metadata_stderr, "")
-        self.assertNotIn("cli reveal text", metadata_stdout)
-        metadata = loads(metadata_stdout)
-        self.assertEqual(metadata["content_objects"][0]["content_state"], "available")
-        self.assertEqual(metadata["content_objects"][0]["text_blocks"], [])
+            with self.subTest("list"):
+                listed = metadata("list")
+                self.assertEqual(listed["returned_count"], 1)
+                item = listed["conversations"][0]
+                self.assertEqual(item["brane_type"], "core.conversation")
+                self.assertEqual(item["conversation_id"], created["conversation_id"])
 
-        self.assertEqual(reveal_code, 0, reveal_stdout + reveal_stderr)
-        self.assertEqual(reveal_stderr, "")
-        reveal = loads(reveal_stdout)
-        self.assertEqual(reveal["content_objects"][0]["content_state"], "valid")
-        self.assertEqual(reveal["content_objects"][0]["text_blocks"], ["cli reveal text"])
+            with self.subTest("inspect"):
+                conversation = metadata("inspect", created["conversation_id"])
+                self.assertTrue(conversation["found"])
+                self.assertEqual(conversation["conversation_id"], created["conversation_id"])
+                self.assertEqual(conversation["messages"][0]["message_id"], created["message_id"])
+
+            message = ["messages", "inspect", created["message_id"]]
+            with self.subTest("message metadata"):
+                hidden = metadata(*message)
+                self.assertEqual(hidden["message_id"], created["message_id"])
+                self.assertIs(hidden["include_content"], False)
+                self.assertEqual(hidden["content_objects"][0]["content_state"], "available")
+                self.assertEqual(hidden["content_objects"][0]["text_blocks"], [])
+
+            with self.subTest("explicit reveal"):
+                stdout = self.assert_cli_success(
+                    ["conversations", *message, "--home", str(home), "--include-content"]
+                )
+                reveal = loads(stdout)
+                self.assertEqual(reveal["message_id"], created["message_id"])
+                self.assertIs(reveal["include_content"], True)
+                self.assertEqual(reveal["content_objects"][0]["content_state"], "valid")
+                self.assertEqual(reveal["content_objects"][0]["text_blocks"], [text])
 
     def test_conversations_message_inspect_parse_errors_do_not_echo_values(self) -> None:
         code, stdout, stderr = self.run_cli(
