@@ -31,9 +31,22 @@ AUTHORIZATION = {"Authorization": "Bearer spatial-test"}
 
 
 class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
+    def _client(self, endpoint: object, *, allowed: bool = True) -> TestClient:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+        )
+        services = HttpServices(
+            status_service=StaticStatusService(status),
+            local_http_command_authority_verifier=_AuthorityVerifier(allowed),
+            spatial_semantic_neighborhood_endpoint=endpoint,
+        )
+        client = TestClient(create_asgi_app(services=services))
+        self.addCleanup(client.close)
+        return client
+
     def test_query_returns_closed_no_store_projection_with_canonical_message_ids(self) -> None:
         endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint)).post(
+        response = self._client(endpoint).post(
             PATH,
             headers=AUTHORIZATION,
             json={
@@ -73,7 +86,7 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
 
     def test_authority_precedes_body_validation_and_unavailability_is_typed(self) -> None:
         denied_endpoint = _Endpoint()
-        denied = TestClient(_route_app(denied_endpoint, allowed=False)).post(
+        denied = self._client(denied_endpoint, allowed=False).post(
             PATH,
             headers=AUTHORIZATION,
             content='{"private-sentinel":"raw"}',
@@ -83,11 +96,13 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
         self.assertNotIn("private-sentinel", denied.text)
         self.assertEqual(denied_endpoint.calls, [])
 
-        unavailable = TestClient(_route_app(_UnavailableEndpoint())).post(
+        missing = _UnavailableEndpoint()
+        unavailable = self._client(missing).post(
             PATH,
             headers=AUTHORIZATION,
             json={"focus_session_id": _id(1), "max_neighbors": 12},
         )
+        self.assertEqual(missing.calls, 1)
         self.assertEqual(unavailable.status_code, 503, unavailable.text)
         self.assertEqual(unavailable.headers["cache-control"], "no-store")
         self.assertEqual(
@@ -97,7 +112,7 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
 
     def test_query_is_bounded_and_does_not_accept_a_provider_choice(self) -> None:
         endpoint = _Endpoint()
-        client = TestClient(_route_app(endpoint))
+        client = self._client(endpoint)
         response = client.post(
             PATH,
             headers=AUTHORIZATION,
@@ -120,22 +135,31 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
         for rejected in (response, oversized):
             self.assertEqual(rejected.headers["cache-control"], "no-store")
 
+    def _provider_query(self, home: Path):
+        endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+            storage_provider=_spatial_storage(home, None),
+            app_home=home,
+            plugin_source_roots=(),
+        )
+        client = self._client(endpoint)
+
+        def query(service: _ProviderProvenanceService):
+            endpoint._service = service
+            response = client.post(
+                PATH,
+                headers=AUTHORIZATION,
+                json={"focus_session_id": _id(1), "max_neighbors": 12},
+            )
+            self.assertEqual(service.calls, 1)
+            return response
+
+        return query
+
     def test_http_fails_closed_on_missing_or_unexpected_provider_provenance(self) -> None:
+        query = self._provider_query(Path("/tmp/spatial-provider-provenance-test"))
         for provider_plugin_id in (None, "ai.example.forged-spatial-provider"):
             with self.subTest(provider_plugin_id=provider_plugin_id):
-                endpoint = AppSpatialSemanticNeighborhoodEndpoint(
-                    storage_provider=_spatial_storage(
-                        Path("/tmp/spatial-provider-provenance-test"), None
-                    ),
-                    app_home=Path("/tmp/spatial-provider-provenance-test"),
-                    plugin_source_roots=(),
-                )
-                endpoint._service = _ProviderProvenanceService(provider_plugin_id)
-                response = TestClient(_route_app(endpoint)).post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json={"focus_session_id": _id(1), "max_neighbors": 12},
-                )
+                response = query(_ProviderProvenanceService(provider_plugin_id))
 
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
@@ -146,20 +170,13 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
                 self.assertNotIn(str(provider_plugin_id), response.text)
 
     def test_http_preserves_valid_early_empty_and_sanitizes_provider_deadline(self) -> None:
-        endpoint = AppSpatialSemanticNeighborhoodEndpoint(
-            storage_provider=_spatial_storage(Path("/tmp/spatial-empty-and-deadline-test"), None),
-            app_home=Path("/tmp/spatial-empty-and-deadline-test"),
-            plugin_source_roots=(),
-        )
-        endpoint._service = _ProviderProvenanceService(
-            "ai.branespace.spatial.local_lexical",
-            state="empty",
-            reason_code="no_cross_session_candidates",
-        )
-        empty = TestClient(_route_app(endpoint)).post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": _id(1), "max_neighbors": 12},
+        query = self._provider_query(Path("/tmp/spatial-empty-and-deadline-test"))
+        empty = query(
+            _ProviderProvenanceService(
+                "ai.branespace.spatial.local_lexical",
+                state="empty",
+                reason_code="no_cross_session_candidates",
+            )
         )
 
         self.assertEqual(empty.status_code, 200, empty.text)
@@ -171,15 +188,12 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
         )
         self.assertEqual(empty.json()["edges"], [])
 
-        endpoint._service = _ProviderProvenanceService(
-            None,
-            state="unavailable",
-            reason_code="provider_deadline_exceeded",
-        )
-        unavailable = TestClient(_route_app(endpoint)).post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": _id(1), "max_neighbors": 12},
+        unavailable = query(
+            _ProviderProvenanceService(
+                None,
+                state="unavailable",
+                reason_code="provider_deadline_exceeded",
+            )
         )
 
         self.assertEqual(unavailable.status_code, 503, unavailable.text)
@@ -189,19 +203,6 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
             {"detail": "Spatial semantic-neighborhood provider is unavailable."},
         )
         self.assertNotIn("deadline", unavailable.text.casefold())
-
-
-def _route_app(endpoint: object, *, allowed: bool = True) -> object:
-    status = KernelStatus(
-        checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-    )
-    return create_asgi_app(
-        services=HttpServices(
-            status_service=StaticStatusService(status),
-            local_http_command_authority_verifier=_AuthorityVerifier(allowed),
-            spatial_semantic_neighborhood_endpoint=endpoint,
-        )
-    )
 
 
 class _Endpoint:
@@ -269,7 +270,11 @@ class _Endpoint:
 
 
 class _UnavailableEndpoint:
+    def __init__(self) -> None:
+        self.calls = 0
+
     def query(self, **_: object) -> SpatialSemanticNeighborhoodProjection:
+        self.calls += 1
         raise SpatialSemanticNeighborhoodEndpointUnavailable
 
 
@@ -284,8 +289,10 @@ class _ProviderProvenanceService:
         self._provider_plugin_id = provider_plugin_id
         self._state = state
         self._reason_code = reason_code
+        self.calls = 0
 
     def query(self, query: object) -> SpatialSemanticNeighborhoodResult:
+        self.calls += 1
         return SpatialSemanticNeighborhoodResult(
             schema_id="spatial.semantic_neighborhood.v1",
             schema_version=1,
