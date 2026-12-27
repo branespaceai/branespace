@@ -21,7 +21,7 @@ _metadata = command_tests._metadata
 
 
 class SequentialHttpCommandProjectionTests(unittest.TestCase):
-    setUp = command_tests.SequentialHttpCommandCoordinatorTests.setUp
+    setUp = command_tests.SequentialHttpCommandCoordinatorTests._set_up_commands
 
     def test_metadata_evidence_lanes_distinguish_running_from_terminal_reads(self) -> None:
         with self.assertRaises(SequentialHttpDurableMetadataValidationError):

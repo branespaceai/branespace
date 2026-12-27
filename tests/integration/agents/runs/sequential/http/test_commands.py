@@ -302,6 +302,9 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = initialized_home(Path(temporary.name))
+        self._set_up_commands()
+
+    def _set_up_commands(self) -> None:
         preparation = custody._preparation(web=True).prepare_result
         assert preparation is not None
         self.start_command = SequentialHttpStartCommand(preparation.challenge_packet)
@@ -596,11 +599,7 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
         )
         before = _read_record(home, seeded)
 
-        result = coordinator.start(
-            command=self.start_command,
-            verified_authority_scope=AUTHORITY_SCOPE,
-            idempotency_key=key,
-        )
+        result = self._invoke(coordinator, start=True, key=key)
         after = _read_record(home, seeded)
 
         self.assertIs(result.state, AgentRunSequentialCommandResultState.IDEMPOTENCY_CONFLICT)
@@ -617,11 +616,7 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
             now=NOW,
         )
         before_cancel = _read_record(home, seeded_cancel)
-        cancelled = coordinator.cancel(
-            command=self.cancellation_command,
-            verified_authority_scope=AUTHORITY_SCOPE,
-            idempotency_key=cancel_key,
-        )
+        cancelled = self._invoke(coordinator, start=False, key=cancel_key)
         after_cancel = _read_record(home, seeded_cancel)
 
         self.assertIs(
@@ -649,11 +644,7 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
                 home, manager, _, _, coordinator = self._harness()
                 manager.start_result = _command_result(state, start=True)
                 key = f"fresh-start-{state}"
-                result = coordinator.start(
-                    command=self.start_command,
-                    verified_authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=key,
-                )
+                result = self._invoke(coordinator, start=True, key=key)
                 row = _read_only_record(home, command_name="kernel.agent_runs.invoke", key=key)
                 self.assertIs(result.state, AgentRunSequentialCommandResultState(state))
                 self.assertIs(row.state, row_state)
@@ -694,11 +685,7 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
                 home, manager, _, _, coordinator = self._harness()
                 manager.cancellation_result = _command_result(state, start=False)
                 key = f"fresh-cancel-{state}"
-                result = coordinator.cancel(
-                    command=self.cancellation_command,
-                    verified_authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=key,
-                )
+                result = self._invoke(coordinator, start=False, key=key)
                 row = _read_only_record(
                     home,
                     command_name="kernel.agent_runs.cancel_sequential",
