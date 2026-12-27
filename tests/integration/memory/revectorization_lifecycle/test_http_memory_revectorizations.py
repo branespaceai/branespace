@@ -275,12 +275,14 @@ class HttpMemoryRevectorizationTests(unittest.TestCase):
 
     def test_unexpected_endpoint_failure_is_fixed_and_no_store(self) -> None:
         endpoint = _Endpoint()
+        client = self._client(endpoint)
+        self.addCleanup(client.close)
+
+        def start():
+            return client.post(PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=_start_body())
+
         endpoint.fail = True
-        response = self._client(endpoint).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_start_body(),
-        )
+        response = start()
 
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -289,11 +291,7 @@ class HttpMemoryRevectorizationTests(unittest.TestCase):
         endpoint.fail = False
         object.__setattr__(endpoint.start_projection, "result_state", "PRIVATE_UNKNOWN")
         object.__setattr__(endpoint.start_projection, "result_reason", "PRIVATE_REASON")
-        invalid_projection = self._client(endpoint).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_start_body(),
-        )
+        invalid_projection = start()
         self.assertEqual(invalid_projection.status_code, 503)
         self.assertEqual(invalid_projection.headers["cache-control"], "no-store")
         self.assertNotIn("PRIVATE", invalid_projection.text)
@@ -304,18 +302,14 @@ class HttpMemoryRevectorizationTests(unittest.TestCase):
             job_id=None,
             job_state=None,
         )
-        private_start = self._client(endpoint).post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_start_body(),
-        )
+        private_start = start()
         endpoint.cancel_projection = _cancel_projection(
             result_state="unavailable",
             result_reason="PRIVATE_CANCEL_REASON",
             job_state=None,
             authorization_state=None,
         )
-        private_cancel = self._client(endpoint).post(
+        private_cancel = client.post(
             f"{PATH}/{JOB_ID}/cancel",
             headers={**AUTHORIZATION, **IDEMPOTENCY},
         )
@@ -324,7 +318,7 @@ class HttpMemoryRevectorizationTests(unittest.TestCase):
             result_reason="PRIVATE_STATUS_REASON",
             found=False,
         )
-        private_status = self._client(endpoint).get(
+        private_status = client.get(
             f"{PATH}/{JOB_ID}",
             headers=AUTHORIZATION,
         )
@@ -332,6 +326,9 @@ class HttpMemoryRevectorizationTests(unittest.TestCase):
             self.assertEqual(private_response.status_code, 503)
             self.assertEqual(private_response.headers["cache-control"], "no-store")
             self.assertNotIn("PRIVATE", private_response.text)
+        self.assertEqual(
+            [name for name, _ in endpoint.calls], ["start", "start", "start", "cancel", "status"]
+        )
 
     def _client(self, endpoint: _Endpoint) -> TestClient:
         status = KernelStatus(
