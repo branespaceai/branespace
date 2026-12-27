@@ -178,9 +178,10 @@ class MemoryDisclosureTests(unittest.TestCase):
             sequential_function_tool_context_egress_scope_v4(empty[0]).digest,
             sequential_function_tool_context_egress_scope_v4(active[0]).digest,
         )
-        self.assertEqual(_scope(empty), _scope(active))
+        original = _scope(empty)
+        self.assertEqual(original, _scope(active))
         self.assertEqual(
-            _scope(empty).schema_id, "agent.run.conversation_context_egress_authority_scope.v5"
+            original.schema_id, "agent.run.conversation_context_egress_authority_scope.v5"
         )
         self.assertIsNone(empty[1].query_embedding_dependency)
 
@@ -190,21 +191,20 @@ class MemoryDisclosureTests(unittest.TestCase):
         changed_target = _pair(embedding_binding=OTHER)
         returned_target = _pair(revision="settings:event-3")
         self.assertNotEqual(original[0].digest, changed_revision[0].digest)
-        self.assertEqual(_scope(original), _scope(changed_revision))
-        self.assertNotEqual(_scope(original), _scope(changed_target))
-        self.assertEqual(_scope(original), _scope(returned_target))
+        baseline = _scope(original)
+        self.assertEqual(baseline, _scope(changed_revision))
+        with self.subTest(changes={"embedding_binding": OTHER}):
+            self.assertNotEqual(baseline, _scope(changed_target))
+        self.assertEqual(baseline, _scope(returned_target))
 
-    def test_embedding_retention_artifact_and_memory_scope_changes_stay_distinct(self):
-        original = _scope(_pair())
         for changes in (
-            {"embedding_binding": OTHER},
             {"embedding_authority": OTHER},
             {"retention": OTHER},
             {"memory_artifact": OTHER},
             {"scope_id": "other"},
         ):
             with self.subTest(changes=changes):
-                self.assertNotEqual(original, _scope(_pair(**changes)))
+                self.assertNotEqual(baseline, _scope(_pair(**changes)))
 
     def test_non_memory_semantic_facts_remain_exact(self):
         binding, evidence = _pair()
@@ -251,16 +251,17 @@ class MemoryDisclosureTests(unittest.TestCase):
         binding = SequentialAgentRunBinding(function_session_binding())
         scope = sequential_function_tool_context_egress_scope_v5(binding)
         self.assertEqual(scope.payload["schema_version"], 5)
+        enabled, evidence = _pair()
         with self.assertRaises(AgentToolContractValidationError):
-            sequential_function_tool_context_egress_scope_v5(binding, memory_evidence=_pair()[1])
+            sequential_function_tool_context_egress_scope_v5(binding, memory_evidence=evidence)
         with self.assertRaises(AgentToolContractValidationError):
-            sequential_function_tool_context_egress_scope_v5(_pair()[0])
+            sequential_function_tool_context_egress_scope_v5(enabled)
 
     def test_non_embedding_memory_uses_conservative_exact_intent(self):
-        original = _pair(embedding=False)
-        self.assertEqual(_scope(original), _scope(_pair(embedding=False, active=True)))
-        self.assertNotEqual(_scope(original), _scope(_pair(embedding=False, retention=OTHER)))
-        self.assertNotEqual(_scope(original), _scope(_pair()))
+        original = _scope(_pair(embedding=False))
+        self.assertEqual(original, _scope(_pair(embedding=False, active=True)))
+        self.assertNotEqual(original, _scope(_pair(embedding=False, retention=OTHER)))
+        self.assertNotEqual(original, _scope(_pair()))
 
     def test_evidence_round_trips_and_detaches_the_complete_closed_shape(self):
         original = _pair()
@@ -282,12 +283,18 @@ class MemoryDisclosureTests(unittest.TestCase):
             _scope((binding, _pair(active=True)[1]))
         with self.assertRaises(AgentToolContractValidationError):
             replace(evidence, document_embedding_dependency=None)
-        with self.assertRaises(AgentToolContractValidationError):
-            replace(
-                evidence,
-                document_embedding_dependency=dict(evidence.document_embedding_dependency)
-                | {"binding_digest": OTHER},
-            )
+        for change in (
+            {"binding_digest": OTHER},
+            {"schema_version": True},
+            {"unknown": "ignored"},
+            {"purpose": "query"},
+        ):
+            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
+                replace(
+                    evidence,
+                    document_embedding_dependency=dict(evidence.document_embedding_dependency)
+                    | change,
+                )
         for field, value in (
             ("memory_scope_id", "other"),
             ("memory_recipient_id", "changed"),
@@ -332,16 +339,6 @@ class MemoryDisclosureTests(unittest.TestCase):
                 observe_binding=empty.observe_binding,
                 observe_dependency=empty.observe_dependency,
             )
-
-    def test_unknown_child_fields_and_boolean_versions_are_rejected(self):
-        _, evidence = _pair()
-        for change in ({"schema_version": True}, {"unknown": "ignored"}, {"purpose": "query"}):
-            with self.subTest(change=change), self.assertRaises(AgentToolContractValidationError):
-                replace(
-                    evidence,
-                    document_embedding_dependency=dict(evidence.document_embedding_dependency)
-                    | change,
-                )
 
     def test_only_existing_transient_mount_fields_remain_excluded(self):
         binding, evidence = _pair()
