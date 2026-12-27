@@ -37,6 +37,7 @@ from tests.integration.agents.runs.invocation.test_conversation_history_egress_a
     _write_history_fixture_plugins,
 )
 from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, CORE_PLUGIN_SOURCE_ROOT
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.plugins.lifecycle import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
@@ -45,7 +46,6 @@ from tests.support.plugins.lifecycle import (
     MODEL_PROVIDER_ID,
     grant_model_authority,
     initialized_home,
-    install_enable_activate_plugin,
     write_manifest,
 )
 
@@ -164,8 +164,9 @@ class BasicContextRuntimeTests(unittest.TestCase):
             plugins, log = root / "plugins", root / "calls.log"
             write_fixture(plugins, log)
             home = initialized_home(root)
-            for plugin_id in (MODEL_PLUGIN_ID, COMPACTOR, AGENT_PLUGIN_ID):
-                install_enable_activate_plugin(home, plugin_id, plugins)
+            activate_capability_fixtures(
+                home, plugins, (MODEL_PLUGIN_ID, COMPACTOR, AGENT_PLUGIN_ID)
+            )
             grant_model_authority(home, plugins)
             runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(plugins,))
             cleanup.callback(runtime.close)
