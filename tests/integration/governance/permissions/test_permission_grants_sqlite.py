@@ -9,11 +9,9 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.permissions.store import (
     SQLitePermissionGrantStore,
@@ -54,9 +52,8 @@ _INSERT_GRANT_STATUS = """
 
 class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
-        tmpdir = self.enterContext(tempfile.TemporaryDirectory())
-        self.home = ensure_home(Path(tmpdir) / ".branespace")
-        self.path = initialize_database(self.home)
+        self.home = sqlite_schema_home(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = database_path(self.home)
 
     def test_legacy_status_reader_normalizes_canonical_projection_corruption(self):
         grant_permission(self.home, **CHAT_WRITE)
