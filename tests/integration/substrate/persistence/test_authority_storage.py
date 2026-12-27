@@ -10,7 +10,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.governance.authority.composition import (
     SQLiteAuthorityStorageProvider,
 )
@@ -33,6 +33,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.connections.service import ConnectionLifecycleService
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.support.substrate.home import sqlite_schema_home
 
 KEY = dict(
     caller_plugin_id="fixture.agent", capability_name="model.infer", risk_class=RiskClass.HIGH
@@ -534,8 +535,8 @@ class SQLiteAuthorityStorageTests(AuthorityStorageContract, unittest.TestCase):
     parameter = "?"
 
     def setUp(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.provider = SQLiteAuthorityStorageProvider(initialize_database(home))
+        home = sqlite_schema_home(self.enterContext(tempfile.TemporaryDirectory()))
+        self.provider = SQLiteAuthorityStorageProvider(database_path(home))
         super().setUp()
 
     def test_connection_revision_reader_owns_snapshot_across_concurrent_update(self):
