@@ -143,25 +143,27 @@ class ProductionRelevanceServerCompositionTests(unittest.TestCase):
             self.assertIs(app.state.services.secret_command._vault, vault)
 
     def test_injected_query_service_remains_query_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
-            injected = object()
-            with patch(
-                "branespace.app.server.application.main.create_production_relevance_composition"
-            ) as relevance_factory:
-                app = create_server_app(
-                    app_home=app_home,
-                    relevance_federation_query_service=injected,
-                )
+        tmpdir = self.enterContext(tempfile.TemporaryDirectory())
+        app_home = ensure_home(Path(tmpdir) / ".branespace")
+        initialize_selected_core(app_home)
+        injected = object()
+        with patch(
+            "branespace.app.server.application.main.create_production_relevance_composition"
+        ) as relevance_factory:
+            app = create_server_app(
+                app_home=app_home,
+                relevance_federation_query_service=injected,
+            )
 
-            relevance_factory.assert_not_called()
-            endpoint = app.state.services.relevance_federation_endpoint
-            lifespan = app.state.services.lifespan_startup_service
-            self.assertIs(endpoint._query_service, injected)
-            self.assertIsNone(endpoint._authorization_ceremony)
-            self.assertIsNone(endpoint._maintenance_authorization_ceremony)
-            self.assertIsNone(lifespan._relevance_maintenance_worker)
+        lifespan = app.state.services.lifespan_startup_service
+        self.addCleanup(lambda: asyncio.run(lifespan.stop()))
+
+        relevance_factory.assert_not_called()
+        endpoint = app.state.services.relevance_federation_endpoint
+        self.assertIs(endpoint._query_service, injected)
+        self.assertIsNone(endpoint._authorization_ceremony)
+        self.assertIsNone(endpoint._maintenance_authorization_ceremony)
+        self.assertIsNone(lifespan._relevance_maintenance_worker)
 
     def test_stale_and_unreachable_selection_deny_runtime_and_report_unavailable(self) -> None:
         cases = (
