@@ -430,6 +430,17 @@ class ComputerExecutionIntentFactTests(unittest.TestCase):
             )
 
 
+def _terminal(
+    intent: ComputerExecutionIntentFact, response: ComputerExecutionResponse
+) -> ComputerExecutionTerminalFact:
+    return build_computer_execution_terminal_fact(
+        intent=intent,
+        intent_event_id=INTENT_EVENT_ID,
+        response=response,
+        recorded_at=TERMINAL_AT,
+    )
+
+
 class ComputerExecutionTerminalFactTests(unittest.TestCase):
     def test_every_provider_outcome_shape_is_reduced_to_exact_metadata(self) -> None:
         intent, _, _ = _intent()
@@ -450,12 +461,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
                     stdout_complete=stdout_complete,
                     stderr_complete=stderr_complete,
                 )
-                terminal = build_computer_execution_terminal_fact(
-                    intent=intent,
-                    intent_event_id=INTENT_EVENT_ID,
-                    response=response,
-                    recorded_at=TERMINAL_AT,
-                )
+                terminal = _terminal(intent, response)
                 self.assertEqual(terminal.provider_outcome, outcome)
                 self.assertEqual(terminal.streams_present, observed)
                 self.assertEqual(terminal.termination_kind, "exit_code" if observed else None)
@@ -483,12 +489,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
     def test_terminal_is_closed_immutable_repr_hidden_and_content_free(self) -> None:
         intent, _, _ = _intent()
         response = _response("completed", observed=True)
-        terminal = build_computer_execution_terminal_fact(
-            intent=intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=response,
-            recorded_at=TERMINAL_AT,
-        )
+        terminal = _terminal(intent, response)
         self.assertEqual(terminal.schema_id, COMPUTER_EXECUTION_TERMINAL_FACT_SCHEMA_ID)
         self.assertEqual(repr(terminal), "<Computer execution terminal fact>")
         self.assertFalse(hasattr(terminal, "__dict__"))
@@ -545,10 +546,9 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
 
     def test_posix_signal_observation_is_summarized_without_stream_content(self) -> None:
         intent, _, _ = _intent()
-        terminal = build_computer_execution_terminal_fact(
-            intent=intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=_response(
+        terminal = _terminal(
+            intent,
+            _response(
                 "cancelled",
                 observed=True,
                 termination_kind="signal",
@@ -557,7 +557,6 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
                 stderr=b"",
                 stdout_complete=False,
             ),
-            recorded_at=TERMINAL_AT,
         )
         self.assertEqual(terminal.termination_kind, "signal")
         self.assertEqual(terminal.termination_code, 15)
@@ -567,12 +566,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
 
     def test_parser_rejects_every_contradictory_nullability_shape(self) -> None:
         intent, _, _ = _intent()
-        terminal = build_computer_execution_terminal_fact(
-            intent=intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=_response("completed", observed=True),
-            recorded_at=TERMINAL_AT,
-        )
+        terminal = _terminal(intent, _response("completed", observed=True))
         payload = dict(terminal.payload)
         mutations = []
         unknown = dict(payload)
@@ -642,12 +636,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
                     intent_event_id=INTENT_EVENT_ID,
                 )
 
-        streamless = build_computer_execution_terminal_fact(
-            intent=intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=_response("launch_failed", observed=False),
-            recorded_at=TERMINAL_AT,
-        )
+        streamless = _terminal(intent, _response("launch_failed", observed=False))
         forbidden_streamless_values = {
             "termination_kind": "exit_code",
             "termination_code": 0,
@@ -679,15 +668,13 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
 
     def test_contextual_parser_enforces_posix_and_windows_termination_boundaries(self) -> None:
         posix_intent, _, _ = _intent()
-        posix_terminal = build_computer_execution_terminal_fact(
-            intent=posix_intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=_response(
+        posix_terminal = _terminal(
+            posix_intent,
+            _response(
                 "completed",
                 observed=True,
                 termination_code=255,
             ),
-            recorded_at=TERMINAL_AT,
         )
         self.assertEqual(
             parse_computer_execution_terminal_fact(
@@ -724,16 +711,14 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
             )
 
         windows_intent, _, _ = _intent(platform_family="windows")
-        windows_terminal = build_computer_execution_terminal_fact(
-            intent=windows_intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=_response(
+        windows_terminal = _terminal(
+            windows_intent,
+            _response(
                 "completed",
                 contract_id=(COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID),
                 observed=True,
                 termination_code=4_294_967_295,
             ),
-            recorded_at=TERMINAL_AT,
         )
         parse_computer_execution_terminal_fact(
             windows_terminal.payload,
@@ -761,19 +746,9 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
     def test_response_contract_effective_limits_and_fact_timestamps_are_enforced(self) -> None:
         intent, _, _ = _intent(stdout_bytes=1, stderr_bytes=1)
         with self.assertRaises(ComputerExecutionFactValidationError):
-            build_computer_execution_terminal_fact(
-                intent=intent,
-                intent_event_id=INTENT_EVENT_ID,
-                response=_response("completed", observed=True, stdout=b"ab", stderr=b""),
-                recorded_at=TERMINAL_AT,
-            )
+            _terminal(intent, _response("completed", observed=True, stdout=b"ab", stderr=b""))
         with self.assertRaises(ComputerExecutionFactValidationError):
-            build_computer_execution_terminal_fact(
-                intent=intent,
-                intent_event_id=INTENT_EVENT_ID,
-                response=_response("completed", observed=True, stdout=b"", stderr=b"ab"),
-                recorded_at=TERMINAL_AT,
-            )
+            _terminal(intent, _response("completed", observed=True, stdout=b"", stderr=b"ab"))
         with self.assertRaises(ComputerExecutionFactValidationError):
             build_computer_execution_terminal_fact(
                 intent=intent,
@@ -792,12 +767,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
     def test_contract_specific_termination_and_response_binding_are_enforced(self) -> None:
         windows_intent, _, _ = _intent(platform_family="windows")
         with self.assertRaises(ComputerExecutionFactValidationError):
-            build_computer_execution_terminal_fact(
-                intent=windows_intent,
-                intent_event_id=INTENT_EVENT_ID,
-                response=_response("completed", observed=True),
-                recorded_at=TERMINAL_AT,
-            )
+            _terminal(windows_intent, _response("completed", observed=True))
 
         response = _response(
             "completed",
@@ -805,12 +775,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
             observed=True,
             termination_code=4_294_967_295,
         )
-        terminal = build_computer_execution_terminal_fact(
-            intent=windows_intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=response,
-            recorded_at=TERMINAL_AT,
-        )
+        terminal = _terminal(windows_intent, response)
         self.assertEqual(terminal.termination_code, 4_294_967_295)
 
         forged = dict(terminal.payload)
@@ -841,12 +806,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
             http_idempotency_request_digest=None,
             recorded_at=ISSUED_AT,
         )
-        terminal = build_computer_execution_terminal_fact(
-            intent=intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=_response("completed", observed=True),
-            recorded_at=TERMINAL_AT,
-        )
+        terminal = _terminal(intent, _response("completed", observed=True))
         operation = terminalize_computer_execution_operation(
             operation,
             terminal_event_id=TERMINAL_EVENT_ID,
@@ -873,12 +833,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
 class ComputerExecutionFactContentExclusionTests(unittest.TestCase):
     def test_intent_and_terminal_expose_only_metadata_not_request_response_or_token(self) -> None:
         intent, _, _ = _intent()
-        terminal = build_computer_execution_terminal_fact(
-            intent=intent,
-            intent_event_id=INTENT_EVENT_ID,
-            response=_response("completed", observed=True),
-            recorded_at=TERMINAL_AT,
-        )
+        terminal = _terminal(intent, _response("completed", observed=True))
         for fact in (intent, terminal):
             tree = repr(dict(fact.payload))
             for forbidden in (
