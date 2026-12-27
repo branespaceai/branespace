@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 
 from branespace.app.runtime.computer import platforms, windows_host
 from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactError
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.agents.chat_onboarding import commands as chat_commands
 from branespace.app.services.agents.chat_onboarding import profile as chat_profile
@@ -49,6 +48,7 @@ from tests.support.extensions import runtime_artifacts
 from tests.support.plugins.staged_provider_transports import (
     stage_authentic_windows_computer_provider,
 )
+from tests.support.substrate.home import initialized_home
 from tests.support.substrate.sqlserver import restore_fixture_runtime_artifact_acls
 
 STATUS = "/api/v1/onboarding"
@@ -93,6 +93,18 @@ class WindowsSetupOfferTests(unittest.TestCase):
             self.assertFalse(chat_profile.offers_standard_windows_setup(result))
 
 
+def _status(client):
+    return client.get(STATUS, headers=AUTHORIZATION).json()
+
+
+def _apply_chat(client):
+    return client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+
+
+def _preset_listing(client):
+    return client.get("/api/v1/agent-run-composition-presets", headers=AUTHORIZATION).json()
+
+
 class ChatOnlyOnboardingTests(unittest.TestCase):
     def setUp(self):
         self.native_role = windows_host.is_local_windows_filtered_administrator
@@ -102,9 +114,8 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
         )
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.ollama_url = self.enterContext(ollama_fixture())
-        self.home = root / "personal"
+        self.home = initialized_home(root)
         self.addCleanup(restore_fixture_runtime_artifact_acls, self.home)
-        initialize_selected_core(self.home)
         self.roots = stage_first_run_bundle_catalogs(root / "package")
         if platforms.resolve_local_computer_platform().platform_family != "windows":
             group = root / "windows"
@@ -167,14 +178,14 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
         for version, supported in (("0.1.3", False), ("0.1.4", True), ("0.1.10", True)):
             manifest_path.write_text(json.dumps({**manifest, "version": version}))
             with self.subTest(version=version), self.server() as client:
-                status = client.get(STATUS, headers=AUTHORIZATION).json()
+                status = _status(client)
                 self.assertEqual(status["chat_only_state"], "available")
                 self.assertIs(status["windows_setup_choice"], supported)
         self.assertEqual(self.durable_counts(), before)
 
     def test_explicit_basic_only_save_and_cold_read_leave_standard_and_authority_separate(self):
         with self.server() as client:
-            initial = client.get(STATUS, headers=AUTHORIZATION).json()
+            initial = _status(client)
             self.assertEqual(initial["chat_only_state"], "available")
             self.assertEqual(client.post(APPLY, json=TARGET).status_code, 401)
             self.assertEqual(
@@ -184,7 +195,7 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                 422,
             )
             self.assertEqual(
-                client.post(APPLY, headers=AUTHORIZATION, json=TARGET).json()["failure_code"],
+                _apply_chat(client).json()["failure_code"],
                 "provider_preparation_required",
             )
             for model in ("*", "fixture-*", " model ", "a\x7fb"):
@@ -197,17 +208,15 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                         (422, "invalid_inference_selection"),
                     )
             self.role.return_value = False
+            self.assertEqual(_status(client)["chat_only_state"], "unavailable")
             self.assertEqual(
-                client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"], "unavailable"
-            )
-            self.assertEqual(
-                client.post(APPLY, headers=AUTHORIZATION, json=TARGET).json()["failure_code"],
+                _apply_chat(client).json()["failure_code"],
                 "chat_only_unavailable",
             )
             self.assertFalse(loaded_plugin_ids(runtime_document(client)))
             self.role.return_value = True
             self.prepare(client)
-            saved = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+            saved = _apply_chat(client)
             self.assertEqual(saved.status_code, 200, saved.text)
             self.assertEqual(saved.headers["cache-control"], "no-store")
             self.assertEqual(saved.json()["state"], "profile_configured")
@@ -216,7 +225,7 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                 loaded_plugin_ids(runtime_document(client)), {*CHAT_RUNTIME, OLLAMA_PLUGIN_ID}
             )
         with self.server() as client:
-            cold = client.get(STATUS, headers=AUTHORIZATION).json()
+            cold = _status(client)
             self.assertEqual(cold["chat_only_state"], "profile_configured")
             self.assertEqual(cold["default_inference"]["preset_id"], ident)
             self.assertEqual(cold["state"], "needs_setup")
@@ -227,33 +236,23 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                     "/api/v1/agent-run-sequential-composition-presets", headers=AUTHORIZATION
                 ).json()["default"]
             )
-            listing = client.get(
-                "/api/v1/agent-run-composition-presets", headers=AUTHORIZATION
-            ).json()
+            listing = _preset_listing(client)
             self.assertEqual(len(listing["presets"]), 1)
             self.assertEqual(listing["default"]["preset_id"], ident)
             counts = self.durable_counts()
             self.assertEqual(counts[1:], (0, 0, 0))
             before_revision = listing["default"]["preset_revision"]
+            self.assertEqual(_apply_chat(client).json(), saved.json())
             self.assertEqual(
-                client.post(APPLY, headers=AUTHORIZATION, json=TARGET).json(), saved.json()
-            )
-            self.assertEqual(
-                client.get("/api/v1/agent-run-composition-presets", headers=AUTHORIZATION).json()[
-                    "default"
-                ]["preset_revision"],
+                _preset_listing(client)["default"]["preset_revision"],
                 before_revision,
             )
             self.assertEqual(self.durable_counts(), counts)
 
             self.role.return_value = False
+            self.assertEqual(_status(client)["chat_only_state"], "unavailable")
             self.assertEqual(
-                client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"], "unavailable"
-            )
-            self.assertEqual(
-                client.get("/api/v1/agent-run-composition-presets", headers=AUTHORIZATION).json()[
-                    "default"
-                ],
+                _preset_listing(client)["default"],
                 listing["default"],
             )
             self.assertEqual(self.durable_counts(), counts)
@@ -303,18 +302,18 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             self.assertEqual(failures, {WINDOWS_COMPUTER: "failed_entrypoint"})
             self.role.return_value = False
             self.assertEqual(
-                client.post(APPLY, headers=AUTHORIZATION, json=TARGET).json()["failure_code"],
+                _apply_chat(client).json()["failure_code"],
                 "chat_only_unavailable",
             )
             self.role.return_value = True
-            saved = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+            saved = _apply_chat(client)
             self.assertEqual(saved.status_code, 200, saved.text)
             after = runtime_document(client)
             self.assertEqual(
                 [i for i in after["plugin_results"] if i["plugin_id"] == WINDOWS_COMPUTER],
                 [i for i in runtime["plugin_results"] if i["plugin_id"] == WINDOWS_COMPUTER],
             )
-            projection = client.get(STATUS, headers=AUTHORIZATION).json()
+            projection = _status(client)
             self.assertEqual(projection["chat_only_state"], "profile_configured")
             self.assertNotEqual(projection["readiness_state"], "ready")
             self.assertIsNone(projection["default_embedding"])
@@ -325,27 +324,23 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             ):
                 counts = self.durable_counts()
                 self.assertEqual(
-                    client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"],
+                    _status(client)["chat_only_state"],
                     "unavailable",
                 )
-                self.assertEqual(
-                    client.post(APPLY, headers=AUTHORIZATION, json=TARGET).status_code, 422
-                )
+                self.assertEqual(_apply_chat(client).status_code, 422)
                 self.assertEqual(self.durable_counts(), counts)
 
     def assert_saved_chat_upgrades_in_place(self):
         computer = platforms.resolve_local_computer_platform().plugin_id
         with self.server() as client:
             self.prepare(client)
-            basic = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+            basic = _apply_chat(client)
             self.assertEqual(basic.status_code, 200, basic.text)
             basic_id = basic.json()["inference_preset_id"]
-            original = client.get(
-                "/api/v1/agent-run-composition-presets", headers=AUTHORIZATION
-            ).json()["presets"][0]
+            original = _preset_listing(client)["presets"][0]
             grants = self.durable_counts()[1:3]
         with self.server() as client:
-            status = client.get(STATUS, headers=AUTHORIZATION).json()
+            status = _status(client)
             self.assertEqual(status["chat_only_state"], "profile_configured")
             self.assertTrue(status["windows_setup_choice"])
             role = dict(TARGET, settings={}, secret_values={})
@@ -359,13 +354,11 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             self.assertNotEqual(basic_id, full_id)
             self.assertIn(computer, loaded_plugin_ids(runtime_document(client)))
         with self.server() as client:
-            status = client.get(STATUS, headers=AUTHORIZATION).json()
+            status = _status(client)
             self.assertEqual(status["readiness_state"], "ready")
             self.assertNotEqual(status["chat_only_state"], "profile_configured")
             self.assertEqual(status["default_inference"]["preset_id"], full_id)
-            presets = client.get(
-                "/api/v1/agent-run-composition-presets", headers=AUTHORIZATION
-            ).json()["presets"]
+            presets = _preset_listing(client)["presets"]
             self.assertIn(original, presets)
             self.assertEqual(len(presets), 2)
             repeated = client.post(
@@ -447,17 +440,13 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                 ["failed_entrypoint"],
             )
             self.role.return_value = False
-            self.assertEqual(
-                client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"], "unavailable"
-            )
+            self.assertEqual(_status(client)["chat_only_state"], "unavailable")
             self.role.return_value = True
-            self.assertEqual(
-                client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"], "available"
-            )
-            response = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+            self.assertEqual(_status(client)["chat_only_state"], "available")
+            response = _apply_chat(client)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(
-                client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"],
+                _status(client)["chat_only_state"],
                 "profile_configured",
             )
             after = reported_failure()
@@ -477,21 +466,18 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                 "set_default_agent_run_composition_preset",
                 side_effect=TransactionCommitOutcomeUnknownError("unconfirmed"),
             ) as write:
-                refused = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+                refused = _apply_chat(client)
             self.assertEqual(write.call_count, 1)
             self.assertEqual(refused.status_code, 503)
             self.assertIn("outcome is unknown", refused.json()["detail"])
             self.assertEqual(refused.headers["cache-control"], "no-store")
-            url = "/api/v1/agent-run-composition-presets"
-            before = client.get(url, headers=AUTHORIZATION).json()
+            before = _preset_listing(client)
             self.assertIsNone(before["default"])
             self.assertEqual(len(before["presets"]), 1)
-            self.assertEqual(
-                client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"], "available"
-            )
-            accepted = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+            self.assertEqual(_status(client)["chat_only_state"], "available")
+            accepted = _apply_chat(client)
             self.assertEqual(accepted.status_code, 200, accepted.text)
-            after = client.get(url, headers=AUTHORIZATION).json()
+            after = _preset_listing(client)
             self.assertEqual(before["presets"], after["presets"])
             self.assertEqual(after["default"]["preset_id"], accepted.json()["inference_preset_id"])
             self.assertEqual(self.durable_counts()[1:], (0, 0, 0))
@@ -508,13 +494,11 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             with patch.object(
                 chat_commands, "inspect_onboarding", side_effect=unavailable_confirmation
             ):
-                unknown = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+                unknown = _apply_chat(client)
             self.assertEqual(unknown.status_code, 503)
             self.assertEqual(len(reads), 2)
             self.assertEqual(self.durable_counts(), counts)
-            self.assertEqual(
-                client.get(url, headers=AUTHORIZATION).json()["default"], after["default"]
-            )
+            self.assertEqual(_preset_listing(client)["default"], after["default"])
 
     def test_an_unrelated_edited_or_deleted_basic_profile_cannot_establish_chat_choice(self):
         source = onboarding_provider_definition("ollama")
@@ -526,16 +510,12 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
             set_default_agent_run_composition_preset(
                 **writer, preset_id=arbitrary.preset_id, expected_revision=arbitrary.revision
             )
-            self.assertEqual(
-                client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"], "available"
-            )
-            saved = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+            self.assertEqual(_status(client)["chat_only_state"], "available")
+            saved = _apply_chat(client)
             self.assertEqual(saved.status_code, 200, saved.text)
             ident = saved.json()["inference_preset_id"]
             self.assertNotEqual(ident, arbitrary.preset_id)
-            before = client.get(
-                "/api/v1/agent-run-composition-presets", headers=AUTHORIZATION
-            ).json()["default"]
+            before = _preset_listing(client)["default"]
             altered = replace_agent_run_composition_preset(
                 **writer,
                 **dict(document, display_name="My edited profile"),
@@ -550,10 +530,10 @@ class ChatOnlyOnboardingTests(unittest.TestCase):
                         )
                     counts = self.durable_counts()
                     self.assertNotEqual(
-                        client.get(STATUS, headers=AUTHORIZATION).json()["chat_only_state"],
+                        _status(client)["chat_only_state"],
                         "profile_configured",
                     )
-                    refused = client.post(APPLY, headers=AUTHORIZATION, json=TARGET)
+                    refused = _apply_chat(client)
                     self.assertEqual(
                         (refused.status_code, refused.json()["failure_code"]),
                         (422, "chat_profile_changed"),
