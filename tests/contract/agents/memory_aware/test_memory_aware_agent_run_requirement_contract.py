@@ -175,37 +175,44 @@ class MemoryAwareAgentRunRequirementDescriptorTests(unittest.TestCase):
         payload = golden_requirement_payload()
         missing = dict(payload)
         del missing["memory_recall_role"]
+        with (
+            self.subTest(missing="memory_recall_role"),
+            self.assertRaises(AgentRunMemoryAwareContractValidationError),
+        ):
+            AgentRunMemoryAwareRuntimeRequirementDescriptor.from_payload(missing)
+
         mutations = (
-            missing,
-            {**payload, "move_limit": None},
-            {**payload, "schema_id": "agent.run.runtime_requirement.v1"},
-            {**payload, "schema_version": True},
-            {**payload, "execution_profile": "agent.run.single_move.model_only.v1"},
-            {**payload, "required_model_role": "agent.run.other_provider"},
-            {**payload, "required_model_capability": "model.embed"},
-            {**payload, "memory_recall_role": "agent.run.memory_observe_provider"},
-            {**payload, "memory_recall_capability": "memory.observe"},
-            {**payload, "memory_recall_minimum_participants": False},
-            {**payload, "memory_recall_maximum_participants": 65},
-            {**payload, "memory_observe_role": "agent.run.memory_recall_provider"},
-            {**payload, "memory_observe_capability": "memory.recall"},
-            {**payload, "memory_observe_minimum_participants": False},
-            {**payload, "memory_observe_maximum_participants": 65},
-            {**payload, "accepted_base_block_registration_attempts": True},
-            {**payload, "accepted_bound_recall_callback_attempts": 0},
-            {**payload, "accepted_bound_model_callback_attempts": 2},
-            {**payload, "provider_id": " Agent.Provider "},
-            {**payload, "provider_plugin_id": "ai.example-agent"},
-            {**payload, "provider_id": "a." + ("b" * 254)},
-            {**payload, "provider_id": TextSubclass("ai.example.agent")},
+            ("move_limit", None),
+            ("schema_id", "agent.run.runtime_requirement.v1"),
+            ("schema_version", True),
+            ("execution_profile", "agent.run.single_move.model_only.v1"),
+            ("required_model_role", "agent.run.other_provider"),
+            ("required_model_capability", "model.embed"),
+            ("memory_recall_role", "agent.run.memory_observe_provider"),
+            ("memory_recall_capability", "memory.observe"),
+            ("memory_recall_minimum_participants", False),
+            ("memory_recall_maximum_participants", 65),
+            ("memory_observe_role", "agent.run.memory_recall_provider"),
+            ("memory_observe_capability", "memory.recall"),
+            ("memory_observe_minimum_participants", False),
+            ("memory_observe_maximum_participants", 65),
+            ("accepted_base_block_registration_attempts", True),
+            ("accepted_bound_recall_callback_attempts", 0),
+            ("accepted_bound_model_callback_attempts", 2),
+            ("provider_id", " Agent.Provider "),
+            ("provider_plugin_id", "ai.example-agent"),
+            ("provider_id", "a." + ("b" * 254)),
+            ("provider_id", TextSubclass("ai.example.agent")),
         )
 
-        for mutation in mutations:
+        for field, value in mutations:
             with (
-                self.subTest(mutation=mutation),
+                self.subTest(field=field, value=value, kind=type(value).__name__),
                 self.assertRaises(AgentRunMemoryAwareContractValidationError),
             ):
-                AgentRunMemoryAwareRuntimeRequirementDescriptor.from_payload(mutation)
+                AgentRunMemoryAwareRuntimeRequirementDescriptor.from_payload(
+                    {**payload, field: value}
+                )
 
 
 def requirement_descriptor() -> AgentRunMemoryAwareRuntimeRequirementDescriptor:
