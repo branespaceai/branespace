@@ -4,12 +4,10 @@ import tempfile
 import unittest
 import uuid
 from contextlib import closing
-from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.relevance.query import settlement, startup_recovery
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
@@ -37,15 +35,12 @@ from tests.integration.substrate.operational_failures._query_fixtures import (
     nonblocking_queries,
     private_conversation,
 )
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class QueryReportingRecoveryTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
         self.owner = self.new_owner()
         self.owner._recover_prior_runtime_once()
