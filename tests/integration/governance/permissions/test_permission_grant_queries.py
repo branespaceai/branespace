@@ -22,6 +22,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionRollbackOu
 from tests.integration.governance.permissions.grant_fixture import (
     CHAT_WRITE,
     grant_permission,
+    grant_session,
     seed_filter_grants,
 )
 from tests.support.capabilities.admission import (
@@ -29,9 +30,15 @@ from tests.support.capabilities.admission import (
     PERMISSION_GATE_CAPABILITY_NAME,
     PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
+    initialized_permission_gate_home,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+
+
+def _grant_gate(home: Path) -> None:
+    grant_permission(
+        home, PERMISSION_GATE_CALLER_PLUGIN_ID, PERMISSION_GATE_CAPABILITY_NAME, RiskClass.HIGH
+    )
 
 
 class PermissionGrantQueryTests(unittest.TestCase):
@@ -130,19 +137,16 @@ class PermissionGrantQueryTests(unittest.TestCase):
 
     def test_admission_uses_filtered_grants_beyond_global_page_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            for plugin_id in (PERMISSION_GATE_PROVIDER_PLUGIN_ID, PERMISSION_GATE_CALLER_PLUGIN_ID):
-                install_enable_activate_plugin(app_home, plugin_id)
-            for index in range(101):
-                grant_permission(
-                    app_home, f"aaa.unrelated_{index:03d}", "filesystem.write", RiskClass.HIGH
-                )
-            grant_permission(
-                app_home,
-                PERMISSION_GATE_CALLER_PLUGIN_ID,
-                PERMISSION_GATE_CAPABILITY_NAME,
-                RiskClass.HIGH,
-            )
+            app_home = initialized_permission_gate_home(tmpdir)
+            with grant_session(app_home) as (service, _, _):
+                for index in range(101):
+                    service.grant(
+                        caller_plugin_id=f"aaa.unrelated_{index:03d}",
+                        capability_name="filesystem.write",
+                        risk_class=RiskClass.HIGH,
+                        actor_id="system",
+                    )
+            _grant_gate(app_home)
             result = inspect_capability_admission(
                 home=app_home,
                 caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
@@ -157,16 +161,9 @@ class PermissionGrantQueryTests(unittest.TestCase):
     def test_admission_rejects_runtime_from_other_store_and_stale_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = initialized_home(root / "first")
+            app_home = initialized_permission_gate_home(root / "first")
             other_home = initialized_home(root / "other")
-            for plugin_id in (PERMISSION_GATE_PROVIDER_PLUGIN_ID, PERMISSION_GATE_CALLER_PLUGIN_ID):
-                install_enable_activate_plugin(app_home, plugin_id)
-            grant_permission(
-                app_home,
-                PERMISSION_GATE_CALLER_PLUGIN_ID,
-                PERMISSION_GATE_CAPABILITY_NAME,
-                RiskClass.HIGH,
-            )
+            _grant_gate(app_home)
             with load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
             ) as runtime:
