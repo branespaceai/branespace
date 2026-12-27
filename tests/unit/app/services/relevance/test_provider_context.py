@@ -59,49 +59,6 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
     new=lambda: _NOW_UNIX_MS / 1000,
 )
 class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
-    def test_timing_snapshot_includes_active_nested_work_without_content(self):
-        now = [0.0]
-        timings = query_diagnostics._RelevanceQueryTimings(clock=lambda: now[0])
-        timings.set_phase("provider_handler")
-        database_done = timings.observe_database()
-        now[0] = 2.0
-        authority_done = timings.begin("query_authority")
-        now[0] = 5.0
-        fields = timings.fields()
-        self.assertIn("active_phase=query_authority", fields)
-        self.assertIn("query_authority_checks=1 query_authority_inclusive_seconds=3", fields)
-        self.assertIn(
-            "provider_database_transactions=1 provider_database_inclusive_seconds=5", fields
-        )
-        authority_done()
-        now[0] = 7.0
-        database_done()
-        database_done()  # An observer finish is idempotent.
-        timings.set_phase("private prompt must never appear")
-        self.assertIsNone(timings.begin("private prompt must never appear"))
-        fields = timings.fields()
-        self.assertIn("active_phase=provider_handler", fields)
-        self.assertIn("provider_database_inclusive_seconds=7", fields)
-        self.assertNotIn("private", fields)
-        with self.assertNoLogs(query_diagnostics._LOGGER):
-            self.assertEqual(timings.invoke("query_authority", lambda: 42), 42)
-
-    def test_timing_observation_failure_does_not_change_callback_or_failure_log(self):
-        timings = query_diagnostics._RelevanceQueryTimings()
-        with patch.object(timings, "begin", side_effect=RuntimeError("private observer")):
-            self.assertEqual(timings.invoke("query_authority", lambda: "retained"), "retained")
-            with self.assertRaisesRegex(ValueError, "actual failure"):
-                timings.invoke(
-                    "query_authority", lambda: (_ for _ in ()).throw(ValueError("actual failure"))
-                )
-        with (
-            patch.object(timings, "fields", side_effect=RuntimeError("private observer")),
-            self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured,
-        ):
-            query_diagnostics.report_query_provider_failure(None, ValueError(), timings=timings)
-        self.assertEqual(len(captured.records), 1)
-        self.assertNotIn("private", captured.records[0].getMessage())
-
     def test_caller_deadline_reports_inflight_database_work_from_another_thread(self):
         started = threading.Event()
         entered, release, settled = threading.Event(), threading.Event(), threading.Event()
@@ -149,45 +106,6 @@ class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
             settle_timed_out_invocation_lane(
                 self, lane=lane, started=started, release=release, settled=settled
             )
-
-    def test_forged_core_filenames_and_copied_host_namespaces_are_not_host_evidence(self):
-        for filename, namespace in (
-            (
-                evidence_diagnostics._CORE_PREFIX
-                + "app/generated/private_canary\nforged_field=leaked.py",
-                {},
-            ),
-            (query_diagnostics.__file__, dict(vars(query_diagnostics))),
-        ):
-            with self.subTest(filename=filename):
-                exec(
-                    compile(
-                        "def fail():\n    raise ValueError('private response')\n",
-                        filename,
-                        "exec",
-                    ),
-                    namespace,
-                )
-                try:
-                    namespace["fail"]()
-                except ValueError as error:
-                    with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
-                        query_diagnostics.report_query_provider_failure(None, error)
-                message = captured.records[0].getMessage()
-                self.assertIn("host_sites=unavailable", message)
-                self.assertNotIn("private", message)
-                self.assertNotIn("forged_field", message)
-                self.assertNotIn("\n", message)
-
-    def test_real_host_package_frame_remains_available_without_exception_prose(self):
-        try:
-            relevance_package.__getattr__("private attribute")
-        except AttributeError as error:
-            with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
-                query_diagnostics.report_query_provider_failure(None, error)
-        message = captured.records[0].getMessage()
-        self.assertIn("host_sites=app.services.relevance:", message)
-        self.assertNotIn("private attribute", message)
 
     def test_provider_exception_keeps_only_exact_operation_and_closed_host_evidence(self):
         cause = TransactionAdmissionBusy("private database and credential")
@@ -246,6 +164,90 @@ class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
         self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
         self.assertFalse(result.completion_proven)
         self.assertEqual(calls, [True, True])
+
+
+class RelevanceQueryDiagnosticTests(unittest.TestCase):
+    def test_timing_snapshot_includes_active_nested_work_without_content(self):
+        now = [0.0]
+        timings = query_diagnostics._RelevanceQueryTimings(clock=lambda: now[0])
+        timings.set_phase("provider_handler")
+        database_done = timings.observe_database()
+        now[0] = 2.0
+        authority_done = timings.begin("query_authority")
+        now[0] = 5.0
+        fields = timings.fields()
+        self.assertIn("active_phase=query_authority", fields)
+        self.assertIn("query_authority_checks=1 query_authority_inclusive_seconds=3", fields)
+        self.assertIn(
+            "provider_database_transactions=1 provider_database_inclusive_seconds=5", fields
+        )
+        authority_done()
+        now[0] = 7.0
+        database_done()
+        database_done()  # An observer finish is idempotent.
+        timings.set_phase("private prompt must never appear")
+        self.assertIsNone(timings.begin("private prompt must never appear"))
+        fields = timings.fields()
+        self.assertIn("active_phase=provider_handler", fields)
+        self.assertIn("provider_database_inclusive_seconds=7", fields)
+        self.assertNotIn("private", fields)
+        with self.assertNoLogs(query_diagnostics._LOGGER):
+            self.assertEqual(timings.invoke("query_authority", lambda: 42), 42)
+
+    def test_timing_observation_failure_does_not_change_callback_or_failure_log(self):
+        timings = query_diagnostics._RelevanceQueryTimings()
+        with patch.object(timings, "begin", side_effect=RuntimeError("private observer")):
+            self.assertEqual(timings.invoke("query_authority", lambda: "retained"), "retained")
+            with self.assertRaisesRegex(ValueError, "actual failure"):
+                timings.invoke(
+                    "query_authority", lambda: (_ for _ in ()).throw(ValueError("actual failure"))
+                )
+        with (
+            patch.object(timings, "fields", side_effect=RuntimeError("private observer")),
+            self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured,
+        ):
+            query_diagnostics.report_query_provider_failure(None, ValueError(), timings=timings)
+        self.assertEqual(len(captured.records), 1)
+        self.assertNotIn("private", captured.records[0].getMessage())
+
+    def test_forged_core_filenames_and_copied_host_namespaces_are_not_host_evidence(self):
+        for filename, namespace in (
+            (
+                evidence_diagnostics._CORE_PREFIX
+                + "app/generated/private_canary\nforged_field=leaked.py",
+                {},
+            ),
+            (query_diagnostics.__file__, dict(vars(query_diagnostics))),
+        ):
+            with self.subTest(filename=filename):
+                exec(
+                    compile(
+                        "def fail():\n    raise ValueError('private response')\n",
+                        filename,
+                        "exec",
+                    ),
+                    namespace,
+                )
+                try:
+                    namespace["fail"]()
+                except ValueError as error:
+                    with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
+                        query_diagnostics.report_query_provider_failure(None, error)
+                message = captured.records[0].getMessage()
+                self.assertIn("host_sites=unavailable", message)
+                self.assertNotIn("private", message)
+                self.assertNotIn("forged_field", message)
+                self.assertNotIn("\n", message)
+
+    def test_real_host_package_frame_remains_available_without_exception_prose(self):
+        try:
+            relevance_package.__getattr__("private attribute")
+        except AttributeError as error:
+            with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
+                query_diagnostics.report_query_provider_failure(None, error)
+        message = captured.records[0].getMessage()
+        self.assertIn("host_sites=app.services.relevance:", message)
+        self.assertNotIn("private attribute", message)
 
     def test_diagnostic_arguments_cannot_expose_unvalidated_values(self):
         class PrivateValue:
