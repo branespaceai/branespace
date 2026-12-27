@@ -850,53 +850,6 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                 retained._require_result_release_with_observations({})
         self.assertEqual(self.harness.events.list_events(), before)
 
-    def test_saved_static_recipient_is_revalidated_without_browser_custody_or_secret_reads(self):
-        fixture = RemoteFunctionToolPreparationTests()
-        self.addCleanup(fixture.doCleanups)
-        fixture.setUp(remote_only=True, static_bearer=True)
-        harness = fixture.harness
-        authority = RemoteCatalogAuthority(
-            storage_provider=sqlite_storage_provider(harness.home),
-            home=harness.home,
-            plugin_source_roots=(harness.root,),
-            mounted_runtime=harness.mounted,
-        )
-        self.addCleanup(authority.close)
-        catalog = RemoteCatalogDiscovery(authority=authority, vault=fixture.vault)
-        self.addCleanup(catalog.close)
-        fixture.catalog.close()
-        before = harness.events.list_events()
-        with (
-            patch(
-                "socket.getaddrinfo",
-                side_effect=AssertionError("Metadata revalidation used networking"),
-            ),
-            patch.object(
-                type(fixture.vault),
-                "read_secret",
-                side_effect=AssertionError("Metadata revalidation read a secret"),
-            ),
-        ):
-            prepared = prepare_remote_function_tools(
-                catalog=catalog,
-                bindings=harness.preset.document.function_tool_bindings,
-                home=harness.home,
-                roots=(harness.root,),
-                mounted=harness.mounted,
-            )
-            self.assertEqual(len(prepared), 2)
-            for item in prepared:
-                item.require_current()
-            # Existing acceptance can support invocation metadata. A new catalog
-            # grant still requires its original trusted recipient-review surface.
-            selected = catalog._saved_binding_observation_at(
-                prepared[0].binding.payload["observed_catalog_revision"],
-                prepared[0].binding.payload["remote_client_options_snapshot_id"],
-            )
-            with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-                authority._derive_authority(selected.selection, selected.generation)
-        self.assertEqual(harness.events.list_events(), before)
-
     def test_changed_invoke_callable_invalidates_the_retained_route(self):
         prepared = prepare_function_tool_profile(**self.arguments())
         handler = prepared.remote_tools[0].handler
@@ -968,4 +921,53 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                     self.assertRaises(RemoteFunctionToolUnavailable),
                 ):
                     prepare_remote_function_tools(**(query | changed))
+        self.assertEqual(harness.events.list_events(), before)
+
+
+class StaticRecipientPreparationTests(unittest.TestCase):
+    def test_saved_static_recipient_is_revalidated_without_browser_custody_or_secret_reads(self):
+        fixture = RemoteFunctionToolPreparationTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp(remote_only=True, static_bearer=True)
+        harness = fixture.harness
+        authority = RemoteCatalogAuthority(
+            storage_provider=sqlite_storage_provider(harness.home),
+            home=harness.home,
+            plugin_source_roots=(harness.root,),
+            mounted_runtime=harness.mounted,
+        )
+        self.addCleanup(authority.close)
+        catalog = RemoteCatalogDiscovery(authority=authority, vault=fixture.vault)
+        self.addCleanup(catalog.close)
+        fixture.catalog.close()
+        before = harness.events.list_events()
+        with (
+            patch(
+                "socket.getaddrinfo",
+                side_effect=AssertionError("Metadata revalidation used networking"),
+            ),
+            patch.object(
+                type(fixture.vault),
+                "read_secret",
+                side_effect=AssertionError("Metadata revalidation read a secret"),
+            ),
+        ):
+            prepared = prepare_remote_function_tools(
+                catalog=catalog,
+                bindings=harness.preset.document.function_tool_bindings,
+                home=harness.home,
+                roots=(harness.root,),
+                mounted=harness.mounted,
+            )
+            self.assertEqual(len(prepared), 2)
+            for item in prepared:
+                item.require_current()
+            # Existing acceptance can support invocation metadata. A new catalog
+            # grant still requires its original trusted recipient-review surface.
+            selected = catalog._saved_binding_observation_at(
+                prepared[0].binding.payload["observed_catalog_revision"],
+                prepared[0].binding.payload["remote_client_options_snapshot_id"],
+            )
+            with self.assertRaises(RemoteCatalogAuthorityUnavailable):
+                authority._derive_authority(selected.selection, selected.generation)
         self.assertEqual(harness.events.list_events(), before)
