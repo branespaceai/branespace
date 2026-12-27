@@ -169,124 +169,52 @@ class AgentRunRelationAndFailurePrecedenceTests(unittest.TestCase):
                 select_agent_run_failure_reason(predicates)  # type: ignore[arg-type]
 
     def test_handler_outcome_classification_is_closed_and_fail_closed(self) -> None:
+        def attempt(
+            state: str | None,
+            *,
+            cardinality_violated: bool = False,
+            provider_failed: bool = False,
+            provider_result_valid: bool = False,
+        ):
+            return {
+                "cardinality_violated": cardinality_violated,
+                "attempt_state": state,
+                "provider_failed": provider_failed,
+                "provider_result_valid": provider_result_valid,
+            }
+
         cases = (
             (
-                {
-                    "cardinality_violated": True,
-                    "attempt_state": AGENT_RUN_OUTCOME_UNKNOWN,
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
+                attempt(AGENT_RUN_OUTCOME_UNKNOWN, cardinality_violated=True, provider_failed=True),
                 (AGENT_RUN_OUTCOME_UNKNOWN, None),
             ),
             (
-                {
-                    "cardinality_violated": True,
-                    "attempt_state": "succeeded",
-                    "provider_failed": False,
-                    "provider_result_valid": True,
-                },
+                attempt("succeeded", cardinality_violated=True, provider_result_valid=True),
                 ("failed", "bound_model_cardinality_violated"),
             ),
+            (attempt(None), ("failed", "bound_model_not_attempted")),
+            (attempt(None, provider_failed=True), ("failed", "agent_provider_failed")),
             (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": None,
-                    "provider_failed": False,
-                    "provider_result_valid": False,
-                },
-                ("failed", "bound_model_not_attempted"),
-            ),
-            (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": None,
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
-                ("failed", "agent_provider_failed"),
-            ),
-            (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "authority_denied",
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
+                attempt("authority_denied", provider_failed=True),
                 ("failed", "bound_model_authority_denied"),
             ),
             (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "request_invalid",
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
+                attempt("request_invalid", provider_failed=True),
                 ("failed", "bound_model_request_invalid"),
             ),
+            (attempt("unavailable", provider_failed=True), ("failed", "bound_model_unavailable")),
             (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "unavailable",
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
-                ("failed", "bound_model_unavailable"),
-            ),
-            (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "provenance_invalid",
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
+                attempt("provenance_invalid", provider_failed=True),
                 ("failed", "bound_model_provenance_invalid"),
             ),
             (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "response_invalid",
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
+                attempt("response_invalid", provider_failed=True),
                 ("failed", "bound_model_response_invalid"),
             ),
-            (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "failed",
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
-                ("failed", "bound_model_failed"),
-            ),
-            (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "succeeded",
-                    "provider_failed": True,
-                    "provider_result_valid": False,
-                },
-                ("failed", "agent_provider_failed"),
-            ),
-            (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "succeeded",
-                    "provider_failed": False,
-                    "provider_result_valid": False,
-                },
-                ("failed", "agent_provider_result_invalid"),
-            ),
-            (
-                {
-                    "cardinality_violated": False,
-                    "attempt_state": "succeeded",
-                    "provider_failed": False,
-                    "provider_result_valid": True,
-                },
-                ("succeeded", None),
-            ),
+            (attempt("failed", provider_failed=True), ("failed", "bound_model_failed")),
+            (attempt("succeeded", provider_failed=True), ("failed", "agent_provider_failed")),
+            (attempt("succeeded"), ("failed", "agent_provider_result_invalid")),
+            (attempt("succeeded", provider_result_valid=True), ("succeeded", None)),
         )
         for inputs, expected in cases:
             with self.subTest(inputs=inputs):
