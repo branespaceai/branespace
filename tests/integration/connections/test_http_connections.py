@@ -81,19 +81,7 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
         self.assertNotIn("raw-secret-sentinel", response.model_dump_json())
 
     def test_connection_response_schema_projects_non_secret_connection_result(self) -> None:
-        projection = ConnectionCommandProjection(
-            command_name="kernel.connections.create",
-            command_origin="local.http",
-            result_state="completed",
-            result_reason="connection command completed.",
-            idempotency_state="reserved",
-            idempotency_reason="reserved idempotency key.",
-            idempotency_record_state="completed",
-            idempotency_failure_category=None,
-            idempotency_failure_reason=None,
-            event_type=CONNECTION_CREATED_EVENT_TYPE,
-            already_disabled=False,
-            already_deleted=False,
+        projection = connection_command_projection(
             connection=connection_record_projection(
                 settings={"base_url": "https://api.openai.com/v1"},
                 secret_refs={"api_key": "env:OPENAI_API_KEY"},
@@ -156,20 +144,7 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
             )
 
     def test_connection_default_response_projects_bounded_result(self) -> None:
-        projection = ConnectionDefaultCommandProjection(
-            command_name="kernel.connections.default_set",
-            command_origin="local.http",
-            result_state="completed",
-            result_reason="connection command completed.",
-            idempotency_state="reserved",
-            idempotency_reason="reserved idempotency key.",
-            idempotency_record_state="completed",
-            idempotency_failure_category=None,
-            idempotency_failure_reason=None,
-            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-            connection_id="conn_0123456789abcdef0123456789abcdef",
-            set_at="2026-07-03T00:00:00Z",
-        )
+        projection = connection_default_command_projection()
 
         response = ConnectionDefaultCommandResponse.from_projection(projection)
 
@@ -211,6 +186,35 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
 
 
 class HttpConnectionRouteTests(LocalHttpTestCase):
+    def _route_client(
+        self,
+        *,
+        command: object | None,
+        reader: object | None = None,
+        verifier: object | None = DEFAULT_VERIFIER,
+    ) -> TestClient:
+        status = KernelStatus(
+            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+        )
+        app = create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(status),
+                local_http_command_authority_verifier=(
+                    FakeAuthorityVerifier() if verifier is DEFAULT_VERIFIER else verifier
+                ),
+                connection_command=command,
+                connection_reader=reader,
+            )
+        )
+        return self.client(app)
+
+    def _post_create(self, command: FakeConnectionCommand):
+        return self._route_client(command=command).post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            json=valid_connection_create_body(),
+        )
+
     def _active_client(self) -> tuple[Path, TestClient]:
         home = self.enterContext(active_openai_home())
         app = create_server_app_with_local_secret(
@@ -261,9 +265,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
     def test_get_connections_requires_authority_before_reader(self) -> None:
         reader = FakeConnectionReader()
 
-        response = TestClient(create_connection_route_app(command=None, reader=reader)).get(
-            "/api/v1/connections"
-        )
+        response = self._route_client(command=None, reader=reader).get("/api/v1/connections")
 
         self.assertEqual(response.status_code, 401)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -271,7 +273,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
 
     def test_get_connections_rejects_query_and_idempotency_headers(self) -> None:
         reader = FakeConnectionReader()
-        client = TestClient(create_connection_route_app(command=None, reader=reader))
+        client = self._route_client(command=None, reader=reader)
 
         with_query = client.get("/api/v1/connections?limit=1", headers=AUTHORIZATION)
         with_idempotency = client.get(
@@ -286,7 +288,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
     def test_get_connections_maps_reader_unavailability_to_bounded_503(self) -> None:
         reader = FakeConnectionReader(unavailable=True)
 
-        response = TestClient(create_connection_route_app(command=None, reader=reader)).get(
+        response = self._route_client(command=None, reader=reader).get(
             "/api/v1/connections", headers=AUTHORIZATION
         )
 
@@ -371,7 +373,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
         self.assertEqual(events[-1].payload["origin"], LOCAL_HTTP_EVENT_ORIGIN)
 
     def test_post_connection_requires_authority_before_body_parse(self) -> None:
-        response = TestClient(create_connection_route_app(command=None, verifier=None)).post(
+        response = self._route_client(command=None, verifier=None).post(
             "/api/v1/connections",
             headers=IDEMPOTENCY,
             content="raw-secret-sentinel-not-json",
@@ -383,11 +385,8 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
     def test_post_connection_rejects_invalid_authority_before_body_parse(self) -> None:
         command = FakeConnectionCommand()
 
-        response = TestClient(
-            create_connection_route_app(
-                command=command,
-                verifier=FakeAuthorityVerifier(allowed=False),
-            )
+        response = self._route_client(
+            command=command, verifier=FakeAuthorityVerifier(allowed=False)
         ).post(
             "/api/v1/connections",
             headers={**AUTHORIZATION, **IDEMPOTENCY},
@@ -400,7 +399,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
 
     def test_post_connection_rejects_duplicate_authority_headers(self) -> None:
         command = FakeConnectionCommand()
-        response = TestClient(create_connection_route_app(command=command)).post(
+        response = self._route_client(command=command).post(
             "/api/v1/connections",
             headers=[
                 ("Authorization", "Bearer local-secret"),
@@ -414,7 +413,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
 
     def test_post_connection_rejects_duplicate_idempotency_headers(self) -> None:
         command = FakeConnectionCommand()
-        response = TestClient(create_connection_route_app(command=command)).post(
+        response = self._route_client(command=command).post(
             "/api/v1/connections",
             headers=[
                 ("Authorization", "Bearer local-secret"),
@@ -429,7 +428,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
     def test_post_connection_requires_idempotency_key_before_body_parse(self) -> None:
         command = FakeConnectionCommand()
 
-        response = TestClient(create_connection_route_app(command=command)).post(
+        response = self._route_client(command=command).post(
             "/api/v1/connections",
             headers=AUTHORIZATION,
             content="raw-secret-sentinel-not-json",
@@ -442,11 +441,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
     def test_post_connection_success_returns_201_and_calls_command(self) -> None:
         command = FakeConnectionCommand()
 
-        response = TestClient(create_connection_route_app(command=command)).post(
-            "/api/v1/connections",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=valid_connection_create_body(),
-        )
+        response = self._post_create(command)
 
         self.assertEqual(response.status_code, 201)
         body = response.json()
@@ -479,11 +474,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
             )
         )
 
-        response = TestClient(create_connection_route_app(command=command)).post(
-            "/api/v1/connections",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=valid_connection_create_body(),
-        )
+        response = self._post_create(command)
 
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -498,18 +489,14 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
             )
         )
 
-        response = TestClient(create_connection_route_app(command=command)).post(
-            "/api/v1/connections",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=valid_connection_create_body(),
-        )
+        response = self._post_create(command)
 
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["result_state"], "idempotency_conflict")
 
     def test_update_disable_delete_and_default_routes_call_expected_methods(self) -> None:
         command = FakeConnectionCommand()
-        client = TestClient(create_connection_route_app(command=command))
+        client = self._route_client(command=command)
         connection_id = "conn_0123456789abcdef0123456789abcdef"
 
         update = client.put(
@@ -563,7 +550,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
         self,
     ) -> None:
         command = FakeConnectionCommand()
-        client = TestClient(create_connection_route_app(command=command))
+        client = self._route_client(command=command)
         connection_id = "conn_0123456789abcdef0123456789abcdef"
 
         update = client.put(
@@ -598,7 +585,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
         body = valid_connection_create_body()
         body["secret_value"] = "raw-secret-sentinel"
 
-        response = TestClient(create_connection_route_app(command=command)).post(
+        response = self._route_client(command=command).post(
             "/api/v1/connections",
             headers={**AUTHORIZATION, **IDEMPOTENCY},
             json=body,
@@ -610,21 +597,20 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
         self.assertNotIn("secret_value", response.text)
 
     def test_connection_command_rejection_maps_to_sanitized_422(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            command = AppConnectionCommand(
-                storage_provider=sqlite_storage_provider(app_home),
-                app_home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            )
+        app_home = initialized_home(self.new_root())
+        command = AppConnectionCommand(
+            storage_provider=sqlite_storage_provider(app_home),
+            app_home=app_home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        )
 
-            body = valid_connection_create_body()
-            body["secret_refs"] = {"api_key": "sk-live-not-for-output"}
-            response = TestClient(create_connection_route_app(command=command)).post(
-                "/api/v1/connections",
-                headers={**AUTHORIZATION, **IDEMPOTENCY},
-                json=body,
-            )
+        body = valid_connection_create_body()
+        body["secret_refs"] = {"api_key": "sk-live-not-for-output"}
+        response = self._route_client(command=command).post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, **IDEMPOTENCY},
+            json=body,
+        )
 
         self.assertEqual(response.status_code, 422)
         self.assertNotIn("sk-live-not-for-output", response.text)
@@ -692,27 +678,6 @@ def connection_default_command_projection(
         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
         connection_id="conn_0123456789abcdef0123456789abcdef",
         set_at="2026-07-03T00:00:00Z",
-    )
-
-
-def create_connection_route_app(
-    *,
-    command: object | None,
-    reader: object | None = None,
-    verifier: object | None = DEFAULT_VERIFIER,
-) -> object:
-    status = KernelStatus(
-        checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-    )
-    return create_asgi_app(
-        services=HttpServices(
-            status_service=StaticStatusService(status),
-            local_http_command_authority_verifier=(
-                FakeAuthorityVerifier() if verifier is DEFAULT_VERIFIER else verifier
-            ),
-            connection_command=command,
-            connection_reader=reader,
-        )
     )
 
 
