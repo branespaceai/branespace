@@ -5,12 +5,15 @@ import os
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
+from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
@@ -26,7 +29,10 @@ from branespace.kernel.services.extensions.plugins.metadata_facet_schema_catalog
 from branespace.kernel.services.extensions.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsSchemaCatalog,
 )
-from branespace.kernel.services.extensions.plugins.source_catalog import PluginLifecycleState
+from branespace.kernel.services.extensions.plugins.source_catalog import (
+    PluginLifecycleState,
+    SourcePluginRecord,
+)
 from tests.support.extensions.plugin_activation import feature_manifest_data
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -275,8 +281,8 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(discovery.conflicts[0].canonical_id, "ai.branespace.duplicate")
         self.assertEqual(len(discovery.conflicts[0].manifest_paths), 2)
 
-    def test_source_discovery_does_not_import_runtime_entrypoints(self) -> None:
-        module_name = "fixture_runtime_should_not_import"
+    @contextmanager
+    def _runtime_trap(self, module_name: str, plugin_id: str) -> Iterator[Path]:
         sys.modules.pop(module_name, None)
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir) / "plugins"
@@ -286,14 +292,21 @@ class PluginSourceCatalogTests(unittest.TestCase):
             )
             write_manifest(
                 root / "runtime.plugin" / "plugin.json",
-                plugin_id="ai.branespace.runtime_fixture",
+                plugin_id=plugin_id,
                 entrypoints={"python": f"{module_name}:Plugin"},
             )
             sys.path.insert(0, tmpdir)
             try:
-                discovery = discover_source_plugins([root])
+                yield root
             finally:
                 sys.path.remove(tmpdir)
+        self.assertNotIn(module_name, sys.modules)
+
+    def test_source_discovery_does_not_import_runtime_entrypoints(self) -> None:
+        with self._runtime_trap(
+            "fixture_runtime_should_not_import", "ai.branespace.runtime_fixture"
+        ) as root:
+            discovery = discover_source_plugins([root])
 
         self.assertEqual(discovery.errors, ())
         self.assertEqual(discovery.conflicts, ())
@@ -301,7 +314,6 @@ class PluginSourceCatalogTests(unittest.TestCase):
             [record.manifest.id for record in discovery.records],
             ["ai.branespace.runtime_fixture"],
         )
-        self.assertNotIn(module_name, sys.modules)
 
     def test_activation_candidate_revalidates_source_manifest_for_activation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -325,25 +337,12 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertIn("entrypoints must not be empty", candidate.validation_error)
 
     def test_activation_candidate_does_not_import_runtime_entrypoint(self) -> None:
-        module_name = "fixture_activation_runtime_should_not_import"
-        sys.modules.pop(module_name, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir) / "plugins"
-            runtime_module = Path(tmpdir) / f"{module_name}.py"
-            runtime_module.write_text(
-                "raise AssertionError('runtime imported')\n", encoding="utf-8"
-            )
-            write_manifest(
-                root / "runtime.plugin" / "plugin.json",
-                plugin_id="ai.branespace.activation_runtime_fixture",
-                entrypoints={"python": f"{module_name}:Plugin"},
-            )
-            sys.path.insert(0, tmpdir)
-            try:
-                discovery = discover_source_plugins([root])
-                candidates = discover_activation_manifest_candidates(discovery)
-            finally:
-                sys.path.remove(tmpdir)
+        with self._runtime_trap(
+            "fixture_activation_runtime_should_not_import",
+            "ai.branespace.activation_runtime_fixture",
+        ) as root:
+            discovery = discover_source_plugins([root])
+            candidates = discover_activation_manifest_candidates(discovery)
 
         self.assertEqual(discovery.errors, ())
         self.assertEqual(discovery.conflicts, ())
@@ -352,12 +351,21 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(candidate.plugin_id, "ai.branespace.activation_runtime_fixture")
         self.assertIsNotNone(candidate.manifest)
         self.assertIsNone(candidate.validation_error)
-        self.assertNotIn(module_name, sys.modules)
 
     def test_activation_candidate_reports_missing_declared_migration_file(self) -> None:
+        self._check_migration(present=False)
+
+    def test_activation_candidate_accepts_existing_declared_migration_file(self) -> None:
+        self._check_migration(present=True)
+
+    def _check_migration(self, *, present: bool) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir) / "plugins"
             manifest_path = root / "migrating.plugin" / "plugin.json"
+            migration_path = manifest_path.parent / "migrations" / "001_init.sql"
+            if present:
+                migration_path.parent.mkdir(parents=True)
+                migration_path.write_text("-- migration placeholder\n", encoding="utf-8")
             write_manifest(
                 manifest_path,
                 plugin_id="ai.branespace.migrating",
@@ -375,34 +383,8 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertIsNotNone(candidate.manifest)
         self.assertIsNone(candidate.validation_error)
         self.assertEqual(
-            candidate.missing_migration_paths,
-            (str((manifest_path.parent / "migrations" / "001_init.sql").resolve()),),
+            candidate.missing_migration_paths, () if present else (str(migration_path.resolve()),)
         )
-
-    def test_activation_candidate_accepts_existing_declared_migration_file(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir) / "plugins"
-            manifest_path = root / "migrating.plugin" / "plugin.json"
-            migration_path = manifest_path.parent / "migrations" / "001_init.sql"
-            migration_path.parent.mkdir(parents=True)
-            migration_path.write_text("-- migration placeholder\n", encoding="utf-8")
-            write_manifest(
-                manifest_path,
-                plugin_id="ai.branespace.migrating",
-                entrypoints={"python": "fixture_runtime:Plugin"},
-                migrations=("migrations/001_init.sql",),
-            )
-
-            discovery = discover_source_plugins([root])
-            candidates = discover_activation_manifest_candidates(discovery)
-
-        self.assertEqual(discovery.errors, ())
-        self.assertEqual(discovery.conflicts, ())
-        self.assertEqual(len(candidates), 1)
-        candidate = candidates[0]
-        self.assertIsNotNone(candidate.manifest)
-        self.assertIsNone(candidate.validation_error)
-        self.assertEqual(candidate.missing_migration_paths, ())
 
     def test_declared_source_capabilities_are_not_active_providers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -422,6 +404,22 @@ class PluginSourceCatalogTests(unittest.TestCase):
         )
         self.assertEqual(active_registry.providers_for("fixture.fake.run"), ())
 
+    def _repository_record(self, plugin_id: str) -> SourcePluginRecord:
+        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
+        records_by_id = {record.manifest.id: record for record in discovery.records}
+
+        self.assertEqual(discovery.errors, ())
+        self.assertEqual(discovery.conflicts, ())
+        self.assertIn(plugin_id, records_by_id)
+        return records_by_id[plugin_id]
+
+    def _assert_inert(self, manifest: PluginManifest) -> None:
+        self.assertEqual(manifest.entrypoints, {})
+        self.assertEqual(manifest.capabilities.provides, ())
+        self.assertEqual(manifest.capabilities.requires, ())
+        self.assertEqual(manifest.streams, ())
+        self.assertEqual(manifest.migrations, ())
+
     def test_repository_core_settings_manifest_is_source_discoverable(self) -> None:
         discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
 
@@ -434,25 +432,16 @@ class PluginSourceCatalogTests(unittest.TestCase):
     def test_repository_core_settings_declares_source_only_settings_schema(
         self,
     ) -> None:
-        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
-
-        records_by_id = {record.manifest.id: record for record in discovery.records}
-        manifest = records_by_id["ai.branespace.core.settings"].manifest
+        manifest = self._repository_record("ai.branespace.core.settings").manifest
         settings_catalog = DeclaredPluginSettingsSchemaCatalog.from_manifests(
             [manifest],
         )
 
-        self.assertEqual(discovery.errors, ())
-        self.assertEqual(discovery.conflicts, ())
-        self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(manifest.capabilities.requires, ())
+        self._assert_inert(manifest)
         self.assertEqual(manifest.brane_types, ())
         self.assertEqual(manifest.relation_types, ())
         self.assertEqual(manifest.event_types, ())
         self.assertEqual(manifest.projections, ())
-        self.assertEqual(manifest.streams, ())
-        self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, CORE_SETTINGS_SOURCE_ONLY_SCHEMA)
         self.assertEqual(settings_catalog.count(), 1)
         self.assertEqual(
@@ -468,25 +457,18 @@ class PluginSourceCatalogTests(unittest.TestCase):
     def test_repository_core_models_declares_source_only_model_contracts(
         self,
     ) -> None:
-        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
-
-        records_by_id = {record.manifest.id: record for record in discovery.records}
-
-        self.assertEqual(discovery.errors, ())
-        self.assertEqual(discovery.conflicts, ())
-        self.assertIn(CORE_MODELS_PLUGIN_ID, records_by_id)
-        manifest = records_by_id[CORE_MODELS_PLUGIN_ID].manifest
+        record = self._repository_record(CORE_MODELS_PLUGIN_ID)
+        manifest = record.manifest
         capability_catalog = CapabilityCatalog.from_manifests([manifest])
         capability_contract_catalog = DeclaredCapabilityContractCatalog.from_source_records(
-            [records_by_id[CORE_MODELS_PLUGIN_ID]]
+            [record]
         )
         metadata_facet_catalog = DeclaredPluginMetadataFacetSchemaCatalog.from_manifests(
             [manifest],
         )
         active_registry = ActiveCapabilityRegistry()
 
-        self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.capabilities.provides, ())
+        self._assert_inert(manifest)
         self.assertEqual(len(manifest.capabilities.contracts), 10)
         self.assertEqual(
             tuple(contract.contract_id for contract in manifest.capabilities.contracts),
@@ -503,7 +485,6 @@ class PluginSourceCatalogTests(unittest.TestCase):
                 "model.infer.contextual_tools.v4",
             ),
         )
-        self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.brane_types, ())
         self.assertEqual(
             manifest.relation_types,
@@ -511,8 +492,6 @@ class PluginSourceCatalogTests(unittest.TestCase):
         )
         self.assertEqual(manifest.event_types, ())
         self.assertEqual(manifest.projections, ())
-        self.assertEqual(manifest.streams, ())
-        self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
         self.assertEqual(len(manifest.metadata_facet_schemas), 1)
         metadata_facet_schema = manifest.metadata_facet_schemas[0]
@@ -573,21 +552,13 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(active_registry.providers_for(MODEL_EMBED_CAPABILITY), ())
 
     def test_repository_core_memory_declares_source_only_memory_contracts(self) -> None:
-        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
-        records_by_id = {record.manifest.id: record for record in discovery.records}
-
-        self.assertEqual(discovery.errors, ())
-        self.assertEqual(discovery.conflicts, ())
-        self.assertIn(CORE_MEMORY_PLUGIN_ID, records_by_id)
-        record = records_by_id[CORE_MEMORY_PLUGIN_ID]
+        record = self._repository_record(CORE_MEMORY_PLUGIN_ID)
         manifest = record.manifest
         capability_catalog = CapabilityCatalog.from_manifests([manifest])
         contract_catalog = DeclaredCapabilityContractCatalog.from_source_records([record])
         active_registry = ActiveCapabilityRegistry()
 
-        self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(manifest.capabilities.requires, ())
+        self._assert_inert(manifest)
         self.assertEqual(
             tuple(contract.contract_id for contract in manifest.capabilities.contracts),
             (
@@ -602,8 +573,6 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(manifest.relation_types, ())
         self.assertEqual(manifest.event_types, ())
         self.assertEqual(manifest.projections, ())
-        self.assertEqual(manifest.streams, ())
-        self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
         self.assertEqual(contract_catalog.package_count(), 5)
         for capability_name in MEMORY_CAPABILITIES:
@@ -614,26 +583,15 @@ class PluginSourceCatalogTests(unittest.TestCase):
     def test_repository_core_context_assembly_stays_inert_and_provider_free(
         self,
     ) -> None:
-        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
-
-        records_by_id = {record.manifest.id: record for record in discovery.records}
-
-        self.assertEqual(discovery.errors, ())
-        self.assertEqual(discovery.conflicts, ())
-        self.assertIn(CORE_CONTEXT_ASSEMBLY_PLUGIN_ID, records_by_id)
-        manifest = records_by_id[CORE_CONTEXT_ASSEMBLY_PLUGIN_ID].manifest
+        manifest = self._repository_record(CORE_CONTEXT_ASSEMBLY_PLUGIN_ID).manifest
         capability_catalog = CapabilityCatalog.from_manifests([manifest])
         active_registry = ActiveCapabilityRegistry()
 
-        self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(manifest.capabilities.requires, ())
+        self._assert_inert(manifest)
         self.assertEqual(manifest.brane_types, ())
         self.assertEqual(manifest.relation_types, ())
         self.assertEqual(manifest.event_types, ())
         self.assertEqual(manifest.projections, ())
-        self.assertEqual(manifest.streams, ())
-        self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
         for capability_name in CORE_CONTEXT_ASSEMBLY_CAPABILITIES:
             with self.subTest(capability_name=capability_name):
@@ -650,19 +608,10 @@ class PluginSourceCatalogTests(unittest.TestCase):
     def test_repository_core_artifacts_declares_source_only_artifact_contracts(
         self,
     ) -> None:
-        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
-
-        records_by_id = {record.manifest.id: record for record in discovery.records}
-
-        self.assertEqual(discovery.errors, ())
-        self.assertEqual(discovery.conflicts, ())
-        self.assertIn(CORE_ARTIFACTS_PLUGIN_ID, records_by_id)
-        manifest = records_by_id[CORE_ARTIFACTS_PLUGIN_ID].manifest
+        manifest = self._repository_record(CORE_ARTIFACTS_PLUGIN_ID).manifest
         contract_catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
 
-        self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(manifest.capabilities.requires, ())
+        self._assert_inert(manifest)
         self.assertEqual(
             manifest.brane_types,
             (
@@ -679,8 +628,6 @@ class PluginSourceCatalogTests(unittest.TestCase):
         )
         self.assertEqual(manifest.event_types, ())
         self.assertEqual(manifest.projections, ())
-        self.assertEqual(manifest.streams, ())
-        self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
         self.assertEqual(
             [
@@ -723,21 +670,12 @@ class PluginSourceCatalogTests(unittest.TestCase):
     def test_repository_core_conversations_declares_source_only_conversation_contracts(
         self,
     ) -> None:
-        discovery = discover_source_plugins([PROJECT_ROOT / "plugins"])
-
-        records_by_id = {record.manifest.id: record for record in discovery.records}
-
-        self.assertEqual(discovery.errors, ())
-        self.assertEqual(discovery.conflicts, ())
-        self.assertIn(CORE_CONVERSATIONS_PLUGIN_ID, records_by_id)
-        record = records_by_id[CORE_CONVERSATIONS_PLUGIN_ID]
+        record = self._repository_record(CORE_CONVERSATIONS_PLUGIN_ID)
         manifest = record.manifest
         contract_catalog = DeclaredPluginContractCatalog.from_manifests([manifest])
         capability_contracts = DeclaredCapabilityContractCatalog.from_source_records([record])
 
-        self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(manifest.capabilities.requires, ())
+        self._assert_inert(manifest)
         channel_capabilities = (
             "channel.inspect",
             "channel.receive_text",
@@ -765,8 +703,6 @@ class PluginSourceCatalogTests(unittest.TestCase):
         self.assertEqual(manifest.relation_types, CORE_CONVERSATION_RELATION_TYPES)
         self.assertEqual(manifest.event_types, CORE_CONVERSATION_EVENT_TYPES)
         self.assertEqual(manifest.projections, CORE_CONVERSATION_PROJECTIONS)
-        self.assertEqual(manifest.streams, ())
-        self.assertEqual(manifest.migrations, ())
         self.assertEqual(manifest.settings_schema, {})
         expected_names = (
             (PluginContractKind.BRANE_TYPE, CORE_CONVERSATION_BRANE_TYPES),
