@@ -45,6 +45,7 @@ from branespace.kernel.domain.models.model_inference import (
 from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.models.inference_invocations import (
     invoke_context_handler_for_scope_test,
     write_many_model_provider_fixture,
@@ -65,7 +66,6 @@ from tests.support.models.inference_provider import (
     write_model_caller_fixture,
     write_model_provider_fixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
@@ -91,15 +91,8 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             selected_provider_id = provider_ids[-1]
             write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                MODEL_CALLER_PLUGIN_ID,
-                plugin_source_root,
+            activate_capability_fixtures(
+                app_home, plugin_source_root, (MODEL_PROVIDER_PLUGIN_ID, MODEL_CALLER_PLUGIN_ID)
             )
             grant_scoped_model_infer(
                 app_home,
