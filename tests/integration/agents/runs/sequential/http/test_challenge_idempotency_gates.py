@@ -147,14 +147,6 @@ def _prepare_and_approve(
     return result
 
 
-def _cancellation_command() -> SequentialHttpCancellationCommand:
-    return SequentialHttpCancellationCommand(
-        job_id=custody._id(3),
-        run_id=custody._id(4),
-        expected_delegation_revision=1,
-    )
-
-
 class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
     def _approved_challenge(self, behavior: custody._Behavior):
         manager = custody._manager(behavior)
@@ -349,7 +341,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
                 reservation=start_reservation,
             )
             self.assertTrue(behavior.start_entered.wait(1.0))
-            command = _cancellation_command()
+            command = custody._cancellation_command()
             first = custody._preflight_cancellation(manager, command, "cancel-gate-first")
             second = custody._preflight_cancellation(manager, command, "cancel-gate-second")
             fresh_first = custody._reserve_cancellation(coordinator, first, "cancel-gate-first")
@@ -382,7 +374,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         )
         manager = custody._manager(behavior, cancellation_preflight_reader=reader)
         self.addCleanup(custody._safe_close, manager)
-        command = _cancellation_command()
+        command = custody._cancellation_command()
         preflight = custody._preflight_cancellation(manager, command, "terminal-without-owner")
         with tempfile.TemporaryDirectory() as tmpdir:
             reservation = custody._reserve_cancellation(
@@ -407,7 +399,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         )
         manager = custody._manager(behavior, cancellation_preflight_reader=reader)
         self.addCleanup(custody._safe_close, manager)
-        command = _cancellation_command()
+        command = custody._cancellation_command()
         preflight = custody._preflight_cancellation(manager, command, "lost-owner-cancel")
         self.assertIs(
             preflight.durable_state,
@@ -429,7 +421,7 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
     def test_unavailable_or_mismatched_durable_read_cannot_mint_preflight(self) -> None:
         preparation = custody._preparation(web=True)
         behavior = custody._Behavior(preparation)
-        command = _cancellation_command()
+        command = custody._cancellation_command()
         unavailable = custody._manager(
             behavior,
             cancellation_preflight_reader=FakeSequentialHttpCancellationPreflightReader(

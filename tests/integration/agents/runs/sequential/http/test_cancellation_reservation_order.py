@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
@@ -33,7 +32,6 @@ from tests.integration.agents.runs.sequential.http import challenge_custody_fixt
 from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _AUTHORITY_SCOPE = "app_home:/tmp/brane"
 _NOW = "2026-08-02T12:00:00Z"
@@ -94,9 +92,7 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
     def test_live_duplicate_retries_never_acquire_preflight_and_fresh_still_cancels(
         self,
     ) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        home = initialized_home(Path(temporary.name))
+        idempotency = custody._idempotency(self.enterContext(tempfile.TemporaryDirectory()))
         preparation = custody._preparation(web=True)
         behavior = custody._Behavior(preparation, block_start=True)
         manager_reader = FakeSequentialHttpCancellationPreflightReader(delegation_id=custody._id(5))
@@ -118,11 +114,8 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
             result,
             idempotency_key="retention-live-start",
         )
-        command = _cancellation_command()
+        command = custody._cancellation_command()
         durable_reader = FakeSequentialHttpCancellationPreflightReader(delegation_id=custody._id(5))
-        idempotency = SequentialHttpIdempotencyCoordinator(
-            storage_provider=sqlite_storage_provider(home)
-        )
         value = _cancellation_input(command)
         idempotency.reserve_cancellation(
             value=value,
@@ -178,9 +171,7 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
         self.assertTrue(manager.close().complete)
 
     def test_nonlive_duplicate_and_conflict_retries_never_fill_preflight_pool(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        home = initialized_home(Path(temporary.name))
+        idempotency = custody._idempotency(self.enterContext(tempfile.TemporaryDirectory()))
         preparation = custody._preparation(web=True)
         behavior = custody._Behavior(preparation)
         manager_reader = FakeSequentialHttpCancellationPreflightReader(
@@ -192,14 +183,11 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
             cancellation_preflight_reader=manager_reader,
         )
         self.addCleanup(custody._safe_close, manager)
-        command = _cancellation_command()
+        command = custody._cancellation_command()
         value = _cancellation_input(command)
         durable_reader = FakeSequentialHttpCancellationPreflightReader(
             delegation_id=custody._id(5),
             state=SequentialHttpCancellationDurablePreflightState.ALREADY_TERMINAL,
-        )
-        idempotency = SequentialHttpIdempotencyCoordinator(
-            storage_provider=sqlite_storage_provider(home)
         )
         idempotency.reserve_cancellation(
             value=value,
@@ -270,14 +258,6 @@ def _coordinator(
         start_preflight_reader=_UnusedStartPreflightReader(),
         cancellation_preflight_reader=durable_reader,
         timestamp_now=_Clock(),
-    )
-
-
-def _cancellation_command() -> SequentialHttpCancellationCommand:
-    return SequentialHttpCancellationCommand(
-        job_id=custody._id(3),
-        run_id=custody._id(4),
-        expected_delegation_revision=1,
     )
 
 

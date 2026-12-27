@@ -632,6 +632,14 @@ def _reserve_start(
     )
 
 
+def _cancellation_command() -> SequentialHttpCancellationCommand:
+    return SequentialHttpCancellationCommand(
+        job_id=_id(3),
+        run_id=_id(4),
+        expected_delegation_revision=1,
+    )
+
+
 def _preflight_cancellation(manager, command, key: str) -> SequentialHttpCancellationPreflight:
     return manager.preflight_cancellation(
         command=command, verified_authority_scope="app_home:/tmp/brane", idempotency_key=key

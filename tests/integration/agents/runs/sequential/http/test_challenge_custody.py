@@ -13,7 +13,6 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.activit
     _bind_sequential_agent_activity_sink,
 )
 from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
-    SequentialHttpCancellationCommand,
     SequentialHttpChallengeAbandonReason,
     SequentialHttpChallengeCustodyManager,
     SequentialHttpChallengeOwnerShutdownError,
@@ -36,6 +35,7 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
     _TOKEN,
     _Behavior,
+    _cancellation_command,
     _cancellation_preflight_and_reservation,
     _FakeOwnerFactory,
     _id,
@@ -103,11 +103,7 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
                 operation_result.state,
                 SequentialHttpOperationApprovalDecisionState.APPROVED,
             )
-            cancellation_command = SequentialHttpCancellationCommand(
-                job_id=_id(3),
-                run_id=_id(4),
-                expected_delegation_revision=1,
-            )
+            cancellation_command = _cancellation_command()
             cancellation_preflight, cancellation_reservation = (
                 _cancellation_preflight_and_reservation(
                     manager,
