@@ -34,6 +34,16 @@ PLUGIN_ID = "ai.example.agent"
 PROVIDER_ID = "ai.example.agent.default"
 SECOND_PROVIDER_ID = "ai.example.agent.second"
 PROFILE = AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE
+LIVE_SINGLE_MOVE_PROFILES = (
+    AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+)
+RETIRED_ARTIFACT_PROFILES = (
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+)
 MANIFEST_DIGEST = "sha256:" + ("1" * 64)
 EXPECTED_REQUIREMENT_DIGEST = (
     "sha256:e3d0f7585205bbd27f4e6d81e4f9f7857c22679720089042b970d7a893339057"
@@ -52,10 +62,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
     def test_registration_materializes_exact_closed_requirement_and_digest(self) -> None:
         context = registered_agent_context()
 
-        context.declare_agent_run_model_requirement(
-            provider_id=PROVIDER_ID,
-            execution_profile=PROFILE,
-        )
+        declare_agent_requirement(context)
 
         self.assertEqual(len(context.agent_run_model_requirements), 1)
         requirement = context.agent_run_model_requirements[0]
@@ -77,10 +84,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
     def test_registration_rejects_missing_or_non_agent_provider(self) -> None:
         missing = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
         with self.assertRaisesRegex(CapabilityRegistrationError, "not registered exactly once"):
-            missing.declare_agent_run_model_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_agent_requirement(missing)
 
         non_agent = RuntimeRegistrationContext(plugin_id=PLUGIN_ID)
         non_agent.provide_capability(
@@ -90,10 +94,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
             handler=context_handler,
         )
         with self.assertRaisesRegex(CapabilityRegistrationError, "must provide agent.run"):
-            non_agent.declare_agent_run_model_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_agent_requirement(non_agent)
 
     def test_registration_rejects_low_risk_missing_or_legacy_handler(self) -> None:
         cases = (
@@ -106,10 +107,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
                 self.subTest(expected_detail=expected_detail),
                 self.assertRaisesRegex(CapabilityRegistrationError, expected_detail),
             ):
-                context.declare_agent_run_model_requirement(
-                    provider_id=PROVIDER_ID,
-                    execution_profile=PROFILE,
-                )
+                declare_agent_requirement(context)
 
     def test_registration_rejects_unsupported_profile_and_duplicate(self) -> None:
         context = registered_agent_context()
@@ -119,26 +117,14 @@ class AgentRunModelRequirementTests(unittest.TestCase):
                 execution_profile="agent.run.unsupported.v1",
             )
 
-        context.declare_agent_run_model_requirement(
-            provider_id=PROVIDER_ID,
-            execution_profile=PROFILE,
-        )
+        declare_agent_requirement(context)
         with self.assertRaisesRegex(CapabilityRegistrationError, "already declared"):
-            context.declare_agent_run_model_requirement(
-                provider_id=PROVIDER_ID,
-                execution_profile=PROFILE,
-            )
+            declare_agent_requirement(context)
 
     def test_registration_accepts_all_live_single_move_profiles_for_one_provider(self) -> None:
         context = registered_agent_context()
 
-        profiles = (
-            AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
-            AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-        )
-        for profile in profiles:
+        for profile in LIVE_SINGLE_MOVE_PROFILES:
             context.declare_agent_run_model_requirement(
                 provider_id=PROVIDER_ID,
                 execution_profile=profile,
@@ -149,16 +135,13 @@ class AgentRunModelRequirementTests(unittest.TestCase):
                 requirement.execution_profile
                 for requirement in context.agent_run_model_requirements
             ),
-            profiles,
+            LIVE_SINGLE_MOVE_PROFILES,
         )
 
     def test_registration_rejects_retired_artifact_authoring_profiles(self) -> None:
         context = registered_agent_context()
 
-        for profile in (
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
-        ):
+        for profile in RETIRED_ARTIFACT_PROFILES:
             with (
                 self.subTest(profile=profile),
                 self.assertRaisesRegex(CapabilityRegistrationError, "profile is not supported"),
@@ -169,10 +152,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
                 )
 
     def test_loading_rejects_privately_staged_retired_profile(self) -> None:
-        for profile in (
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
-        ):
+        for profile in RETIRED_ARTIFACT_PROFILES:
             with self.subTest(profile=profile):
 
                 def register(
@@ -197,16 +177,9 @@ class AgentRunModelRequirementTests(unittest.TestCase):
                 )
 
     def test_loading_accepts_all_live_single_move_profiles_for_one_provider(self) -> None:
-        profiles = (
-            AGENT_RUN_SINGLE_MOVE_MODEL_ONLY_EXECUTION_PROFILE,
-            AGENT_RUN_SINGLE_MOVE_CONTEXTUAL_EXECUTION_PROFILE,
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-        )
-
         def register(context: RuntimeRegistrationContext) -> None:
             register_agent_provider(context)
-            for profile in profiles:
+            for profile in LIVE_SINGLE_MOVE_PROFILES:
                 context.declare_agent_run_model_requirement(
                     provider_id=PROVIDER_ID,
                     execution_profile=profile,
@@ -217,7 +190,7 @@ class AgentRunModelRequirementTests(unittest.TestCase):
         self.assertIs(loaded[0].state, PluginRuntimeLoadState.LOADED)
         self.assertEqual(
             tuple(requirement.execution_profile for requirement in loaded[8]),
-            profiles,
+            LIVE_SINGLE_MOVE_PROFILES,
         )
 
     def test_loading_stages_and_publishes_exact_requirement(self) -> None:
