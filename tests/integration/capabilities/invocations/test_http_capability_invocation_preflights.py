@@ -119,12 +119,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
         self.assertEqual(provider.risk_class, "low")
         self.assertTrue(provider.handler_registered)
 
-    def test_preflight_endpoint_returns_ready_preflight_response(self) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-
-        with _mounted_client(app_home) as client:
-            response = client.get(PREFLIGHT, params=PROBE)
-
+    def _assert_ready_preflight_response(self, response, app_home: Path) -> None:
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
             response.json(),
@@ -373,6 +368,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
             before_event_ids = event_ids(app_home)
 
             baseline_response = client.get(PREFLIGHT, params=PROBE)
+            self._assert_ready_preflight_response(baseline_response, app_home)
             unsupported_response = client.get(
                 PREFLIGHT,
                 params={
@@ -385,7 +381,6 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
 
             self.assertEqual(event_ids(app_home), before_event_ids)
 
-        self.assertEqual(baseline_response.status_code, 200)
         self.assertEqual(unsupported_response.status_code, 200)
         self.assertEqual(unsupported_response.json(), baseline_response.json())
         body = unsupported_response.json()
