@@ -88,6 +88,21 @@ _HANDLER_SOURCE = (
 )
 
 
+@contextmanager
+def _preparation_fixture(*, memory_mode: str = "disabled") -> Iterator[SequentialRuntimeFixture]:
+    with (
+        tempfile.TemporaryDirectory() as temporary,
+        sequential_runtime_fixture(
+            Path(temporary),
+            handler_source=_HANDLER_SOURCE,
+            goal_text=_PRIVATE_GOAL,
+            memory_mode=memory_mode,
+            with_response_construction_provider=True,
+        ) as fixture,
+    ):
+        yield fixture
+
+
 class _ApprovingTerminal:
     def __enter__(self) -> _ApprovingTerminal:
         return self
@@ -112,15 +127,7 @@ class _ApprovingTerminal:
 
 class SequentialResponseConstructionPreparationTests(unittest.TestCase):
     def test_zero_one_and_repeated_stages_keep_exact_order_and_same_computer(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
-        ):
+        with _preparation_fixture() as fixture:
             for provider_ids in (
                 (),
                 (RESPONSE_CONSTRUCTION_PROVIDER_ID,),
@@ -222,15 +229,7 @@ class SequentialResponseConstructionPreparationTests(unittest.TestCase):
                         result.attempt.settle_cleanup()
 
     def test_preflight_and_cross_family_fail_before_token_without_reveal(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
-        ):
+        with _preparation_fixture() as fixture:
             with patch.object(SequentialRunChallengeToken, "generate") as generate:
                 missing = _prepare(
                     fixture,
@@ -248,15 +247,7 @@ class SequentialResponseConstructionPreparationTests(unittest.TestCase):
                 self.assertNotIn("missing.response_provider", repr(result))
 
     def test_copied_plan_from_another_resource_is_rejected_content_free(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
-        ):
+        with _preparation_fixture() as fixture:
             exact_builder = preparation_module._prepare_result_and_computer_plan
 
             def copied_plan(**values: object):
@@ -282,15 +273,7 @@ class SequentialResponseConstructionPreparationTests(unittest.TestCase):
             self.assertNotIn(_PRIVATE_TOKEN, repr(result))
 
     def test_claim_rejects_cross_surface_with_fixed_traceback_and_remains_revocable(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
-        ):
+        with _preparation_fixture() as fixture:
             result = _prepare(fixture)
             prepared = result.attempt.claim_prepared()
             equal_but_unowned = _SequentialPreparationSurface(
@@ -343,16 +326,7 @@ class SequentialResponseConstructionPreparationTests(unittest.TestCase):
 
 @contextmanager
 def _arranged_bound_response_construction() -> Iterator[_BoundApprovalArrangement]:
-    with (
-        tempfile.TemporaryDirectory() as temporary,
-        sequential_runtime_fixture(
-            Path(temporary),
-            handler_source=_HANDLER_SOURCE,
-            goal_text=_PRIVATE_GOAL,
-            memory_mode="bound",
-            with_response_construction_provider=True,
-        ) as fixture,
-    ):
+    with _preparation_fixture(memory_mode="bound") as fixture:
         preparation = _prepare(
             fixture,
             provider_ids=(RESPONSE_CONSTRUCTION_PROVIDER_ID,),

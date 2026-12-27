@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from datetime import timedelta
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge_contracts import (
@@ -40,8 +38,8 @@ from tests.integration.agents.runs.response_construction.http.test_approval_sour
     _PREDICATES,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
-    _HANDLER_SOURCE,
     _PRIVATE_GOAL,
+    _preparation_fixture,
     _selection,
 )
 from tests.integration.agents.runs.sequential.admission.test_http_preparation import (
@@ -51,7 +49,6 @@ from tests.integration.agents.runs.sequential.admission.test_http_preparation im
 from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
-    sequential_runtime_fixture,
 )
 from tests.support.agents.storage_inspection.commands import (
     SQLiteSequentialHttpDurableMetadataAdapter,
@@ -66,13 +63,7 @@ from tests.support.secrets.recording_vault import RecordingReadWriteVault
 class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
     def test_real_prepare_approval_classification_preflight_and_retryable_close(self) -> None:
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
+            _preparation_fixture() as fixture,
             _web_presenter(fixture) as presenter,
             patch.object(
                 owner_module,
@@ -129,15 +120,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
             self.assertTrue(owner._closed)
 
     def test_owner_can_close_before_preparation_without_losing_scope(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
-        ):
+        with _preparation_fixture() as fixture:
             owner = ProductionSequentialHttpResponseConstructionChallengeOwnerFactory(
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
@@ -157,13 +140,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
 
     def test_close_reconciles_transferred_registration_after_publish_return_loss(self) -> None:
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
+            _preparation_fixture() as fixture,
             _web_presenter(fixture) as presenter,
             patch.object(
                 owner_module,
@@ -202,13 +179,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
 
     def test_close_reconciles_ready_source_after_prepare_result_revalidation_failure(self) -> None:
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
+            _preparation_fixture() as fixture,
             _web_presenter(fixture) as presenter,
             patch.object(
                 owner_module,
@@ -245,13 +216,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
 
     def test_cleanup_required_close_retries_attempt_before_abandon_and_scope_revoke(self) -> None:
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
+            _preparation_fixture() as fixture,
             _web_presenter(fixture) as presenter,
             patch.object(
                 owner_module,

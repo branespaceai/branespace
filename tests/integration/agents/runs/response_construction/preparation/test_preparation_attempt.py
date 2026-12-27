@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager
-from pathlib import Path
+from contextlib import ExitStack
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
@@ -38,13 +36,11 @@ from branespace.app.services.extensions.runtime.computer import (
     computer_mounts as computer_mounts_module,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
-    _HANDLER_SOURCE,
-    _PRIVATE_GOAL,
+    _preparation_fixture,
     _prepare,
 )
 from tests.support.agents.sequential.runtime import (
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
-    sequential_runtime_fixture,
 )
 
 
@@ -63,21 +59,6 @@ class _DenyingTerminal:
     ) -> bool:
         del display_bytes, expected_phrase
         return False
-
-
-@contextmanager
-def _fixture(*, memory_mode: str = "disabled"):
-    with (
-        tempfile.TemporaryDirectory() as temporary,
-        sequential_runtime_fixture(
-            Path(temporary),
-            handler_source=_HANDLER_SOURCE,
-            goal_text=_PRIVATE_GOAL,
-            memory_mode=memory_mode,
-            with_response_construction_provider=True,
-        ) as fixture,
-    ):
-        yield fixture
 
 
 def _prepare_bound(fixture):
@@ -114,7 +95,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
         return captured[0]
 
     def test_outer_constructor_deposit_interrupt_remains_attempt_owned(self) -> None:
-        with _fixture(memory_mode="bound") as fixture:
+        with _preparation_fixture(memory_mode="bound") as fixture:
             outer = self._interrupt_publication(
                 fixture,
                 memory_handoff_module,
@@ -128,7 +109,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
             )
 
     def test_nested_memory_publication_interrupt_remains_attempt_owned(self) -> None:
-        with _fixture(memory_mode="bound") as fixture:
+        with _preparation_fixture(memory_mode="bound") as fixture:
             preparation = self._interrupt_publication(
                 fixture,
                 memory_preparation_module,
@@ -140,7 +121,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
             self.assertEqual(preparation._owned, [])
 
     def test_memory_initial_owner_publication_interrupt_is_revoked(self) -> None:
-        with _fixture(memory_mode="bound") as fixture:
+        with _preparation_fixture(memory_mode="bound") as fixture:
             owner = self._interrupt_publication(
                 fixture,
                 memory_preparation_module,
@@ -151,7 +132,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
             self.assertEqual(owner._state, "revoked")
 
     def test_memory_initial_owner_constructor_deposit_interrupt_is_revoked(self) -> None:
-        with _fixture(memory_mode="bound") as fixture:
+        with _preparation_fixture(memory_mode="bound") as fixture:
             owner = self._interrupt_publication(
                 fixture,
                 memory_handoff_module,
@@ -162,7 +143,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
             self.assertEqual(owner._state, "revoked")
 
     def test_generation_fence_claim_return_interrupt_releases_source_fence(self) -> None:
-        with _fixture(memory_mode="bound") as fixture:
+        with _preparation_fixture(memory_mode="bound") as fixture:
             exact_claim = SequentialMemoryPrebindingAdmissionCustody._claim_finalized_pair_for_response_construction
             captured: list[object] = []
 
@@ -186,7 +167,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
                 captured[0]._require_active()
 
     def test_memory_cleanup_failure_keeps_same_attempt_retryable(self) -> None:
-        with _fixture(memory_mode="bound") as fixture:
+        with _preparation_fixture(memory_mode="bound") as fixture:
             exact_publish = memory_preparation_module._publish_response_construction_memory_preparation_from_source
             exact_revoke = _SequentialBoundMemoryPreparation._revoke_for_response_construction_preparation_handoff
             failed_once = False
@@ -231,7 +212,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
             self.assertEqual(invocation.attempt._state, "cleaned")
 
     def test_catalog_publication_interrupt_revokes_or_quarantines_exact_raw(self) -> None:
-        with _fixture() as fixture:
+        with _preparation_fixture() as fixture:
             raw = self._interrupt_publication(
                 fixture,
                 computer_mounts_module,
@@ -243,7 +224,7 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
             self.assertIsNot(catalog._preparations.get(id(raw)), raw)
 
     def test_registration_ack_requires_transferred_and_resumes_cleanup(self) -> None:
-        with _fixture() as fixture, ExitStack() as challenge:
+        with _preparation_fixture() as fixture, ExitStack() as challenge:
             invocation = _prepare(fixture)
             try:
                 prepared = invocation.attempt.claim_prepared()

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from datetime import timedelta
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
@@ -36,8 +34,8 @@ from tests.integration.agents.runs.response_construction.http.test_approval_sour
     _later,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
-    _HANDLER_SOURCE,
     _PRIVATE_GOAL,
+    _preparation_fixture,
     _selection,
 )
 from tests.integration.agents.runs.sequential.admission.test_http_preparation import (
@@ -47,7 +45,6 @@ from tests.integration.agents.runs.sequential.admission.test_http_preparation im
 from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
-    sequential_runtime_fixture,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
@@ -59,13 +56,7 @@ from tests.support.secrets.recording_vault import RecordingReadWriteVault
 class SequentialResponseConstructionHttpCeremonyTests(unittest.TestCase):
     def test_exact_http_prepare_web_approval_classification_and_start_preflight(self) -> None:
         with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                goal_text=_PRIVATE_GOAL,
-                with_response_construction_provider=True,
-            ) as fixture,
+            _preparation_fixture() as fixture,
             _web_presenter(fixture) as presenter,
         ):
             surface = _http_surface(fixture, presenter=presenter)
@@ -159,13 +150,7 @@ class SequentialResponseConstructionHttpCeremonyTests(unittest.TestCase):
         for owner_type, method_name in operations:
             with (
                 self.subTest(method=method_name),
-                tempfile.TemporaryDirectory() as temporary,
-                sequential_runtime_fixture(
-                    Path(temporary),
-                    handler_source=_HANDLER_SOURCE,
-                    goal_text=_PRIVATE_GOAL,
-                    with_response_construction_provider=True,
-                ) as fixture,
+                _preparation_fixture() as fixture,
                 _web_presenter(fixture) as presenter,
             ):
                 surface = _http_surface(fixture, presenter=presenter)
