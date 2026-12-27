@@ -4,6 +4,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -47,10 +48,10 @@ OWNER = "ai.branespace.integration.mcp"
 class RemoteRegistrationTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        cls.root = Path(cls.temp.name).resolve()
+        cls.root = Path(cls.enterClassContext(tempfile.TemporaryDirectory())).resolve()
         with patch("socket.getaddrinfo", side_effect=AssertionError("registration did DNS")):
             cls.runtime, cls.handlers = load_gateway(cls.root, include_sources=True)
+        cls.enterClassContext(cls.runtime)
         cls.contributions = {
             item.plugin_id: item for item in cls.runtime.function_tool_contributions
         }
@@ -58,10 +59,6 @@ class RemoteRegistrationTests(unittest.TestCase):
             raise AssertionError(
                 [(item.plugin_id, item.state, item.detail) for item in cls.runtime.plugin_results]
             )
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
 
     def fixture(self, plugin=PLUGIN):
         contribution = self.contributions[plugin]
@@ -219,9 +216,10 @@ class RemoteRegistrationTests(unittest.TestCase):
             )
 
     def test_grouped_sources_require_explicit_replacement_and_preserve_connections(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
             root = Path(temporary).resolve()
             runtime, _ = load_gateway(root, include_sources=True)
+            stack.enter_context(runtime)
             home, catalog = root / "home", root / "plugins"
             revisions = {
                 item.plugin_id: item.runtime_artifact_revision
@@ -246,7 +244,9 @@ class RemoteRegistrationTests(unittest.TestCase):
             group.mkdir()
             for name in ("integration.mcp", "provider.mcp"):
                 (catalog / name).rename(group / name)
-            unavailable = load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            unavailable = stack.enter_context(
+                load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            )
             self.assertEqual(unavailable.provider_handlers, ())
 
             for plugin_id in (OWNER, PLUGIN):
@@ -264,7 +264,9 @@ class RemoteRegistrationTests(unittest.TestCase):
                 self.assertTrue(activated.activated, activated)
                 self.assertEqual(activated.runtime_artifact_revision, revisions[plugin_id])
 
-            restored = load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            restored = stack.enter_context(
+                load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            )
             self.assertEqual(
                 {item.capability_name for item in restored.provider_handlers},
                 {"mcp.catalog.read", "mcp.tool.invoke"},
@@ -282,9 +284,9 @@ class RemoteRegistrationTests(unittest.TestCase):
             )
 
     def test_external_repository_replacement_preserves_runtime_bytes_and_oauth_connections(self):
-        with tempfile.TemporaryDirectory() as temporary:
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
             root = Path(temporary).resolve()
-            load_gateway(root, include_sources=True)
+            stack.enter_context(load_gateway(root, include_sources=True)[0])
             home, catalog = root / "home", root / "plugins"
             shutil.copytree(
                 conformance_plugin_directory("core.connections"), catalog / "core.connections"
@@ -299,7 +301,9 @@ class RemoteRegistrationTests(unittest.TestCase):
             enable_plugin(**arguments)
             activated = activate_plugin(**arguments)
             self.assertTrue(activated.activated, activated)
-            initial = load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            initial = stack.enter_context(
+                load_plugin_runtime_providers(home=home, plugin_source_roots=(catalog,))
+            )
             revisions = {
                 item.plugin_id: item.runtime_artifact_revision
                 for item in initial.activated_manifest_digests
@@ -325,7 +329,9 @@ class RemoteRegistrationTests(unittest.TestCase):
             for name in names:
                 (catalog / name).rename(external / name)
             roots = (catalog, external)
-            unavailable = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+            unavailable = stack.enter_context(
+                load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+            )
             self.assertEqual(unavailable.provider_handlers, ())
             self.assertEqual(unavailable.authorization_profiles, ())
             self.assertEqual(unavailable.authorization_metadata_adapters, ())
@@ -342,7 +348,9 @@ class RemoteRegistrationTests(unittest.TestCase):
                     activated.runtime_artifact_revision, revisions[arguments["plugin_id"]]
                 )
 
-            restored = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+            restored = stack.enter_context(
+                load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+            )
             self.assertEqual(
                 {item.provider_id for item in restored.provider_handlers},
                 {item.provider_id for item in initial.provider_handlers},
@@ -498,8 +506,10 @@ class RemoteRegistrationTests(unittest.TestCase):
             raw = json.loads(original)
             raw["connection_types"][0]["display_name"] = "Changed source declaration"
             manifest_path.write_text(json.dumps(raw))
-            runtime = load_plugin_runtime_providers(
-                home=self.root / "home", plugin_source_roots=(self.root / "plugins",)
+            runtime = self.enterContext(
+                load_plugin_runtime_providers(
+                    home=self.root / "home", plugin_source_roots=(self.root / "plugins",)
+                )
             )
             self.assertEqual(
                 [item.plugin_id for item in runtime.function_tool_contributions], [PLUGIN]
