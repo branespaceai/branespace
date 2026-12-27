@@ -410,91 +410,55 @@ class SequentialAgentCapabilityContractPackageTests(unittest.TestCase):
         )
 
     def test_literal_digests_match_independent_standard_library_reproduction(self) -> None:
-        independently_reproduced = self._reproduce_digests(CONTRACT_ID)
+        for contract_id, package, expected in (
+            (
+                CONTRACT_ID,
+                self.package,
+                {
+                    "semantic_profile": SEMANTIC_PROFILE_DIGEST,
+                    "request_schema": REQUEST_SCHEMA_DIGEST,
+                    "response_schema": RESPONSE_SCHEMA_DIGEST,
+                    "package": CONTRACT_DIGEST,
+                },
+            ),
+            (
+                ARTIFACT_CONTRACT_ID,
+                self.artifact_package,
+                {
+                    "semantic_profile": ARTIFACT_SEMANTIC_PROFILE_DIGEST,
+                    "request_schema": ARTIFACT_REQUEST_SCHEMA_DIGEST,
+                    "response_schema": ARTIFACT_RESPONSE_SCHEMA_DIGEST,
+                    "package": ARTIFACT_CONTRACT_DIGEST,
+                },
+            ),
+            (
+                CONTEXTUAL_CONTRACT_ID,
+                self.contextual_package,
+                {
+                    "semantic_profile": CONTEXTUAL_SEMANTIC_PROFILE_DIGEST,
+                    "request_schema": CONTEXTUAL_REQUEST_SCHEMA_DIGEST,
+                    "response_schema": RESPONSE_SCHEMA_DIGEST,
+                    "package": CONTEXTUAL_CONTRACT_DIGEST,
+                },
+            ),
+            (
+                TRANSFORM_CONTRACT_ID,
+                self.transform_package,
+                {
+                    "semantic_profile": TRANSFORM_SEMANTIC_PROFILE_DIGEST,
+                    "request_schema": TRANSFORM_REQUEST_SCHEMA_DIGEST,
+                    "response_schema": TRANSFORM_RESPONSE_SCHEMA_DIGEST,
+                    "package": TRANSFORM_CONTRACT_DIGEST,
+                },
+            ),
+        ):
+            with self.subTest(contract_id=contract_id):
+                self.assertEqual(self._reproduce_digests(contract_id), expected)
+                self.assertEqual(package.semantic_profile_digest, expected["semantic_profile"])
+                self.assertEqual(package.request_schema_digest, expected["request_schema"])
+                self.assertEqual(package.response_schema_digest, expected["response_schema"])
+                self.assertEqual(package.contract_digest, expected["package"])
 
-        self.assertEqual(
-            independently_reproduced,
-            {
-                "semantic_profile": SEMANTIC_PROFILE_DIGEST,
-                "request_schema": REQUEST_SCHEMA_DIGEST,
-                "response_schema": RESPONSE_SCHEMA_DIGEST,
-                "package": CONTRACT_DIGEST,
-            },
-        )
-        self.assertEqual(self.package.semantic_profile_digest, SEMANTIC_PROFILE_DIGEST)
-        self.assertEqual(self.package.request_schema_digest, REQUEST_SCHEMA_DIGEST)
-        self.assertEqual(self.package.response_schema_digest, RESPONSE_SCHEMA_DIGEST)
-        self.assertEqual(self.package.contract_digest, CONTRACT_DIGEST)
-
-    def test_artifact_literal_digests_match_independent_reproduction(self) -> None:
-        independently_reproduced = self._reproduce_digests(ARTIFACT_CONTRACT_ID)
-
-        self.assertEqual(
-            independently_reproduced,
-            {
-                "semantic_profile": ARTIFACT_SEMANTIC_PROFILE_DIGEST,
-                "request_schema": ARTIFACT_REQUEST_SCHEMA_DIGEST,
-                "response_schema": ARTIFACT_RESPONSE_SCHEMA_DIGEST,
-                "package": ARTIFACT_CONTRACT_DIGEST,
-            },
-        )
-        self.assertEqual(
-            self.artifact_package.semantic_profile_digest,
-            ARTIFACT_SEMANTIC_PROFILE_DIGEST,
-        )
-        self.assertEqual(
-            self.artifact_package.request_schema_digest,
-            ARTIFACT_REQUEST_SCHEMA_DIGEST,
-        )
-        self.assertEqual(
-            self.artifact_package.response_schema_digest,
-            ARTIFACT_RESPONSE_SCHEMA_DIGEST,
-        )
-        self.assertEqual(
-            self.artifact_package.contract_digest,
-            ARTIFACT_CONTRACT_DIGEST,
-        )
-
-    def test_contextual_literal_digests_match_independent_reproduction(self) -> None:
-        independently_reproduced = self._reproduce_digests(CONTEXTUAL_CONTRACT_ID)
-        self.assertEqual(
-            independently_reproduced,
-            {
-                "semantic_profile": CONTEXTUAL_SEMANTIC_PROFILE_DIGEST,
-                "request_schema": CONTEXTUAL_REQUEST_SCHEMA_DIGEST,
-                "response_schema": RESPONSE_SCHEMA_DIGEST,
-                "package": CONTEXTUAL_CONTRACT_DIGEST,
-            },
-        )
-        self.assertEqual(
-            self.contextual_package.contract_digest,
-            CONTEXTUAL_CONTRACT_DIGEST,
-        )
-
-    def test_transform_literal_digests_match_independent_reproduction(self) -> None:
-        independently_reproduced = self._reproduce_digests(TRANSFORM_CONTRACT_ID)
-
-        self.assertEqual(
-            independently_reproduced,
-            {
-                "semantic_profile": TRANSFORM_SEMANTIC_PROFILE_DIGEST,
-                "request_schema": TRANSFORM_REQUEST_SCHEMA_DIGEST,
-                "response_schema": TRANSFORM_RESPONSE_SCHEMA_DIGEST,
-                "package": TRANSFORM_CONTRACT_DIGEST,
-            },
-        )
-        self.assertEqual(
-            self.transform_package.semantic_profile_digest,
-            TRANSFORM_SEMANTIC_PROFILE_DIGEST,
-        )
-        self.assertEqual(
-            self.transform_package.request_schema_digest,
-            TRANSFORM_REQUEST_SCHEMA_DIGEST,
-        )
-        self.assertEqual(
-            self.transform_package.response_schema_digest,
-            TRANSFORM_RESPONSE_SCHEMA_DIGEST,
-        )
         self.assertEqual(
             self.transform_package.contract_digest,
             AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_DIGEST,
