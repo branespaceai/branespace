@@ -43,6 +43,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     ComputerExecutionRequest,
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
+from tests.support.computer.supervision.direct import _request
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _PRESENTER_NONCE = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
@@ -54,18 +55,6 @@ _OTHER_DIGEST = "sha256:" + ("2" * 64)
 
 def _id(ordinal: int) -> str:
     return f"00000000-0000-4000-8000-{ordinal:012d}"
-
-
-def _request() -> ComputerExecutionRequest:
-    return ComputerExecutionRequest.from_payload(
-        {
-            "schema_version": 1,
-            "executable": "/bin/printf",
-            "arguments": ["%s", "hello"],
-            "cwd": "/tmp",
-        },
-        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-    )
 
 
 def _delegation(*, expires_at: str = "2026-07-26T12:10:02Z"):
@@ -102,7 +91,7 @@ def _delegation(*, expires_at: str = "2026-07-26T12:10:02Z"):
     return new_active_sequential_run_delegation(scope)
 
 
-def _cli_plan(delegation=None):
+def _cli_plan(delegation=None, *, request: ComputerExecutionRequest | None = None):
     delegation = delegation or _delegation()
     ordinal = delegation.next_allowance_ordinal
     return build_sequential_computer_operation_approval_plan(
@@ -117,13 +106,13 @@ def _cli_plan(delegation=None):
             operation_id=_id(10),
             delegation_id=_id(11),
             allowance_ordinal=ordinal,
-            request=_request(),
+            request=_request() if request is None else request,
         ),
         resource_reference=_id(5),
         presenter_session_id=None,
         presenter_nonce=_PRESENTER_NONCE,
         issued_at="2026-07-26T12:01:00Z",
-        request=_request(),
+        request=_request() if request is None else request,
     )
 
 

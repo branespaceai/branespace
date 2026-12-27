@@ -47,9 +47,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-    ComputerExecutionRequest,
     ComputerExecutionResponse,
 )
+from tests.support.computer.supervision.direct import _request
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
@@ -165,18 +165,6 @@ def _scope(*, allowance: int = 2) -> SequentialRunDelegationScope:
             "consumed_at": _CONSUMED_AT,
             "expires_at": _EXPIRES_AT,
         }
-    )
-
-
-def _request() -> ComputerExecutionRequest:
-    return ComputerExecutionRequest.from_payload(
-        {
-            "schema_version": 1,
-            "executable": "/bin/printf",
-            "arguments": ["%s", "hello"],
-            "cwd": "/tmp",
-        },
-        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     )
 
 

@@ -8,21 +8,14 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
 )
 from branespace.app.services.agents.tools.authority.operation_review import _channel_review
 from branespace.app.services.governance.remote_channels.computer_presenter import _computer_review
-from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    sequential_run_computer_operation_request_commitment,
-)
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     build_sequential_computer_operation_approval_packet,
-    build_sequential_computer_operation_approval_plan,
 )
-from branespace.kernel.domain.computer.resources.computer_resources import (
-    COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-    ComputerExecutionRequest,
-)
+from tests.support.computer.supervision.direct import _request
 from tests.unit.agents.run_contracts.test_sequential_computer_operation_approvals import (
     _PRESENTER_NONCE,
     _TOKEN,
-    _delegation,
+    _cli_plan,
     _id,
 )
 
@@ -42,32 +35,7 @@ def binding(*, effect="side_effecting", auth="none"):
 
 
 def packet(arguments):
-    request = ComputerExecutionRequest.from_payload(
-        {"schema_version": 1, "executable": "/bin/printf", "arguments": arguments, "cwd": "/tmp"},
-        contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-    )
-    delegation = _delegation()
-    ordinal = delegation.next_allowance_ordinal
-    plan = build_sequential_computer_operation_approval_plan(
-        delegation=delegation,
-        approval_id=_id(12),
-        worker_generation_id=_id(13),
-        callback_ordinal=ordinal,
-        predicate_ordinal=1,
-        operation_id=_id(10),
-        operation_request_commitment=sequential_run_computer_operation_request_commitment(
-            challenge_token=_TOKEN,
-            operation_id=_id(10),
-            delegation_id=_id(11),
-            allowance_ordinal=ordinal,
-            request=request,
-        ),
-        resource_reference=_id(5),
-        presenter_session_id=None,
-        presenter_nonce=_PRESENTER_NONCE,
-        issued_at="2026-07-26T12:01:00Z",
-        request=request,
-    )
+    plan = _cli_plan(request=_request(arguments=arguments))
     return build_sequential_computer_operation_approval_packet(plan, challenge_token=_TOKEN)
 
 
