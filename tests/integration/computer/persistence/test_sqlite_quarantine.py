@@ -6,7 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
@@ -16,7 +16,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
@@ -42,10 +41,11 @@ from tests.support.computer.persistence.sqlite import (
     _prepared_challenge,
     _uuid,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class SelectedQuarantineReadTests(_ComputerExecutionSQLiteFixtureMixin, unittest.TestCase):
-    initialize_storage = staticmethod(initialize_selected_core)
+    initialize_storage = staticmethod(initialized_home)
 
     def test_selected_reader_observes_an_intent_after_a_proven_empty_inventory(self):
         with select_core_storage(self.app_home) as selected:
@@ -293,12 +293,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
 
         self.connection.close()
         self.connection = connect_existing_database(database_path(self.app_home))
-        self.transactions = SQLiteUnitOfWork(self.connection)
-        self.store = SQLiteComputerExecutionStore(
-            self.connection,
-            transactions=self.transactions,
-        )
-        self.events = SQLiteEventStore(self.connection)
+        self._bind_stores()
 
         self.assertEqual(
             self.store.list_quarantining_physical_resource_lock_ids(),

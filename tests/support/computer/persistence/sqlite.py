@@ -2,19 +2,17 @@ from __future__ import annotations
 
 import tempfile
 from contextlib import ExitStack
-from pathlib import Path
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from tests.support.substrate.home import sqlite_schema_home
 
 from .facts import (
     _PROVENANCE_BY_CHALLENGE_ID as _PROVENANCE_BY_CHALLENGE_ID,
@@ -62,14 +60,13 @@ from .scenarios import ComputerExecutionScenario
 
 
 class _ComputerExecutionSQLiteFixtureMixin(ComputerExecutionScenario):
-    initialize_storage = staticmethod(initialize_database)
+    initialize_storage = staticmethod(sqlite_schema_home)
 
     def setUp(self) -> None:
         _PROVENANCE_BY_CHALLENGE_ID.clear()
         with ExitStack() as resources:
             directory = resources.enter_context(tempfile.TemporaryDirectory())
-            self.app_home = ensure_home(Path(directory) / ".branespace")
-            self.initialize_storage(self.app_home)
+            self.app_home = self.initialize_storage(directory)
             self.connection = connect_existing_database(database_path(self.app_home))
             # Restart tests replace the connection after closing its predecessor.
             resources.callback(lambda: self.connection.close())
