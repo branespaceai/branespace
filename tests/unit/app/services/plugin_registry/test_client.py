@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import copy
 import json
 import unittest
 from dataclasses import replace
@@ -281,6 +280,28 @@ class DiscoveryParsingTests(unittest.TestCase):
             "sha256:49ce498ed8bc7845fce2ec817e2060176e81137fb5375130db33d9221269e210",
         )
 
+        with self.subTest(change="display and freshness"):
+            updated = discovery_value()
+            updated["name"] = "Renamed"
+            updated["generatedAt"] = "2026-08-21T12:00:00Z"
+            updated["capabilities"] = ["search"]
+            renamed = parse_registry_discovery(updated, approved_base_url=ORIGIN)
+            self.assertEqual(renamed.identity_digest, result.identity_digest)
+
+        with self.subTest(change="key identity"):
+            changed = discovery_value(
+                public_keys=[
+                    {
+                        "id": "other-placeholder",
+                        "algorithm": "ed25519",
+                        "publicKey": PLACEHOLDER_KEY,
+                        "status": "prototype-placeholder",
+                    }
+                ]
+            )
+            rotated = parse_registry_discovery(changed, approved_base_url=ORIGIN)
+            self.assertNotEqual(rotated.identity_digest, result.identity_digest)
+
     def test_active_32_byte_key_is_acquisition_ready(self) -> None:
         result = parse_registry_discovery(
             discovery_value(
@@ -322,30 +343,6 @@ class DiscoveryParsingTests(unittest.TestCase):
             ("Prototype:Key-01", "z-key"),
         )
         self.assertTrue(result.acquisition_ready)
-
-    def test_identity_digest_excludes_display_and_freshness_metadata(self) -> None:
-        first = discovery_value()
-        second = copy.deepcopy(first)
-        second["name"] = "Renamed"
-        second["generatedAt"] = "2026-08-21T12:00:00Z"
-        second["capabilities"] = ["search"]
-        first_result = parse_registry_discovery(first, approved_base_url=ORIGIN)
-        second_result = parse_registry_discovery(second, approved_base_url=ORIGIN)
-        self.assertEqual(first_result.identity_digest, second_result.identity_digest)
-
-    def test_identity_digest_changes_with_key_identity(self) -> None:
-        first = parse_registry_discovery(discovery_value(), approved_base_url=ORIGIN)
-        changed = discovery_value()
-        changed["publicKeys"] = [
-            {
-                "id": "other-placeholder",
-                "algorithm": "ed25519",
-                "publicKey": PLACEHOLDER_KEY,
-                "status": "prototype-placeholder",
-            }
-        ]
-        second = parse_registry_discovery(changed, approved_base_url=ORIGIN)
-        self.assertNotEqual(first.identity_digest, second.identity_digest)
 
     def test_discovery_rejects_protocol_origin_endpoint_and_shape_confusion(self) -> None:
         mutations: list[tuple[str, object]] = [
