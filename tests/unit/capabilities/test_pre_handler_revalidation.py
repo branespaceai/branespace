@@ -221,12 +221,7 @@ class PreHandlerRevalidationTests(unittest.TestCase):
             result = invoke_provider_handler(
                 preparation=preparation,
                 request_envelope=request,
-                handler_ref=ProviderHandlerReference(
-                    provider_id=PROVIDER_ID,
-                    provider_plugin_id=PROVIDER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    handler=handler,
-                ),
+                handler_ref=handler_reference(handler),
                 plugin_source_roots=(),
                 vault=None,
                 pre_handler_check=lambda: "authority_denied",
@@ -248,12 +243,7 @@ class PreHandlerRevalidationTests(unittest.TestCase):
             result = invoke_provider_handler(
                 preparation=preparation,
                 request_envelope=request,
-                handler_ref=ProviderHandlerReference(
-                    provider_id=PROVIDER_ID,
-                    provider_plugin_id=PROVIDER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    handler=handler,
-                ),
+                handler_ref=handler_reference(handler),
                 plugin_source_roots=(),
                 vault=None,
                 provider_exception_is_outcome_unknown=True,
@@ -262,41 +252,26 @@ class PreHandlerRevalidationTests(unittest.TestCase):
         self.assertEqual(result.invocation_state, "outcome_unknown")
         self.assertIsNone(result.response_envelope)
 
-    def test_prepared_wrapper_runs_final_revalidation_once_at_membrane(self) -> None:
-        for accepts_context in (False, True):
-            with (
-                self.subTest(accepts_context=accepts_context),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                handler_calls = 0
-                check_calls = 0
+    def test_prepared_wrapper_checks_once_before_an_available_handler(self) -> None:
+        for shape, state, expected in (
+            ("request", "succeeded", ["check", "handler"]),
+            ("context", "succeeded", ["check", "handler"]),
+            ("missing", "handler_missing", []),
+        ):
+            with self.subTest(shape=shape), tempfile.TemporaryDirectory() as tmpdir:
+                events = []
 
-                def handle_without_context(_request):
-                    nonlocal handler_calls
-                    handler_calls += 1
-                    return {"state": "handled"}
+                def check(events=events, shape=shape) -> str | None:
+                    events.append("check")
+                    return "authority_denied" if shape == "missing" else None
 
-                def handle_with_context(_request, _context):
-                    nonlocal handler_calls
-                    handler_calls += 1
-                    return {"state": "handled"}
-
-                def pass_final_fence() -> None:
-                    nonlocal check_calls
-                    check_calls += 1
-
-                app_home = Path(tmpdir)
-                preparation, request = invocation_inputs(app_home)
-                handler_ref = ProviderHandlerReference(
-                    provider_id=PROVIDER_ID,
-                    provider_plugin_id=PROVIDER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    handler=(handle_with_context if accepts_context else handle_without_context),
-                )
-                runtime = replace(
-                    PluginRuntimeLoadingResult.empty(),
-                    provider_handlers=(handler_ref,),
-                )
+                preparation, request = invocation_inputs(Path(tmpdir))
+                runtime = PluginRuntimeLoadingResult.empty()
+                if shape != "missing":
+                    handler = recording_handler(
+                        events, accepts_context=shape == "context", state="handled"
+                    )
+                    runtime = replace(runtime, provider_handlers=(handler_reference(handler),))
 
                 result = _invoke_untyped_prepared_capability_provider(
                     PreparedCapabilityProviderInvocation(
@@ -307,37 +282,11 @@ class PreHandlerRevalidationTests(unittest.TestCase):
                         runtime_loading_result=runtime,
                     ),
                     revalidate=False,
-                    pre_handler_check=pass_final_fence,
+                    pre_handler_check=check,
                 )
 
-                self.assertEqual(result.invocation_state, "succeeded")
-                self.assertEqual(check_calls, 1)
-                self.assertEqual(handler_calls, 1)
-
-    def test_prepared_wrapper_preserves_handler_missing_before_final_fence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            check_calls = 0
-
-            def deny_at_final_fence() -> str:
-                nonlocal check_calls
-                check_calls += 1
-                return "authority_denied"
-
-            preparation, request = invocation_inputs(Path(tmpdir))
-            result = _invoke_untyped_prepared_capability_provider(
-                PreparedCapabilityProviderInvocation(
-                    preparation=preparation,
-                    request_envelope=request,
-                    response_envelope=None,
-                    plugin_source_roots=(),
-                    runtime_loading_result=PluginRuntimeLoadingResult.empty(),
-                ),
-                revalidate=False,
-                pre_handler_check=deny_at_final_fence,
-            )
-
-        self.assertEqual(result.invocation_state, "handler_missing")
-        self.assertEqual(check_calls, 0)
+                self.assertEqual(result.invocation_state, state)
+                self.assertEqual(events, expected)
 
     def test_final_revalidation_fences_both_provider_handler_shapes(self) -> None:
         for accepts_context in (False, True):
@@ -345,45 +294,48 @@ class PreHandlerRevalidationTests(unittest.TestCase):
                 self.subTest(accepts_context=accepts_context),
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
-                handler_calls = 0
-                check_calls = 0
+                events = []
 
-                def handle_without_context(_request):
-                    nonlocal handler_calls
-                    handler_calls += 1
-                    return {"state": "must-not-run"}
-
-                def handle_with_context(_request, _context):
-                    nonlocal handler_calls
-                    handler_calls += 1
-                    return {"state": "must-not-run"}
-
-                def deny_at_final_fence() -> str:
-                    nonlocal check_calls
-                    check_calls += 1
+                def deny_at_final_fence(events=events) -> str:
+                    events.append("check")
                     return "authority_denied"
 
-                app_home = Path(tmpdir)
-                preparation, request = invocation_inputs(app_home)
+                preparation, request = invocation_inputs(Path(tmpdir))
+                handler = recording_handler(
+                    events, accepts_context=accepts_context, state="must-not-run"
+                )
                 result = invoke_provider_handler(
                     preparation=preparation,
                     request_envelope=request,
-                    handler_ref=ProviderHandlerReference(
-                        provider_id=PROVIDER_ID,
-                        provider_plugin_id=PROVIDER_PLUGIN_ID,
-                        capability_name=CAPABILITY_NAME,
-                        handler=(
-                            handle_with_context if accepts_context else handle_without_context
-                        ),
-                    ),
+                    handler_ref=handler_reference(handler),
                     plugin_source_roots=(),
                     vault=None,
                     pre_handler_check=deny_at_final_fence,
                 )
 
                 self.assertEqual(result.invocation_state, "admission_denied")
-                self.assertEqual(check_calls, 1)
-                self.assertEqual(handler_calls, 0)
+                self.assertEqual(events, ["check"])
+
+
+def recording_handler(events, *, accepts_context, state):
+    def without_context(_request):
+        events.append("handler")
+        return {"state": state}
+
+    def with_context(_request, _context):
+        events.append("handler")
+        return {"state": state}
+
+    return with_context if accepts_context else without_context
+
+
+def handler_reference(handler):
+    return ProviderHandlerReference(
+        provider_id=PROVIDER_ID,
+        provider_plugin_id=PROVIDER_PLUGIN_ID,
+        capability_name=CAPABILITY_NAME,
+        handler=handler,
+    )
 
 
 def invocation_inputs(app_home: Path):
