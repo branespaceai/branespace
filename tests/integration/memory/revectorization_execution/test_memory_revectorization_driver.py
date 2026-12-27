@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import (
     load_and_mount_plugin_runtime,
 )
@@ -34,7 +34,6 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
 from branespace.app.services.memory.revectorizations.execution.runner import (
     _result as _runner_result,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -61,6 +60,7 @@ from tests.support.memory.revectorization.authorization import (
     _digest,
     _parts,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class _RecordingRunner:
@@ -84,14 +84,10 @@ def _live_unavailable_runner() -> _RecordingRunner:
 
 class MemoryRevectorizationDriverTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        root = Path(temporary_directory.name)
-        self.home = root / ".branespace"
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.source_root = root / "plugins"
         self.source_root.mkdir()
-        ensure_home(self.home)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(root)
         storage = self.enterContext(select_core_storage(self.home))
         self.mounted_runtime = load_and_mount_plugin_runtime(
             storage_provider=storage.conversation_storage(),

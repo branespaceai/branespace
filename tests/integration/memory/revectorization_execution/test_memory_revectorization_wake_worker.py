@@ -9,7 +9,6 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.runtime import (
     load_and_mount_plugin_runtime,
 )
@@ -26,17 +25,15 @@ from branespace.app.services.memory.revectorizations.execution.wake_worker impor
     MemoryRevectorizationWakeWorker,
     MemoryRevectorizationWakeWorkerUnavailable,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
-        temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary_directory.cleanup)
-        root = Path(temporary_directory.name)
-        self.home = root / ".branespace"
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.source_root = root / "plugins"
         self.source_root.mkdir()
-        initialize_selected_core(self.home)
+        self.home = initialized_home(root)
         self.mounted_runtime = load_and_mount_plugin_runtime(
             home=self.home,
             plugin_source_roots=(self.source_root,),
