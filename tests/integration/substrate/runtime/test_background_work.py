@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import hashlib
-import tempfile
 import unittest
 import uuid
 from contextlib import closing
 from dataclasses import asdict
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.substrate_inspection.work.dtos import (
@@ -42,16 +40,14 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance._fixtures import NOW, metadata
-from tests.support.agents.runs.session_service import configured_service, create_and_submit
+from tests.support.agents.runs.session_service import create_and_submit, managed_session_service
 from tests.support.memory.revectorization.acquisition import _parts
 
 
 class BackgroundWorkTests(unittest.TestCase):
     def setUp(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.service, self.preset_id, self.preset_revision = configured_service(
-            Path(temporary.name)
+        self.service, self.preset_id, self.preset_revision = self.enterContext(
+            managed_session_service()
         )
         self.home = self.service.app_home
         self.path = database_path(self.home)

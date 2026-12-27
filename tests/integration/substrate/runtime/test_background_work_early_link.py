@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import tempfile
 import unittest
 import uuid
 from contextlib import closing
-from pathlib import Path
 
 from branespace.app.services.agents.composition_presets import create_agent_run_composition_preset
 from branespace.app.services.agents.sequential_presets import (
@@ -50,14 +48,13 @@ from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     TEST_COMPUTER_SELECTION_ID,
     WEB_PRESENTER_SESSION_ID,
-    configured_service,
+    managed_session_service,
 )
 
 
 class BackgroundWorkEarlyLinkTests(unittest.TestCase):
     def test_early_dispatch_deduplicates_before_pagination_without_guessing(self):
-        with tempfile.TemporaryDirectory() as root:
-            service, preset, revision = configured_service(Path(root))
+        with managed_session_service() as (service, _, _):
             companion = create_agent_run_composition_preset(
                 home=service.app_home,
                 display_name="Companion",

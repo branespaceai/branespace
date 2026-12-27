@@ -45,8 +45,8 @@ from tests.integration.substrate.persistence import test_personal_turn_storage a
 from tests.integration.substrate.restore.native import fixture as postgres_fixture
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
-    configured_service,
     create_and_submit,
+    managed_session_service,
 )
 
 PLUGIN_ID = "ai.branespace.fixture.provider"
@@ -187,8 +187,7 @@ class ApplicationUpdateAdmissionTests(unittest.TestCase):
         second.resume_after_update(foreign)
 
     def test_selected_queued_running_and_cancelling_turns_keep_update_busy(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            service, preset_id, revision = configured_service(Path(temporary))
+        with managed_session_service() as (service, preset_id, revision):
             gate = PluginLifecycleAdmission(
                 has_pending_activity=selected_agent_activity_reader(
                     service.app_home,
@@ -235,8 +234,7 @@ class ApplicationUpdateAdmissionTests(unittest.TestCase):
             route_app,
         )
 
-        with tempfile.TemporaryDirectory() as temporary:
-            service, preset, revision = configured_service(Path(temporary))
+        with managed_session_service() as (service, preset, revision):
             gate = PluginLifecycleAdmission(
                 has_pending_activity=selected_agent_activity_reader(
                     service.app_home,
@@ -323,8 +321,7 @@ class PluginCommandAdmissionTests(unittest.TestCase):
         mutation.assert_called_once_with()
 
     def test_queued_running_cancelling_turns_block_until_restart_settlement(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            service, preset_id, revision = configured_service(Path(temporary))
+        with managed_session_service() as (service, preset_id, revision):
             gate = PluginLifecycleAdmission(
                 has_pending_activity=lambda: has_pending_agent_activity(
                     database_path(service.app_home)
