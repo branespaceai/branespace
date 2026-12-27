@@ -375,17 +375,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             self.assertTrue(entry["installed_release_activated"])
 
     def test_managed_reconciliation_is_one_shot_for_each_changed_transition(self) -> None:
-        with _plugin_home() as (app_home, source_root):
-            write_manifest(source_root / "http-lifecycle" / "plugin.json")
-            rollovers: list[str] = []
-            client = TestClient(
-                real_route_app(
-                    app_home=app_home,
-                    source_root=source_root,
-                    requester=lambda: not rollovers.append("requested"),
-                )
-            )
-
+        with _managed_client() as (client, rollovers, _):
             source_only = plugin_entry(client.get("/api/v1/plugins").json())
             installed = post_transition(client, "install", source_only)
             installed_entry = plugin_entry(client.get("/api/v1/plugins").json())
@@ -399,18 +389,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertEqual(rollovers, ["requested"])
 
     def test_release_replacement_requests_one_managed_reconciliation(self) -> None:
-        with _plugin_home() as (app_home, source_root):
-            manifest_path = source_root / "http-lifecycle" / "plugin.json"
-            write_manifest(manifest_path)
-            rollovers: list[str] = []
-            client = TestClient(
-                real_route_app(
-                    app_home=app_home,
-                    source_root=source_root,
-                    requester=lambda: not rollovers.append("requested"),
-                )
-            )
-
+        with _managed_client() as (client, rollovers, manifest_path):
             source_only = plugin_entry(client.get("/api/v1/plugins").json())
             post_transition(client, "install", source_only)
             installed_entry = plugin_entry(client.get("/api/v1/plugins").json())
@@ -544,16 +523,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
     def test_durable_success_still_requests_rollover_when_response_construction_fails(
         self,
     ) -> None:
-        with _plugin_home() as (app_home, source_root):
-            write_manifest(source_root / "http-lifecycle" / "plugin.json")
-            rollovers: list[str] = []
-            client = TestClient(
-                real_route_app(
-                    app_home=app_home,
-                    source_root=source_root,
-                    requester=lambda: not rollovers.append("requested"),
-                )
-            )
+        with _managed_client() as (client, rollovers, _):
             source_only = plugin_entry(client.get("/api/v1/plugins").json())
             post_transition(client, "install", source_only)
             installed_entry = plugin_entry(client.get("/api/v1/plugins").json())
@@ -713,6 +683,21 @@ def _plugin_home():
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
         yield initialized_home(root), root / "plugins"
+
+
+@contextmanager
+def _managed_client():
+    with _plugin_home() as (app_home, source_root):
+        manifest = source_root / "http-lifecycle" / "plugin.json"
+        write_manifest(manifest)
+        rollovers: list[str] = []
+        app = real_route_app(
+            app_home=app_home,
+            source_root=source_root,
+            requester=lambda: not rollovers.append("requested"),
+        )
+        with closing(TestClient(app)) as client:
+            yield client, rollovers, manifest
 
 
 def write_manifest(path: Path, *, version: str = "0.1.0") -> None:
