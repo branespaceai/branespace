@@ -48,7 +48,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.plugins.lifecycle import runtime_manifest_data as memory_fixture_manifest
 from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tests.support.substrate.home import initialized_home
@@ -97,11 +97,7 @@ def _build_fixture(
         call_log_path=call_log_path,
         retained_context_key=retained_context_key,
     )
-    for plugin_id in (
-        PROVIDER_PLUGIN_ID,
-        CALLER_PLUGIN_ID,
-    ):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
+    activate_capability_fixtures(app_home, source_root, (PROVIDER_PLUGIN_ID, CALLER_PLUGIN_ID))
 
     runtime = load_plugin_runtime_providers(
         home=app_home,

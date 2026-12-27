@@ -105,6 +105,7 @@ from branespace.kernel.ports.memory.corpus import (
     MemoryObservationIdentity,
     MemoryRetainedItem,
 )
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.memory.operations.recall_invocation import (
     memory_fixture_manifest,
     recall_fixture,
@@ -126,7 +127,6 @@ from tests.support.models.embedding_provider import (
 from tests.support.models.embedding_provider import (
     _write_provider_plugin as _write_embedding_provider_plugin,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 CALLER_PLUGIN_ID = "ai.branespace.fixture.memory_recall_embedding_caller"
 MEMORY_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.memory_recall_embedding_provider"
@@ -555,12 +555,11 @@ def _build_fixture(
         encoding="utf-8",
     )
 
-    for plugin_id in (
-        EMBEDDING_PROVIDER_PLUGIN_ID,
-        MEMORY_PROVIDER_PLUGIN_ID,
-        CALLER_PLUGIN_ID,
-    ):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
+    activate_capability_fixtures(
+        app_home,
+        source_root,
+        (EMBEDDING_PROVIDER_PLUGIN_ID, MEMORY_PROVIDER_PLUGIN_ID, CALLER_PLUGIN_ID),
+    )
 
     runtime = load_plugin_runtime_providers(
         home=app_home,
