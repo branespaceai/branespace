@@ -66,75 +66,36 @@ _PROFILE_REQUEST_SCHEMAS = (
 
 
 class AgentRunChildFactRequestSchemaTests(unittest.TestCase):
-    def test_started_fact_requires_the_profile_request_schema(self) -> None:
-        for execution_profile, expected_schema in _PROFILE_REQUEST_SCHEMAS:
-            with self.subTest(execution_profile=execution_profile):
-                parent, authority_scope = _parent(execution_profile)
-                errors: list[str] = []
-                event, payload = _single_started_event(
-                    (_started_event(expected_schema, authority_scope=authority_scope),),
-                    parent=parent,
-                    child_invocation_id=_CHILD_INVOCATION_ID,
-                    errors=errors,
-                )
-                self.assertIsNotNone(event)
-                self.assertIsNotNone(payload)
-                self.assertEqual(errors, [])
-
-                errors = []
-                event, payload = _single_started_event(
-                    (
-                        _started_event(
-                            _other_request_schema(expected_schema),
-                            authority_scope=authority_scope,
-                        ),
-                    ),
-                    parent=parent,
-                    child_invocation_id=_CHILD_INVOCATION_ID,
-                    errors=errors,
-                )
-                self.assertIsNone(event)
-                self.assertIsNone(payload)
-                self.assertEqual(
-                    errors,
-                    ["model started identities or metadata are invalid."],
-                )
-
-    def test_terminal_fact_requires_the_profile_request_schema(self) -> None:
-        for execution_profile, expected_schema in _PROFILE_REQUEST_SCHEMAS:
-            with self.subTest(execution_profile=execution_profile):
-                parent, authority_scope = _parent(execution_profile)
-                errors: list[str] = []
-                event, payload = _single_terminal_event(
-                    (_terminal_event(expected_schema, authority_scope=authority_scope),),
-                    parent=parent,
-                    child_invocation_id=_CHILD_INVOCATION_ID,
-                    started_payload=None,
-                    errors=errors,
-                )
-                self.assertIsNotNone(event)
-                self.assertIsNotNone(payload)
-                self.assertEqual(errors, [])
-
-                errors = []
-                event, payload = _single_terminal_event(
-                    (
-                        _terminal_event(
-                            _other_request_schema(expected_schema),
-                            authority_scope=authority_scope,
-                        ),
-                    ),
-                    parent=parent,
-                    child_invocation_id=_CHILD_INVOCATION_ID,
-                    started_payload=None,
-                    errors=errors,
-                )
-                self.assertIsNone(event)
-                self.assertIsNone(payload)
-                self.assertEqual(
-                    errors,
-                    ["model terminal identities or metadata are invalid."],
-                )
+    def test_child_facts_require_the_profile_request_schema(self) -> None:
+        for profile, expected in _PROFILE_REQUEST_SCHEMAS:
+            for phase, build, select, options in (
+                ("started", _started_event, _single_started_event, {}),
+                ("terminal", _terminal_event, _single_terminal_event, {"started_payload": None}),
+            ):
+                with self.subTest(execution_profile=profile, phase=phase):
+                    parent, scope = _parent(profile)
+                    for schema, valid in (
+                        (expected, True),
+                        (_other_request_schema(expected), False),
+                    ):
+                        errors: list[str] = []
+                        event, payload = select(
+                            (build(schema, authority_scope=scope),),
+                            parent=parent,
+                            child_invocation_id=_CHILD_INVOCATION_ID,
+                            errors=errors,
+                            **options,
+                        )
+                        if valid:
+                            self.assertIsNotNone(event)
+                            self.assertIsNotNone(payload)
+                            self.assertEqual(errors, [])
+                        else:
+                            self.assertIsNone(event)
+                            self.assertIsNone(payload)
+                            self.assertEqual(
+                                errors, [f"model {phase} identities or metadata are invalid."]
+                            )
 
 
 def _parent(execution_profile: str) -> tuple[SimpleNamespace, ModelInferenceAuthorityScope]:
