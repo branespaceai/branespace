@@ -5,11 +5,10 @@ import unittest
 import uuid
 from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
     create_private_conversation_in_transaction,
 )
@@ -66,6 +65,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.support.substrate.home import initialized_home
 from tests.unit.app.services.relevance._route_fixtures import (
     activated_record,
     authority_declaration,
@@ -218,10 +218,8 @@ def _query_response_for(request: RelevanceQueryRequest) -> RelevanceQueryRespons
 
 class ProductionRelevanceQueryServiceTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._home = Path(self.enterContext(tempfile.TemporaryDirectory())) / ".branespace"
-        initialize_selected_core(self._home)
-        selected_storage = select_core_storage(self._home)
-        self.addCleanup(selected_storage.close)
+        self._home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
+        selected_storage = self.enterContext(select_core_storage(self._home))
         self._mounted = mount_for_test(
             self,
             storage_provider=selected_storage.conversation_storage(),
