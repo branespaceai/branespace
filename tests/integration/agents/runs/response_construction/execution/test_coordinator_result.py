@@ -206,75 +206,77 @@ class SequentialResponseConstructionCoordinatorResultTests(unittest.TestCase):
                 result.operation._source.adapter.revoke()
             _acknowledge_fenced_result(owner=owner, result=result, arranged=arranged)
 
-    def test_acknowledged_cleanup_replays_started_without_rebinding(self) -> None:
-        foreground = _open_sequential_agent_foreground_execution_owner()
-        source = _open_local_cli_sequential_response_construction_production_execution_owner()
-        destination = source._result_destination
-        custody = object.__new__(_SequentialAgentRunExecutionCustody)
-        prepared_owner = object.__new__(_SequentialResponseConstructionPreparedExecutionOwner)
-        coordinator_destination = foreground._response_construction_coordinator_result_destination
-        coordinator_destination._bind(
-            source=foreground,
-            coordinator=foreground._coordinator,
-            custody=custody,
+    def _start_foreground(self, *, result=None):
+        self.foreground = _open_sequential_agent_foreground_execution_owner()
+        self.source = _open_local_cli_sequential_response_construction_production_execution_owner()
+        self.destination = self.source._result_destination
+        self.custody = object.__new__(_SequentialAgentRunExecutionCustody)
+        self.prepared_owner = object.__new__(_SequentialResponseConstructionPreparedExecutionOwner)
+        coordinator_destination = (
+            self.foreground._response_construction_coordinator_result_destination
         )
-        foreground._response_construction_run_journal = _mint_foreground_run_journal(
+        coordinator_destination._bind(
+            source=self.foreground,
+            coordinator=self.foreground._coordinator,
+            custody=self.custody,
+        )
+        if result is not None:
+            coordinator_destination._deposit_from_constructor(result)
+        self.foreground._response_construction_run_journal = _mint_foreground_run_journal(
             coordinator_claim=None,
             coordinator_destination=coordinator_destination,
-            custody=custody,
-            destination=destination,
+            custody=self.custody,
+            destination=self.destination,
             execution=None,
             phase="started",
         )
-        foreground._response_construction_started = False
 
-        def require_destination(*_values, **_named) -> None:
-            return None
+    @staticmethod
+    def _allow_destination(*_values, **_named) -> None:
+        return None
+
+    def _reconcile_claimed(self):
+        with (
+            patch.object(
+                _SequentialResponseConstructionPreparedExecutionOwner,
+                "_claim_for_foreground_run",
+                return_value=self.custody,
+            ),
+            patch.object(
+                type(self.destination),
+                "_require_foreground_destination",
+                new=self._allow_destination,
+            ),
+        ):
+            return _reconcile_foreground_response_construction_cleanup(
+                self.foreground,
+                prepared_owner=self.prepared_owner,
+                destination=self.destination,
+                source=self.source,
+            )
+
+    def test_acknowledged_cleanup_replays_started_without_rebinding(self) -> None:
+        self._start_foreground()
+        foreground = self.foreground
+        destination = self.destination
+        foreground._response_construction_started = False
 
         def interrupt_before_completion(*_values, **_named) -> None:
             self.assertTrue(foreground._response_construction_started)
             raise KeyboardInterrupt
 
         with (
-            patch.object(
-                _SequentialResponseConstructionPreparedExecutionOwner,
-                "_claim_for_foreground_run",
-                return_value=custody,
-            ),
-            patch.object(
-                type(destination), "_require_foreground_destination", new=require_destination
-            ),
             patch(
                 "branespace.app.services.agents.runs.sequential.construction.local_cli.publication.foreground_handoff._complete_foreground_coordinator_publication",
                 new=interrupt_before_completion,
             ),
             self.assertRaises(KeyboardInterrupt),
         ):
-            _reconcile_foreground_response_construction_cleanup(
-                foreground,
-                prepared_owner=prepared_owner,
-                destination=destination,
-                source=source,
-            )
+            self._reconcile_claimed()
         self.assertTrue(foreground._response_construction_started)
         self.assertEqual(foreground._response_construction_run_journal.phase, "started")
 
-        with (
-            patch.object(
-                _SequentialResponseConstructionPreparedExecutionOwner,
-                "_claim_for_foreground_run",
-                return_value=custody,
-            ),
-            patch.object(
-                type(destination), "_require_foreground_destination", new=require_destination
-            ),
-        ):
-            state, execution = _reconcile_foreground_response_construction_cleanup(
-                foreground,
-                prepared_owner=prepared_owner,
-                destination=destination,
-                source=source,
-            )
+        state, execution = self._reconcile_claimed()
         self.assertEqual(state, "started")
         self.assertIsNone(execution)
         self.assertTrue(foreground._response_construction_started)
@@ -287,7 +289,7 @@ class SequentialResponseConstructionCoordinatorResultTests(unittest.TestCase):
 
         with (
             patch.object(
-                type(destination), "_require_foreground_destination", new=require_destination
+                type(destination), "_require_foreground_destination", new=self._allow_destination
             ),
             self.assertRaises(KeyboardInterrupt),
         ):
@@ -295,11 +297,11 @@ class SequentialResponseConstructionCoordinatorResultTests(unittest.TestCase):
         with patch.object(
             type(destination),
             "_require_foreground_destination",
-            new=require_destination,
+            new=self._allow_destination,
         ):
             state, execution = _reconcile_foreground_response_construction_cleanup(
                 foreground,
-                prepared_owner=prepared_owner,
+                prepared_owner=self.prepared_owner,
                 destination=destination,
                 source=object(),
             )
@@ -309,27 +311,10 @@ class SequentialResponseConstructionCoordinatorResultTests(unittest.TestCase):
         self.assertEqual(foreground._response_construction_settlement_kind, "cleanup")
 
     def test_pending_coordinator_result_deposit_remains_started_until_recovered(self) -> None:
-        foreground = _open_sequential_agent_foreground_execution_owner()
-        source = _open_local_cli_sequential_response_construction_production_execution_owner()
-        destination = source._result_destination
-        custody = object.__new__(_SequentialAgentRunExecutionCustody)
-        prepared_owner = object.__new__(_SequentialResponseConstructionPreparedExecutionOwner)
-        coordinator_destination = foreground._response_construction_coordinator_result_destination
-        coordinator_destination._bind(
-            source=foreground,
-            coordinator=foreground._coordinator,
-            custody=custody,
-        )
         result = object.__new__(SequentialAgentRunExecutionResult)
-        coordinator_destination._deposit_from_constructor(result)
-        foreground._response_construction_run_journal = _mint_foreground_run_journal(
-            coordinator_claim=None,
-            coordinator_destination=coordinator_destination,
-            custody=custody,
-            destination=destination,
-            execution=None,
-            phase="started",
-        )
+        self._start_foreground(result=result)
+        foreground = self.foreground
+        coordinator_destination = foreground._response_construction_coordinator_result_destination
         exact_recover = type(coordinator_destination)._recover_publication
         recover_calls = 0
 
@@ -340,18 +325,7 @@ class SequentialResponseConstructionCoordinatorResultTests(unittest.TestCase):
                 return False
             return exact_recover(handoff)
 
-        def require_destination(*_values, **_named) -> None:
-            return None
-
         with (
-            patch.object(
-                _SequentialResponseConstructionPreparedExecutionOwner,
-                "_claim_for_foreground_run",
-                return_value=custody,
-            ),
-            patch.object(
-                type(destination), "_require_foreground_destination", new=require_destination
-            ),
             patch.object(
                 type(coordinator_destination),
                 "_recover_publication",
@@ -359,38 +333,16 @@ class SequentialResponseConstructionCoordinatorResultTests(unittest.TestCase):
             ),
             self.assertRaises(RuntimeError),
         ):
-            _reconcile_foreground_response_construction_cleanup(
-                foreground,
-                prepared_owner=prepared_owner,
-                destination=destination,
-                source=source,
-            )
+            self._reconcile_claimed()
         self.assertTrue(foreground._response_construction_started)
         self.assertEqual(foreground._response_construction_run_journal.phase, "started")
         self.assertEqual(coordinator_destination._publication[1], "deposited")
         self.assertIs(coordinator_destination._publication[0].result, result)
 
-        with (
-            patch.object(
-                _SequentialResponseConstructionPreparedExecutionOwner,
-                "_claim_for_foreground_run",
-                return_value=custody,
-            ),
-            patch.object(
-                type(destination), "_require_foreground_destination", new=require_destination
-            ),
-            patch.object(
-                type(coordinator_destination),
-                "_recover_publication",
-                new=recover_after_pending,
-            ),
+        with patch.object(
+            type(coordinator_destination), "_recover_publication", new=recover_after_pending
         ):
-            state, execution = _reconcile_foreground_response_construction_cleanup(
-                foreground,
-                prepared_owner=prepared_owner,
-                destination=destination,
-                source=source,
-            )
+            state, execution = self._reconcile_claimed()
         self.assertEqual(state, "started")
         self.assertIsNone(execution)
         journal = foreground._response_construction_run_journal
