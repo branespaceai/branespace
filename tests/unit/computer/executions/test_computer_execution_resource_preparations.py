@@ -34,7 +34,6 @@ from branespace.kernel.domain.computer.resources.execution_limits_policies impor
     seal_computer_execution_direct_policy,
 )
 from branespace.kernel.domain.computer.resources.resource_declarations import (
-    ComputerResourceAffordances,
     ComputerResourceDescriptorDeclaration,
     ComputerResourceShellProfile,
 )
@@ -42,7 +41,6 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
     ComputerResourceMountedSeal,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_POSIX_ARGV,
     COMPUTER_RESOURCE_ARGUMENT_TRANSPORT_WINDOWS_MSVCRT,
     COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
@@ -50,6 +48,8 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
 from branespace.kernel.domain.computer.resources.resource_sealing import (
     seal_mounted_computer_resource,
 )
+from tests.support.computer.resources.descriptors import _affordances, _limits
+from tests.support.computer.resources.execution import _limits as _platform_limits
 
 _HOST_GENERATION_ID = "00000000-0000-4000-8000-000000000301"
 _RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000302"
@@ -274,26 +274,6 @@ class ComputerExecutionResourcePreparationTests(unittest.TestCase):
         )
 
 
-def _limits(
-    *,
-    platform_family: str = "macos",
-    deadline_milliseconds: int = 120_000,
-) -> ComputerExecutionLimits:
-    windows = platform_family == "windows"
-    return ComputerExecutionLimits(
-        schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-        deadline_milliseconds=deadline_milliseconds,
-        stdout_bytes=786_432,
-        stderr_bytes=786_432,
-        argument_count=128,
-        argument_bytes=8_192,
-        aggregate_argument_bytes=65_536,
-        command_line_limit=32_767 if windows else None,
-        command_line_unit="utf16_code_units" if windows else "none",
-        concurrency=1,
-    )
-
-
 def _prepared_fixture(
     *,
     platform_family: str = "macos",
@@ -303,7 +283,7 @@ def _prepared_fixture(
     provider_resource_id: str = "local.resource.snapshot_test",
 ) -> _PreparedFixture:
     windows = platform_family == "windows"
-    limits = _limits(platform_family=platform_family)
+    limits = _platform_limits(platform_family=platform_family)
     contract_id = (
         COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID
         if windows
@@ -344,16 +324,7 @@ def _prepared_fixture(
         principal_class="current_user",
         trust_class="trusted_host",
         containment="none",
-        affordances=ComputerResourceAffordances(
-            filesystem="ambient",
-            network="ambient",
-            persistence="ambient",
-            stdin="eof",
-            pty="unsupported",
-            streaming="buffered",
-            background="unsupported",
-            descendant_lifetime="unmanaged",
-        ),
+        affordances=_affordances(),
         limits=limits,
     )
     mounted_resource = seal_mounted_computer_resource(
