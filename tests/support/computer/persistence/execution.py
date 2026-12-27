@@ -18,6 +18,9 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
+    COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+)
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
     approve_computer_supervised_challenge,
@@ -357,6 +360,19 @@ class _ApprovedExecutionMixin:
                 physical_resource_lock_id=self.binding.physical_resource_lock_id,
             ),
         )
+
+
+def _store(connection: sqlite3.Connection) -> SQLiteComputerExecutionStore:
+    return SQLiteComputerExecutionStore(connection, transactions=SQLiteUnitOfWork(connection))
+
+
+def _terminal_event_count(connection: sqlite3.Connection) -> int:
+    return _row_count(
+        connection,
+        "events",
+        where="WHERE event_type = ?",
+        parameters=(COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,),
+    )
 
 
 def _row_count(

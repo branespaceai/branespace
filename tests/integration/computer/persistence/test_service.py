@@ -58,21 +58,10 @@ from tests.support.computer.persistence.execution import (
     _response,
     _rollback_then_report_unknown,
     _row_count,
+    _store,
+    _terminal_event_count,
 )
 from tests.support.substrate.home import initialized_home
-
-
-def _store(connection: sqlite3.Connection) -> SQLiteComputerExecutionStore:
-    return SQLiteComputerExecutionStore(connection, transactions=SQLiteUnitOfWork(connection))
-
-
-def _terminal_event_count(connection: sqlite3.Connection) -> int:
-    return _row_count(
-        connection,
-        "events",
-        where="WHERE event_type = ?",
-        parameters=(COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,),
-    )
 
 
 def _fail_session_close():

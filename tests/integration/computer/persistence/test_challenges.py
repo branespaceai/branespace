@@ -55,6 +55,7 @@ from tests.support.computer.persistence.execution import (
     _http_idempotency,
     _prepared_challenge,
     _rollback_then_report_unknown,
+    _store,
 )
 from tests.support.substrate.home import initialized_home
 
@@ -342,10 +343,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
         readback_fault.assert_called_once()
         with closing(connect_existing_database(database_path(self.app_home))) as connection:
-            persisted = SQLiteComputerExecutionStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            ).get_challenge(CHALLENGE_ID)
+            persisted = _store(connection).get_challenge(CHALLENGE_ID)
         self.assertEqual(persisted, self.prepared)
 
     def test_prepare_denials_reject_an_unexpected_durable_candidate(self) -> None:
@@ -671,10 +669,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
         readback_fault.assert_called_once()
         with closing(connect_existing_database(database_path(self.app_home))) as connection:
-            persisted = SQLiteComputerExecutionStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            ).get_challenge(CHALLENGE_ID)
+            persisted = _store(connection).get_challenge(CHALLENGE_ID)
         self.assertIsNotNone(persisted)
         assert persisted is not None
         self.assertEqual(persisted.state.value, "approved")

@@ -9,10 +9,6 @@ from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
-    COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-)
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerExecutionOperationState,
 )
@@ -22,6 +18,8 @@ from tests.support.computer.persistence.execution import (
     OPERATION_ID,
     _ApprovedExecutionMixin,
     _row_count,
+    _store,
+    _terminal_event_count,
 )
 from tests.support.substrate.home import initialized_home
 
@@ -58,10 +56,7 @@ class ComputerExecutionReservationPersistenceTests(_ApprovedExecutionMixin, unit
         self.assertTrue(mismatch_injected)
 
         with self._connection() as connection:
-            store = SQLiteComputerExecutionStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            )
+            store = _store(connection)
             self.assertEqual(store.get_challenge(CHALLENGE_ID), self.approved)
             self.assertIsNone(store.get_authority(AUTHORITY_ID))
             self.assertIsNone(store.get_operation(OPERATION_ID))
@@ -109,10 +104,7 @@ class ComputerExecutionReservationPersistenceTests(_ApprovedExecutionMixin, unit
 
         self._assert_quarantine_hint(captured.exception)
         with self._connection() as connection:
-            store = SQLiteComputerExecutionStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            )
+            store = _store(connection)
             operation = store.get_operation(OPERATION_ID)
             self.assertIsNotNone(operation)
             assert operation is not None
@@ -123,20 +115,9 @@ class ComputerExecutionReservationPersistenceTests(_ApprovedExecutionMixin, unit
             self.assertIsNotNone(reservation)
             assert reservation is not None
             self.assertEqual(reservation[3], "2026-07-22T12:00:59Z")
-            self.assertEqual(
-                _row_count(
-                    connection,
-                    "events",
-                    where="WHERE event_type = ?",
-                    parameters=(COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,),
-                ),
-                0,
-            )
+            self.assertEqual(_terminal_event_count(connection), 0)
 
-    def test_t2_fresh_readback_rejects_reintroduced_physical_reservation(self) -> None:
-        t1 = self._persist_and_confirm_t1()
-        receipt = self._persist_t2(t1)
-        operation = receipt.operation
+    def _insert_reservation(self, lock_id, schema_id, operation_id, reserved_at):
         with self._connection() as connection:
             connection.execute(
                 """
@@ -147,13 +128,19 @@ class ComputerExecutionReservationPersistenceTests(_ApprovedExecutionMixin, unit
                     reserved_at
                 ) VALUES (?, ?, ?, ?)
                 """,
-                (
-                    operation.physical_resource_lock_id,
-                    operation.schema_id,
-                    operation.operation_id,
-                    operation.created_at,
-                ),
+                (lock_id, schema_id, operation_id, reserved_at),
             )
+
+    def test_t2_fresh_readback_rejects_reintroduced_physical_reservation(self) -> None:
+        t1 = self._persist_and_confirm_t1()
+        receipt = self._persist_t2(t1)
+        operation = receipt.operation
+        self._insert_reservation(
+            operation.physical_resource_lock_id,
+            operation.schema_id,
+            operation.operation_id,
+            operation.created_at,
+        )
 
         with self.assertRaises(
             persistence.ComputerExecutionPersistenceOutcomeUnknownError
@@ -170,23 +157,12 @@ class ComputerExecutionReservationPersistenceTests(_ApprovedExecutionMixin, unit
         t1 = self._persist_and_confirm_t1()
         receipt = self._persist_t2(t1)
         operation = receipt.operation
-        with self._connection() as connection:
-            connection.execute(
-                """
-                INSERT INTO computer_execution_physical_resource_reservations (
-                    physical_resource_lock_id,
-                    operation_schema_id,
-                    operation_id,
-                    reserved_at
-                ) VALUES (?, ?, ?, ?)
-                """,
-                (
-                    operation.physical_resource_lock_id,
-                    "computer.execute.operation_record.run_delegated.v1",
-                    "00000000-0000-4000-8000-000000000099",
-                    "2026-07-22T12:01:01Z",
-                ),
-            )
+        self._insert_reservation(
+            operation.physical_resource_lock_id,
+            "computer.execute.operation_record.run_delegated.v1",
+            "00000000-0000-4000-8000-000000000099",
+            "2026-07-22T12:01:01Z",
+        )
 
         confirmation = persistence.confirm_t2(
             storage_provider=self._fresh_provider(),
