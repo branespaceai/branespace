@@ -261,6 +261,9 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
         ):
             binding = SequentialAgentRunBinding(function_session_binding(profile))
+            self.assertEqual(binding.payload["schema_version"], 2, profile)
+            self.assertNotIn(profile, AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES, profile)
+            self.assertTrue(binding.digest.startswith("sha256:"), profile)
             scope = sequential_function_tool_context_egress_scope(binding)
             self.assertEqual(
                 scope.schema_id, "agent.run.conversation_context_egress_authority_scope.v3"
@@ -293,7 +296,7 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
                 scope.digest, sequential_function_tool_context_egress_scope(changed).digest
             )
             scopes.append(scope.digest)
-        self.assertNotEqual(*scopes)
+        self.assertEqual(len(set(scopes)), 3)
         with self.assertRaises(SequentialAgentSessionMetadataValidationError):
             sequential_function_tool_context_egress_scope(_binding())
 
@@ -585,17 +588,6 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
         self.assertNotIn(
             "host_derived_tool_leaf_requirements", rematerialize_declaration(declaration).payload
         )
-
-    def test_both_explicit_profiles_parse_without_publishing_live_defaults(self):
-        for profile in (
-            FUNCTION_TOOLS_PROFILE,
-            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-        ):
-            binding = SequentialAgentRunBinding(function_session_binding(profile))
-            self.assertEqual(binding.payload["schema_version"], 2)
-            self.assertNotIn(profile, AGENT_RUN_LIVE_SEQUENTIAL_EXECUTION_PROFILES)
-            self.assertTrue(binding.digest.startswith("sha256:"))
 
     def test_outer_scope_package_worker_and_root_substitution_fail_closed(self):
         for change in (
