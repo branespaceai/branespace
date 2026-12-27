@@ -184,49 +184,18 @@ class PluginRelevanceManifestTests(unittest.TestCase):
 
     def test_facets_are_closed_bounded_and_reference_same_manifest_graph_roles(self) -> None:
         cases = (
-            (
-                "unknown field",
-                lambda data: data["semantic_facets"][0].update({"index": "hnsw"}),
-            ),
-            (
-                "unknown brane",
-                lambda data: data["semantic_facets"][0].update(
-                    {"version_brane_type": "fixture.undeclared"}
-                ),
-            ),
-            (
-                "unknown relation",
-                lambda data: data["semantic_facets"][0].update(
-                    {"presentable_source_relation_type": "fixture.undeclared"}
-                ),
-            ),
-            (
-                "same stable and version type",
-                lambda data: data["semantic_facets"][0].update(
-                    {"version_brane_type": "fixture.record"}
-                ),
-            ),
-            (
-                "unversioned recipe",
-                lambda data: data["semantic_facets"][0].update(
-                    {"representation_recipe_id": "fixture.record.plain_text"}
-                ),
-            ),
-            (
-                "invalid selector",
-                lambda data: data["semantic_facets"][0].update(
-                    {"material_selector": "semantic_text"}
-                ),
-            ),
-            (
-                "unsupported material",
-                lambda data: data["semantic_facets"][0].update({"material_kind": "audio"}),
-            ),
+            ("unknown field", "index", "hnsw"),
+            ("unknown brane", "version_brane_type", "fixture.undeclared"),
+            ("unknown relation", "presentable_source_relation_type", "fixture.undeclared"),
+            ("same stable and version type", "version_brane_type", "fixture.record"),
+            ("unversioned recipe", "representation_recipe_id", "fixture.record.plain_text"),
+            ("invalid selector", "material_selector", "semantic_text"),
+            ("unsupported material", "material_kind", "audio"),
         )
-        for label, mutate in cases:
+        for label, field, value in cases:
             with self.subTest(label=label):
                 data = _relevance_manifest_data()
-                mutate(data)
+                data["semantic_facets"][0][field] = value
                 with self.assertRaises(PluginManifestValidationError):
                     PluginManifest.from_source_mapping(data)
 
@@ -264,48 +233,32 @@ class PluginRelevanceManifestTests(unittest.TestCase):
         cases = (
             (
                 "external to host-local",
-                lambda routes: routes[1].update(
-                    {
-                        "kind": "host_local_projection",
-                    }
-                ),
+                1,
+                {"kind": "host_local_projection"},
                 ("provider_id", "connection_type_id", "query_mode"),
             ),
             (
                 "local to authority-local",
-                lambda routes: routes[0].update(
-                    {
-                        "kind": "authority_local_provider",
-                        "provider_id": "fixture.records.remote",
-                        "connection_type_id": "fixture.database",
-                        "query_mode": "authority_query",
-                    }
-                ),
+                0,
+                {
+                    "kind": "authority_local_provider",
+                    "provider_id": "fixture.records.remote",
+                    "connection_type_id": "fixture.database",
+                    "query_mode": "authority_query",
+                },
                 (),
             ),
-            (
-                "provider drift",
-                lambda routes: routes[1].update({"provider_id": "fixture.records.remote"}),
-                (),
-            ),
-            (
-                "connection drift",
-                lambda routes: routes[1].update({"connection_type_id": "fixture.other"}),
-                (),
-            ),
-            (
-                "query-mode drift",
-                lambda routes: routes[1].update({"query_mode": "automatic"}),
-                (),
-            ),
+            ("provider drift", 1, {"provider_id": "fixture.records.remote"}, ()),
+            ("connection drift", 1, {"connection_type_id": "fixture.other"}, ()),
+            ("query-mode drift", 1, {"query_mode": "automatic"}, ()),
         )
-        for label, mutate, remove_fields in cases:
+        for label, index, changes, remove_fields in cases:
             with self.subTest(label=label):
                 data = _relevance_manifest_data()
-                routes = data["relevance_routes"]
-                mutate(routes)
+                route = data["relevance_routes"][index]
+                route.update(changes)
                 for field in remove_fields:
-                    routes[1].pop(field)
+                    route.pop(field)
                 with self.assertRaises(PluginManifestValidationError):
                     PluginManifest.from_source_mapping(data)
 
