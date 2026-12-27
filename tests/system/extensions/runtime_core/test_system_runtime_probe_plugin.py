@@ -147,49 +147,15 @@ class SystemRuntimeProbePluginTests(unittest.TestCase):
     def test_runtime_probe_source_only_state_records_no_observation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-
-            runtime_json = observe_with_lifespan(app_home)
-
-            self.assertEqual(read_runtime_probe_observation_events(app_home), ())
-            probe_result = next(
-                result
-                for result in runtime_json["plugin_results"]
-                if result["plugin_id"] == PLUGIN_ID
-            )
-            self.assertEqual(probe_result["state"], "skipped_not_activated")
-            self.assertEqual(runtime_json["loaded_plugin_count"], 0)
-            self.assertEqual(runtime_json["app_lifecycle_hook_count"], 0)
-            self.assertEqual(runtime_json["app_lifecycle_ready_delivery"]["delivered_count"], 0)
+            self._assert_skipped(app_home)
 
     def test_runtime_probe_enabled_but_not_activated_state_records_no_observation(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            install_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            enable_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            runtime_json = observe_with_lifespan(app_home)
-
-            self.assertEqual(read_runtime_probe_observation_events(app_home), ())
-            probe_result = next(
-                result
-                for result in runtime_json["plugin_results"]
-                if result["plugin_id"] == PLUGIN_ID
-            )
-            self.assertEqual(probe_result["state"], "skipped_not_activated")
-            self.assertEqual(runtime_json["loaded_plugin_count"], 0)
-            self.assertEqual(runtime_json["app_lifecycle_hook_count"], 0)
-            self.assertEqual(runtime_json["app_lifecycle_ready_delivery"]["delivered_count"], 0)
+            install_enable_runtime_probe(app_home)
+            self._assert_skipped(app_home)
 
     def test_runtime_probe_disabled_after_activation_records_no_observation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -200,22 +166,28 @@ class SystemRuntimeProbePluginTests(unittest.TestCase):
                 plugin_id=PLUGIN_ID,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
+            self._assert_skipped(app_home)
 
-            runtime_json = observe_with_lifespan(app_home)
+    def _assert_skipped(self, app_home: Path) -> None:
+        app = create_server_app(
+            app_home=app_home,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        )
+        with TestClient(app) as client:
+            response = client.get("/api/v1/plugins/runtime")
+        self.assertEqual(response.status_code, 200)
+        runtime_json = response.json()
+        self.assertEqual(read_runtime_probe_observation_events(app_home), ())
+        probe_result = next(
+            result for result in runtime_json["plugin_results"] if result["plugin_id"] == PLUGIN_ID
+        )
+        self.assertEqual(probe_result["state"], "skipped_not_activated")
+        self.assertEqual(runtime_json["loaded_plugin_count"], 0)
+        self.assertEqual(runtime_json["app_lifecycle_hook_count"], 0)
+        self.assertEqual(runtime_json["app_lifecycle_ready_delivery"]["delivered_count"], 0)
 
-            self.assertEqual(read_runtime_probe_observation_events(app_home), ())
-            probe_result = next(
-                result
-                for result in runtime_json["plugin_results"]
-                if result["plugin_id"] == PLUGIN_ID
-            )
-            self.assertEqual(probe_result["state"], "skipped_not_activated")
-            self.assertEqual(runtime_json["loaded_plugin_count"], 0)
-            self.assertEqual(runtime_json["app_lifecycle_hook_count"], 0)
-            self.assertEqual(runtime_json["app_lifecycle_ready_delivery"]["delivered_count"], 0)
 
-
-def install_enable_activate_runtime_probe(app_home: Path) -> None:
+def install_enable_runtime_probe(app_home: Path) -> None:
     install_plugin(
         home=app_home,
         plugin_id=PLUGIN_ID,
@@ -227,22 +199,16 @@ def install_enable_activate_runtime_probe(app_home: Path) -> None:
         plugin_id=PLUGIN_ID,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
+
+
+def install_enable_activate_runtime_probe(app_home: Path) -> None:
+    install_enable_runtime_probe(app_home)
     activate_plugin(
         home=app_home,
         plugin_id=PLUGIN_ID,
         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
-
-
-def observe_with_lifespan(app_home: Path) -> dict:
-    app = create_server_app(
-        app_home=app_home,
-        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-    )
-    with TestClient(app) as client:
-        response = client.get("/api/v1/plugins/runtime")
-    return response.json()
 
 
 def read_runtime_probe_observation_events(app_home: Path):
