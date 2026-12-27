@@ -7,13 +7,12 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from pathlib import Path
 from threading import Event
 from typing import Any
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.construction.preparation import (
     preflight as preflight_module,
 )
@@ -39,7 +38,6 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.agents.construction import (
     sequential_response_construction as contract,
 )
@@ -64,6 +62,7 @@ from tests.support.plugins.catalog import (
     CONFORMANCE_PLUGIN_SOURCE_ROOT,
     PLUGIN_SOURCE_ROOTS,
 )
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
@@ -113,34 +112,29 @@ def _wrong_shape_handler(request: object, optional: object = None) -> object:
 class SequentialResponseConstructionPreflightTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls._temporary = tempfile.TemporaryDirectory()
-        cls.app_home = ensure_home(Path(cls._temporary.name) / ".branespace")
-        initialize_selected_core(cls.app_home)
-        install_plugin(
-            home=cls.app_home,
-            plugin_id=PLUGIN_ID,
-            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            actor_id="test-user",
-        )
-        enable_plugin(
+        cls.app_home = initialized_home(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        selected = cls.enterClassContext(select_core_storage(cls.app_home))
+        config = selected.plugin_configuration_storage()
+        runtime = selected.conversation_storage()
+        command = dict(
             home=cls.app_home,
             plugin_id=PLUGIN_ID,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id="test-user",
         )
+        install_plugin(**command, plugin_source_roots=PLUGIN_SOURCE_ROOTS, storage_provider=config)
+        enable_plugin(**command, storage_provider=config)
         activation = activate_plugin(
-            home=cls.app_home,
-            plugin_id=PLUGIN_ID,
-            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            actor_id="test-user",
+            **command, plugin_source_roots=PLUGIN_SOURCE_ROOTS, storage_provider=runtime
         )
         if not activation.activated:
             raise AssertionError("response-construction provider activation failed")
         cls.runtime = load_plugin_runtime_providers(
             home=cls.app_home,
             plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            storage_provider=runtime,
+            native_stats_repository=selected.native_statistics_repository(),
+            memory_native_vector_layouts=selected.memory_native_vector_layouts(),
         )
         discovery = discover_source_plugins(PLUGIN_SOURCE_ROOTS)
         if discovery.errors or discovery.conflicts:
@@ -152,7 +146,6 @@ class SequentialResponseConstructionPreflightTests(unittest.TestCase):
     def tearDownClass(cls) -> None:
         for mounted in cls._mounted:
             asyncio.run(mounted.stop())
-        cls._temporary.cleanup()
 
     def test_resolves_caller_order_repeated_ordinals_and_origin_bound_sink(self) -> None:
         cli = self._resolve(_selection(PROVIDER_ID, PROVIDER_ID))
