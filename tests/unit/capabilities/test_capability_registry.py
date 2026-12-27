@@ -58,32 +58,18 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
         self.assertEqual(descriptor.plugin_id, "core.chat")
         self.assertEqual(descriptor.required_capabilities, ("memory.retrieve", "model.infer"))
 
-        invalid_descriptors = (
-            {
-                "plugin_id": "",
-                "required_capabilities": (),
-            },
-            {
-                "plugin_id": " core.chat ",
-                "required_capabilities": (),
-            },
-            {
-                "plugin_id": "core.chat",
-                "required_capabilities": ("",),
-            },
-            {
-                "plugin_id": "core.chat",
-                "required_capabilities": (" model.infer ",),
-            },
-            {
-                "plugin_id": "core.chat",
-                "required_capabilities": ("model.infer", "model.infer"),
-            },
-        )
-
-        for kwargs in invalid_descriptors:
-            with self.subTest(kwargs=kwargs), self.assertRaises(CapabilityRegistrationError):
-                ActivePluginDescriptor(**kwargs)
+        for plugin_id, requirements in (
+            ("", ()),
+            (" core.chat ", ()),
+            ("core.chat", ("",)),
+            ("core.chat", (" model.infer ",)),
+            ("core.chat", ("model.infer", "model.infer")),
+        ):
+            with (
+                self.subTest(plugin_id=plugin_id, requirements=requirements),
+                self.assertRaises(CapabilityRegistrationError),
+            ):
+                ActivePluginDescriptor(plugin_id=plugin_id, required_capabilities=requirements)
 
     def test_registers_active_plugins_and_provider_descriptors(self) -> None:
         registry = ActiveCapabilityRegistry.from_descriptors(
@@ -157,97 +143,51 @@ class ActiveCapabilityRegistryTests(unittest.TestCase):
             ],
             providers=[
                 ActiveCapabilityProviderDescriptor(
-                    provider_id="openai.chat.strong",
-                    provider_plugin_id="core.models.openai",
-                    capability_name="model.chat.infer",
-                    risk_class=RiskClass.MEDIUM,
+                    "openai.chat.strong", "core.models.openai", "model.chat.infer", RiskClass.MEDIUM
                 ),
                 ActiveCapabilityProviderDescriptor(
-                    provider_id="browser.default",
-                    provider_plugin_id="core.browser",
-                    capability_name="browser.navigate",
-                    risk_class=RiskClass.HIGH,
+                    "browser.default", "core.browser", "browser.navigate", RiskClass.HIGH
                 ),
                 ActiveCapabilityProviderDescriptor(
-                    provider_id="local.embedding",
-                    provider_plugin_id="core.embeddings.local",
-                    capability_name="embedding.create",
-                    risk_class=RiskClass.LOW,
+                    "local.embedding", "core.embeddings.local", "embedding.create", RiskClass.LOW
                 ),
             ],
         )
-
-        descriptors = registry.descriptors()
 
         self.assertEqual(
             [
-                (
-                    descriptor.capability_name,
-                    descriptor.provider_id,
-                    descriptor.provider_plugin_id,
-                    descriptor.risk_class.value,
-                )
-                for descriptor in descriptors
+                (p.capability_name, p.provider_id, p.provider_plugin_id, p.risk_class.value)
+                for p in registry.descriptors()
             ],
             [
-                (
-                    "browser.navigate",
-                    "browser.default",
-                    "core.browser",
-                    "high",
-                ),
-                (
-                    "embedding.create",
-                    "local.embedding",
-                    "core.embeddings.local",
-                    "low",
-                ),
-                (
-                    "model.chat.infer",
-                    "openai.chat.strong",
-                    "core.models.openai",
-                    "medium",
-                ),
+                ("browser.navigate", "browser.default", "core.browser", "high"),
+                ("embedding.create", "local.embedding", "core.embeddings.local", "low"),
+                ("model.chat.infer", "openai.chat.strong", "core.models.openai", "medium"),
             ],
         )
 
-    def test_register_provider_requires_registered_active_plugin(self) -> None:
-        registry = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=[active_plugin("core.chat")],
-            providers=[],
-        )
-
-        with self.assertRaises(CapabilityRegistrationError):
-            registry.register_provider(
-                model_provider("core.models.default", provider_plugin_id="core.models")
-            )
-
-    def test_register_provider_rejects_provider_id_matching_provider_plugin_id(self) -> None:
-        registry = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=[active_plugin("core.models.openai")],
-            providers=[],
-        )
-
-        with self.assertRaises(CapabilityRegistrationError):
-            registry.register_provider(
-                model_provider("core.models.openai", provider_plugin_id="core.models.openai")
-            )
-
-    def test_register_provider_rejects_provider_id_matching_different_active_plugin_id(
-        self,
-    ) -> None:
-        registry = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=[
-                active_plugin("core.models.openai"),
-                active_plugin("core.models.local"),
-            ],
-            providers=[],
-        )
-
-        with self.assertRaises(CapabilityRegistrationError):
-            registry.register_provider(
-                model_provider("core.models.local", provider_plugin_id="core.models.openai")
-            )
+    def test_register_provider_rejects_missing_or_conflicting_plugin_identity(self) -> None:
+        owner = "core.models.openai"
+        other = "core.models.local"
+        for plugins, provider_id, plugin_id, reason in (
+            (
+                ("core.chat",),
+                "core.models.default",
+                "core.models",
+                "provider plugin must be registered before its providers",
+            ),
+            ((owner,), owner, owner, "provider_id must be distinct from provider_plugin_id"),
+            ((owner, other), other, owner, "provider id conflicts with active plugin"),
+        ):
+            with self.subTest(provider=provider_id, plugin=plugin_id):
+                registry = ActiveCapabilityRegistry.from_descriptors(
+                    active_plugins=[active_plugin(name) for name in plugins],
+                    providers=[],
+                )
+                with self.assertRaisesRegex(CapabilityRegistrationError, reason):
+                    registry.register_provider(
+                        model_provider(provider_id, provider_plugin_id=plugin_id)
+                    )
 
     def test_register_active_plugin_rejects_plugin_id_matching_existing_provider_id(self) -> None:
         registry = ActiveCapabilityRegistry.from_descriptors(
