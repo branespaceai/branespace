@@ -44,6 +44,7 @@ from branespace.kernel.domain.governance.commands import (
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
 from tests.contract.agents.runs.generic_exclusion_checks import (
     assert_envelope_denied,
+    invocation_args,
     local_http_attempt,
 )
 from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
@@ -206,17 +207,12 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         self.assertEqual(setuptools_config["package-data"], expected_data)
 
     def test_preflight_denies_before_admission_or_home_work(self) -> None:
-        home = Path("/must/not/be/resolved")
         with patch(
             "branespace.app.services.governance.capabilities.invocation_preflights.queries."
             "inspect_capability_admission"
         ) as admission:
             result = inspect_capability_invocation_preflight(
-                home=home,
-                caller_plugin_id="ai.example.caller",
-                capability_name=AGENT_RUN_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                provider_id="ai.example.agent",
+                **invocation_args(_INVOCATION, AGENT_RUN_CAPABILITY_NAME),
             )
 
         self.assertEqual(result.preflight_state, "command_denied")
@@ -237,12 +233,8 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         ) as prepare:
             result = invoke_capability_provider(
                 storage_provider=object(),
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id="ai.example.caller",
-                capability_name=AGENT_RUN_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload=object(),
-                provider_id="ai.example.agent",
+                **invocation_args(_INVOCATION, AGENT_RUN_CAPABILITY_NAME),
             )
 
         self.assertEqual(result.invocation_state, "command_denied")
@@ -256,12 +248,8 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         ) as load_runtime:
             prepared = prepare_capability_provider_invocation(
                 storage_provider=object(),
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id="ai.example.caller",
-                capability_name=AGENT_RUN_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload=object(),
-                provider_id="ai.example.agent",
+                **invocation_args(_INVOCATION, AGENT_RUN_CAPABILITY_NAME),
             )
 
         self.assertEqual(prepared.preparation.preparation_state, "command_denied")
@@ -345,12 +333,8 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         ) as invoke:
             result = invoke_capability_provider_with_trace(
                 storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id="ai.example.caller",
-                capability_name=AGENT_RUN_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload=object(),
-                provider_id="ai.example.agent",
+                **invocation_args(_INVOCATION, AGENT_RUN_CAPABILITY_NAME),
             )
 
         self.assertEqual(result.invocation_result.invocation_state, "command_denied")
@@ -365,9 +349,9 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             command_allowed=True,
             command_reason="command origin allowed.",
-            caller_plugin_id="ai.example.caller",
+            caller_plugin_id=_INVOCATION.caller_plugin_id,
             capability_name=AGENT_RUN_CAPABILITY_NAME,
-            requested_provider_id="ai.example.agent",
+            requested_provider_id=_INVOCATION.provider_id,
             invocation_state="succeeded",
             invocation_reason="forged",
             preparation=None,

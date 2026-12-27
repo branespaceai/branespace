@@ -17,6 +17,20 @@ from tests.support.capabilities.generic_exclusions import GenericInvocationFixtu
 from tests.support.substrate.home import sqlite_storage_provider
 
 
+def invocation_args(
+    invocation: GenericInvocationFixture,
+    capability_name: str,
+    command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+):
+    return dict(
+        home=Path("/must/not/be/resolved"),
+        caller_plugin_id=invocation.caller_plugin_id,
+        capability_name=capability_name,
+        command_origin=command_origin,
+        provider_id=invocation.provider_id,
+    )
+
+
 def assert_envelope_denied(case: TestCase, capability_name: str, reason: str) -> None:
     with (
         patch.object(queries, "freeze_invocation_json_object") as freeze_payload,

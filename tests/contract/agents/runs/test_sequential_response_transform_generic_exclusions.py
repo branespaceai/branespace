@@ -34,6 +34,7 @@ from branespace.kernel.domain.governance.commands import (
 )
 from tests.contract.agents.runs.generic_exclusion_checks import (
     assert_envelope_denied,
+    invocation_args,
     local_http_attempt,
 )
 from tests.support.capabilities.generic_exclusion_checks import (
@@ -49,9 +50,6 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 CAPABILITY_NAME = AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME
 OTHER_CAPABILITY_NAME = "fixture.echo"
-CALLER_PLUGIN_ID = "ai.example.caller"
-PROVIDER_ID = "ai.example.transform"
-PROVIDER_PLUGIN_ID = "ai.example.transform_plugin"
 INVALID_COMMAND_ORIGIN = "plugin.runtime"
 UNSUPPORTED_REASON = (
     "agent.run.sequential.response.transform is not available through generic "
@@ -60,9 +58,9 @@ UNSUPPORTED_REASON = (
 
 _INVOCATION = GenericInvocationFixture(
     invocation_id="forged-transform-invocation",
-    caller_plugin_id=CALLER_PLUGIN_ID,
-    provider_id=PROVIDER_ID,
-    provider_plugin_id=PROVIDER_PLUGIN_ID,
+    caller_plugin_id="ai.example.caller",
+    provider_id="ai.example.transform",
+    provider_plugin_id="ai.example.transform_plugin",
 )
 
 
@@ -92,18 +90,14 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
                 ) as admission,
             ):
                 result = inspect_capability_invocation_preflight(
-                    home=Path("/must/not/be/resolved"),
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    command_origin=command_origin,
-                    provider_id=PROVIDER_ID,
+                    **invocation_args(_INVOCATION, CAPABILITY_NAME, command_origin),
                 )
 
-            self.assertEqual(result.preflight_state, "command_denied")
-            self.assertFalse(result.command_allowed)
-            self.assertEqual(result.preflight_reason, UNSUPPORTED_REASON)
-            self.assertIsNone(result.app_home)
-            admission.assert_not_called()
+                self.assertEqual(result.preflight_state, "command_denied")
+                self.assertFalse(result.command_allowed)
+                self.assertEqual(result.preflight_reason, UNSUPPORTED_REASON)
+                self.assertIsNone(result.app_home)
+                admission.assert_not_called()
 
     def test_envelope_denies_before_payload_freezing_or_preflight(self) -> None:
         assert_envelope_denied(self, CAPABILITY_NAME, UNSUPPORTED_REASON)
@@ -115,12 +109,8 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
         ) as prepare:
             direct = invoke_capability_provider(
                 storage_provider=object(),
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload=object(),
-                provider_id=PROVIDER_ID,
+                **invocation_args(_INVOCATION, CAPABILITY_NAME),
             )
 
         with (
@@ -135,12 +125,8 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
         ):
             prepared = prepare_capability_provider_invocation(
                 storage_provider=object(),
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload=object(),
-                provider_id=PROVIDER_ID,
+                **invocation_args(_INVOCATION, CAPABILITY_NAME),
             )
 
         self.assertEqual(direct.invocation_state, "command_denied")
@@ -210,12 +196,8 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
         ):
             result = invoke_capability_provider_with_trace(
                 storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
-                home=Path("/must/not/be/resolved"),
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 payload=object(),
-                provider_id=PROVIDER_ID,
+                **invocation_args(_INVOCATION, CAPABILITY_NAME),
             )
 
         self.assertEqual(result.invocation_result.invocation_state, "command_denied")
@@ -254,38 +236,20 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
         reserve.assert_not_called()
 
     def test_invalid_command_origin_takes_precedence(self) -> None:
-        preflight = inspect_capability_invocation_preflight(
+        invalid = dict(
             home=Path("/must/not/be/resolved"),
             caller_plugin_id=" padded caller ",
             capability_name=CAPABILITY_NAME,
             command_origin=INVALID_COMMAND_ORIGIN,
             provider_id=" padded provider ",
         )
-        envelope = prepare_capability_invocation_envelope(
-            home=Path("/must/not/be/resolved"),
-            caller_plugin_id=" padded caller ",
-            capability_name=CAPABILITY_NAME,
-            command_origin=INVALID_COMMAND_ORIGIN,
-            payload=object(),
-            provider_id=" padded provider ",
-        )
-        direct = invoke_capability_provider(
-            storage_provider=object(),
-            home=Path("/must/not/be/resolved"),
-            caller_plugin_id=" padded caller ",
-            capability_name=CAPABILITY_NAME,
-            command_origin=INVALID_COMMAND_ORIGIN,
-            payload=object(),
-            provider_id=" padded provider ",
-        )
+        preflight = inspect_capability_invocation_preflight(**invalid)
+        envelope = prepare_capability_invocation_envelope(payload=object(), **invalid)
+        direct = invoke_capability_provider(storage_provider=object(), payload=object(), **invalid)
         traced = invoke_capability_provider_with_trace(
             storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
-            home=Path("/must/not/be/resolved"),
-            caller_plugin_id=" padded caller ",
-            capability_name=CAPABILITY_NAME,
-            command_origin=INVALID_COMMAND_ORIGIN,
             payload=object(),
-            provider_id=" padded provider ",
+            **invalid,
         )
 
         for reason in (
