@@ -44,22 +44,27 @@ from tests.support.plugins import lifecycle as run_fixture
 
 
 class SelectedModelChildContract:
-    def arrange(self):
-        self.home = ensure_home(self.home)
-        self.root, self.call_log = self.home / "plugins", self.home / "model-calls.log"
-        leaf.write_leaf_model_provider(self.root, call_log_path=self.call_log, mode="success")
-        leaf.write_agent_model_caller(self.root)
-        for plugin in (leaf.MODEL_PROVIDER_PLUGIN_ID, leaf.AGENT_PROVIDER_PLUGIN_ID):
+    def activate_plugins(self, source, *plugin_ids):
+        for plugin in plugin_ids:
             values = dict(
                 home=self.home,
                 plugin_id=plugin,
                 command_origin="local.cli",
                 storage_provider=self.provider,
             )
-            install_plugin(plugin_source_roots=(self.root,), **values)
+            install_plugin(plugin_source_roots=(source,), **values)
             enable_plugin(**values)
-            result = activate_plugin(plugin_source_roots=(self.root,), **values)
+            result = activate_plugin(plugin_source_roots=(source,), **values)
             self.assertTrue(result.activated, result.failure_code)
+
+    def arrange_model(self):
+        self.home = ensure_home(self.home)
+        self.root, self.call_log = self.home / "plugins", self.home / "model-calls.log"
+        leaf.write_leaf_model_provider(self.root, call_log_path=self.call_log, mode="success")
+        leaf.write_agent_model_caller(self.root)
+        self.activate_plugins(
+            self.root, leaf.MODEL_PROVIDER_PLUGIN_ID, leaf.AGENT_PROVIDER_PLUGIN_ID
+        )
         self.change_grant()
 
     def change_grant(self, *, revoke=False):
@@ -112,6 +117,7 @@ class SelectedModelChildContract:
     def test_public_model_admission_owns_one_read_and_closes_before_dispatch(self):
         from branespace.app.services.models.inference import commands as inference
 
+        self.arrange_model()
         prepared = self.prepare()
         phase_session = type(self.provider).phase_session
         invoke = inference._invoke_untyped_prepared_capability_provider
@@ -157,6 +163,7 @@ class SelectedModelChildContract:
         self.assertEqual(self.calls(), 1)
 
     def test_public_model_lost_claim_acknowledgement_never_dispatches_or_replays(self):
+        self.arrange_model()
         prepared = self.prepare()
         original = DeferredStorageSession.admitted_transaction
         claims = []
@@ -176,6 +183,7 @@ class SelectedModelChildContract:
         self.assertEqual(len(self.events(prepared)), 1)
 
     def test_public_model_revocation_after_preparation_blocks_dispatch(self):
+        self.arrange_model()
         prepared = self.prepare()
         self.change_grant(revoke=True)
         result = invoke_prepared_model_inference_provider(prepared)
@@ -184,6 +192,7 @@ class SelectedModelChildContract:
         self.assertEqual(self.events(prepared), ())
 
     def test_public_model_invalid_syntax_never_acquires_storage(self):
+        self.arrange_model()
         prepared = self.prepare()
         with (
             patch.object(type(self.provider), "phase_session", side_effect=AssertionError("phase")),
@@ -196,6 +205,7 @@ class SelectedModelChildContract:
         self.assertEqual(self.calls(), 0)
 
     def test_public_model_read_cleanup_failure_withholds_preparation(self):
+        self.arrange_model()
         prepared = self.prepare()
         original = type(self.provider).phase_session
 
@@ -234,6 +244,7 @@ class SelectedModelChildContract:
         return len(self.call_log.read_text().splitlines()) if self.call_log.exists() else 0
 
     def test_success_uses_one_claim_and_one_settlement(self):
+        self.arrange_model()
         prepared = self.prepare()
         original = type(self.provider).phase_session
         cuts = []
@@ -266,6 +277,7 @@ class SelectedModelChildContract:
         self.assertEqual(self.calls(), 1)
 
     def test_either_append_failure_rolls_back_its_entire_pair(self):
+        self.arrange_model()
         for stage in ("intent", "started", "terminal", "trace"):
             with self.subTest(stage=stage):
                 prepared, before = self.prepare(), self.calls()
@@ -282,6 +294,7 @@ class SelectedModelChildContract:
                 self.assertEqual(self.calls() - before, int(claimed))
 
     def test_lost_commit_acknowledgement_never_dispatches_or_replays(self):
+        self.arrange_model()
         for stage in ("started", "trace"):
             with self.subTest(stage=stage):
                 prepared, before = self.prepare(), self.calls()
@@ -297,6 +310,7 @@ class SelectedModelChildContract:
                 self.assertIsNone(attempt.provider_result.response_envelope)
 
     def test_revocation_committed_after_claim_blocks_dispatch(self):
+        self.arrange_model()
         prepared = self.prepare()
         original = model_child.RunStorage.write
 
@@ -314,6 +328,7 @@ class SelectedModelChildContract:
         self.assertEqual(self.calls(), 0)
 
     def test_memory_aware_child_preserves_its_closed_intent_schema(self):
+        self.arrange_model()
         # The leaf contract accepts a caller-admitted parent. The complete Memory
         # coordinator tests separately prove selection and parent ownership.
         for invalid in (True, False):
@@ -345,7 +360,8 @@ class SelectedModelChildContract:
                 self.assertEqual(len(self.events(prepared)), 0 if invalid else 4)
                 self.assertEqual(self.calls(), 0 if invalid else 1)
 
-    def arrange_run(self, *, behavior="success"):
+    def arrange_run(self):
+        self.home = ensure_home(self.home)
         source = self.home / "run-plugins"
         self.agent_counter, self.model_counter = (
             self.home / "agent-count",
@@ -353,24 +369,16 @@ class SelectedModelChildContract:
         )
         write_counting_fixture_plugins(
             source,
-            behavior=behavior,
+            behavior="success",
             agent_counter=self.agent_counter,
             model_counter=self.model_counter,
         )
-        for plugin in (
+        self.activate_plugins(
+            source,
             run_fixture.MODEL_PLUGIN_ID,
             run_fixture.AGENT_PLUGIN_ID,
             run_fixture.CALLER_PLUGIN_ID,
-        ):
-            values = dict(
-                home=self.home,
-                plugin_id=plugin,
-                command_origin="local.cli",
-                storage_provider=self.provider,
-            )
-            install_plugin(plugin_source_roots=(source,), **values)
-            enable_plugin(**values)
-            self.assertTrue(activate_plugin(plugin_source_roots=(source,), **values).activated)
+        )
         authority = dict(
             home=self.home,
             plugin_source_roots=(source,),
@@ -383,17 +391,15 @@ class SelectedModelChildContract:
             caller_plugin_id=run_fixture.AGENT_PLUGIN_ID,
             provider_id=run_fixture.MODEL_PROVIDER_ID,
         )
-        grant_agent_run_authority(
+        run = dict(
             **authority,
             caller_plugin_id=run_fixture.CALLER_PLUGIN_ID,
             agent_provider_id=run_fixture.AGENT_PROVIDER_ID,
             model_provider_id=run_fixture.MODEL_PROVIDER_ID,
         )
+        grant_agent_run_authority(**run)
         return dict(
-            **authority,
-            caller_plugin_id=run_fixture.CALLER_PLUGIN_ID,
-            agent_provider_id=run_fixture.AGENT_PROVIDER_ID,
-            model_provider_id=run_fixture.MODEL_PROVIDER_ID,
+            **run,
             request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "owned Run"}]},
         )
 
@@ -572,10 +578,7 @@ class SelectedModelChildContract:
 
 class SQLiteSelectedModelChildTests(SelectedModelChildContract, unittest.TestCase):
     reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
-
-    def setUp(self):
-        runtime_fixture.SQLiteRuntimeStorageTests.setUp(self)
-        self.arrange()
+    setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
 
 
 @unittest.skipUnless(
@@ -583,10 +586,7 @@ class SQLiteSelectedModelChildTests(SelectedModelChildContract, unittest.TestCas
 )
 class PostgreSQLSelectedModelChildTests(SelectedModelChildContract, unittest.TestCase):
     reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen
-
-    def setUp(self):
-        runtime_fixture.PostgreSQLRuntimeStorageTests.setUp(self)
-        self.arrange()
+    setUp = runtime_fixture.PostgreSQLRuntimeStorageTests.setUp
 
 
 class _NativeSelectedModelChildFixture:
@@ -602,7 +602,6 @@ class _NativeSelectedModelChildFixture:
         with provider.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
         self.provider = replace(provider, expected_history=history)
-        self.arrange()
 
 
 class MySQLSelectedModelChildTests(
