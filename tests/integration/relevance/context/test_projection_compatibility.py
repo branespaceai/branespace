@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from dataclasses import fields, replace
 from pathlib import Path
 from unittest.mock import patch
@@ -43,19 +44,23 @@ def _resolve(fixture, runtime):
     )
 
 
+def _original_binding(directory, multimodal):
+    build = build_multimodal_fixture if multimodal else fixtures.build_model_embedding_fixture
+    fixture = build(Path(directory))
+    with history._load_runtime(fixture) as runtime:
+        return fixture, _resolve(fixture, runtime)
+
+
 class ProjectionEmbeddingCompatibilityTests(unittest.TestCase):
     def setUp(self):
         for target in ("socket.getaddrinfo", "socket.socket.connect", "socket.socket.bind"):
             self.enterContext(patch(target, side_effect=AssertionError("network prohibited")))
 
     def arrange(self, *, multimodal=True):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        build = build_multimodal_fixture if multimodal else fixtures.build_model_embedding_fixture
-        fixture = build(Path(temporary.name))
-        old = _resolve(fixture, history._load_runtime(fixture))
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        fixture, old = _original_binding(directory, multimodal)
         history._replace_provider_release(fixture, change_included_artifact=True)
-        runtime = history._load_runtime(fixture)
+        runtime = self.enterContext(history._load_runtime(fixture))
         current = _resolve(fixture, runtime)
         return fixture, old, runtime, current
 
@@ -94,14 +99,9 @@ class ProjectionEmbeddingCompatibilityTests(unittest.TestCase):
 
     def test_no_artifact_declaration_upgrade_uses_the_verified_whole_runtime_facet(self):
         for multimodal in (False, True):
-            with self.subTest(multimodal=multimodal), tempfile.TemporaryDirectory() as directory:
-                build = (
-                    build_multimodal_fixture
-                    if multimodal
-                    else fixtures.build_model_embedding_fixture
-                )
-                fixture = build(Path(directory))
-                old = _resolve(fixture, history._load_runtime(fixture))
+            with self.subTest(multimodal=multimodal), ExitStack() as scope:
+                directory = scope.enter_context(tempfile.TemporaryDirectory())
+                fixture, old = _original_binding(directory, multimodal)
                 manifest = json.loads(fixture.provider_manifest_path.read_text())
                 self.assertNotIn("provider_runtime_artifacts", manifest)
                 manifest["version"] = "0.1.1"
@@ -115,7 +115,7 @@ class ProjectionEmbeddingCompatibilityTests(unittest.TestCase):
                     fixtures.FIXTURE_PROVIDER_PLUGIN_ID,
                     fixture.plugin_source_root,
                 )
-                runtime = history._load_runtime(fixture)
+                runtime = scope.enter_context(history._load_runtime(fixture))
                 current = _resolve(fixture, runtime)
                 facets = runtime.model_embedding_runtime_artifact_facets
                 self.assertEqual(len(facets), 1)
