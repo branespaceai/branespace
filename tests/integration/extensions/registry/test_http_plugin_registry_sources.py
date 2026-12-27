@@ -291,34 +291,41 @@ class HttpPluginRegistrySourceTests(unittest.TestCase):
             (PluginRegistrySourceEndpointOutcomeUnknown("private"), 503),
             (PluginRegistrySourceEndpointUnavailable("private"), 503),
         )
+        endpoint = _RecordingEndpoint()
+        client = TestClient(route_app(endpoint))
+        self.addCleanup(client.close)
         for failure, expected_status in cases:
             with self.subTest(failure=type(failure).__name__):
-                endpoint = _RecordingEndpoint(failures={"create_source": failure})
-                response = TestClient(route_app(endpoint)).post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json=create_body(),
-                )
+                endpoint.calls.clear()
+                endpoint.failures["create_source"] = failure
+                response = client.post(PATH, headers=AUTHORIZATION, json=create_body())
                 self.assertEqual(response.status_code, expected_status, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertNotIn("private", response.text)
+                if expected_status == 503:
+                    self.assertEqual(
+                        "refetch before another command" in response.json()["detail"],
+                        isinstance(failure, PluginRegistrySourceEndpointOutcomeUnknown),
+                    )
+                self.assertEqual([name for name, _ in endpoint.calls], ["create_source"])
 
     def test_exact_source_failures_are_sanitized_and_no_store(self) -> None:
         cases = (
             (PluginRegistrySourceEndpointNotFound("private"), 404),
             (PluginRegistrySourceEndpointUnavailable("private"), 503),
         )
+        endpoint = _RecordingEndpoint()
+        client = TestClient(route_app(endpoint))
+        self.addCleanup(client.close)
         for failure, expected_status in cases:
             with self.subTest(failure=type(failure).__name__):
-                endpoint = _RecordingEndpoint(failures={"get_source": failure})
-                response = TestClient(route_app(endpoint)).get(
-                    f"{PATH}/{SOURCE_ID}",
-                    headers=AUTHORIZATION,
-                )
-
+                endpoint.calls.clear()
+                endpoint.failures["get_source"] = failure
+                response = client.get(f"{PATH}/{SOURCE_ID}", headers=AUTHORIZATION)
                 self.assertEqual(response.status_code, expected_status, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertNotIn("private", response.text)
+                self.assertEqual(endpoint.calls, [("get_source", {"source_id": SOURCE_ID})])
 
     def test_framework_redirect_method_and_not_found_responses_are_no_store(self) -> None:
         client = TestClient(route_app(_RecordingEndpoint()), follow_redirects=False)
@@ -361,9 +368,9 @@ def route_app(endpoint: object, *, allowed: bool = True) -> object:
 
 
 class _RecordingEndpoint:
-    def __init__(self, *, failures: dict[str, Exception] | None = None) -> None:
+    def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
-        self._failures = {} if failures is None else failures
+        self.failures: dict[str, Exception] = {}
 
     def list_sources(self) -> PluginRegistrySourceListProjection:
         self._record("list_sources")
@@ -452,7 +459,7 @@ class _RecordingEndpoint:
 
     def _record(self, operation: str, **kwargs: Any) -> None:
         self.calls.append((operation, kwargs))
-        failure = self._failures.get(operation)
+        failure = self.failures.get(operation)
         if failure is not None:
             raise failure
 
