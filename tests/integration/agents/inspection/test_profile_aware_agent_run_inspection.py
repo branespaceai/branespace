@@ -61,11 +61,9 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _initialize,
 )
 from tests.support.agents.runs.bindings import _profile as _memory_aware_profile
+from tests.support.agents.runs.invocation_fixtures import invoked_caller
 from tests.support.plugins.lifecycle import initialized_home
 from tests.support.substrate.home import sqlite_storage_provider
-from tests.system.agents.runs.runtime.test_inspection import (
-    _invoke as _invoke_legacy,
-)
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -110,8 +108,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                 self.assertIsNone(dispatched.sequential_inspection)
 
     def test_legacy_profile_preserves_existing_inspection_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home, invocation = _invoke_legacy(Path(tmpdir), behavior="success")
+        with invoked_caller() as (home, invocation):
             dispatched = inspect_agent_run_by_profile(
                 home,
                 invocation.job_id,

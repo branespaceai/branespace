@@ -13,6 +13,7 @@ from tests.support.plugins.lifecycle import (
     MODEL_PLUGIN_ID,
     grant_fixture_authority,
     initialized_home,
+    invoke_fixture,
     write_fixture_plugins,
 )
 
@@ -53,3 +54,12 @@ def prepare_authorized_caller(root: Path, *, behavior: str) -> tuple[Path, Path]
 def authorized_caller(behavior: str = "success"):
     with tempfile.TemporaryDirectory() as temporary:
         yield prepare_authorized_caller(Path(temporary), behavior=behavior)
+
+
+@contextmanager
+def invoked_caller(*, behavior: str = "success"):
+    with authorized_caller(behavior) as (home, source_root):
+        result = invoke_fixture(home, source_root)
+        if result.job_id is None or result.run_id is None or result.move_id is None:
+            raise AssertionError(f"fixture did not create a lifecycle: {result}")
+        yield home, result

@@ -34,10 +34,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
 )
 from branespace.kernel.services.agent_runs import AGENT_RUN_FACTS_UNAVAILABLE_REASON
 from tests.support.agents.runs.facts import _rewind_completed_to_running
-from tests.support.agents.runs.invocation_fixtures import prepare_authorized_caller
-from tests.support.plugins.lifecycle import (
-    invoke_fixture,
-)
+from tests.support.agents.runs.invocation_fixtures import invoked_caller
 from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -451,8 +448,7 @@ def _owner_failure(process: subprocess.Popen[bytes], *, stderr_path: Path) -> st
 
 class AgentRunInspectionTests(unittest.TestCase):
     def test_fresh_process_completed_inspection_is_read_only_and_content_free(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home, result = _invoke(Path(tmpdir), behavior="success")
+        with invoked_caller() as (home, result):
             db_path = database_path(home)
             database_before = _sha256(db_path)
 
@@ -493,8 +489,7 @@ class AgentRunInspectionTests(unittest.TestCase):
         self.assertNotIn("leaf model output", completed.stdout)
 
     def test_fresh_connection_failed_inspection_preserves_reason_and_shape(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home, result = _invoke(Path(tmpdir), behavior="double")
+        with invoked_caller(behavior="double") as (home, result):
             inspected = inspect_agent_run(
                 home, result.job_id, storage_provider=sqlite_storage_provider(home)
             )
@@ -510,8 +505,7 @@ class AgentRunInspectionTests(unittest.TestCase):
         self.assertEqual(inspected.errors, ())
 
     def test_interrupted_inspection_preserves_fixed_descriptive_reason(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home, result = _invoke(Path(tmpdir), behavior="success")
+        with invoked_caller() as (home, result):
             with closing(connect_database(database_path(home))) as connection:
                 _rewind_completed_to_running(connection, result, remove_relation=True)
 
@@ -544,8 +538,7 @@ class AgentRunInspectionTests(unittest.TestCase):
 
     def test_read_exception_is_unavailable_and_does_not_leak_exception(self) -> None:
         private_detail = "PRIVATE-DATABASE-FAILURE-DETAIL"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home, result = _invoke(Path(tmpdir), behavior="success")
+        with invoked_caller() as (home, result):
             provider = SimpleNamespace(session=Mock(side_effect=RuntimeError(private_detail)))
             inspected = inspect_agent_run(home, result.job_id, storage_provider=provider)
 
@@ -556,8 +549,7 @@ class AgentRunInspectionTests(unittest.TestCase):
 
     def test_operation_scoped_malformed_fact_is_invalid_without_content_leakage(self) -> None:
         private_content = "PRIVATE-TRANSIENT-CONTENT"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home, result = _invoke(Path(tmpdir), behavior="success")
+        with invoked_caller() as (home, result):
             with closing(connect_database(database_path(home))) as connection:
                 intent = next(
                     event
@@ -583,8 +575,7 @@ class AgentRunInspectionTests(unittest.TestCase):
         self.assertNotIn("unexpected_field", repr(inspected))
 
     def test_valid_v2_outer_trace_substituted_for_v1_child_is_structurally_invalid(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home, result = _invoke(Path(tmpdir), behavior="success")
+        with invoked_caller() as (home, result):
             with closing(connect_database(database_path(home))) as connection:
                 child_trace = next(
                     event
@@ -624,14 +615,6 @@ class AgentRunInspectionTests(unittest.TestCase):
         self.assertEqual(inspected.inspection_state, "invalid")
         self.assertEqual(inspected.inspection_reason, "bound_model_provenance_invalid")
         self.assertTrue(inspected.errors)
-
-
-def _invoke(root: Path, *, behavior: str):
-    home, source_root = prepare_authorized_caller(root, behavior=behavior)
-    result = invoke_fixture(home, source_root)
-    if result.job_id is None:
-        raise AssertionError(f"fixture did not create a lifecycle: {result}")
-    return home, result
 
 
 def _sha256(path: Path) -> str:
