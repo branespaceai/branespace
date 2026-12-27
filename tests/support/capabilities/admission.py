@@ -22,7 +22,6 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.plugins.lifecycle import write_manifest as _write_manifest
 from tests.support.substrate.home import initialized_home
 
@@ -70,22 +69,19 @@ RAISING_HANDLER_PROVIDER_ID = "ai.branespace.fixture.raising_handler_provider.de
 
 
 def activate_probe(app_home: Path) -> Path:
-    install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-    install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
+    _activate_fixture_plugins(app_home, PLUGIN_SOURCE_ROOT, (PROVIDER_PLUGIN_ID, CALLER_PLUGIN_ID))
     return app_home
 
 
 def high_risk_inputs(app_home: Path, *, second_provider: bool = False):
     source = app_home.parent / "plugins"
-    providers = [(HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)]
+    providers = {HIGH_PROVIDER_PLUGIN_ID: HIGH_PROVIDER_ID}
     if second_provider:
-        providers.append((SECOND_HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_ID))
-    for plugin_id, provider_id in providers:
+        providers[SECOND_HIGH_PROVIDER_PLUGIN_ID] = SECOND_HIGH_PROVIDER_ID
+    for plugin_id, provider_id in providers.items():
         write_provider_fixture(source, plugin_id, provider_id)
     write_caller_fixture(source)
-    for plugin_id, _ in providers:
-        install_enable_activate_plugin(app_home, plugin_id, source)
-    install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, source)
+    _activate_fixture_plugins(app_home, source, (*providers, HIGH_CALLER_PLUGIN_ID))
     return dict(
         home=app_home,
         caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
@@ -96,8 +92,8 @@ def high_risk_inputs(app_home: Path, *, second_provider: bool = False):
 
 def initialized_permission_gate_home(root: str | Path) -> Path:
     app_home = initialized_home(Path(root))
-    install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-    install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+    plugins = (PERMISSION_GATE_PROVIDER_PLUGIN_ID, PERMISSION_GATE_CALLER_PLUGIN_ID)
+    _activate_fixture_plugins(app_home, PLUGIN_SOURCE_ROOT, plugins)
     return app_home
 
 
