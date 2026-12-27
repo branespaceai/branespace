@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -108,47 +109,29 @@ class MixedDomainRecordSemanticSnapshotTests(unittest.TestCase):
     def test_local_lane_query_excludes_another_plugins_persisted_rows(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             app_home = initialized_home(Path(temporary))
-            connection = connect_existing_database(database_path(app_home))
-            try:
-                connection.execute("PRAGMA foreign_keys = OFF")
-                store = SQLiteDomainRecordProjectionStore(connection)
-                store.create(_stored_row(_LOCAL_PLUGIN, number=1, changed=4))
-                store.create(_stored_row(_REMOTE_PLUGIN, number=2, changed=9))
-                connection.commit()
-
-                rows = store.list_semantic_snapshot_for_plugin(
-                    declaring_plugin_id=_LOCAL_PLUGIN,
-                    declaration_identities=((f"{_LOCAL_PLUGIN}.item.v1", "sha256:" + "1" * 64),),
-                    limit=257,
-                )
-            finally:
-                connection.close()
-
-        self.assertEqual(tuple(row.declaring_plugin_id for row in rows), (_LOCAL_PLUGIN,))
-
-    def test_newer_stale_declaration_cannot_consume_the_local_lane_bound(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            app_home = initialized_home(Path(temporary))
-            connection = connect_existing_database(database_path(app_home))
-            try:
+            with closing(connect_existing_database(database_path(app_home))) as connection:
                 connection.execute("PRAGMA foreign_keys = OFF")
                 store = SQLiteDomainRecordProjectionStore(connection)
                 eligible = _stored_row(_LOCAL_PLUGIN, number=1, changed=4)
                 store.create(eligible)
-                store.create(_stored_row(_LOCAL_PLUGIN, number=2, changed=9))
-                connection.commit()
-
-                rows = store.list_semantic_snapshot_for_plugin(
-                    declaring_plugin_id=_LOCAL_PLUGIN,
-                    declaration_identities=(
-                        (eligible.record_type_id, eligible.declaration_digest),
-                    ),
-                    limit=1,
-                )
-            finally:
-                connection.close()
-
-        self.assertEqual(tuple(row.record_id for row in rows), (eligible.record_id,))
+                foreign = _stored_row(_REMOTE_PLUGIN, number=2, changed=9)
+                stale = _stored_row(_LOCAL_PLUGIN, number=3, changed=10)
+                identity = (f"{_LOCAL_PLUGIN}.item.v1", "sha256:" + "1" * 64)
+                for limit, excluded in ((257, foreign), (1, stale)):
+                    with self.subTest(limit=limit, excluded=excluded.record_id):
+                        store.create(excluded)
+                        connection.commit()
+                        rows = store.list_semantic_snapshot_for_plugin(
+                            declaring_plugin_id=_LOCAL_PLUGIN,
+                            declaration_identities=(identity,),
+                            limit=limit,
+                        )
+                        self.assertEqual(
+                            tuple(row.declaring_plugin_id for row in rows), (_LOCAL_PLUGIN,)
+                        )
+                        self.assertEqual(
+                            tuple(row.record_id for row in rows), (eligible.record_id,)
+                        )
 
     def test_reads_each_selected_authority_once_and_never_uses_remote_local_rows(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -199,22 +182,26 @@ class MixedDomainRecordSemanticSnapshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
             runtime = _runtime(home)
-            catalog = (_activated(_REMOTE_PLUGIN, remote=True),)
-
-            with self.assertRaises(DomainRecordQueryUnavailable):
-                read_domain_record_semantic_authority_snapshot(
-                    app_home=home,
-                    plugin_source_roots=(home,),
-                    mounted_runtime=runtime,
-                    vault=SimpleNamespace(),
-                    catalog_reader=lambda **_: catalog,
-                    authority_resolver=_resolve,
-                    external_route_inspector=_route,
-                    external_invoker=lambda **_: ExternalDomainRecordInvocationResult(
-                        invocation_state="unavailable",
-                        invocation_reason="unavailable",
-                    ),
-                )
+            activated = _activated(_REMOTE_PLUGIN, remote=True)
+            unavailable = ExternalDomainRecordInvocationResult(
+                invocation_state="unavailable", invocation_reason="unavailable"
+            )
+            drift = replace(_external_result(activated), authority_scope_digest=_OTHER_COORDINATE)
+            for reason, result in (("unavailable", unavailable), ("dispatch scope drift", drift)):
+                with self.subTest(reason=reason):
+                    invoke = MagicMock(return_value=result)
+                    with self.assertRaises(DomainRecordQueryUnavailable):
+                        read_domain_record_semantic_authority_snapshot(
+                            app_home=home,
+                            plugin_source_roots=(home,),
+                            mounted_runtime=runtime,
+                            vault=SimpleNamespace(),
+                            catalog_reader=lambda **_: (activated,),
+                            authority_resolver=_resolve,
+                            external_route_inspector=_route,
+                            external_invoker=invoke,
+                        )
+                    invoke.assert_called_once()
 
     def test_plugin_local_authority_rejects_without_reading_core_or_external_data(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -250,32 +237,6 @@ class MixedDomainRecordSemanticSnapshotTests(unittest.TestCase):
         local_reader.assert_not_called()
         route_inspector.assert_not_called()
         external_invoker.assert_not_called()
-
-    def test_dispatch_scope_drift_rejects_external_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            home = Path(temporary)
-            runtime = _runtime(home)
-            activated = _activated(_REMOTE_PLUGIN, remote=True)
-            result = _external_result(activated)
-            result = ExternalDomainRecordInvocationResult(
-                invocation_state=result.invocation_state,
-                invocation_reason=result.invocation_reason,
-                response=result.response,
-                authority_scope_digest=_OTHER_COORDINATE,
-                projections=result.projections,
-            )
-
-            with self.assertRaises(DomainRecordQueryUnavailable):
-                read_domain_record_semantic_authority_snapshot(
-                    app_home=home,
-                    plugin_source_roots=(home,),
-                    mounted_runtime=runtime,
-                    vault=SimpleNamespace(),
-                    catalog_reader=lambda **_: (activated,),
-                    authority_resolver=_resolve,
-                    external_route_inspector=_route,
-                    external_invoker=lambda **_: result,
-                )
 
     def test_external_truncation_is_preserved_after_composition(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
