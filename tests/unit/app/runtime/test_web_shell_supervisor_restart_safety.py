@@ -225,8 +225,6 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         cleanup_started = threading.Event()
         release_cleanup = threading.Event()
         shutdown_calls: list[list[object]] = []
-        restart_results: list[bool] = []
-        stop_errors: list[BaseException] = []
 
         def shutdown(children: list[object]) -> None:
             shutdown_calls.append(list(children))
@@ -235,57 +233,17 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
                 release_cleanup.wait(timeout=2.0)
                 raise WebShellLaunchError("old cleanup incomplete")
 
-        restart_thread = threading.Thread(
-            target=lambda: restart_results.append(
-                session._restart_children_until_ready(
-                    exempt_first_attempt_from_budget=True,
-                )
-            )
-        )
-
-        def stop() -> None:
-            try:
-                session.stop()
-            except BaseException as exc:  # pragma: no cover - asserted below
-                stop_errors.append(exc)
-
-        stop_thread = threading.Thread(target=stop)
         with (
             patch(
                 "branespace.app.runtime.web_shell.supervisor._shutdown_children",
                 side_effect=shutdown,
             ),
             patch("branespace.app.runtime.web_shell.supervisor._spawn_core") as spawn_core,
-            patch("branespace.app.runtime.web_shell.processes._close_quietly") as close,
-            patch("branespace.app.runtime.web_shell.supervisor.os.chmod") as chmod,
-            patch("branespace.app.runtime.web_shell.supervisor.os.rmdir") as rmdir,
         ):
-            restart_thread.start()
-            self.assertTrue(cleanup_started.wait(timeout=1.0))
-            stop_thread.start()
-            self.assertTrue(session._shutdown_requested.wait(timeout=1.0))
-            self.assertTrue(stop_thread.is_alive())
-            release_cleanup.set()
-            restart_thread.join(timeout=2.0)
-            stop_thread.join(timeout=2.0)
+            self._assert_stop_waits_for_restart(session, cleanup_started, release_cleanup)
 
-        self.assertFalse(restart_thread.is_alive())
-        self.assertFalse(stop_thread.is_alive())
-        self.assertEqual(restart_results, [False])
-        self.assertEqual(stop_errors, [])
         self.assertEqual(shutdown_calls, [[old_core], [old_core]])
         spawn_core.assert_not_called()
-        self.assertTrue(session._closed)
-        self.assertEqual(session._children, [])
-        session._control_listener.close.assert_called_once_with()
-        session._control_thread.join.assert_called_once_with(timeout=1.0)
-        session._core_listener.close.assert_called_once_with()
-        session._shell_listener.close.assert_called_once_with()
-        session._materialized.close.assert_called_once_with()
-        session._runtime_lock.close.assert_called_once_with()
-        close.assert_not_called()
-        chmod.assert_called_once_with(session._runtime_parent, 0o700)
-        rmdir.assert_called_once_with(session._runtime_parent)
 
     def test_stop_reclaims_new_custody_after_concurrent_restart_cleanup_failure(
         self,
@@ -296,8 +254,6 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         readiness_started = threading.Event()
         release_readiness = threading.Event()
         shutdown_calls: list[list[object]] = []
-        restart_results: list[bool] = []
-        stop_errors: list[BaseException] = []
 
         def shutdown(children: list[object]) -> None:
             shutdown_calls.append(list(children))
@@ -312,6 +268,33 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
                 initial_trusted_launch=None,
             )
 
+        with (
+            patch(
+                "branespace.app.runtime.web_shell.supervisor._shutdown_children",
+                side_effect=shutdown,
+            ),
+            patch(
+                "branespace.app.runtime.web_shell.supervisor._spawn_core",
+                return_value=(new_core, 1001),
+            ) as spawn_core,
+            patch(
+                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
+                side_effect=receive_ready,
+            ),
+            patch("branespace.app.runtime.web_shell.supervisor._spawn_shell") as spawn_shell,
+        ):
+            self._assert_stop_waits_for_restart(session, readiness_started, release_readiness)
+
+        self.assertEqual(shutdown_calls, [[old_core], [new_core], [new_core]])
+        spawn_core.assert_called_once()
+        spawn_shell.assert_not_called()
+
+    def _assert_stop_waits_for_restart(
+        self, session: WebShellSession, entered: threading.Event, release: threading.Event
+    ) -> None:
+        restart_results: list[bool] = []
+        stop_errors: list[BaseException] = []
+
         restart_thread = threading.Thread(
             target=lambda: restart_results.append(
                 session._restart_children_until_ready(
@@ -328,39 +311,26 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
 
         stop_thread = threading.Thread(target=stop)
         with (
-            patch(
-                "branespace.app.runtime.web_shell.supervisor._shutdown_children",
-                side_effect=shutdown,
-            ),
-            patch(
-                "branespace.app.runtime.web_shell.supervisor._spawn_core",
-                return_value=(new_core, 1001),
-            ) as spawn_core,
-            patch(
-                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
-                side_effect=receive_ready,
-            ),
-            patch("branespace.app.runtime.web_shell.supervisor._spawn_shell") as spawn_shell,
             patch("branespace.app.runtime.web_shell.processes._close_quietly") as close,
             patch("branespace.app.runtime.web_shell.supervisor.os.chmod") as chmod,
             patch("branespace.app.runtime.web_shell.supervisor.os.rmdir") as rmdir,
         ):
             restart_thread.start()
-            self.assertTrue(readiness_started.wait(timeout=1.0))
-            stop_thread.start()
-            self.assertTrue(session._shutdown_requested.wait(timeout=1.0))
-            self.assertTrue(stop_thread.is_alive())
-            release_readiness.set()
-            restart_thread.join(timeout=2.0)
-            stop_thread.join(timeout=2.0)
+            try:
+                self.assertTrue(entered.wait(timeout=1.0))
+                stop_thread.start()
+                self.assertTrue(session._shutdown_requested.wait(timeout=1.0))
+                self.assertTrue(stop_thread.is_alive())
+            finally:
+                release.set()
+                restart_thread.join(timeout=2.0)
+                if stop_thread.ident is not None:
+                    stop_thread.join(timeout=2.0)
 
         self.assertFalse(restart_thread.is_alive())
         self.assertFalse(stop_thread.is_alive())
         self.assertEqual(restart_results, [False])
         self.assertEqual(stop_errors, [])
-        self.assertEqual(shutdown_calls, [[old_core], [new_core], [new_core]])
-        spawn_core.assert_called_once()
-        spawn_shell.assert_not_called()
         self.assertTrue(session._closed)
         self.assertEqual(session._children, [])
         session._control_listener.close.assert_called_once_with()
