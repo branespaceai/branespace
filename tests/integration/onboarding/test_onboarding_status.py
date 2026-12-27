@@ -13,10 +13,7 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.runtime.storage.selection import (
-    conversation_storage_scope,
-    initialize_selected_core,
-)
+from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.app.server.features.onboarding.composition import AppOnboardingReader
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
@@ -42,11 +39,11 @@ from branespace.app.services.onboarding.queries import (
     _project_onboarding_status,
     project_onboarding_observation,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.surfaces.http.features.onboarding.schemas import OnboardingResponse
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
+from tests.support.substrate.home import initialized_home
 
 
 class OnboardingStatusTests(unittest.TestCase):
@@ -54,8 +51,7 @@ class OnboardingStatusTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(home)
+            home = initialized_home(tmpdir)
             inference = create_agent_run_composition_preset(
                 home=home,
                 display_name="OpenAI inference",
@@ -235,8 +231,7 @@ class OnboardingStatusTests(unittest.TestCase):
 
     def test_first_run_recommendations_are_truthful_and_derive_completion(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(home)
+            home = initialized_home(tmpdir)
             result = inspect_onboarding(
                 home=home,
                 plugin_source_roots=(Path("plugins"),),
@@ -391,10 +386,8 @@ class OnboardingStatusTests(unittest.TestCase):
 
 
 class OnboardingObservationTests(unittest.TestCase):
-    def setUp(self):
-        self.temporary = self.enterContext(tempfile.TemporaryDirectory())
-        self.home = ensure_home(Path(self.temporary) / "home")
-        initialize_selected_core(self.home)
+    def _open_storage(self) -> None:
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.provider = self.enterContext(conversation_storage_scope(self.home))
 
     def inspect(self, **kwargs):
@@ -407,6 +400,7 @@ class OnboardingObservationTests(unittest.TestCase):
         )
 
     def test_empty_result_matches_and_callbacks_have_no_lease_or_nested_queries(self):
+        self._open_storage()
         expected = inspect_onboarding(
             home=self.home,
             plugin_source_roots=PLUGIN_SOURCE_ROOTS,
@@ -502,6 +496,7 @@ class OnboardingObservationTests(unittest.TestCase):
             activate_openai_plugin,
         )
 
+        self._open_storage()
         activate_openai_plugin(self.home)
         onboard_connection(
             home=self.home,
@@ -574,6 +569,7 @@ class OnboardingObservationTests(unittest.TestCase):
 
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
+        self._open_storage()
         provider, exited = self.provider, []
 
         class UnconfirmedCleanup:
@@ -594,6 +590,7 @@ class OnboardingObservationTests(unittest.TestCase):
     def test_corrupt_activation_is_reported_without_inventing_empty_configuration(self):
         from tests.support.connections.fixtures import activate_openai_plugin
 
+        self._open_storage()
         activate_openai_plugin(self.home)
         provider = self.provider
 
@@ -635,6 +632,7 @@ class OnboardingObservationTests(unittest.TestCase):
         )
 
     def test_failed_acquisition_releases_lease_and_sanitizes_native_error(self):
+        self._open_storage()
         provider = self.provider
         active = 0
 
