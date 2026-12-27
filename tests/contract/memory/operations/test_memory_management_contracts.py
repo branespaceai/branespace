@@ -77,22 +77,22 @@ class MemoryManagementContractTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             request.payload["limit"] = 1
 
-        invalid = (
-            {"schema_version": 1, "limit": 0},
-            {"schema_version": 1, "limit": 51},
-            {"schema_version": 1, "limit": True},
-            {"schema_version": 1, "limit": 1, "search": ""},
-            {"schema_version": 1, "limit": 1, "search": "x" * 257},
-            {"schema_version": 1, "limit": 1, "cursor": " padded"},
-            {"schema_version": 1, "limit": 1, "cursor": "x" * 513},
-            {"schema_version": 1, "limit": 1, "provider_id": "private"},
-        )
-        for payload in invalid:
-            with (
-                self.subTest(payload_fields=tuple(payload)),
-                self.assertRaises(MemoryManagementContractValidationError),
-            ):
-                MemoryItemsQueryRequest.from_payload(payload)
+        for case, fields in (
+            ("zero limit", {"limit": 0}),
+            ("high limit", {"limit": 51}),
+            ("boolean limit", {"limit": True}),
+            ("empty search", {"search": ""}),
+            ("long search", {"search": "x" * 257}),
+            ("padded cursor", {"cursor": " padded"}),
+            ("long cursor", {"cursor": "x" * 513}),
+            ("provider", {"provider_id": "private"}),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaises(MemoryManagementContractValidationError) as raised:
+                    MemoryItemsQueryRequest.from_payload(
+                        {"schema_version": 1, "limit": 1, **fields}
+                    )
+                self.assertNotIn("private", str(raised.exception))
 
     def test_query_response_enforces_exact_aggregate_utf8_bound(self) -> None:
         exact_items = [_item(ordinal=index + 1, text="🙂" * 8_192) for index in range(31)]
@@ -122,20 +122,17 @@ class MemoryManagementContractTests(unittest.TestCase):
             MemoryItemsQueryResponse.from_payload({"schema_version": 1, "items": overflow_items})
 
     def test_query_response_rejects_private_shape_drift_without_echoing_content(self) -> None:
-        invalid = (
-            {"schema_version": 1, "items": [_item(ordinal=1) | {"score": 1}]},
-            {"schema_version": 1, "items": [_item(ordinal=1, text="")]},
-            {"schema_version": 1, "items": [_item(ordinal=1, text="x" * 8_193)]},
-            {"schema_version": 1, "items": [], "next_cursor": " padded"},
-            {"schema_version": 1, "items": [], "private": "sentinel-secret"},
-        )
-        for payload in invalid:
-            with (
-                self.subTest(payload_fields=tuple(payload)),
-                self.assertRaises(MemoryManagementContractValidationError) as raised,
-            ):
-                MemoryItemsQueryResponse.from_payload(payload)
-            self.assertNotIn("sentinel-secret", str(raised.exception))
+        for case, fields in (
+            ("score", {"items": [_item(ordinal=1) | {"score": 1}]}),
+            ("empty text", {"items": [_item(ordinal=1, text="")]}),
+            ("long text", {"items": [_item(ordinal=1, text="x" * 8_193)]}),
+            ("padded cursor", {"items": [], "next_cursor": " padded"}),
+            ("private field", {"items": [], "private": "sentinel-secret"}),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaises(MemoryManagementContractValidationError) as raised:
+                    MemoryItemsQueryResponse.from_payload({"schema_version": 1, **fields})
+                self.assertNotIn("sentinel-secret", str(raised.exception))
 
     def test_query_revision_fields_enforce_cross_language_integer_boundary(self) -> None:
         boundary_item = _item(ordinal=1)
@@ -160,15 +157,14 @@ class MemoryManagementContractTests(unittest.TestCase):
 
     def test_forget_contract_is_revision_guarded_idempotent_and_closed(self) -> None:
         action_id = "01234567-89ab-cdef-0123-456789abcdef"
-        request = MemoryItemForgetRequest.from_payload(
-            {
-                "schema_version": 1,
-                "action_id": action_id,
-                "memory_id": "memory-1",
-                "memory_scope_id": "scope-1",
-                "expected_revision": 2,
-            }
-        )
+        valid = {
+            "schema_version": 1,
+            "action_id": action_id,
+            "memory_id": "memory-1",
+            "memory_scope_id": "scope-1",
+            "expected_revision": 2,
+        }
+        request = MemoryItemForgetRequest.from_payload(valid.copy())
         self.assertEqual(request.action_id, action_id)
 
         for outcome in (
@@ -185,42 +181,17 @@ class MemoryManagementContractTests(unittest.TestCase):
                 outcome,
             )
 
-        invalid = (
-            {
-                "schema_version": 1,
-                "action_id": "01234567-89AB-CDEF-0123-456789ABCDEF",
-                "memory_id": "memory-1",
-                "memory_scope_id": "scope-1",
-                "expected_revision": 2,
-            },
-            {
-                "schema_version": 1,
-                "action_id": "01234567-89ab-cdef-0123-456789abcdeg",
-                "memory_id": "memory-1",
-                "memory_scope_id": "scope-1",
-                "expected_revision": 2,
-            },
-            {
-                "schema_version": 1,
-                "action_id": action_id,
-                "memory_id": " memory-1",
-                "memory_scope_id": "scope-1",
-                "expected_revision": 2,
-            },
-            {
-                "schema_version": 1,
-                "action_id": action_id,
-                "memory_id": "memory-1",
-                "memory_scope_id": "scope-1",
-                "expected_revision": 0,
-            },
-        )
-        for payload in invalid:
-            with (
-                self.subTest(payload_fields=tuple(payload)),
-                self.assertRaises(MemoryManagementContractValidationError),
-            ):
-                MemoryItemForgetRequest.from_payload(payload)
+        for case, fields in (
+            ("uppercase", {"action_id": "01234567-89AB-CDEF-0123-456789ABCDEF"}),
+            ("non-hex", {"action_id": "01234567-89ab-cdef-0123-456789abcdeg"}),
+            ("padded memory", {"memory_id": " memory-1"}),
+            ("zero revision", {"expected_revision": 0}),
+        ):
+            payload = valid | fields
+            with self.subTest(case=case):
+                with self.assertRaises(MemoryManagementContractValidationError) as raised:
+                    MemoryItemForgetRequest.from_payload(payload)
+                self.assertNotIn(str(payload["action_id"]), str(raised.exception))
 
     def test_forget_expected_revision_enforces_cross_language_integer_boundary(self) -> None:
         payload = {
