@@ -159,6 +159,34 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
             finally:
                 asyncio.run(mounted.stop())
 
+    def _prepare_ollama(self, client: TestClient, url: str):
+        response = client.post(
+            "/api/v1/onboarding/prepare-provider",
+            headers=AUTHORIZATION,
+            json={"provider_key": "ollama", "settings": {"base_url": url}, "secret_values": {}},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["restart_required"])
+        return response
+
+    def _apply_ollama(self, client: TestClient):
+        response = client.post(
+            "/api/v1/onboarding/apply",
+            headers=AUTHORIZATION,
+            json={
+                role: {
+                    "provider_key": "ollama",
+                    "model_id": MODEL_ID,
+                    "settings": {},
+                    "secret_values": {},
+                }
+                for role in ("inference", "embedding")
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertFalse(response.json()["restart_required"])
+        return response
+
     def test_preloaded_brave_route_survives_ollama_onboarding_and_restart(
         self,
     ) -> None:
@@ -238,17 +266,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     self.assertTrue(configured.json()["configured"])
                     self.assertNotIn("brave-first-run-test-key", configured.text)
 
-                    prepared = client.post(
-                        "/api/v1/onboarding/prepare-provider",
-                        headers=AUTHORIZATION,
-                        json={
-                            "provider_key": "ollama",
-                            "settings": {"base_url": ollama_url},
-                            "secret_values": {},
-                        },
-                    )
-                    self.assertEqual(prepared.status_code, 200, prepared.text)
-                    self.assertFalse(prepared.json()["restart_required"])
+                    self._prepare_ollama(client, ollama_url)
 
                     expanded = runtime_document(client)
                     self.assertEqual(
@@ -260,26 +278,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                         brave_identity,
                     )
 
-                    applied = client.post(
-                        "/api/v1/onboarding/apply",
-                        headers=AUTHORIZATION,
-                        json={
-                            "inference": {
-                                "provider_key": "ollama",
-                                "model_id": MODEL_ID,
-                                "settings": {},
-                                "secret_values": {},
-                            },
-                            "embedding": {
-                                "provider_key": "ollama",
-                                "model_id": MODEL_ID,
-                                "settings": {},
-                                "secret_values": {},
-                            },
-                        },
-                    )
-                    self.assertEqual(applied.status_code, 200, applied.text)
-                    self.assertFalse(applied.json()["restart_required"])
+                    self._apply_ollama(client)
 
                     default_before_restart = default_sequential_preset(client)
                     assert_independent_brave_ollama_composition(
@@ -473,17 +472,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 self.assertFalse(compaction["installed"])
                 self.assertFalse(compaction["runtime_loaded"])
 
-                prepared = client.post(
-                    "/api/v1/onboarding/prepare-provider",
-                    headers=AUTHORIZATION,
-                    json={
-                        "provider_key": "ollama",
-                        "settings": {"base_url": ollama_url},
-                        "secret_values": {},
-                    },
-                )
-                self.assertEqual(prepared.status_code, 200, prepared.text)
-                self.assertFalse(prepared.json()["restart_required"])
+                prepared = self._prepare_ollama(client, ollama_url)
                 self.assertIn(
                     f"runtime:{OLLAMA_PLUGIN_ID}:loaded",
                     prepared.json()["completed_steps"],
@@ -536,26 +525,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                     768,
                 )
 
-                applied = client.post(
-                    "/api/v1/onboarding/apply",
-                    headers=AUTHORIZATION,
-                    json={
-                        "inference": {
-                            "provider_key": "ollama",
-                            "model_id": MODEL_ID,
-                            "settings": {},
-                            "secret_values": {},
-                        },
-                        "embedding": {
-                            "provider_key": "ollama",
-                            "model_id": MODEL_ID,
-                            "settings": {},
-                            "secret_values": {},
-                        },
-                    },
-                )
-                self.assertEqual(applied.status_code, 200, applied.text)
-                self.assertFalse(applied.json()["restart_required"])
+                applied = self._apply_ollama(client)
                 self.assertIn(
                     "runtime:ai.branespace.core.agentic_engine:loaded",
                     applied.json()["completed_steps"],
@@ -648,26 +618,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 )
                 assert_compaction_foundation(self, client)
 
-                reapplied = client.post(
-                    "/api/v1/onboarding/apply",
-                    headers=AUTHORIZATION,
-                    json={
-                        "inference": {
-                            "provider_key": "ollama",
-                            "model_id": MODEL_ID,
-                            "settings": {},
-                            "secret_values": {},
-                        },
-                        "embedding": {
-                            "provider_key": "ollama",
-                            "model_id": MODEL_ID,
-                            "settings": {},
-                            "secret_values": {},
-                        },
-                    },
-                )
-                self.assertEqual(reapplied.status_code, 200, reapplied.text)
-                self.assertFalse(reapplied.json()["restart_required"])
+                reapplied = self._apply_ollama(client)
                 self.assertTrue(
                     any(
                         step.startswith("memory_settings:")
