@@ -216,32 +216,37 @@ class PluginRegistryCliTests(LocalCliTestCase):
         self.assertNotIn(PUBLIC_KEY_SENTINEL, stdout)
         self.assertIn("Browsing only: plugin acquisition and installation", stdout)
 
+    def _run_ambiguous(self, args: list[str]) -> str:
+        code, stdout, stderr = self.run_cli(args)
+        self.assertEqual(code, 1)
+        self.assertIn("outcome is unknown", stderr)
+        self.assertIn("Authoritative Core state after the ambiguous command", stdout)
+        return stdout
+
     def test_add_supplies_exact_probe_confirmation_and_local_cli_origin(self) -> None:
+        args = [
+            "plugin-registries",
+            "add",
+            "--home",
+            "/tmp/example-home",
+            "--kind",
+            "official",
+            "--base-url",
+            OFFICIAL_URL,
+            "--display-name",
+            "Official",
+            "--priority",
+            "20",
+            "--expected-registry-id",
+            REGISTRY_ID,
+            "--expected-identity-digest",
+            IDENTITY_DIGEST,
+        ]
         with patch(
             "branespace.app.cli.commands.common.plugin_registries.create_plugin_registry_source",
             return_value=PluginRegistrySourceMutationResult(source=source(), changed=True),
         ) as create_source:
-            code, stdout, stderr = self.run_cli(
-                [
-                    "plugin-registries",
-                    "add",
-                    "--home",
-                    "/tmp/example-home",
-                    "--kind",
-                    "official",
-                    "--base-url",
-                    OFFICIAL_URL,
-                    "--display-name",
-                    "Official",
-                    "--priority",
-                    "20",
-                    "--expected-registry-id",
-                    REGISTRY_ID,
-                    "--expected-identity-digest",
-                    IDENTITY_DIGEST,
-                    "--disabled",
-                ]
-            )
+            code, stdout, stderr = self.run_cli([*args, "--disabled"])
 
         self.assertEqual(code, 0, stderr)
         self.assertEqual(stderr, "")
@@ -272,56 +277,33 @@ class PluginRegistryCliTests(LocalCliTestCase):
                 return_value=reconciled_list,
             ) as list_sources,
         ):
-            unknown_code, unknown_stdout, unknown_stderr = self.run_cli(
-                [
-                    "plugin-registries",
-                    "add",
-                    "--home",
-                    "/tmp/example-home",
-                    "--kind",
-                    "official",
-                    "--base-url",
-                    OFFICIAL_URL,
-                    "--display-name",
-                    "Official",
-                    "--priority",
-                    "20",
-                    "--expected-registry-id",
-                    REGISTRY_ID,
-                    "--expected-identity-digest",
-                    IDENTITY_DIGEST,
-                ]
-            )
+            self._run_ambiguous(args)
 
-        self.assertEqual(unknown_code, 1)
-        self.assertIn("outcome is unknown", unknown_stderr)
-        self.assertIn("Authoritative Core state after the ambiguous command", unknown_stdout)
         ambiguous_create.assert_called_once()
         list_sources.assert_called_once()
         self.assertIn(f'fingerprint: "{FINGERPRINT}"', stdout)
         self.assertNotIn("public_key", stdout)
 
     def test_replace_requires_and_forwards_explicit_enablement(self) -> None:
+        args = [
+            "plugin-registries",
+            "replace",
+            SOURCE_ID,
+            "--home",
+            "/tmp/example-home",
+            "--expected-revision",
+            REVISION,
+            "--display-name",
+            "Official",
+            "--priority",
+            "10",
+            "--enabled",
+        ]
         with patch(
             "branespace.app.cli.commands.common.plugin_registries.replace_plugin_registry_source",
             return_value=PluginRegistrySourceMutationResult(source=source(), changed=False),
         ) as replace_source:
-            code, stdout, stderr = self.run_cli(
-                [
-                    "plugin-registries",
-                    "replace",
-                    SOURCE_ID,
-                    "--home",
-                    "/tmp/example-home",
-                    "--expected-revision",
-                    REVISION,
-                    "--display-name",
-                    "Official",
-                    "--priority",
-                    "10",
-                    "--enabled",
-                ]
-            )
+            code, stdout, stderr = self.run_cli(args.copy())
 
         self.assertEqual(code, 0, stderr)
         self.assertEqual(stderr, "")
@@ -336,51 +318,33 @@ class PluginRegistryCliTests(LocalCliTestCase):
             patch(
                 "branespace.app.cli.commands.common.plugin_registries.replace_plugin_registry_source",
                 side_effect=unknown_for_selection,
-            ),
+            ) as ambiguous_replace,
             patch(
                 "branespace.app.cli.commands.common.plugin_registries.get_plugin_registry_source",
                 return_value=source(),
             ) as inspect_source,
         ):
-            unknown_code, unknown_stdout, unknown_stderr = self.run_cli(
-                [
-                    "plugin-registries",
-                    "replace",
-                    SOURCE_ID,
-                    "--home",
-                    "/tmp/example-home",
-                    "--expected-revision",
-                    REVISION,
-                    "--display-name",
-                    "Official",
-                    "--priority",
-                    "10",
-                    "--enabled",
-                ]
-            )
+            unknown_stdout = self._run_ambiguous(args)
 
-        self.assertEqual(unknown_code, 1)
-        self.assertIn("outcome is unknown", unknown_stderr)
-        self.assertIn("Authoritative Core state after the ambiguous command", unknown_stdout)
         self.assertIn(f'source_id: "{SOURCE_ID}"', unknown_stdout)
+        ambiguous_replace.assert_called_once()
         inspect_source.assert_called_once()
 
     def test_delete_supplies_revision_and_local_cli_origin(self) -> None:
+        args = [
+            "plugin-registries",
+            "delete",
+            SOURCE_ID,
+            "--home",
+            "/tmp/example-home",
+            "--expected-revision",
+            REVISION,
+        ]
         with patch(
             "branespace.app.cli.commands.common.plugin_registries.delete_plugin_registry_source",
             return_value=PluginRegistrySourceMutationResult(source=source(), changed=True),
         ) as delete_source:
-            code, stdout, stderr = self.run_cli(
-                [
-                    "plugin-registries",
-                    "delete",
-                    SOURCE_ID,
-                    "--home",
-                    "/tmp/example-home",
-                    "--expected-revision",
-                    REVISION,
-                ]
-            )
+            code, stdout, stderr = self.run_cli(args.copy())
 
         self.assertEqual(code, 0, stderr)
         self.assertEqual(stderr, "")
@@ -400,21 +364,8 @@ class PluginRegistryCliTests(LocalCliTestCase):
                 return_value=source(),
             ) as inspect_source,
         ):
-            unknown_code, unknown_stdout, unknown_stderr = self.run_cli(
-                [
-                    "plugin-registries",
-                    "delete",
-                    SOURCE_ID,
-                    "--home",
-                    "/tmp/example-home",
-                    "--expected-revision",
-                    REVISION,
-                ]
-            )
+            self._run_ambiguous(args)
 
-        self.assertEqual(unknown_code, 1)
-        self.assertIn("outcome is unknown", unknown_stderr)
-        self.assertIn("Authoritative Core state after the ambiguous command", unknown_stdout)
         ambiguous_delete.assert_called_once()
         inspect_source.assert_called_once()
 
