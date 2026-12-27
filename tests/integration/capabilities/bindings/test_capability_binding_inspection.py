@@ -28,6 +28,7 @@ from tests.support.conversations.selected import (
     SQLiteProvenanceFixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_once
+from tests.support.substrate.home import initialized_home
 
 CONTEXT_COMPOSER_CAPABILITY = "context.composer"
 CONTEXT_COMPOSER_PLUGIN_ID = "ai.branespace.fixture.context_composer"
@@ -287,12 +288,6 @@ class PostgreSQLSelectedCapabilityBindingTests(
     SelectedCapabilityBindingContract, PostgreSQLProvenanceFixture
 ):
     pass
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    selection.initialize_selected_core(app_home)
-    return app_home
 
 
 if __name__ == "__main__":
