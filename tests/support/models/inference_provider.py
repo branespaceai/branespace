@@ -21,7 +21,8 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
+from tests.support.capabilities.admission import activate_capability_fixtures, write_inert_caller
+from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import initialized_home
 
 MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.model_provider"
@@ -438,36 +439,15 @@ def model_downstream_requirement_registration_lines(
 
 
 def write_model_caller_fixture(source_root: Path) -> Path:
-    plugin_dir = source_root / "model_caller"
-    module_name = "model_caller"
-    write_manifest(
-        plugin_dir,
-        plugin_id=MODEL_CALLER_PLUGIN_ID,
-        entrypoint=f"{module_name}:register",
-        provides=[],
-        requires=[MODEL_INFER_CAPABILITY_NAME],
+    return write_inert_caller(
+        source_root / "model_caller", MODEL_CALLER_PLUGIN_ID, MODEL_INFER_CAPABILITY_NAME
     )
-    (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    return None",
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
-    return plugin_dir / "plugin.json"
 
 
 def install_single_model(home: Path, source: Path, calls: Path, **provider_options) -> None:
     write_model_provider_fixture(source, call_log_path=calls, **provider_options)
     write_model_caller_fixture(source)
-    install_enable_activate_plugin(home, MODEL_PROVIDER_PLUGIN_ID, source)
-    install_enable_activate_plugin(home, MODEL_CALLER_PLUGIN_ID, source)
+    activate_capability_fixtures(home, source, (MODEL_PROVIDER_PLUGIN_ID, MODEL_CALLER_PLUGIN_ID))
 
 
 def delegating_model_home(root: Path, **primary_options) -> tuple[Path, Path, Path, Path]:
@@ -493,10 +473,8 @@ def install_delegation_fixtures(
         call_log_path=downstream_call_log_path,
     )
     write_model_caller_fixture(plugin_source_root)
-    install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-    install_enable_activate_plugin(
+    activate_capability_fixtures(
         app_home,
-        DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
         plugin_source_root,
+        (MODEL_PROVIDER_PLUGIN_ID, DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID, MODEL_CALLER_PLUGIN_ID),
     )
-    install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
