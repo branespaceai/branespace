@@ -110,24 +110,24 @@ class WipeBytearrayTests(unittest.TestCase):
 
 
 class BoundedJsonRequestParserCleanupTests(unittest.TestCase):
-    def test_empty_body_rejected_and_buffer_cleared(self) -> None:
+    def assert_rejected(
+        self, chunks, *, wiped, status=400, detail="Malformed JSON request body.", **options
+    ) -> None:
         records: list[tuple[int, bytes]] = []
-        headers = {"Cache-Control": "no-store"}
         with (
             patch.object(request_validation, "bytearray", _make_recording_bytearray(records)),
             self.assertRaises(HTTPException) as ctx,
         ):
             asyncio.run(
-                request_validation.parse_bounded_json_body(
-                    _StreamRequest(()),
-                    maximum_bytes=1024,
-                    headers=headers,
-                )
+                request_validation.parse_bounded_json_body(_StreamRequest(chunks), **options)
             )
-        self.assertEqual(ctx.exception.status_code, 400)
-        self.assertEqual(ctx.exception.detail, "Malformed JSON request body.")
-        self.assertEqual(ctx.exception.headers, headers)
-        self.assertEqual(records, [(0, b"")])
+        self.assertEqual(ctx.exception.status_code, status)
+        self.assertEqual(ctx.exception.detail, detail)
+        self.assertEqual(ctx.exception.headers, options.get("headers"))
+        self.assertEqual(records, [(wiped, bytes(wiped))])
+
+    def test_empty_body_rejected_and_buffer_cleared(self) -> None:
+        self.assert_rejected((), wiped=0, maximum_bytes=1024, headers={"Cache-Control": "no-store"})
 
     def test_successful_parse_with_partial_final_block_wipes_populated_bytes_before_clear(
         self,
@@ -157,95 +157,33 @@ class BoundedJsonRequestParserCleanupTests(unittest.TestCase):
         block = request_validation._ZERO_WIPE_BLOCK_SIZE
         headers = {"Cache-Control": "no-store"}
 
-        # 1) Oversized payload across multiple blocks -> 413, wipes populated prefix before clear.
+        # An overflowing chunk is rejected before it joins the buffer.
         prefix_chunk = b'{"k":"' + (b"a" * (block + 11))
         overflow_chunk = b"b" * 100
-        records_413: list[tuple[int, bytes]] = []
-        with (
-            patch.object(request_validation, "bytearray", _make_recording_bytearray(records_413)),
-            self.assertRaises(HTTPException) as ctx_413,
-        ):
-            asyncio.run(
-                request_validation.parse_bounded_json_body(
-                    _StreamRequest((prefix_chunk, overflow_chunk)),
-                    maximum_bytes=len(prefix_chunk) + 10,
-                    headers=headers,
-                )
-            )
-        self.assertEqual(ctx_413.exception.status_code, 413)
-        self.assertEqual(ctx_413.exception.detail, "JSON request body is too large.")
-        self.assertEqual(ctx_413.exception.headers, headers)
-        self.assertEqual(records_413, [(len(prefix_chunk), b"\x00" * len(prefix_chunk))])
+        self.assert_rejected(
+            (prefix_chunk, overflow_chunk),
+            wiped=len(prefix_chunk),
+            status=413,
+            detail="JSON request body is too large.",
+            maximum_bytes=len(prefix_chunk) + 10,
+            headers=headers,
+        )
 
-        # 2) Malformed JSON -> 400, wipes entire buffered payload.
         malformed = b'{"bad": ' + (b"z" * (block + 5))
-        records_400: list[tuple[int, bytes]] = []
-        with (
-            patch.object(request_validation, "bytearray", _make_recording_bytearray(records_400)),
-            self.assertRaises(HTTPException) as ctx_400,
-        ):
-            asyncio.run(
-                request_validation.parse_bounded_json_body(
-                    _StreamRequest(_chunked(malformed, 8192)),
-                    maximum_bytes=len(malformed) + 16,
-                    headers=headers,
-                )
-            )
-        self.assertEqual(ctx_400.exception.status_code, 400)
-        self.assertEqual(ctx_400.exception.detail, "Malformed JSON request body.")
-        self.assertEqual(records_400, [(len(malformed), b"\x00" * len(malformed))])
-
-        # 3) Duplicate keys when reject_duplicate_keys=True -> 400, wipes buffer.
+        self.assert_rejected(
+            _chunked(malformed, 8192),
+            wiped=len(malformed),
+            maximum_bytes=len(malformed) + 16,
+            headers=headers,
+        )
         duplicate = b'{"a":1,"a":2}'
-        records_dup: list[tuple[int, bytes]] = []
-        with (
-            patch.object(request_validation, "bytearray", _make_recording_bytearray(records_dup)),
-            self.assertRaises(HTTPException) as ctx_dup,
-        ):
-            asyncio.run(
-                request_validation.parse_bounded_json_body(
-                    _StreamRequest((duplicate,)),
-                    maximum_bytes=256,
-                    reject_duplicate_keys=True,
-                )
-            )
-        self.assertEqual(ctx_dup.exception.status_code, 400)
-        self.assertEqual(records_dup, [(len(duplicate), b"\x00" * len(duplicate))])
-
-        # 4) Invalid stream chunk type -> 400, wipes already-read bytes.
+        self.assert_rejected(
+            (duplicate,), wiped=len(duplicate), maximum_bytes=256, reject_duplicate_keys=True
+        )
         first = b'{"partial":'
-        records_chunk: list[tuple[int, bytes]] = []
-        with (
-            patch.object(request_validation, "bytearray", _make_recording_bytearray(records_chunk)),
-            self.assertRaises(HTTPException) as ctx_chunk,
-        ):
-            asyncio.run(
-                request_validation.parse_bounded_json_body(
-                    _StreamRequest((first, "not-bytes")),
-                    maximum_bytes=256,
-                )
-            )
-        self.assertEqual(ctx_chunk.exception.status_code, 400)
-        self.assertEqual(records_chunk, [(len(first), b"\x00" * len(first))])
+        self.assert_rejected((first, "not-bytes"), wiped=len(first), maximum_bytes=256)
+        self.assert_rejected((b"", b""), wiped=0, maximum_bytes=256)
 
-        # 5) Empty-chunk stream -> 400, cleared cleanly.
-        records_empty_chunks: list[tuple[int, bytes]] = []
-        with (
-            patch.object(
-                request_validation, "bytearray", _make_recording_bytearray(records_empty_chunks)
-            ),
-            self.assertRaises(HTTPException) as ctx_empty_chunks,
-        ):
-            asyncio.run(
-                request_validation.parse_bounded_json_body(
-                    _StreamRequest((b"", b"")),
-                    maximum_bytes=256,
-                )
-            )
-        self.assertEqual(ctx_empty_chunks.exception.status_code, 400)
-        self.assertEqual(records_empty_chunks, [(0, b"")])
-
-        # 6) Mid-stream asyncio.CancelledError propagates and wipes partial buffered bytes.
         partial = b'{"secret":"' + (b"s" * (block + 7))
 
         class _CancellingRequest:
@@ -270,17 +208,22 @@ class BoundedJsonRequestParserCleanupTests(unittest.TestCase):
 
 
 class ArtifactImportParserCleanupTests(unittest.TestCase):
-    def test_empty_body_rejected_and_buffer_cleared(self) -> None:
+    def assert_rejected(self, chunks, *, wiped, status, detail) -> None:
         records: list[tuple[int, bytes]] = []
         with (
             patch.object(artifact_routes, "bytearray", _make_recording_bytearray(records)),
             self.assertRaises(HTTPException) as ctx,
         ):
-            asyncio.run(artifact_routes.parse_artifact_import_envelope(_StreamRequest(())))
-        self.assertEqual(ctx.exception.status_code, 400)
-        self.assertEqual(ctx.exception.detail, "Malformed artifact import body.")
+            asyncio.run(artifact_routes.parse_artifact_import_envelope(_StreamRequest(chunks)))
+        self.assertEqual(ctx.exception.status_code, status)
+        self.assertEqual(ctx.exception.detail, detail)
         self.assertEqual(ctx.exception.headers, {"Cache-Control": "no-store"})
-        self.assertEqual(records, [(0, b"")])
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0][0], wiped)
+        self.assertEqual(records[0][1], bytes(wiped))
+
+    def test_empty_body_rejected_and_buffer_cleared(self) -> None:
+        self.assert_rejected((), wiped=0, status=400, detail="Malformed artifact import body.")
 
     def test_successful_parse_with_partial_final_block_wipes_envelope_and_preserves_content(
         self,
@@ -309,85 +252,47 @@ class ArtifactImportParserCleanupTests(unittest.TestCase):
     def test_rejected_artifact_envelopes_preserve_limits_errors_and_wipe_buffer(self) -> None:
         meta_bytes = b'{"display_name":"huge.bin","media_type":"application/octet-stream"}'
 
-        # 1) Content exceeds 16 MiB while total envelope fits under MAX_ARTIFACT_IMPORT_ENVELOPE_BYTES -> 413.
+        # The envelope fits, but the content alone exceeds the limit.
         oversized_content = b"\x7f" * (artifact_routes.MAX_ARTIFACT_CONTENT_BYTES + 1)
         envelope_413_content = _artifact_envelope(meta_bytes, oversized_content)
         self.assertLessEqual(
             len(envelope_413_content), artifact_routes.MAX_ARTIFACT_IMPORT_ENVELOPE_BYTES
         )
-        records_content: list[tuple[int, bytes]] = []
-        with (
-            patch.object(artifact_routes, "bytearray", _make_recording_bytearray(records_content)),
-            self.assertRaises(HTTPException) as ctx_content,
-        ):
-            asyncio.run(
-                artifact_routes.parse_artifact_import_envelope(
-                    _StreamRequest((envelope_413_content,))
-                )
-            )
-        self.assertEqual(ctx_content.exception.status_code, 413)
-        self.assertEqual(
-            ctx_content.exception.detail, "Artifact content exceeds the 16 MiB import limit."
+        self.assert_rejected(
+            (envelope_413_content,),
+            wiped=len(envelope_413_content),
+            status=413,
+            detail="Artifact content exceeds the 16 MiB import limit.",
         )
-        self.assertEqual(ctx_content.exception.headers, {"Cache-Control": "no-store"})
-        self.assertEqual(len(records_content), 1)
-        self.assertEqual(records_content[0][0], len(envelope_413_content))
-        self.assertEqual(records_content[0][1], b"\x00" * len(envelope_413_content))
 
-        # 2) Envelope exceeds MAX_ARTIFACT_IMPORT_ENVELOPE_BYTES -> 413, wipes already-read chunk.
         first = b"\x55" * (request_validation._ZERO_WIPE_BLOCK_SIZE + 5)
         huge_second = b"\x66" * artifact_routes.MAX_ARTIFACT_IMPORT_ENVELOPE_BYTES
-        records_env: list[tuple[int, bytes]] = []
-        with (
-            patch.object(artifact_routes, "bytearray", _make_recording_bytearray(records_env)),
-            self.assertRaises(HTTPException) as ctx_env,
-        ):
-            asyncio.run(
-                artifact_routes.parse_artifact_import_envelope(_StreamRequest((first, huge_second)))
-            )
-        self.assertEqual(ctx_env.exception.status_code, 413)
-        self.assertEqual(ctx_env.exception.detail, "Artifact import body is too large.")
-        self.assertEqual(records_env, [(len(first), b"\x00" * len(first))])
+        self.assert_rejected(
+            (first, huge_second),
+            wiped=len(first),
+            status=413,
+            detail="Artifact import body is too large.",
+        )
 
-        # 3) Invalid metadata length -> 422, wipes buffer.
         bad_len = (0).to_bytes(4, "big") + b"payload"
-        records_422: list[tuple[int, bytes]] = []
-        with (
-            patch.object(artifact_routes, "bytearray", _make_recording_bytearray(records_422)),
-            self.assertRaises(HTTPException) as ctx_422,
-        ):
-            asyncio.run(artifact_routes.parse_artifact_import_envelope(_StreamRequest((bad_len,))))
-        self.assertEqual(ctx_422.exception.status_code, 422)
-        self.assertEqual(ctx_422.exception.detail, "Artifact import metadata length is invalid.")
-        self.assertEqual(records_422, [(len(bad_len), b"\x00" * len(bad_len))])
-
-        # 4) Truncated envelope -> 400, wipes buffer.
+        self.assert_rejected(
+            (bad_len,),
+            wiped=len(bad_len),
+            status=422,
+            detail="Artifact import metadata length is invalid.",
+        )
         truncated = (50).to_bytes(4, "big") + b'{"display_name":"short"}'
-        records_trunc: list[tuple[int, bytes]] = []
-        with (
-            patch.object(artifact_routes, "bytearray", _make_recording_bytearray(records_trunc)),
-            self.assertRaises(HTTPException) as ctx_trunc,
-        ):
-            asyncio.run(
-                artifact_routes.parse_artifact_import_envelope(_StreamRequest((truncated,)))
-            )
-        self.assertEqual(ctx_trunc.exception.status_code, 400)
-        self.assertEqual(ctx_trunc.exception.detail, "Malformed artifact import body.")
-        self.assertEqual(records_trunc, [(len(truncated), b"\x00" * len(truncated))])
-
-        # 5) Malformed metadata JSON -> 400, wipes buffer.
+        self.assert_rejected(
+            (truncated,), wiped=len(truncated), status=400, detail="Malformed artifact import body."
+        )
         bad_meta = _artifact_envelope(b'{"display_name":', b"secret-content")
-        records_bad_meta: list[tuple[int, bytes]] = []
-        with (
-            patch.object(artifact_routes, "bytearray", _make_recording_bytearray(records_bad_meta)),
-            self.assertRaises(HTTPException) as ctx_bad_meta,
-        ):
-            asyncio.run(artifact_routes.parse_artifact_import_envelope(_StreamRequest((bad_meta,))))
-        self.assertEqual(ctx_bad_meta.exception.status_code, 400)
-        self.assertEqual(ctx_bad_meta.exception.detail, "Malformed artifact import metadata.")
-        self.assertEqual(records_bad_meta, [(len(bad_meta), b"\x00" * len(bad_meta))])
+        self.assert_rejected(
+            (bad_meta,),
+            wiped=len(bad_meta),
+            status=400,
+            detail="Malformed artifact import metadata.",
+        )
 
-        # 6) Valid empty-content artifact envelope succeeds and wipes header + metadata.
         empty_content_env = _artifact_envelope(meta_bytes, b"")
         records_empty_content: list[tuple[int, bytes]] = []
         with patch.object(
@@ -403,7 +308,6 @@ class ArtifactImportParserCleanupTests(unittest.TestCase):
             [(len(empty_content_env), b"\x00" * len(empty_content_env))],
         )
 
-        # 7) Mid-stream asyncio.CancelledError propagates and wipes partial envelope bytes.
         partial_env = _artifact_envelope(
             meta_bytes, b"\xcd" * (request_validation._ZERO_WIPE_BLOCK_SIZE + 9)
         )
