@@ -288,7 +288,9 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self._reserve_cutover(job, authorization, parts)
 
         def behavior(**_kwargs: Any) -> _MemoryRevectorizationRunnerResult:
-            self._complete_from_reserved_cutover(job, authorization)
+            with self._connection() as connection:
+                store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+                self._finish_cutover(connection, store, job, authorization, expected_generation=1)
             return _runner_result(
                 _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED,
                 terminal_job_state=JobState.COMPLETED,
@@ -586,6 +588,16 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
                 now=NOW,
             )
 
+    @staticmethod
+    def _write_settings(connection, parts: _AuthorizationParts) -> None:
+        SQLitePluginSettingsStore(connection).upsert(
+            plugin_id=parts.binding.provider_plugin_id,
+            plugin_version="1.0.0",
+            manifest_digest=parts.binding.payload["provider"]["activated_manifest_digest"],
+            revision=parts.binding.payload["desired_settings_revision"],
+            settings={},
+        )
+
     def _reserve_cutover(
         self,
         job: Job,
@@ -593,13 +605,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         parts: _AuthorizationParts,
     ) -> None:
         with self._connection() as connection:
-            SQLitePluginSettingsStore(connection).upsert(
-                plugin_id=parts.binding.provider_plugin_id,
-                plugin_version="1.0.0",
-                manifest_digest=parts.binding.payload["provider"]["activated_manifest_digest"],
-                revision=parts.binding.payload["desired_settings_revision"],
-                settings={},
-            )
+            self._write_settings(connection, parts)
             SQLiteMemoryRevectorizeJobAuthorizationStore(connection).reserve_cutover(
                 job_id=job.id,
                 authorization_digest=authorization.digest,
@@ -607,31 +613,33 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
                 now=NOW,
             )
 
-    def _complete_from_reserved_cutover(
+    def _finish_cutover(
         self,
+        connection,
+        store,
         job: Job,
         authorization: MemoryRevectorizeJobAuthorization,
+        *,
+        expected_generation: int,
     ) -> None:
-        with self._connection() as connection:
-            store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
-            cutover = store.acquire(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
-                now=NOW,
-            )
-            self.assertEqual(cutover.acquisition_generation, 1)
-            store.transition(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
-                expected_acquisition_generation=cutover.acquisition_generation,
-                state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-                now=NOW,
-            )
-            runtime = SQLiteRuntimeStore(connection)
-            runtime.update_job_state(job_id=job.id, state=JobState.RUNNING)
-            runtime.update_job_state(job_id=job.id, state=JobState.COMPLETED)
+        cutover = store.acquire(
+            job_id=job.id,
+            authorization_digest=authorization.digest,
+            expected_state=MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
+            now=NOW,
+        )
+        self.assertEqual(cutover.acquisition_generation, expected_generation)
+        store.transition(
+            job_id=job.id,
+            authorization_digest=authorization.digest,
+            expected_state=MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
+            expected_acquisition_generation=cutover.acquisition_generation,
+            state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
+            now=NOW,
+        )
+        runtime = SQLiteRuntimeStore(connection)
+        runtime.update_job_state(job_id=job.id, state=JobState.RUNNING)
+        runtime.update_job_state(job_id=job.id, state=JobState.COMPLETED)
 
     def _cancel_from_requested(
         self,
@@ -666,13 +674,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         parts: _AuthorizationParts,
     ) -> None:
         with self._connection() as connection:
-            SQLitePluginSettingsStore(connection).upsert(
-                plugin_id=parts.binding.provider_plugin_id,
-                plugin_version="1.0.0",
-                manifest_digest=parts.binding.payload["provider"]["activated_manifest_digest"],
-                revision=parts.binding.payload["desired_settings_revision"],
-                settings={},
-            )
+            self._write_settings(connection, parts)
             store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
             active = store.acquire(
                 job_id=job.id,
@@ -686,23 +688,7 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
                 expected_acquisition_generation=active.acquisition_generation,
                 now=NOW,
             )
-            cutover = store.acquire(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
-                now=NOW,
-            )
-            store.transition(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
-                expected_acquisition_generation=cutover.acquisition_generation,
-                state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-                now=NOW,
-            )
-            runtime = SQLiteRuntimeStore(connection)
-            runtime.update_job_state(job_id=job.id, state=JobState.RUNNING)
-            runtime.update_job_state(job_id=job.id, state=JobState.COMPLETED)
+            self._finish_cutover(connection, store, job, authorization, expected_generation=2)
 
     def _expected_ids(self, jobs: tuple[Job, ...], *, limit: int) -> tuple[str, ...]:
         with self._connection() as connection:
