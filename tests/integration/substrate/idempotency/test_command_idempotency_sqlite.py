@@ -27,12 +27,13 @@ from tests.support.substrate.command_idempotency import (
     reserved_record,
     table_columns,
 )
+from tests.support.substrate.home import sqlite_schema_home
 
 
 @contextmanager
-def _temporary_registry():
+def _temporary_registry(*, run_migrations: bool = False):
     with tempfile.TemporaryDirectory() as tmpdir:
-        app_home = initialize_home(tmpdir)
+        app_home = initialize_home(tmpdir) if run_migrations else sqlite_schema_home(tmpdir)
         with closing(connect_database(database_path(app_home))) as connection:
             yield SQLiteCommandIdempotencyRegistry(connection), connection
 
@@ -78,7 +79,7 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
     def test_reserve_creates_in_progress_record_without_payload_response_or_token_columns(
         self,
     ) -> None:
-        with _temporary_registry() as (registry, connection):
+        with _temporary_registry(run_migrations=True) as (registry, connection):
             scope = command_scope()
             digest = digest_for(scope, value=1)
 
@@ -106,20 +107,17 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
     def test_reserve_rejects_raw_secret_shaped_idempotency_key_without_writing_row(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialize_home(tmpdir)
-            with closing(connect_database(database_path(app_home))) as connection:
-                registry = SQLiteCommandIdempotencyRegistry(connection)
-                scope = command_scope()
+        with _temporary_registry() as (registry, connection):
+            scope = command_scope()
 
-                with self.assertRaises(CommandIdempotencyValidationError):
-                    _reserve_unassigned(
-                        registry, scope, "sk-live-not-metadata", digest_for(scope, value=1), now=NOW
-                    )
+            with self.assertRaises(CommandIdempotencyValidationError):
+                _reserve_unassigned(
+                    registry, scope, "sk-live-not-metadata", digest_for(scope, value=1), now=NOW
+                )
 
-                row_count = command_idempotency_count(connection)
+            row_count = command_idempotency_count(connection)
 
-            self.assertEqual(row_count, 0)
+        self.assertEqual(row_count, 0)
 
     def test_reserve_requires_a_canonical_strictly_positive_expiration_window(self) -> None:
         invalid_windows = (
