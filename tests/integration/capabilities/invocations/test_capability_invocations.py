@@ -46,9 +46,6 @@ from tests.support.capabilities.invocation import (
     CAPTURING_CAPABILITY_NAME,
     CAPTURING_PROVIDER_ID,
     CAPTURING_PROVIDER_PLUGIN_ID,
-    INVALID_RETURN_CALLER_PLUGIN_ID,
-    INVALID_RETURN_CAPABILITY_NAME,
-    INVALID_RETURN_PROVIDER_PLUGIN_ID,
     OPENAI_CONNECTION_TYPE_ID,
     InvocationRecordingVault,
     activate_capturing_plugins,
@@ -57,9 +54,8 @@ from tests.support.capabilities.invocation import (
     failing_invocation_inputs,
     hostile_return_invocation_home,
     hostile_return_invocation_inputs,
+    invalid_return_invocation_inputs,
     probe_invocation_inputs,
-    write_invalid_return_caller_fixture,
-    write_invalid_return_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import (
@@ -506,33 +502,8 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 self.subTest(return_expression=return_expression),
                 tempfile.TemporaryDirectory() as tmpdir,
             ):
-                root = Path(tmpdir)
-                app_home = initialized_home(root)
-                plugin_source_root = root / "plugins"
-                write_invalid_return_provider_fixture(
-                    plugin_source_root,
-                    return_expression=return_expression,
-                )
-                write_invalid_return_caller_fixture(plugin_source_root)
-                install_enable_activate_plugin(
-                    app_home,
-                    INVALID_RETURN_PROVIDER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-                install_enable_activate_plugin(
-                    app_home,
-                    INVALID_RETURN_CALLER_PLUGIN_ID,
-                    plugin_source_root,
-                )
-
                 result = invoke_capability_provider(
-                    storage_provider=pinned_sqlite_provider(app_home),
-                    home=app_home,
-                    caller_plugin_id=INVALID_RETURN_CALLER_PLUGIN_ID,
-                    capability_name=INVALID_RETURN_CAPABILITY_NAME,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    payload={},
-                    plugin_source_roots=(plugin_source_root,),
+                    **invalid_return_invocation_inputs(Path(tmpdir), return_expression)
                 )
 
                 self.assertEqual(result.invocation_state, "response_invalid")

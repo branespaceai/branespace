@@ -14,9 +14,10 @@ from tests.support.capabilities.admission import (
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
+    activate_capability_fixtures,
     write_inert_caller,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
+from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import (
     initialized_home,
     pinned_sqlite_provider,
@@ -184,8 +185,9 @@ def write_capturing_caller_fixture(source_root: Path) -> Path:
 def activate_capturing_plugins(home: Path, source: Path, *, risk_class: str = "low") -> None:
     write_capturing_provider_fixture(source, risk_class=risk_class)
     write_capturing_caller_fixture(source)
-    install_enable_activate_plugin(home, CAPTURING_PROVIDER_PLUGIN_ID, source)
-    install_enable_activate_plugin(home, CAPTURING_CALLER_PLUGIN_ID, source)
+    activate_capability_fixtures(
+        home, source, (CAPTURING_PROVIDER_PLUGIN_ID, CAPTURING_CALLER_PLUGIN_ID)
+    )
 
 
 def write_context_aware_provider_fixture(
@@ -337,8 +339,9 @@ def context_invocation_inputs(root: Path, **provider_options):
     source = root / "plugins"
     write_context_aware_provider_fixture(source, **provider_options)
     write_inert_caller(source / "context_caller", CONTEXT_CALLER_PLUGIN_ID, CONTEXT_CAPABILITY_NAME)
-    install_enable_activate_plugin(home, CONTEXT_PROVIDER_PLUGIN_ID, source)
-    install_enable_activate_plugin(home, CONTEXT_CALLER_PLUGIN_ID, source)
+    activate_capability_fixtures(
+        home, source, (CONTEXT_PROVIDER_PLUGIN_ID, CONTEXT_CALLER_PLUGIN_ID)
+    )
     create_context_default_connection(home, source)
     return dict(
         storage_provider=pinned_sqlite_provider(home),
@@ -460,8 +463,9 @@ def failing_invocation_home(root: Path, *, failure_outcome: str = "exception") -
     source = root / "plugins"
     write_failing_provider_fixture(source, failure_outcome=failure_outcome)
     write_inert_caller(source / "failing_caller", FAILING_CALLER_PLUGIN_ID, FAILING_CAPABILITY_NAME)
-    install_enable_activate_plugin(home, FAILING_PROVIDER_PLUGIN_ID, source)
-    install_enable_activate_plugin(home, FAILING_CALLER_PLUGIN_ID, source)
+    activate_capability_fixtures(
+        home, source, (FAILING_PROVIDER_PLUGIN_ID, FAILING_CALLER_PLUGIN_ID)
+    )
     return home, source
 
 
@@ -485,11 +489,20 @@ def write_invalid_return_provider_fixture(
     )
 
 
-def write_invalid_return_caller_fixture(source_root: Path) -> Path:
-    return write_inert_caller(
-        source_root / "invalid_return_caller",
+def invalid_return_invocation_inputs(root: Path, return_expression: str):
+    home = initialized_home(root)
+    source = root / "plugins"
+    write_invalid_return_provider_fixture(source, return_expression=return_expression)
+    write_inert_caller(
+        source / "invalid_return_caller",
         INVALID_RETURN_CALLER_PLUGIN_ID,
         INVALID_RETURN_CAPABILITY_NAME,
+    )
+    activate_capability_fixtures(
+        home, source, (INVALID_RETURN_PROVIDER_PLUGIN_ID, INVALID_RETURN_CALLER_PLUGIN_ID)
+    )
+    return _pinned_invocation_inputs(
+        home, source, INVALID_RETURN_CALLER_PLUGIN_ID, INVALID_RETURN_CAPABILITY_NAME, {}
     )
 
 
@@ -534,6 +547,7 @@ def hostile_return_invocation_home(root: Path) -> tuple[Path, Path]:
         HOSTILE_RETURN_CALLER_PLUGIN_ID,
         HOSTILE_RETURN_CAPABILITY_NAME,
     )
-    install_enable_activate_plugin(home, HOSTILE_RETURN_PROVIDER_PLUGIN_ID, source)
-    install_enable_activate_plugin(home, HOSTILE_RETURN_CALLER_PLUGIN_ID, source)
+    activate_capability_fixtures(
+        home, source, (HOSTILE_RETURN_PROVIDER_PLUGIN_ID, HOSTILE_RETURN_CALLER_PLUGIN_ID)
+    )
     return home, source

@@ -69,7 +69,9 @@ RAISING_HANDLER_PROVIDER_ID = "ai.branespace.fixture.raising_handler_provider.de
 
 
 def activate_probe(app_home: Path) -> Path:
-    _activate_fixture_plugins(app_home, PLUGIN_SOURCE_ROOT, (PROVIDER_PLUGIN_ID, CALLER_PLUGIN_ID))
+    activate_capability_fixtures(
+        app_home, PLUGIN_SOURCE_ROOT, (PROVIDER_PLUGIN_ID, CALLER_PLUGIN_ID)
+    )
     return app_home
 
 
@@ -81,7 +83,7 @@ def high_risk_inputs(app_home: Path, *, second_provider: bool = False):
     for plugin_id, provider_id in providers.items():
         write_provider_fixture(source, plugin_id, provider_id)
     write_caller_fixture(source)
-    _activate_fixture_plugins(app_home, source, (*providers, HIGH_CALLER_PLUGIN_ID))
+    activate_capability_fixtures(app_home, source, (*providers, HIGH_CALLER_PLUGIN_ID))
     return dict(
         home=app_home,
         caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
@@ -93,7 +95,7 @@ def high_risk_inputs(app_home: Path, *, second_provider: bool = False):
 def initialized_permission_gate_home(root: str | Path) -> Path:
     app_home = initialized_home(Path(root))
     plugins = (PERMISSION_GATE_PROVIDER_PLUGIN_ID, PERMISSION_GATE_CALLER_PLUGIN_ID)
-    _activate_fixture_plugins(app_home, PLUGIN_SOURCE_ROOT, plugins)
+    activate_capability_fixtures(app_home, PLUGIN_SOURCE_ROOT, plugins)
     return app_home
 
 
@@ -194,11 +196,11 @@ def activate_diagnostic_providers(home: Path, source: Path, count: int) -> tuple
     for plugin_id, provider_id in zip(plugin_ids, provider_ids, strict=True):
         write_provider_fixture(source, plugin_id, provider_id)
 
-    _activate_fixture_plugins(home, source, plugin_ids)
+    activate_capability_fixtures(home, source, plugin_ids)
     return provider_ids
 
 
-def _activate_fixture_plugins(home: Path, source: Path, plugin_ids: tuple[str, ...]) -> None:
+def activate_capability_fixtures(home: Path, source: Path, plugin_ids: tuple[str, ...]) -> None:
     # Share only the storage selection. Each command still opens its own session.
     with select_core_storage(home) as selected:
         config = selected.plugin_configuration_storage()
@@ -303,7 +305,7 @@ def handlerless_home(root: Path) -> tuple[Path, Path]:
         plugin_id=LOW_HANDLERLESS_CALLER_PLUGIN_ID,
         capability_name=LOW_HANDLERLESS_CAPABILITY_NAME,
     )
-    _activate_fixture_plugins(
+    activate_capability_fixtures(
         home, source, (LOW_HANDLERLESS_PROVIDER_PLUGIN_ID, LOW_HANDLERLESS_CALLER_PLUGIN_ID)
     )
     return home, source
@@ -348,7 +350,7 @@ def raising_handler_home(root: Path) -> tuple[Path, Path]:
         plugin_id=RAISING_HANDLER_CALLER_PLUGIN_ID,
         capability_name=RAISING_HANDLER_CAPABILITY_NAME,
     )
-    _activate_fixture_plugins(
+    activate_capability_fixtures(
         home, source_root, (RAISING_HANDLER_PROVIDER_PLUGIN_ID, RAISING_HANDLER_CALLER_PLUGIN_ID)
     )
     return home, source_root
