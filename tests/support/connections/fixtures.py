@@ -5,7 +5,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -73,23 +73,16 @@ def closed_object_schema(properties: dict[str, object]) -> dict[str, object]:
 
 
 def activate_openai_plugin(app_home: Path) -> None:
-    install_plugin(
-        home=app_home,
-        plugin_id=OPENAI_PLUGIN_ID,
-        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=OPENAI_PLUGIN_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    activate_plugin(
-        home=app_home,
-        plugin_id=OPENAI_PLUGIN_ID,
-        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
+    args = dict(home=app_home, plugin_id=OPENAI_PLUGIN_ID, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+    with select_core_storage(app_home) as selected:
+        config = selected.plugin_configuration_storage()
+        install_plugin(**args, plugin_source_roots=PLUGIN_SOURCE_ROOTS, storage_provider=config)
+        enable_plugin(**args, storage_provider=config)
+        activate_plugin(
+            **args,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            storage_provider=selected.conversation_storage(),
+        )
 
 
 @contextmanager
