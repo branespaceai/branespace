@@ -8,12 +8,10 @@ import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures.commands import (
     read_active_failure,
@@ -40,7 +38,7 @@ from tests.integration.substrate.operational.test_http_operational import (
     STATUS,
     _client,
 )
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 def verify_selected_operational_read_phase(case, provider, home):
@@ -194,10 +192,7 @@ def verify_operational_readiness_rows(case, provider):
 
 class OperationalStatusTests(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.path = database_path(self.home)
         self.provider = sqlite_storage_provider(self.home)
         self.storage = self.enterContext(self.provider.session())
