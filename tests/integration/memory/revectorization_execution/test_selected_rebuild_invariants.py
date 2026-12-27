@@ -540,7 +540,7 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         self.assertEqual(status["unresolved_count"], 0)
         self.assertEqual(status["failures"], [])
 
-    def test_missed_terminal_resolution_resolves_across_restart_and_status_startup(self) -> None:
+    def _interrupt_before_page_commit(self):
         job_id = self.queue_http()
         batches: list[tuple[tuple[str, int], ...]] = []
         original_dispatch = SelectedMemoryRebuildController._dispatch
@@ -561,12 +561,11 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
 
         self.assertTrue(interrupted)
         self.assertEqual(batches, [self.expected_first_batch])
-        self.assertIsNotNone(
-            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
-        )
+        return job_id, batches
 
+    def _cancel_without_failure_resolution(self, job_id, batches, idempotency_key):
         # Cancel and reconcile terminal state, but drop post-commit failure resolution.
-        self._cancel_http(job_id, "cancel-missed-resolution")
+        self._cancel_http(job_id, idempotency_key)
         with (
             self.target(),
             patch.object(
@@ -578,6 +577,14 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
             self._run_fresh_worker(batches=batches)
 
         self.assert_terminal(job_id, "cancelled")
+
+    def test_missed_terminal_resolution_resolves_across_restart_and_status_startup(self) -> None:
+        job_id, batches = self._interrupt_before_page_commit()
+        self.assertIsNotNone(
+            read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
+        )
+
+        self._cancel_without_failure_resolution(job_id, batches, "cancel-missed-resolution")
         self.assertEqual(self.model_calls(), 1)
         # Failure is stale right after the missed terminal resolution.
         self.assertIsNotNone(
@@ -593,36 +600,8 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         )
 
     def test_missed_terminal_resolution_also_resolves_on_driver_startup_recovery(self) -> None:
-        job_id = self.queue_http()
-        batches: list[tuple[tuple[str, int], ...]] = []
-        original_dispatch = SelectedMemoryRebuildController._dispatch
-        interrupted = False
-
-        def interrupt_before_commit(controller, session, scope, action, **kwargs):
-            nonlocal interrupted
-            if action == "commit_page" and not interrupted:
-                interrupted = True
-                raise RuntimeError("synthetic interrupt before commit_page")
-            return original_dispatch(controller, session, scope, action, **kwargs)
-
-        with (
-            self.target(),
-            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
-        ):
-            self._run_fresh_worker(batches=batches)
-
-        self._cancel_http(job_id, "cancel-missed-resolution-driver")
-        with (
-            self.target(),
-            patch.object(
-                terminal_reconciliation,
-                "_resolve_revectorization_operational_failure",
-                return_value=None,
-            ),
-        ):
-            self._run_fresh_worker(batches=batches)
-
-        self.assert_terminal(job_id, "cancelled")
+        job_id, batches = self._interrupt_before_page_commit()
+        self._cancel_without_failure_resolution(job_id, batches, "cancel-missed-resolution-driver")
         self.assertIsNotNone(
             read_active_failure(f"memory_revectorization:{job_id}", storage_provider=self.reopen())
         )
@@ -641,23 +620,7 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
     def test_genuinely_interrupted_dispatch_stays_visible_across_restarts_until_cancelled(
         self,
     ) -> None:
-        job_id = self.queue_http()
-        batches: list[tuple[tuple[str, int], ...]] = []
-        original_dispatch = SelectedMemoryRebuildController._dispatch
-        interrupted = False
-
-        def interrupt_before_commit(controller, session, scope, action, **kwargs):
-            nonlocal interrupted
-            if action == "commit_page" and not interrupted:
-                interrupted = True
-                raise RuntimeError("synthetic interrupt before commit_page")
-            return original_dispatch(controller, session, scope, action, **kwargs)
-
-        with (
-            self.target(),
-            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
-        ):
-            self._run_fresh_worker(batches=batches)
+        job_id, batches = self._interrupt_before_page_commit()
 
         # Fresh restart recovery + Operational Status startup reconciliation must NOT clear it.
         restarted = self.remount()
