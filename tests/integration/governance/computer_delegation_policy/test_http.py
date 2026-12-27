@@ -6,7 +6,6 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from types import SimpleNamespace
@@ -14,7 +13,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.governance.computer_delegation_policy import (
     AppComputerDelegationPolicyEndpoint,
 )
@@ -43,6 +42,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionCommitOutc
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/computer-delegation-policy"
 HEADERS = {"Authorization": "Bearer disposable-policy-authority"}
@@ -58,10 +58,7 @@ CUSTOM = {
 
 class ComputerDelegationPolicyHttpTests(unittest.TestCase):
     def setUp(self):
-        self.directory = TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.home = Path(self.directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.selected = self.enterContext(select_core_storage(self.home))
         self.provider = self.selected.conversation_storage()
         self.endpoint = AppComputerDelegationPolicyEndpoint(storage_provider=self.provider)

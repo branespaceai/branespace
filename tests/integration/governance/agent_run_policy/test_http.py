@@ -5,14 +5,12 @@ import json
 import unittest
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.governance.agent_run_policy import (
     AppAgentRunPolicyEndpoint,
 )
@@ -36,6 +34,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionCommitOutc
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/agent-run-policy"
 HEADERS = {"Authorization": "Bearer disposable-policy-authority"}
@@ -49,10 +48,7 @@ CUSTOM = {
 
 class AgentRunPolicyHttpTests(unittest.TestCase):
     def setUp(self):
-        self.directory = TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.home = Path(self.directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.endpoint = AppAgentRunPolicyEndpoint(app_home=self.home)
         self.addCleanup(self.endpoint.close)
         self.services = HttpServices(
