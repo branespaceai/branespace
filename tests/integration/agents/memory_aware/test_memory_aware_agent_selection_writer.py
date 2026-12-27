@@ -356,14 +356,13 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
 
-            caught: BaseException | None = None
-            try:
-                with _fail_revalidation(fatal) as validation:
-                    fixture.write(_evidence(recall_attempted=False))
-            except BaseException as exc:
-                caught = exc
+            with (
+                self.assertRaises(BaseException) as raised,
+                _fail_revalidation(fatal) as validation,
+            ):
+                fixture.write(_evidence(recall_attempted=False))
 
-            self.assertIs(caught, fatal)
+            self.assertIs(raised.exception, fatal)
             self.assertEqual(validation.call_count, 2)
             self.assertEqual(fixture.selection_events(), ())
 
@@ -372,49 +371,44 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             fatal = BaseException(_PRIVATE_SENTINELS[3])
             fatal.__context__ = BaseException("decoy fatal context")
 
-            caught: BaseException | None = None
-            try:
-                with _faulted_selection_transactions(fatal, mode="commit_after"):
-                    fixture.write(_evidence(recall_attempted=False))
-            except BaseException as exc:
-                caught = exc
+            with (
+                self.assertRaises(BaseException) as raised,
+                _faulted_selection_transactions(fatal, mode="commit_after"),
+            ):
+                fixture.write(_evidence(recall_attempted=False))
 
-            self.assertIs(caught, fatal)
+            self.assertIs(raised.exception, fatal)
             self.assertEqual(len(fixture.selection_events()), 1)
 
     def test_recovered_commit_fatal_survives_connection_close_failure(self) -> None:
         with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
 
-            caught: BaseException | None = None
-            try:
-                with _faulted_selection_transactions(
+            with (
+                self.assertRaises(BaseException) as raised,
+                _faulted_selection_transactions(
                     fatal, mode="commit_after", close_error=RuntimeError("close failure")
-                ):
-                    fixture.write(_evidence(recall_attempted=False))
-            except BaseException as exc:
-                caught = exc
+                ),
+            ):
+                fixture.write(_evidence(recall_attempted=False))
 
-            self.assertIs(caught, fatal)
+            self.assertIs(raised.exception, fatal)
             self.assertEqual(len(fixture.selection_events()), 1)
 
     def test_recovered_rollback_fatal_survives_connection_close_failure(self) -> None:
         with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
 
-            caught: BaseException | None = None
-            try:
-                with (
-                    _faulted_selection_transactions(
-                        fatal, mode="rollback", close_error=RuntimeError("close failure")
-                    ),
-                    _fail_revalidation() as validation,
-                ):
-                    fixture.write(_evidence(recall_attempted=False))
-            except BaseException as exc:
-                caught = exc
+            with (
+                self.assertRaises(BaseException) as raised,
+                _faulted_selection_transactions(
+                    fatal, mode="rollback", close_error=RuntimeError("close failure")
+                ),
+                _fail_revalidation() as validation,
+            ):
+                fixture.write(_evidence(recall_attempted=False))
 
-            self.assertIs(caught, fatal)
+            self.assertIs(raised.exception, fatal)
             self.assertEqual(validation.call_count, 2)
             self.assertEqual(fixture.selection_events(), ())
 
@@ -424,14 +418,13 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         with _selection_fixture() as fixture:
             fatal = BaseException(_PRIVATE_SENTINELS[3])
 
-            caught: BaseException | None = None
-            try:
-                with _faulted_selection_transactions(fatal, mode="commit_before"):
-                    fixture.write(_evidence(recall_attempted=False))
-            except BaseException as exc:
-                caught = exc
+            with (
+                self.assertRaises(BaseException) as raised,
+                _faulted_selection_transactions(fatal, mode="commit_before"),
+            ):
+                fixture.write(_evidence(recall_attempted=False))
 
-            self.assertIs(caught, fatal)
+            self.assertIs(raised.exception, fatal)
             self.assertEqual(fixture.selection_events(), ())
 
     def test_private_result_shape_is_closed(self) -> None:
