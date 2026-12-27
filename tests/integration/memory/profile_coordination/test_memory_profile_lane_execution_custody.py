@@ -35,6 +35,27 @@ class _FatalProbe(BaseException):
     pass
 
 
+def _claim_both(joined):
+    recall, observe = _prepare_joined(joined)
+    recall._claim_for_fanout()
+    observe._claim_for_fanout()
+    return recall, observe
+
+
+def _claim_recall(lane, owner):
+    return lane._claim_for_recall_execution(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=owner,
+    )
+
+
+def _admitted_lane(lane, owner):
+    return lane._admitted_lane_for_effect(
+        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
+        prepared_owner=owner,
+    )
+
+
 class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
     def test_zero_one_and_many_lanes_are_minted_in_exact_plan_order(self) -> None:
         for count in (0, 1, 2):
@@ -42,9 +63,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                 self.subTest(count=count),
                 _joined_fixture(recall_count=count, observe_count=count) as joined,
             ):
-                recall, observe = _prepare_joined(joined)
-                recall._claim_for_fanout()
-                observe._claim_for_fanout()
+                recall, observe = _claim_both(joined)
                 recall_lanes = recall._ordered_lane_execution_custodies_for_fanout()
                 observe_lanes = observe._ordered_lane_execution_custodies_for_fanout()
                 self.assertEqual(len(recall_lanes), count)
@@ -85,9 +104,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
 
     def test_effect_claims_consume_exact_admitted_lanes_and_release_independently(self) -> None:
         with _joined_fixture(recall_count=2, observe_count=2) as joined:
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            observe._claim_for_fanout()
+            recall, observe = _claim_both(joined)
             recall_lanes = recall._ordered_lane_execution_custodies_for_fanout()
             observe_lanes = observe._ordered_lane_execution_custodies_for_fanout()
 
@@ -99,15 +116,9 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                 ),
             ):
                 for index, lane_custody in enumerate(recall_lanes):
-                    lane_custody._claim_for_recall_execution(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        prepared_owner=recall,
-                    )
+                    _claim_recall(lane_custody, recall)
                     self.assertIs(
-                        lane_custody._admitted_lane_for_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=recall,
-                        ),
+                        _admitted_lane(lane_custody, recall),
                         joined.recall_admitted.lanes[index],
                     )
                     lane_custody._release_after_invocation(
@@ -122,10 +133,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                         prepared_owner=observe,
                     )
                     self.assertIs(
-                        lane_custody._admitted_lane_for_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=observe,
-                        ),
+                        _admitted_lane(lane_custody, observe),
                         joined.observe_admitted.lanes[index],
                     )
                     lane_custody._release_after_invocation(
@@ -168,15 +176,9 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
             recall._revalidate_ready()
             recall._claim_for_fanout()
             custody = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            custody._claim_for_recall_execution(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
+            _claim_recall(custody, recall)
             self.assertIs(
-                custody._admitted_lane_for_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                ),
+                _admitted_lane(custody, recall),
                 raw_lane,
             )
             custody._release_after_invocation(
@@ -189,15 +191,10 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
 
     def test_wrong_prepared_owner_poison_is_operation_local(self) -> None:
         with _joined_fixture(recall_count=1, observe_count=1) as joined:
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            observe._claim_for_fanout()
+            recall, observe = _claim_both(joined)
             recall_lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                recall_lane._claim_for_recall_execution(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=observe,
-                )
+                _claim_recall(recall_lane, observe)
             with self.assertRaises(_MemoryProfileCoordinationUnavailable):
                 recall._revalidate_for_fanout()
             observe._revalidate_for_fanout()
@@ -205,19 +202,11 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
 
     def test_wrong_effect_owner_poison_is_operation_local(self) -> None:
         with _joined_fixture(recall_count=1, observe_count=1) as joined:
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            observe._claim_for_fanout()
+            recall, observe = _claim_both(joined)
             recall_lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            recall_lane._claim_for_recall_execution(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
+            _claim_recall(recall_lane, recall)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                recall_lane._admitted_lane_for_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=observe,
-                )
+                _admitted_lane(recall_lane, observe)
             with self.assertRaises(_MemoryProfileCoordinationUnavailable):
                 recall._revalidate_for_fanout()
             observe._revalidate_for_fanout()
@@ -225,19 +214,11 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
 
     def test_effect_lane_handoff_is_exactly_once_and_replay_poisons_operation(self) -> None:
         with _joined_fixture(recall_count=1, observe_count=1) as joined:
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            observe._claim_for_fanout()
+            recall, observe = _claim_both(joined)
             lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            lane._claim_for_recall_execution(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
+            _claim_recall(lane, recall)
             self.assertIs(
-                lane._admitted_lane_for_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                ),
+                _admitted_lane(lane, recall),
                 joined.recall_admitted.lanes[0],
             )
             lane._revalidate_claimed_for_effect(
@@ -245,10 +226,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                 prepared_owner=recall,
             )
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                lane._admitted_lane_for_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                )
+                _admitted_lane(lane, recall)
             with self.assertRaises(_MemoryProfileCoordinationUnavailable):
                 recall._revalidate_for_fanout()
             observe._revalidate_for_fanout()
@@ -261,14 +239,9 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
             disclosed: list[object] = []
             failures: list[BaseException] = []
             try:
-                recall, observe = _prepare_joined(joined)
-                recall._claim_for_fanout()
-                observe._claim_for_fanout()
+                recall, observe = _claim_both(joined)
                 lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-                lane._claim_for_recall_execution(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                )
+                _claim_recall(lane, recall)
                 capsule_type = active_generation_pins._VolatileMemoryProfilePlanCoordinationCapsule
                 original_handoff = capsule_type._profile_lane_for_claimed_effect
 
@@ -280,12 +253,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
 
                 def take_effect() -> None:
                     try:
-                        disclosed.append(
-                            lane._admitted_lane_for_effect(
-                                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                                prepared_owner=recall,
-                            )
-                        )
+                        disclosed.append(_admitted_lane(lane, recall))
                     except BaseException as error:
                         failures.append(error)
 
@@ -298,10 +266,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                     winner.start()
                     self.assertTrue(entered.wait(timeout=5))
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                        lane._admitted_lane_for_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=recall,
-                        )
+                        _admitted_lane(lane, recall)
                     release.set()
                     winner.join(timeout=5)
                     self.assertFalse(winner.is_alive())
@@ -321,15 +286,9 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
             recall, observe = _prepare_joined(joined)
             recall._claim_for_fanout()
             lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            lane._claim_for_recall_execution(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
+            _claim_recall(lane, recall)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                lane._claim_for_recall_execution(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                )
+                _claim_recall(lane, recall)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 lane._revalidate_claimed_for_effect(
                     _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
@@ -360,10 +319,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
 
                 def claim_once() -> None:
                     try:
-                        lane._claim_for_recall_execution(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=recall,
-                        )
+                        _claim_recall(lane, recall)
                     except BaseException as error:
                         failures.append(error)
 
@@ -376,10 +332,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                     winner.start()
                     self.assertTrue(entered.wait(timeout=5))
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                        lane._claim_for_recall_execution(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=recall,
-                        )
+                        _claim_recall(lane, recall)
                     release.set()
                     winner.join(timeout=5)
                     self.assertFalse(winner.is_alive())
@@ -501,10 +454,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                 ),
                 self.assertRaises(_FatalProbe) as raised,
             ):
-                lane._claim_for_recall_execution(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                )
+                _claim_recall(lane, recall)
             self.assertIs(raised.exception, fatal)
             with self.assertRaises(_MemoryProfileCoordinationUnavailable):
                 recall._revalidate_for_fanout()
@@ -514,14 +464,9 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
     def test_effect_base_exception_preserves_identity_and_revokes_exact_operation(self) -> None:
         with _joined_fixture(recall_count=1, observe_count=1) as joined:
             fatal = _FatalProbe("lane effect access interrupted")
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            observe._claim_for_fanout()
+            recall, observe = _claim_both(joined)
             lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            lane._claim_for_recall_execution(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
+            _claim_recall(lane, recall)
             with (
                 patch.object(
                     active_generation_pins._VolatileMemoryProfilePlanCoordinationCapsule,
@@ -530,10 +475,7 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                 ),
                 self.assertRaises(_FatalProbe) as raised,
             ):
-                lane._admitted_lane_for_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                )
+                _admitted_lane(lane, recall)
             self.assertIs(raised.exception, fatal)
             with self.assertRaises(_MemoryProfileCoordinationUnavailable):
                 recall._revalidate_for_fanout()
