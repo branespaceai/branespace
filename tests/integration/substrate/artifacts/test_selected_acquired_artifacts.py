@@ -466,15 +466,12 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
             timestamp=STAMP,
         )
 
-    def setUp(self):
-        super().setUp()
-        self.service = AgentSessionService(
+    def client(self):
+        service = AgentSessionService(
             app_home=self.home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
         )
-        self.addCleanup(self.service.close)
-
-    def client(self):
-        return TestClient(route_app(AppAgentSessionEndpoint(service=self.service, worker=None)))
+        self.addCleanup(service.close)
+        return TestClient(route_app(AppAgentSessionEndpoint(service=service, worker=None)))
 
     def paths(self):
         session = f"{PATH}/{self.record.conversation_id}"
