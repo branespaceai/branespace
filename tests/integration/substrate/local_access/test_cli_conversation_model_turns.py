@@ -40,16 +40,14 @@ class BranespaceCliTests(LocalCliTestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            _, target = self._seeded_target(Path(tmpdir), "seed cli message")
-            code, stdout, stderr = self.run_cli(
+            app_home, target = self._seeded_target(Path(tmpdir), "seed cli message")
+            stdout = self.assert_cli_success(
                 ["conversations", "model-turn", *target, "--text", "hello cli turn"]
             )
 
-            self.assertEqual(code, 0, stdout + stderr)
-            self.assertEqual(stderr, "")
-            payload = loads(stdout)
+            turn = loads(stdout)
             self.assertEqual(
-                set(payload),
+                set(turn),
                 {
                     "app_home",
                     "command_name",
@@ -74,12 +72,46 @@ class BranespaceCliTests(LocalCliTestCase):
                     "output_text_blocks",
                 },
             )
-            self.assertEqual(payload["state"], "succeeded")
-            self.assertRegex(payload["user_message_id"], r"^[0-9a-f-]{36}$")
-            self.assertRegex(payload["model_output_message_id"], r"^[0-9a-f-]{36}$")
-            self.assertEqual(payload["output_text_blocks"], [])
+            self.assertEqual(turn["state"], "succeeded")
+            self.assertRegex(turn["user_message_id"], r"^[0-9a-f-]{36}$")
+            self.assertRegex(turn["model_output_message_id"], r"^[0-9a-f-]{36}$")
+            self.assertEqual(turn["output_text_blocks"], [])
             self.assertNotIn("hello cli turn", stdout)
             self.assertNotIn("scoped: hello cli turn", stdout)
+
+            def provenance(kind: str, identity: str):
+                output = self.assert_cli_success(
+                    ["conversations", "provenance", kind, identity, "--home", str(app_home)]
+                )
+                self.assertNotIn("hello cli turn", output)
+                self.assertNotIn("scoped: hello cli turn", output)
+                return loads(output)
+
+            with self.subTest("message provenance"):
+                message = provenance("message", turn["user_message_id"])
+                self.assertEqual(message["message_id"], turn["user_message_id"])
+                self.assertEqual(message["relation_count"], 1)
+                relation = message["relations"][0]
+                self.assertEqual(relation["relation_id"], turn["input_provenance_relation_id"])
+                self.assertEqual(
+                    relation["relation_type"], "core.message.used_as_model_invocation_input"
+                )
+                self.assertEqual(
+                    relation["terminal_event"]["selected_provider_id"], SCOPED_MODEL_PROVIDER_ID
+                )
+
+            with self.subTest("invocation provenance"):
+                invocation = provenance("invocation", turn["terminal_event_id"])
+                self.assertEqual(invocation["terminal_event_id"], turn["terminal_event_id"])
+                self.assertEqual(invocation["relation_count"], 2)
+                self.assertEqual(
+                    {link["message_id"] for link in invocation["relations"]},
+                    {turn["user_message_id"], turn["model_output_message_id"]},
+                )
+                self.assertEqual(
+                    {link["relation_id"] for link in invocation["relations"]},
+                    {turn["input_provenance_relation_id"], turn["output_provenance_relation_id"]},
+                )
 
     def test_conversations_model_turn_reveals_output_only_with_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -181,74 +213,6 @@ class BranespaceCliTests(LocalCliTestCase):
         )
         self.assertIsNone(payload["submitted_message_id"])
         self.assertNotIn("must not append", stdout)
-
-    def test_conversations_provenance_message_reports_metadata_only(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, target = self._seeded_target(Path(tmpdir), "seed cli provenance")
-            turn_code, turn_stdout, turn_stderr = self.run_cli(
-                ["conversations", "model-turn", *target, "--text", "private cli provenance"]
-            )
-            self.assertEqual(turn_code, 0, turn_stdout + turn_stderr)
-            turn = loads(turn_stdout)
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "provenance",
-                    "message",
-                    turn["user_message_id"],
-                    "--home",
-                    str(app_home),
-                ]
-            )
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
-        self.assertEqual(payload["message_id"], turn["user_message_id"])
-        self.assertEqual(payload["relation_count"], 1)
-        self.assertEqual(
-            payload["relations"][0]["relation_type"],
-            "core.message.used_as_model_invocation_input",
-        )
-        self.assertEqual(
-            payload["relations"][0]["terminal_event"]["selected_provider_id"],
-            SCOPED_MODEL_PROVIDER_ID,
-        )
-        self.assertNotIn("private cli provenance", stdout)
-        self.assertNotIn("scoped: private cli provenance", stdout)
-
-    def test_conversations_provenance_invocation_reports_linked_messages(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, target = self._seeded_target(Path(tmpdir), "seed cli invocation")
-            turn_code, turn_stdout, turn_stderr = self.run_cli(
-                ["conversations", "model-turn", *target, "--text", "private cli invocation"]
-            )
-            self.assertEqual(turn_code, 0, turn_stdout + turn_stderr)
-            turn = loads(turn_stdout)
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "provenance",
-                    "invocation",
-                    turn["terminal_event_id"],
-                    "--home",
-                    str(app_home),
-                ]
-            )
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
-        self.assertEqual(payload["terminal_event_id"], turn["terminal_event_id"])
-        self.assertEqual(payload["relation_count"], 2)
-        self.assertEqual(
-            {relation["message_id"] for relation in payload["relations"]},
-            {turn["user_message_id"], turn["model_output_message_id"]},
-        )
-        self.assertNotIn("private cli invocation", stdout)
-        self.assertNotIn("scoped: private cli invocation", stdout)
 
     def test_conversations_model_turn_authority_denial_returns_nonzero_without_echoing_text(
         self,
