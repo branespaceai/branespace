@@ -26,10 +26,18 @@ class JsonNormalizationSnapshotTests(unittest.TestCase):
         self.assertEqual(deepcopy(value["items"]), [1])
         self.assertTrue(owned_json_unchanged(witness, value))
         self.assertIsNotNone(owned_json_witness(value))
-        with patch.object(FrozenJsonArray, "extra_reader", object(), create=True):
-            self.assertFalse(owned_json_unchanged(witness, value))
-            self.assertIsNone(owned_json_witness(value))
-        self.assertTrue(owned_json_unchanged(witness, value))
+
+        class Reader:
+            def __eq__(self, _other):
+                raise AssertionError("reader pins compare identity")
+
+        for name, reader in (("extra_reader", object()), ("__iter__", Reader())):
+            with self.subTest(reader=name):
+                with patch.object(FrozenJsonArray, name, reader, create=name == "extra_reader"):
+                    self.assertFalse(owned_json_unchanged(witness, value))
+                    self.assertIsNone(owned_json_witness(value))
+                self.assertTrue(owned_json_unchanged(witness, value))
+                self.assertIsNotNone(owned_json_witness(value))
 
     def test_owned_witness_survives_private_detachment_without_aliasing_source(self):
         value = freeze_json_like({"items": [{"value": 1}]})
@@ -64,18 +72,6 @@ class JsonNormalizationSnapshotTests(unittest.TestCase):
         _ = value["items"][0] == ChangeBinding()
         self.assertEqual(value["items"][0]["value"], 2)
         self.assertFalse(owned_json_unchanged(witness, value))
-
-    def test_substituted_array_reader_cannot_claim_equality_with_original(self):
-        value = freeze_json_like({"items": [1]})
-        witness = owned_json_witness(value)
-
-        class Reader:
-            def __eq__(self, _other):
-                raise AssertionError("reader pins compare identity")
-
-        with patch.object(FrozenJsonArray, "__iter__", Reader()):
-            self.assertFalse(owned_json_unchanged(witness, value))
-            self.assertIsNone(owned_json_witness(value))
 
     def test_exact_proxy_still_reads_its_custom_backing_once(self):
         class Source(Mapping):
