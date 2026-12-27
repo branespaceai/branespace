@@ -1,10 +1,8 @@
 """Native state phases keep uncertain acknowledgement distinct from known failure."""
 
-import tempfile
 import unittest
 from contextlib import closing, contextmanager
 from functools import partial
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionOutcomeUnknown
@@ -20,8 +18,8 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
-    configured_service,
     create_and_submit,
+    managed_session_service,
 )
 
 
@@ -34,12 +32,12 @@ class PersonalStatePhaseUncertaintyTests(unittest.TestCase):
             ):
                 with (
                     self.subTest(action=action, failure=failure.__name__),
-                    tempfile.TemporaryDirectory() as root,
+                    managed_session_service() as session,
                 ):
-                    self.assert_uncertain_state(Path(root), action, failure)
+                    self.assert_uncertain_state(session, action, failure)
 
-    def assert_uncertain_state(self, root, action, failure):
-        service, preset, revision = configured_service(root)
+    def assert_uncertain_state(self, session, action, failure):
+        service, preset, revision = session
         submitted = create_and_submit(
             service, preset_id=preset, preset_revision=revision, suffix="uncertain-state"
         )
