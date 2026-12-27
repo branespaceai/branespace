@@ -4,14 +4,12 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialInspectionStructuralInvalid,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
     FunctionToolRunStructureError,
     _require_acquisition_fact_inventory,
@@ -22,7 +20,6 @@ from branespace.data_layer.sqlite.agents.delegations.inspection import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
@@ -46,14 +43,12 @@ from tests.support.agents.storage_inspection.runs import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
     _move_evidence,
 )
+from tests.support.substrate.home import sqlite_schema_home
 
 
 class ComputerArtifactAcquisitionRowsTests(unittest.TestCase):
     def setUp(self):
-        temporary = TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        home = ensure_home(Path(temporary.name) / ".branespace")
-        initialize_database(home)
+        home = sqlite_schema_home(self.enterContext(TemporaryDirectory()))
         self.connection = connect_database(database_path(home))
         self.addCleanup(self.connection.close)
         self.events = SQLiteEventStore(self.connection)
@@ -113,14 +108,13 @@ class ComputerArtifactAcquisitionRowsTests(unittest.TestCase):
         self.assertIsNone(rows.computer_operation)
         self.assertIsNone(rows.computer_reservation_identity)
 
+    def assert_invalid_evidence(self, rows, profile):
+        with self.assertRaises(SequentialInspectionStructuralInvalid):
+            _move_evidence(rows, metadata={"execution_profile": profile}, delegation=None)
+
     def test_wrong_profile_is_rejected_before_shared_fact_validation(self):
         move, *_ = self.acquisition()
-        with self.assertRaises(SequentialInspectionStructuralInvalid):
-            _move_evidence(
-                self.rows(move),
-                metadata={"execution_profile": FUNCTION_TOOLS_PROFILE},
-                delegation=None,
-            )
+        self.assert_invalid_evidence(self.rows(move), FUNCTION_TOOLS_PROFILE)
 
     def test_duplicate_intent_is_not_silently_truncated_by_fact_reader(self):
         move, intent, *_ = self.acquisition()
@@ -132,18 +126,10 @@ class ComputerArtifactAcquisitionRowsTests(unittest.TestCase):
         )
         rows = self.rows(move)
         self.assertIn(duplicate, rows.events)
-        with self.assertRaises(SequentialInspectionStructuralInvalid):
-            _move_evidence(
-                rows,
-                metadata={"execution_profile": OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE},
-                delegation=None,
-            )
-        with self.assertRaises(SequentialInspectionStructuralInvalid):
-            _move_evidence(
-                replace(rows, events=()),
-                metadata={"execution_profile": OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE},
-                delegation=None,
-            )
+        self.assert_invalid_evidence(rows, OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE)
+        self.assert_invalid_evidence(
+            replace(rows, events=()), OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
+        )
 
     def test_invocation_inventory_rejects_orphan_and_duplicate_facts(self):
         for kind in ("orphan", "duplicate"):
