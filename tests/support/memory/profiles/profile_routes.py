@@ -20,6 +20,7 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CONTRACT_ID,
     MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
 )
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_PROVIDER_PLUGIN_ID,
     _write_model_provider,
@@ -34,7 +35,6 @@ from tests.support.memory.operations.operation_plans import (
     _write_json,
     _write_provider,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -93,13 +93,16 @@ def _build_model_only_caller_fixture(
     if include_unrelated_contract_conflict:
         _add_unrelated_contract_conflict_to_first_provider(source_root)
     _write_model_only_caller(source_root)
-    for plugin_id in (
-        PROVIDER_ONE_PLUGIN_ID,
-        PROVIDER_TWO_PLUGIN_ID,
-        MODEL_PROVIDER_PLUGIN_ID,
-        CALLER_PLUGIN_ID,
-    ):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
+    activate_capability_fixtures(
+        app_home,
+        source_root,
+        (
+            PROVIDER_ONE_PLUGIN_ID,
+            PROVIDER_TWO_PLUGIN_ID,
+            MODEL_PROVIDER_PLUGIN_ID,
+            CALLER_PLUGIN_ID,
+        ),
+    )
     runtime = load_plugin_runtime_providers(
         home=app_home,
         plugin_source_roots=(source_root,),
