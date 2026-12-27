@@ -5,6 +5,7 @@ import sys
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
@@ -37,22 +38,42 @@ from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import
 )
 from tests.support.agents.sequential.worker import stage_sequential_worker_recipe
 
+_EMPTY_OUTPUT_HANDLER = (
+    "def handle(request, context):\n    return {'schema_version': 1, 'output': []}\n"
+)
+
+
+@contextmanager
+def _worker_recipe(source: str):
+    with TemporaryDirectory() as temporary:
+        yield stage_sequential_worker_recipe(Path(temporary), {"sequential.py": source})
+
+
+def _unproven_reap():
+    bounded_finish = worker_module._bounded_finish_process
+
+    def reap_without_proof(process: Any) -> Any:
+        bounded_finish(process)
+        return worker_module._AgentRunSequentialWorkerProcessTermination(
+            reaped=False,
+            exit_status=None,
+            normal_exit=False,
+            forced_termination=True,
+        )
+
+    return patch.object(worker_module, "_bounded_finish_process", reap_without_proof)
+
 
 class SequentialAgentWorkerProtocolTests(unittest.TestCase):
     def test_zero_callback_handler_returns_one_validated_final_then_closes_and_reaps(
         self,
     ) -> None:
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary),
-                {
-                    "sequential.py": (
-                        "def handle(request, context):\n"
-                        "    return {'schema_version': 1, 'output': "
-                        "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
-                    )
-                },
-            )
+        source = (
+            "def handle(request, context):\n"
+            "    return {'schema_version': 1, 'output': "
+            "[{'type': 'text', 'text': request['goal'][0]['text']}]}\n"
+        )
+        with _worker_recipe(source) as (app_home, recipe):
             before = set(sys.modules)
             host = RecordingHostCallbacks()
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
@@ -119,10 +140,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "[{'type': block['type'], 'text': block['text']} "
             "for block in second['output']]}\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             host = RecordingHostCallbacks()
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
 
@@ -177,10 +195,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             ("failing", FailingActivityHostCallbacks(), ["emit_activity", "seal_base"]),
         )
         for label, host, expected_operations in cases:
-            with self.subTest(case=label), TemporaryDirectory() as temporary:
-                app_home, recipe = stage_sequential_worker_recipe(
-                    Path(temporary), {"sequential.py": source}
-                )
+            with self.subTest(case=label), _worker_recipe(source) as (app_home, recipe):
                 session = launch_agent_run_sequential_worker(
                     app_home=app_home,
                     recipe=recipe,
@@ -214,10 +229,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "[{'type': block['type'], 'text': block['text']} "
             "for block in result['output']]}\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             host = RecordingHostCallbacks(
                 memory_items=("first memory", "second memory"),
             )
@@ -267,10 +279,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             ),
         )
         for label, source, error_type, classification in sources:
-            with self.subTest(case=label), TemporaryDirectory() as temporary:
-                app_home, recipe = stage_sequential_worker_recipe(
-                    Path(temporary), {"sequential.py": source}
-                )
+            with self.subTest(case=label), _worker_recipe(source) as (app_home, recipe):
                 session = launch_agent_run_sequential_worker(
                     app_home=app_home,
                     recipe=recipe,
@@ -299,10 +308,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': 'must not return'}]}\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
             original_send = worker_module._send_operation_result
 
@@ -337,17 +343,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
     def test_launch_failure_classifies_only_proven_pre_spawn_or_reaped_cleanup(
         self,
     ) -> None:
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary),
-                {
-                    "sequential.py": (
-                        "def handle(request, context):\n"
-                        "    return {'schema_version': 1, 'output': []}\n"
-                    )
-                },
-            )
-
+        with _worker_recipe(_EMPTY_OUTPUT_HANDLER) as (app_home, recipe):
             with (
                 patch.object(worker_module, "_seal_launch", side_effect=ValueError),
                 self.assertRaises(AgentRunSequentialWorkerLaunchFailedError) as pre_spawn,
@@ -389,34 +385,10 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             self.assertIsNotNone(evidence.exit_status)
 
     def test_ambiguous_launch_cleanup_remains_outcome_unknown(self) -> None:
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary),
-                {
-                    "sequential.py": (
-                        "def handle(request, context):\n"
-                        "    return {'schema_version': 1, 'output': []}\n"
-                    )
-                },
-            )
-            bounded_finish = worker_module._bounded_finish_process
-
-            def reap_without_proof(process: Any) -> Any:
-                bounded_finish(process)
-                return worker_module._AgentRunSequentialWorkerProcessTermination(
-                    reaped=False,
-                    exit_status=None,
-                    normal_exit=False,
-                    forced_termination=True,
-                )
-
+        with _worker_recipe(_EMPTY_OUTPUT_HANDLER) as (app_home, recipe):
             with (
                 patch.object(worker_module, "_receive_handshake", side_effect=ValueError),
-                patch.object(
-                    worker_module,
-                    "_bounded_finish_process",
-                    reap_without_proof,
-                ),
+                _unproven_reap(),
                 self.assertRaises(AgentRunSequentialWorkerUnavailableError) as raised,
             ):
                 launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
@@ -427,34 +399,10 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             )
 
     def test_unproven_reap_never_populates_runtime_termination_evidence(self) -> None:
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary),
-                {
-                    "sequential.py": (
-                        "def handle(request, context):\n"
-                        "    return {'schema_version': 1, 'output': []}\n"
-                    )
-                },
-            )
+        with _worker_recipe(_EMPTY_OUTPUT_HANDLER) as (app_home, recipe):
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
-            bounded_finish = worker_module._bounded_finish_process
-
-            def reap_without_proof(process: Any) -> Any:
-                bounded_finish(process)
-                return worker_module._AgentRunSequentialWorkerProcessTermination(
-                    reaped=False,
-                    exit_status=None,
-                    normal_exit=False,
-                    forced_termination=True,
-                )
-
             with (
-                patch.object(
-                    worker_module,
-                    "_bounded_finish_process",
-                    reap_without_proof,
-                ),
+                _unproven_reap(),
                 self.assertRaises(AgentRunSequentialWorkerUnavailableError),
             ):
                 session.terminate()
@@ -475,10 +423,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': 'must be ignored'}]}\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             host = FailingModelHostCallbacks()
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
 
@@ -507,10 +452,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': 'ignored'}]}\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             host = RecordingHostCallbacks()
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
             receive = worker_module._receive_worker_message
@@ -545,10 +487,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "    while True:\n"
             "        pass\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             callback_seen = threading.Event()
             host = RecordingHostCallbacks(callback_seen=callback_seen)
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
@@ -590,10 +529,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': 'must not return'}]}\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             host = LinearizedModelHostCallbacks(block_model_return=True)
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
             errors: list[BaseException] = []
@@ -645,10 +581,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "[{'type': block['type'], 'text': block['text']} "
             "for block in result['output']]}\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             host = LinearizedModelHostCallbacks()
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
             send_entered = threading.Event()
@@ -714,10 +647,7 @@ class SequentialAgentWorkerProtocolTests(unittest.TestCase):
             "    return {'schema_version': 1, 'output': "
             "[{'type': 'text', 'text': 'must not return'}]}\n"
         )
-        with TemporaryDirectory() as temporary:
-            app_home, recipe = stage_sequential_worker_recipe(
-                Path(temporary), {"sequential.py": source}
-            )
+        with _worker_recipe(source) as (app_home, recipe):
             host = LinearizedModelHostCallbacks()
             session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
             original_send = worker_module._send_operation_result
