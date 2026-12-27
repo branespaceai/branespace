@@ -245,33 +245,24 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
         session_ids = iter((SESSION_ID, SUCCESSOR_SESSION_ID))
         presenter = registry(utc=utc, new_uuid=lambda: next(session_ids))
         original = _redeem(presenter)
-
-        exact = presenter.resolve_active_successor(
+        original_context = dict(
             presenter_session_id=original.presenter_session_id,
             shell_origin=SHELL_ORIGIN,
             actor_id=ACTOR_ID,
             authority_scope=AUTHORITY_SCOPE,
             host_generation_id=HOST_GENERATION_ID,
-            minimum_remaining_seconds=2_100,
+        )
+
+        exact = presenter.resolve_active_successor(
+            **original_context, minimum_remaining_seconds=2_100
         )
         self.assertIsNotNone(exact)
         assert exact is not None
         self.assertEqual(exact.presenter_session_id, SESSION_ID)
 
-        successor = presenter.reissue_from_active_session(
-            presenter_session_id=original.presenter_session_id,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
+        successor = presenter.reissue_from_active_session(**original_context)
         resolved_successor = presenter.resolve_active_successor(
-            presenter_session_id=original.presenter_session_id,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-            minimum_remaining_seconds=2_100,
+            **original_context, minimum_remaining_seconds=2_100
         )
         self.assertIsNotNone(resolved_successor)
         assert resolved_successor is not None
@@ -279,57 +270,26 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
 
         self.assertIsNotNone(
             presenter.resolve_active_successor(
-                presenter_session_id=original.presenter_session_id,
-                shell_origin=SHELL_ORIGIN,
-                actor_id=ACTOR_ID,
-                authority_scope=AUTHORITY_SCOPE,
-                host_generation_id=HOST_GENERATION_ID,
-                minimum_expires_at="2026-08-02T17:59:59Z",
+                **original_context, minimum_expires_at="2026-08-02T17:59:59Z"
             )
         )
         self.assertIsNone(
             presenter.resolve_active_successor(
-                presenter_session_id=original.presenter_session_id,
-                shell_origin=SHELL_ORIGIN,
-                actor_id=ACTOR_ID,
-                authority_scope=AUTHORITY_SCOPE,
-                host_generation_id=HOST_GENERATION_ID,
-                minimum_expires_at="2026-08-02T18:00:00Z",
+                **original_context, minimum_expires_at="2026-08-02T18:00:00Z"
             )
         )
 
         utc.value = datetime(2026, 8, 2, 17, 24, 59, tzinfo=UTC)
         self.assertIsNotNone(
-            presenter.resolve_active_successor(
-                presenter_session_id=original.presenter_session_id,
-                shell_origin=SHELL_ORIGIN,
-                actor_id=ACTOR_ID,
-                authority_scope=AUTHORITY_SCOPE,
-                host_generation_id=HOST_GENERATION_ID,
-                minimum_remaining_seconds=2_100,
-            )
+            presenter.resolve_active_successor(**original_context, minimum_remaining_seconds=2_100)
         )
         utc.value = datetime(2026, 8, 2, 17, 25, 0, tzinfo=UTC)
         self.assertIsNone(
-            presenter.resolve_active_successor(
-                presenter_session_id=original.presenter_session_id,
-                shell_origin=SHELL_ORIGIN,
-                actor_id=ACTOR_ID,
-                authority_scope=AUTHORITY_SCOPE,
-                host_generation_id=HOST_GENERATION_ID,
-                minimum_remaining_seconds=2_100,
-            )
+            presenter.resolve_active_successor(**original_context, minimum_remaining_seconds=2_100)
         )
 
         with self.assertRaises(WebShellPresenterValidationError):
-            presenter.resolve_active_successor(
-                presenter_session_id=original.presenter_session_id,
-                shell_origin=SHELL_ORIGIN,
-                actor_id=ACTOR_ID,
-                authority_scope=AUTHORITY_SCOPE,
-                host_generation_id=HOST_GENERATION_ID,
-                minimum_remaining_seconds=True,
-            )
+            presenter.resolve_active_successor(**original_context, minimum_remaining_seconds=True)
         presenter.close()
 
     def test_wrong_context_or_code_does_not_consume_valid_handoff(self) -> None:
