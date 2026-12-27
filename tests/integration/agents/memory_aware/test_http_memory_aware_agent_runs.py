@@ -353,43 +353,43 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             "outcome_unknown": 503,
         }
 
+        post = self._projection_sender()
         for result_state, expected_status in expected_statuses.items():
             with self.subTest(result_state=result_state):
-                response = self._invoke(_Command(_projection(result_state=result_state)))
+                response = post(_projection(result_state=result_state))
 
                 self.assertEqual(response.status_code, expected_status, response.text)
                 self.assert_no_store(response)
                 self.assertEqual(response.json()["result_state"], result_state)
 
     def test_reasons_are_allowlisted_and_private_provider_reasons_are_not_echoed(self) -> None:
-        safe_projection = _projection(result_state="failed")
+        post = self._projection_sender()
         safe_projection = replace(
-            safe_projection,
+            _projection(result_state="failed"),
             result_reason="memory_recall_failed",
             invocation_reason="memory_recall_failed",
         )
-        safe = self._invoke(_Command(safe_projection))
+        safe = post(safe_projection)
 
-        private_projection = _projection(result_state="failed")
         private_projection = replace(
-            private_projection,
+            _projection(result_state="failed"),
             result_reason="PRIVATE_PROVIDER_RESULT_REASON",
             invocation_reason="PRIVATE_PROVIDER_RESULT_REASON",
         )
-        private = self._invoke(_Command(private_projection))
+        private = post(private_projection)
 
         unavailable_projection = replace(
             _projection(result_state="unavailable"),
             result_reason="PRIVATE_IDEMPOTENCY_REASON",
         )
-        unavailable = self._invoke(_Command(unavailable_projection))
+        unavailable = post(unavailable_projection)
 
         confused_projection = replace(
             _projection(result_state="failed"),
             result_reason="agent run completed.",
             invocation_reason="agent run completed.",
         )
-        confused = self._invoke(_Command(confused_projection))
+        confused = post(confused_projection)
 
         self.assertEqual(safe.json()["result_reason"], "memory_recall_failed")
         self.assertEqual(safe.json()["invocation_reason"], "memory_recall_failed")
@@ -440,9 +440,10 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 **dict.fromkeys(_MEMORY_FIELDS),
             )
 
+        post = self._projection_sender()
         for state, projection in cases.items():
             with self.subTest(invocation_state=state):
-                response = self._invoke(_Command(projection))
+                response = post(projection)
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assert_no_store(response)
                 body = response.json()
@@ -463,6 +464,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         self.assertIsNone(body["memory_recall_lanes"])
 
     def test_terminal_duplicate_trace_survives_without_lifecycle_replay(self) -> None:
+        post = self._projection_sender()
         for result_state in ("duplicate_completed", "duplicate_failed"):
             with self.subTest(result_state=result_state):
                 projection = replace(
@@ -470,7 +472,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                     trace_event_id=TRACE_EVENT_ID,
                     trace_event_sequence=7,
                 )
-                response = self._invoke(_Command(projection))
+                response = post(projection)
 
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assert_no_store(response)
@@ -633,9 +635,10 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             ),
         )
 
+        post = self._projection_sender()
         for projection in malformed:
             with self.subTest(projection=repr(projection)[:80]):
-                response = self._invoke(_Command(projection))
+                response = post(projection)
 
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assert_no_store(response)
@@ -719,6 +722,21 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
 
     def assert_no_store(self, response: Response) -> None:
         self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def _projection_sender(self):
+        command = _Command(None)
+        verifier = _Verifier()
+        client = self._client(command, verifier=verifier)
+
+        def post(projection: object) -> Response:
+            command.projection = projection
+            command.calls.clear()
+            verifier.calls.clear()
+            response = _post_json(client, _request_body())
+            self.assertEqual(len(command.calls), 1)
+            return response
+
+        return post
 
     def _invoke(self, command) -> Response:
         with closing(TestClient(self._app(command))) as client:
