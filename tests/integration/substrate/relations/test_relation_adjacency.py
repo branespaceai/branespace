@@ -8,11 +8,9 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -32,6 +30,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.substrate.home import sqlite_schema_home
 
 CONVERSATION_MESSAGE_RELATION = "core.conversation.has_message"
 
@@ -222,13 +221,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
             with closing(connect_database(database_path(app_home))) as connection:
                 with capture_query(connection) as captured_connection:
                     read_message_adjacency(app_home, conversation.id)
-                assert captured_connection.sql is not None
-                plan_rows = connection.execute(
-                    f"EXPLAIN QUERY PLAN {captured_connection.sql}",
-                    captured_connection.parameters,
-                ).fetchall()
-
-            plan_detail = " ".join(row["detail"] for row in plan_rows)
+                plan_detail = captured_connection.plan_detail()
 
         self.assertIn("relation_adjacency_anchor_cursor_idx", plan_detail)
 
@@ -292,14 +285,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                     read_relation_adjacency_latest_window(
                         database_path(app_home), **message_anchor(conversation.id), limit=10
                     )
-                assert latest_capture.sql is not None
-                latest_plan = " ".join(
-                    row["detail"]
-                    for row in connection.execute(
-                        f"EXPLAIN QUERY PLAN {latest_capture.sql}",
-                        latest_capture.parameters,
-                    ).fetchall()
-                )
+                latest_plan = latest_capture.plan_detail()
                 with capture_query(connection) as before_capture:
                     read_relation_adjacency_before_window(
                         database_path(app_home),
@@ -307,14 +293,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                         before_sequence=999999,
                         limit=10,
                     )
-                assert before_capture.sql is not None
-                before_plan = " ".join(
-                    row["detail"]
-                    for row in connection.execute(
-                        f"EXPLAIN QUERY PLAN {before_capture.sql}",
-                        before_capture.parameters,
-                    ).fetchall()
-                )
+                before_plan = before_capture.plan_detail()
 
         self.assertIn("relation_adjacency_anchor_cursor_idx", latest_plan)
         self.assertIn("relation_adjacency_anchor_cursor_idx", before_plan)
@@ -357,13 +336,7 @@ class RelationAdjacencyProjectionTests(unittest.TestCase):
                         relation_types=(CONVERSATION_MESSAGE_RELATION,),
                         limit=10,
                     )
-                assert captured_connection.sql is not None
-                plan_rows = connection.execute(
-                    f"EXPLAIN QUERY PLAN {captured_connection.sql}",
-                    captured_connection.parameters,
-                ).fetchall()
-
-            plan_detail = " ".join(row["detail"] for row in plan_rows)
+                plan_detail = captured_connection.plan_detail()
 
         self.assertIn("relations_type_created_idx", plan_detail)
 
@@ -383,6 +356,11 @@ class CapturingConnection:
         self.parameters = parameters
         return self._connection.execute(sql, parameters)
 
+    def plan_detail(self) -> str:
+        assert self.sql is not None
+        rows = self._connection.execute(f"EXPLAIN QUERY PLAN {self.sql}", self.parameters)
+        return " ".join(row["detail"] for row in rows)
+
     def close(self) -> None:
         pass
 
@@ -400,9 +378,7 @@ def capture_query(connection: sqlite3.Connection) -> Iterator[CapturingConnectio
 @contextmanager
 def initialized_home() -> Iterator[Path]:
     with tempfile.TemporaryDirectory() as tmpdir:
-        app_home = ensure_home(Path(tmpdir) / ".branespace")
-        initialize_database(app_home)
-        yield app_home
+        yield sqlite_schema_home(tmpdir)
 
 
 @contextmanager
