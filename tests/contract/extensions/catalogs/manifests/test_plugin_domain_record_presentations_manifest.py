@@ -65,25 +65,42 @@ class PluginDomainRecordPresentationsManifestTests(unittest.TestCase):
             manifest_contract_digest(changed),
         )
 
-    def test_manifest_rejects_unknown_or_missing_variant_fields(self) -> None:
-        invalid = (
-            {**valid_create_presentation(), "handler": "fixture:create"},
-            {key: value for key, value in valid_create_presentation().items() if key != "fields"},
-            {**valid_read_presentation(), "action_label": "Read"},
-            {**valid_delete_presentation(), "fields": []},
-            {
-                key: value
-                for key, value in valid_delete_presentation().items()
-                if key != "confirmation"
-            },
-        )
-
-        for presentation in invalid:
-            with (
-                self.subTest(presentation=presentation),
-                self.assertRaises(PluginManifestValidationError),
-            ):
+    def test_manifest_rejects_invalid_presentations(self) -> None:
+        def reject(case: str, presentation: dict[str, object]) -> None:
+            with self.subTest(case=case), self.assertRaises(PluginManifestValidationError):
                 PluginManifest.from_source_mapping(manifest_data(presentations=[presentation]))
+
+        missing_fields = valid_create_presentation()
+        del missing_fields["fields"]
+        missing_confirmation = valid_delete_presentation()
+        del missing_confirmation["confirmation"]
+        reject("create without fields", missing_fields)
+        reject("create handler", valid_create_presentation() | {"handler": "fixture:create"})
+        reject("read action", valid_read_presentation() | {"action_label": "Read"})
+        reject("delete with fields", valid_delete_presentation() | {"fields": []})
+        reject("delete without confirmation", missing_confirmation)
+
+        for case, name, label, control in (
+            ("unknown field", "missing", "Missing", "text"),
+            ("nested field", "/profile/name", "Name", "text"),
+            ("select on name", "name", "Name", "select"),
+            ("tags on status", "status", "Status", "tags"),
+            ("text on tags", "tags", "Tags", "text"),
+            ("checkbox on name", "name", "Name", "checkbox"),
+            ("padded label", "name", " Name ", "text"),
+        ):
+            field = {"name": name, "label": label, "control": control}
+            reject(case, valid_read_presentation() | {"fields": [field]})
+
+        duplicate = [
+            {"name": "name", "label": label, "control": "text"} for label in ("Name", "Name again")
+        ]
+        reject("duplicate field", valid_read_presentation() | {"fields": duplicate})
+        reject(
+            "33 fields",
+            valid_read_presentation() | {"fields": [valid_fields()[0] for _ in range(33)]},
+        )
+        reject("129 character title", valid_read_presentation() | {"title": "x" * 129})
 
     def test_manifest_rejects_unknown_same_manifest_record_type(self) -> None:
         presentation = {
@@ -123,59 +140,6 @@ class PluginDomainRecordPresentationsManifestTests(unittest.TestCase):
 
         with self.assertRaisesRegex(PluginManifestValidationError, "every required"):
             PluginManifest.from_source_mapping(manifest_data(presentations=[presentation]))
-
-    def test_manifest_rejects_unknown_duplicate_or_nested_fields(self) -> None:
-        invalid_field_lists = (
-            [
-                {"name": "missing", "label": "Missing", "control": "text"},
-            ],
-            [
-                {"name": "name", "label": "Name", "control": "text"},
-                {"name": "name", "label": "Name again", "control": "text"},
-            ],
-            [
-                {"name": "/profile/name", "label": "Name", "control": "text"},
-            ],
-        )
-
-        for fields in invalid_field_lists:
-            presentation = {**valid_read_presentation(), "fields": fields}
-            with self.subTest(fields=fields), self.assertRaises(PluginManifestValidationError):
-                PluginManifest.from_source_mapping(manifest_data(presentations=[presentation]))
-
-    def test_manifest_cross_validates_controls_against_record_schema(self) -> None:
-        invalid_fields = (
-            {"name": "name", "label": "Name", "control": "select"},
-            {"name": "status", "label": "Status", "control": "tags"},
-            {"name": "tags", "label": "Tags", "control": "text"},
-            {"name": "name", "label": "Name", "control": "checkbox"},
-        )
-
-        for field in invalid_fields:
-            presentation = {**valid_read_presentation(), "fields": [field]}
-            with self.subTest(field=field), self.assertRaises(PluginManifestValidationError):
-                PluginManifest.from_source_mapping(manifest_data(presentations=[presentation]))
-
-    def test_manifest_bounds_presentation_fields_and_plain_text(self) -> None:
-        too_many_fields = {
-            **valid_read_presentation(),
-            "fields": [valid_fields()[0] for _ in range(33)],
-        }
-        excessive_title = {
-            **valid_read_presentation(),
-            "title": "x" * 129,
-        }
-        padded_label = {
-            **valid_read_presentation(),
-            "fields": [{"name": "name", "label": " Name ", "control": "text"}],
-        }
-
-        for presentation in (too_many_fields, excessive_title, padded_label):
-            with (
-                self.subTest(presentation=presentation),
-                self.assertRaises(PluginManifestValidationError),
-            ):
-                PluginManifest.from_source_mapping(manifest_data(presentations=[presentation]))
 
     def test_integer_control_requires_explicit_javascript_safe_bounds(self) -> None:
         record_type = valid_domain_record_type()
