@@ -43,17 +43,16 @@ from branespace.kernel.domain.substrate.branes import (
     relation_participants_payload,
 )
 from tests.support.models.inference_provider import (
-    DOWNSTREAM_MODEL_PROVIDER_ID,
     FIXTURE_MODEL_CONNECTION_TYPE_ID,
     FIXTURE_MODEL_DATA_EGRESS_CLASS,
     FIXTURE_MODEL_PROVIDER_CLASS,
     MODEL_CALLER_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
+    delegated_model_inputs,
+    delegating_model_home,
     grant_model_infer,
-    install_delegation_fixtures,
     model_request,
-    write_model_provider_fixture,
 )
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
@@ -62,7 +61,7 @@ from tests.support.models.scoped_authority import (
     scoped_fixture,
 )
 from tests.support.plugins.lifecycle import write_manifest
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def create_model_provenance_relation(
@@ -115,29 +114,12 @@ def delegated_model_relation_fixture(
     *,
     request_text: str,
 ) -> tuple[Path, str, str]:
-    app_home = initialized_home(root)
-    plugin_source_root = root / "plugins"
-    primary_call_log_path = root / "primary-model-provider-calls.log"
-    downstream_call_log_path = root / "downstream-model-provider-calls.log"
-    write_model_provider_fixture(
-        plugin_source_root,
-        call_log_path=primary_call_log_path,
-        delegate_to_bound_model=True,
-        requires_model_infer=True,
-        declares_model_authority=True,
-    )
-    install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
+    app_home, source, _, _ = delegating_model_home(root, delegate_to_bound_model=True)
     grant_model_infer(app_home)
     grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
     traced = invoke_model_inference_with_trace(
-        home=app_home,
-        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        payload=model_request(request_text),
-        provider_id=MODEL_PROVIDER_ID,
-        downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-        plugin_source_roots=(plugin_source_root,),
+        **delegated_model_inputs(app_home, source, request_text)
     )
     parent_request = traced.invocation_result.request_envelope
     assert parent_request is not None
