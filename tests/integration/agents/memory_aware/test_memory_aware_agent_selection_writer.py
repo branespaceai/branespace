@@ -10,7 +10,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.core.lifecycle import (
-    AgentRunLifecycle,
     initialize_memory_aware_agent_run_lifecycle,
 )
 from branespace.app.services.agents.runs.memory_aware import (
@@ -35,12 +34,6 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
-    AgentRunMemoryAwareAuthorityScope,
-)
-from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
-    AgentRunMemoryAwareBinding,
-)
 from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
 )
@@ -147,8 +140,10 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             ("valid_empty", 0, 0),
         )
         for first_state, recalled_count, selected_count in cases:
-            with self.subTest(first_state=first_state), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = _Fixture.create(Path(tmpdir), recall_required=(True, False))
+            with (
+                self.subTest(first_state=first_state),
+                _selection_fixture(recall_required=(True, False)) as fixture,
+            ):
                 fixture.append_successful_recall(0, item_count=recalled_count)
                 evidence = _evidence(
                     recall_attempted=True,
@@ -330,10 +325,9 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         ):
             with (
                 self.subTest(error_type=error_type.__name__),
-                tempfile.TemporaryDirectory() as tmpdir,
+                _selection_fixture() as fixture,
             ):
-                fixture = _Fixture.create(Path(tmpdir), recall_required=())
-                private_detail = f"{_PRIVATE_SENTINELS[3]} {tmpdir}"
+                private_detail = f"{_PRIVATE_SENTINELS[3]} {fixture.app_home.parent}"
                 with patch.object(
                     SQLiteUnitOfWork,
                     "transaction",
@@ -449,9 +443,9 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
 
 
 @contextmanager
-def _selection_fixture():
+def _selection_fixture(*, recall_required: tuple[bool, ...] = ()):
     with tempfile.TemporaryDirectory() as tmpdir:
-        yield _Fixture.create(Path(tmpdir), recall_required=())
+        yield _Fixture(Path(tmpdir), recall_required=recall_required)
 
 
 @contextmanager
@@ -515,47 +509,24 @@ def _faulted_selection_transactions(failure, *, mode, close_error=None):
 
 
 class _Fixture:
-    def __init__(
-        self,
-        *,
-        app_home: Path,
-        invocation_id: str,
-        lifecycle: AgentRunLifecycle,
-        binding: AgentRunMemoryAwareBinding,
-        authority: AgentRunMemoryAwareAuthorityScope,
-        storage_provider,
-    ) -> None:
-        self.app_home = app_home
-        self.invocation_id = invocation_id
-        self.lifecycle = lifecycle
-        self.binding = binding
-        self.authority = authority
-        self.storage_provider = storage_provider
-
-    @classmethod
-    def create(cls, root: Path, *, recall_required: tuple[bool, ...]) -> _Fixture:
-        app_home = initialized_home(root)
-        provider = _pinned_provider(SQLiteConversationStorageProvider(database_path(app_home)))
-        binding, authority = _profile(recall_required=recall_required)
-        invocation_id = str(uuid.uuid4())
+    def __init__(self, root: Path, *, recall_required: tuple[bool, ...]) -> None:
+        self.app_home = initialized_home(root)
+        self.storage_provider = _pinned_provider(
+            SQLiteConversationStorageProvider(database_path(self.app_home))
+        )
+        self.binding, self.authority = _profile(recall_required=recall_required)
+        self.invocation_id = str(uuid.uuid4())
         initialized = initialize_memory_aware_agent_run_lifecycle(
-            storage_provider=provider,
-            app_home=app_home,
-            agent_run_invocation_id=invocation_id,
+            storage_provider=self.storage_provider,
+            app_home=self.app_home,
+            agent_run_invocation_id=self.invocation_id,
             initiator=AgentRunInitiator.for_plugin(_CALLER_PLUGIN_ID),
-            binding=binding,
-            authority_scope=authority,
+            binding=self.binding,
+            authority_scope=self.authority,
         )
         if initialized.state != "initialized" or initialized.lifecycle is None:
             raise AssertionError(initialized)
-        return cls(
-            app_home=app_home,
-            invocation_id=invocation_id,
-            lifecycle=initialized.lifecycle,
-            binding=binding,
-            authority=authority,
-            storage_provider=provider,
-        )
+        self.lifecycle = initialized.lifecycle
 
     @property
     def identity(self) -> AgentRunLifecycleIdentity:
