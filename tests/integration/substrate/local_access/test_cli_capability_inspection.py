@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing
 from json import dumps
 from pathlib import Path
 
@@ -51,16 +50,6 @@ def _probe_route_args(home: Path, source: Path) -> list[str]:
 
 
 class BranespaceCliTests(LocalCliTestCase):
-    @contextmanager
-    def _active_binding_provider(self) -> Iterator[tuple[Path, Path]]:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = Path(tmpdir) / ".branespace"
-            source = Path(tmpdir) / "plugins"
-            write_cli_binding_provider_fixture(source)
-            self.init_cli_home(home)
-            self.install_enable_activate(home, CLI_BINDING_PROVIDER_PLUGIN_ID, source)
-            yield home, source
-
     def _assert_padded_capability_rejected(self, command: str) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -234,88 +223,76 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertNotIn(raw_payload_json, stdout)
 
     def test_capability_bindings_inspect_reports_explicit_provider_binding(self) -> None:
-        with self._active_binding_provider() as (app_home, plugin_source_root):
-            code, stdout, stderr = self.run_cli(
-                _binding_args(
-                    app_home,
-                    plugin_source_root,
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir) / ".branespace"
+            source = Path(tmpdir) / "plugins"
+            write_cli_binding_provider_fixture(source)
+            self.init_cli_home(home)
+            self.install_enable_activate(home, CLI_BINDING_PROVIDER_PLUGIN_ID, source)
+
+            def inspect(*selection: str) -> str:
+                return self.assert_cli_success(_binding_args(home, source, *selection))
+
+            with self.subTest("explicit provider"):
+                stdout = inspect(
                     "--capability-name",
                     CLI_BINDING_CAPABILITY_NAME,
                     "--provider-id",
                     CLI_BINDING_PROVIDER_ID,
                 )
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Capability binding plan: ready", stdout)
-            self.assertIn("reason: all required capability roles are bound.", stdout)
-            self.assertIn("binding_count: 1", stdout)
-            self.assertIn(f"  capability: {CLI_BINDING_CAPABILITY_NAME}", stdout)
-            self.assertIn("    required: yes", stdout)
-            self.assertIn("    binding_state: selected", stdout)
-            self.assertIn("    reason: explicit provider matched capability.", stdout)
-            self.assertIn(f"    requested_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
-            self.assertIn(f"    selected_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
-            self.assertIn(
-                f"    selected_provider_plugin_id: {CLI_BINDING_PROVIDER_PLUGIN_ID}",
-                stdout,
-            )
-            self.assertIn("    selected_risk_class: low", stdout)
-            self.assertIn("source_error_count: 0", stdout)
-            self.assertIn("runtime_failed_import_count: 0", stdout)
-
-    def test_capability_bindings_inspect_blocks_unbound_required_provider(self) -> None:
-        with self._active_binding_provider() as (app_home, plugin_source_root):
-            code, stdout, stderr = self.run_cli(
-                _binding_args(
-                    app_home, plugin_source_root, "--capability-name", CLI_BINDING_CAPABILITY_NAME
+                self.assertIn("Capability binding plan: ready", stdout)
+                self.assertIn("reason: all required capability roles are bound.", stdout)
+                self.assertIn("binding_count: 1", stdout)
+                self.assertIn(f"  capability: {CLI_BINDING_CAPABILITY_NAME}", stdout)
+                self.assertIn("    required: yes", stdout)
+                self.assertIn("    binding_state: selected", stdout)
+                self.assertIn("    reason: explicit provider matched capability.", stdout)
+                self.assertIn(f"    requested_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
+                self.assertIn(f"    selected_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
+                self.assertIn(
+                    f"    selected_provider_plugin_id: {CLI_BINDING_PROVIDER_PLUGIN_ID}",
+                    stdout,
                 )
-            )
+                self.assertIn("    selected_risk_class: low", stdout)
+                self.assertIn("source_error_count: 0", stdout)
+                self.assertIn("runtime_failed_import_count: 0", stdout)
 
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Capability binding plan: blocked", stdout)
-            self.assertIn("reason: one or more capability roles could not be bound.", stdout)
-            self.assertIn("    binding_state: unbound_required", stdout)
-            self.assertIn(
-                "    reason: required capability role has available providers but no binding.",
-                stdout,
-            )
-            self.assertIn("    selected_provider_id: none", stdout)
-
-    def test_capability_bindings_inspect_accepts_multi_role_requirements_json(self) -> None:
-        with self._active_binding_provider() as (app_home, plugin_source_root):
-            requirements_json = dumps(
-                [
-                    {
-                        "capability_name": CLI_BINDING_CAPABILITY_NAME,
-                        "provider_id": CLI_BINDING_PROVIDER_ID,
-                    },
-                    {
-                        "capability_name": CLI_BINDING_AUDITOR_CAPABILITY_NAME,
-                        "required": False,
-                    },
-                ]
-            )
-
-            code, stdout, stderr = self.run_cli(
-                _binding_args(
-                    app_home, plugin_source_root, "--requirements-json", requirements_json
+            with self.subTest("unbound required provider"):
+                stdout = inspect("--capability-name", CLI_BINDING_CAPABILITY_NAME)
+                self.assertIn("Capability binding plan: blocked", stdout)
+                self.assertIn("reason: one or more capability roles could not be bound.", stdout)
+                self.assertIn("    binding_state: unbound_required", stdout)
+                self.assertIn(
+                    "    reason: required capability role has available providers but no binding.",
+                    stdout,
                 )
-            )
+                self.assertIn("    selected_provider_id: none", stdout)
 
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Capability binding plan: ready", stdout)
-            self.assertIn("binding_count: 2", stdout)
-            self.assertIn(f"  capability: {CLI_BINDING_CAPABILITY_NAME}", stdout)
-            self.assertIn("    binding_state: selected", stdout)
-            self.assertIn(f"    selected_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
-            self.assertIn(f"  capability: {CLI_BINDING_AUDITOR_CAPABILITY_NAME}", stdout)
-            self.assertIn("    required: no", stdout)
-            self.assertIn("    binding_state: omitted", stdout)
-            self.assertIn("    reason: optional capability role was not explicitly bound.", stdout)
+            with self.subTest("multi-role requirements"):
+                requirements_json = dumps(
+                    [
+                        {
+                            "capability_name": CLI_BINDING_CAPABILITY_NAME,
+                            "provider_id": CLI_BINDING_PROVIDER_ID,
+                        },
+                        {
+                            "capability_name": CLI_BINDING_AUDITOR_CAPABILITY_NAME,
+                            "required": False,
+                        },
+                    ]
+                )
+                stdout = inspect("--requirements-json", requirements_json)
+                self.assertIn("Capability binding plan: ready", stdout)
+                self.assertIn("binding_count: 2", stdout)
+                self.assertIn(f"  capability: {CLI_BINDING_CAPABILITY_NAME}", stdout)
+                self.assertIn("    binding_state: selected", stdout)
+                self.assertIn(f"    selected_provider_id: {CLI_BINDING_PROVIDER_ID}", stdout)
+                self.assertIn(f"  capability: {CLI_BINDING_AUDITOR_CAPABILITY_NAME}", stdout)
+                self.assertIn("    required: no", stdout)
+                self.assertIn("    binding_state: omitted", stdout)
+                self.assertIn(
+                    "    reason: optional capability role was not explicitly bound.", stdout
+                )
 
     def test_capability_bindings_inspect_requires_initialized_core(
         self,
