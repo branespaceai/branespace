@@ -30,15 +30,11 @@ from branespace.app.services.relevance.maintenance.authorization_ceremony import
     RelevanceMaintenanceAuthorizationState,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.kernel.domain.agents.presets.composition_presets import new_preset_id
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
 )
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.substrate.status import KernelStatus
-from branespace.kernel.services.composition_presets.sequential_agent_run import (
-    SequentialAgentRunCompositionPresetService,
-)
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.agents.function_tool_preparation.profiles import (
@@ -126,29 +122,16 @@ class HttpUpdateSetupTests(unittest.TestCase):
             return hashlib.sha256(database.serialize()).hexdigest()
 
     def agent(self, *, name="Agent"):
-        with self.fixture.provider.session() as session:
-            return (
-                SequentialAgentRunCompositionPresetService(
-                    presets=session.agent_profile_presets,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                .create(
-                    preset_id=new_preset_id(),
-                    document=replace(
-                        document(empty=True),
-                        display_name=name,
-                        agent_provider_id=setup_fixture.AGENT + ".default",
-                        agent_provider_plugin_id=setup_fixture.AGENT,
-                        model_provider_id=setup_fixture.MODEL + ".default",
-                        model_provider_plugin_id=setup_fixture.MODEL,
-                    ),
-                    timestamp=setup_fixture.TIME,
-                    command_origin="local.cli",
-                    actor_id="fixture",
-                )
-                .record
+        return self.fixture.create_agent(
+            replace(
+                document(empty=True),
+                display_name=name,
+                agent_provider_id=setup_fixture.AGENT + ".default",
+                agent_provider_plugin_id=setup_fixture.AGENT,
+                model_provider_id=setup_fixture.MODEL + ".default",
+                model_provider_plugin_id=setup_fixture.MODEL,
             )
+        )
 
     def get(self, *, ids=(), controls=True):
         params = [("updated_plugin_id", plugin_id) for plugin_id in ids]

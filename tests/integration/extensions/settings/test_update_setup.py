@@ -126,44 +126,46 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
                 actor_id="fixture",
             ).record
 
-    def native_agent(self, *, compaction=None):
+    def create_agent(self, document):
         with self.provider.session() as session:
-            return (
-                SequentialAgentRunCompositionPresetService(
-                    presets=session.agent_profile_presets,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                .create(
-                    preset_id=new_preset_id(),
-                    document=SequentialAgentRunCompositionPresetDocumentV5(
-                        display_name="Native Agent",
-                        agent_provider_id=AGENT + ".native",
-                        agent_provider_plugin_id=AGENT,
-                        model_provider_id=MODEL + ".default",
-                        model_provider_plugin_id=MODEL,
-                        model_id="synthetic-model",
-                        compaction_provider_id=compaction + ".default" if compaction else None,
-                        compaction_provider_plugin_id=compaction,
-                        memory_mode="bound",
-                        memory_plugin_id="fixture.memory",
-                        memory_recall_provider_id="fixture.memory.recall",
-                        memory_observe_provider_id="fixture.memory.observe",
-                        memory_scope_id="fixture.scope",
-                        computer_selection_id=ComputerSelectionId("sha256:" + "a" * 64),
-                        image_generation_provider_id="fixture.image.default",
-                        image_generation_provider_plugin_id="fixture.image",
-                        image_generation_model_id="image-model",
-                        web_search_provider_id="fixture.search.default",
-                        web_search_provider_plugin_id="fixture.search",
-                        web_search_model_id="search-model",
-                    ),
-                    timestamp=TIME,
-                    command_origin="local.cli",
-                    actor_id="fixture",
-                )
-                .record
+            service = SequentialAgentRunCompositionPresetService(
+                presets=session.agent_profile_presets,
+                events=session.events,
+                transactions=session.transactions,
             )
+            return service.create(
+                preset_id=new_preset_id(),
+                document=document,
+                timestamp=TIME,
+                command_origin="local.cli",
+                actor_id="fixture",
+            ).record
+
+    def native_agent(self, *, compaction=None):
+        return self.create_agent(
+            SequentialAgentRunCompositionPresetDocumentV5(
+                display_name="Native Agent",
+                agent_provider_id=AGENT + ".native",
+                agent_provider_plugin_id=AGENT,
+                model_provider_id=MODEL + ".default",
+                model_provider_plugin_id=MODEL,
+                model_id="synthetic-model",
+                compaction_provider_id=compaction + ".default" if compaction else None,
+                compaction_provider_plugin_id=compaction,
+                memory_mode="bound",
+                memory_plugin_id="fixture.memory",
+                memory_recall_provider_id="fixture.memory.recall",
+                memory_observe_provider_id="fixture.memory.observe",
+                memory_scope_id="fixture.scope",
+                computer_selection_id=ComputerSelectionId("sha256:" + "a" * 64),
+                image_generation_provider_id="fixture.image.default",
+                image_generation_provider_plugin_id="fixture.image",
+                image_generation_model_id="image-model",
+                web_search_provider_id="fixture.search.default",
+                web_search_provider_plugin_id="fixture.search",
+                web_search_model_id="search-model",
+            )
+        )
 
     def routing(
         self, target, *, family=AGENT_RUN_COMPOSITION_PRESET_FAMILY, additional_candidates=()
