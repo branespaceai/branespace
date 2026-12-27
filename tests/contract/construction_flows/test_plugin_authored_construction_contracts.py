@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import unittest
-from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.kernel.domain.capabilities.contract_primitives import (
@@ -79,85 +78,89 @@ class PluginAuthoredConstructionContractTests(unittest.TestCase):
         self.assertTrue(self.catalog.structurally_valid())
         self.assertTrue(self.catalog.all_references_resolved())
 
-    def test_each_operator_is_one_exact_high_risk_self_stewarded_contribution(
-        self,
-    ) -> None:
+    def test_each_operator_provides_one_exact_high_risk_contribution_for_its_steward(self) -> None:
         cases = (
             (
                 METADATA_PLUGIN_ID,
                 METADATA_PROVIDER_ID,
-                METADATA_CONTRACT_ID,
                 METADATA_RUNTIME,
+                METADATA_PLUGIN_ID,
+                METADATA_CONTRACT_ID,
             ),
             (
                 GEOMETRY_PLUGIN_ID,
                 GEOMETRY_PROVIDER_ID,
-                GEOMETRY_CONTRACT_ID,
                 GEOMETRY_RUNTIME,
+                GEOMETRY_PLUGIN_ID,
+                GEOMETRY_CONTRACT_ID,
+            ),
+            (
+                EXTERNAL_METADATA_PLUGIN_ID,
+                EXTERNAL_METADATA_PROVIDER_ID,
+                EXTERNAL_METADATA_RUNTIME,
+                METADATA_PLUGIN_ID,
+                METADATA_CONTRACT_ID,
             ),
         )
-        for plugin_id, provider_id, contract_id, runtime_path in cases:
+        for plugin_id, provider_id, runtime, steward, contract_id in cases:
             with self.subTest(plugin_id=plugin_id):
-                record = self.records[plugin_id]
-                manifest = record.manifest
-                self.assertEqual(len(manifest.capabilities.contracts), 1)
-                self.assertEqual(len(manifest.capabilities.provides), 1)
-                provided = manifest.capabilities.provides[0]
+                capabilities = self.records[plugin_id].manifest.capabilities
+                digest = EXPECTED_DIGESTS[steward]
+                if plugin_id == steward:
+                    self.assertEqual(len(capabilities.contracts), 1)
+                    package = self.packages[(steward, contract_id)]
+                    self.assertEqual(package.capability_name, CONSTRUCTION_TRANSFORM)
+                    self.assertEqual(package.contract_digest, digest)
+                    self.assertNotEqual(package.request_schema_id, package.response_schema_id)
+                    self.assertEqual(
+                        package.request_schema_language, "branespace.closed_json_schema.v1"
+                    )
+                    self.assertEqual(
+                        package.response_schema_language, "branespace.closed_json_schema.v1"
+                    )
+                    self.assertEqual(package.request_schema, package.response_schema)
+                    self.assertEqual(package.request_schema["type"], "object")
+                    self.assertIs(package.request_schema["additionalProperties"], False)
+                else:
+                    self.assertEqual(capabilities.contracts, ())
+
+                self.assertEqual(len(capabilities.provides), 1)
+                provided = capabilities.provides[0]
                 self.assertEqual(provided.name, CONSTRUCTION_TRANSFORM)
                 self.assertIs(provided.risk_class, RiskClass.HIGH)
                 self.assertEqual(len(provided.contract_references), 1)
                 declared = provided.contract_references[0]
-                self.assertEqual(
-                    (
-                        declared.steward_plugin_id,
-                        declared.contract_id,
-                        declared.contract_digest,
-                    ),
-                    (plugin_id, contract_id, EXPECTED_DIGESTS[plugin_id]),
-                )
-
-                package = self.packages[(plugin_id, contract_id)]
-                self.assertEqual(package.capability_name, CONSTRUCTION_TRANSFORM)
-                self.assertEqual(package.contract_digest, EXPECTED_DIGESTS[plugin_id])
-                self.assertNotEqual(package.request_schema_id, package.response_schema_id)
-                self.assertEqual(
-                    package.request_schema_language,
-                    "branespace.closed_json_schema.v1",
-                )
-                self.assertEqual(
-                    package.response_schema_language,
-                    "branespace.closed_json_schema.v1",
-                )
-                self.assertEqual(package.request_schema, package.response_schema)
-                self.assertEqual(package.request_schema["type"], "object")
-                self.assertIs(package.request_schema["additionalProperties"], False)
+                self.assertEqual(declared.steward_plugin_id, steward)
+                self.assertEqual(declared.contract_id, contract_id)
+                self.assertEqual(declared.contract_digest, digest)
 
                 reference = self.references[plugin_id]
-                self.assertIs(
-                    reference.direction,
-                    CapabilityContractReferenceDirection.PROVIDES,
-                )
+                self.assertIs(reference.direction, CapabilityContractReferenceDirection.PROVIDES)
                 self.assertEqual(reference.capability_name, CONSTRUCTION_TRANSFORM)
-                self.assertEqual(reference.declared_steward_plugin_id, plugin_id)
+                self.assertEqual(reference.declared_steward_plugin_id, steward)
                 self.assertEqual(reference.contract_id, contract_id)
-                self.assertEqual(
-                    reference.declared_contract_digest,
-                    EXPECTED_DIGESTS[plugin_id],
-                )
-                self.assertEqual(
-                    reference.available_contract_digest,
-                    EXPECTED_DIGESTS[plugin_id],
-                )
+                self.assertEqual(reference.declared_contract_digest, digest)
+                self.assertEqual(reference.available_contract_digest, digest)
                 self.assertTrue(reference.reference_resolved)
                 self.assertEqual(reference.failure_codes, ())
 
-                source = runtime_path.read_text(encoding="utf-8")
-                calls = _runtime_registration_calls(runtime_path)
-                self.assertEqual(calls.count("provide_construction_operator"), 1)
-                self.assertNotIn("declare_provider_contract", calls)
-                self.assertNotIn("provide_capability", calls)
+                source = runtime.read_text(encoding="utf-8")
+                self.assertIn(provider_id, source)
+                self.assertIn(steward, source)
+                self.assertIn(digest, source)
+                registrations = []
+                for node in ast.walk(ast.parse(source)):
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                        self.assertNotIn(
+                            node.func.attr, ("declare_provider_contract", "provide_capability")
+                        )
+                        if node.func.attr == "provide_construction_operator":
+                            registrations.append(node)
+                self.assertEqual(len(registrations), 1)
+                call = registrations[0]
+                self.assertEqual(call.args, [])
                 self.assertEqual(
-                    _construction_registration_keywords(runtime_path),
+                    {keyword.arg for keyword in call.keywords},
                     {
                         "contract_digest",
                         "contract_id",
@@ -166,67 +169,6 @@ class PluginAuthoredConstructionContractTests(unittest.TestCase):
                         "steward_plugin_id",
                     },
                 )
-                self.assertIn(provider_id, source)
-                self.assertIn(EXPECTED_DIGESTS[plugin_id], source)
-
-    def test_external_plugin_joins_metadata_subject_without_declaring_a_package(
-        self,
-    ) -> None:
-        manifest = self.records[EXTERNAL_METADATA_PLUGIN_ID].manifest
-        self.assertEqual(manifest.capabilities.contracts, ())
-        self.assertEqual(len(manifest.capabilities.provides), 1)
-        provided = manifest.capabilities.provides[0]
-        self.assertEqual(provided.name, CONSTRUCTION_TRANSFORM)
-        self.assertIs(provided.risk_class, RiskClass.HIGH)
-        self.assertEqual(len(provided.contract_references), 1)
-        declared = provided.contract_references[0]
-        self.assertEqual(
-            (
-                declared.steward_plugin_id,
-                declared.contract_id,
-                declared.contract_digest,
-            ),
-            (
-                METADATA_PLUGIN_ID,
-                METADATA_CONTRACT_ID,
-                EXPECTED_DIGESTS[METADATA_PLUGIN_ID],
-            ),
-        )
-
-        reference = self.references[EXTERNAL_METADATA_PLUGIN_ID]
-        self.assertIs(reference.direction, CapabilityContractReferenceDirection.PROVIDES)
-        self.assertEqual(reference.capability_name, CONSTRUCTION_TRANSFORM)
-        self.assertEqual(reference.declared_steward_plugin_id, METADATA_PLUGIN_ID)
-        self.assertEqual(reference.contract_id, METADATA_CONTRACT_ID)
-        self.assertEqual(
-            reference.declared_contract_digest,
-            EXPECTED_DIGESTS[METADATA_PLUGIN_ID],
-        )
-        self.assertEqual(
-            reference.available_contract_digest,
-            EXPECTED_DIGESTS[METADATA_PLUGIN_ID],
-        )
-        self.assertTrue(reference.reference_resolved)
-        self.assertEqual(reference.failure_codes, ())
-
-        source = EXTERNAL_METADATA_RUNTIME.read_text(encoding="utf-8")
-        calls = _runtime_registration_calls(EXTERNAL_METADATA_RUNTIME)
-        self.assertEqual(calls.count("provide_construction_operator"), 1)
-        self.assertNotIn("declare_provider_contract", calls)
-        self.assertNotIn("provide_capability", calls)
-        self.assertEqual(
-            _construction_registration_keywords(EXTERNAL_METADATA_RUNTIME),
-            {
-                "contract_digest",
-                "contract_id",
-                "handler",
-                "provider_id",
-                "steward_plugin_id",
-            },
-        )
-        self.assertIn(EXTERNAL_METADATA_PROVIDER_ID, source)
-        self.assertIn(METADATA_PLUGIN_ID, source)
-        self.assertIn(EXPECTED_DIGESTS[METADATA_PLUGIN_ID], source)
 
     def test_metadata_and_geometry_are_materially_different_subject_families(self) -> None:
         metadata = self.packages[(METADATA_PLUGIN_ID, METADATA_CONTRACT_ID)]
@@ -256,33 +198,6 @@ class PluginAuthoredConstructionContractTests(unittest.TestCase):
         self.assertEqual(frontend.capabilities.contracts, ())
         self.assertEqual(frontend.capabilities.provides, ())
         self.assertNotIn(FRONTEND_PLUGIN_ID, self.references)
-
-
-def _runtime_registration_calls(path: Path) -> tuple[str, ...]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    return tuple(
-        node.func.attr
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-    )
-
-
-def _construction_registration_keywords(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    calls = tuple(
-        node
-        for node in ast.walk(tree)
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "provide_construction_operator"
-        )
-    )
-    if len(calls) != 1 or calls[0].args:
-        raise AssertionError("expected one keyword-only construction registration")
-    if any(keyword.arg is None for keyword in calls[0].keywords):
-        raise AssertionError("construction registration must not use keyword expansion")
-    return {keyword.arg for keyword in calls[0].keywords if keyword.arg is not None}
 
 
 if __name__ == "__main__":
