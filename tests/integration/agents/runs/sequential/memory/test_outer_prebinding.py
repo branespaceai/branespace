@@ -760,97 +760,6 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                     outer._AgentRunSequentialMemoryOuterPrebinding__construction_pair_custody
                 )
 
-    def test_selected_cleanup_retries_failed_database_interrupt_without_losing_custody(
-        self,
-    ) -> None:
-        snapshot = object()
-
-        class FailOnceOperation:
-            def __init__(self) -> None:
-                self.attempts = 0
-
-            def interrupt_and_revoke(self) -> object:
-                self.attempts += 1
-                if self.attempts == 1:
-                    raise RuntimeError("interrupt")
-                return snapshot
-
-        operation = FailOnceOperation()
-        prepared = object()
-        transaction_attempt = object()
-        database = _MemoryProfileProviderDatabaseCustody(
-            token=None,  # type: ignore[arg-type]
-            activation_attempt=None,
-            prepared=prepared,  # type: ignore[arg-type]
-            state="active",
-            operation=operation,  # type: ignore[arg-type]
-            snapshot=None,
-            transaction_attempt=transaction_attempt,  # type: ignore[arg-type]
-        )
-        capsule = SimpleNamespace(
-            _VolatileMemoryProfilePlanCoordinationCapsule__lock=RLock(),
-            _VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody=[
-                database
-            ],
-        )
-        cleanup = profile_database_cleanup_module._MemoryProfileDatabaseCleanupMixin._revoke_profile_provider_databases_for_sequential_response_construction_cleanup  # noqa: E501, SLF001
-
-        with (
-            patch.object(
-                profile_database_cleanup_module,
-                "_MemoryProfileProviderDatabaseOperation",
-                FailOnceOperation,
-            ),
-            patch.object(
-                profile_database_cleanup_module,
-                "_validate_memory_profile_provider_database_snapshot",
-                side_effect=lambda value: value,
-            ),
-        ):
-            self.assertFalse(cleanup(capsule))
-            self.assertIs(database.operation, operation)
-            self.assertIs(database.prepared, prepared)
-            self.assertEqual(database.state, "active")
-
-            self.assertTrue(cleanup(capsule))
-
-        self.assertEqual(operation.attempts, 2)
-        self.assertIsNone(database.operation)
-        self.assertIsNone(database.prepared)
-        self.assertIsNone(database.transaction_attempt)
-        self.assertIs(database.snapshot, snapshot)
-        self.assertEqual(database.state, "revoked_closed")
-        self.assertEqual(
-            capsule._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody,
-            [],
-        )
-
-    def test_disabled_mode_does_not_enter_any_memory_resolution_path(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            patch.object(
-                runtime_support,
-                "prepare_sequential_bound_memory_admission",
-            ) as prepare_memory,
-            patch.object(
-                runtime_support,
-                "finalize_sequential_bound_memory_coordination",
-            ) as finalize_memory,
-            patch.object(
-                runtime_support,
-                "build_sequential_bound_memory_runtime_owners",
-            ) as build_memory,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-                memory_mode="disabled",
-            ),
-        ):
-            pass
-        prepare_memory.assert_not_called()
-        finalize_memory.assert_not_called()
-        build_memory.assert_not_called()
-
     def _outer(
         self,
         *,
@@ -989,6 +898,99 @@ class SequentialMemoryOuterPrebindingTests(unittest.TestCase):
                 **profiles,
             ),
         )
+
+
+class SequentialMemoryWithoutPrebindingTests(unittest.TestCase):
+    def test_selected_cleanup_retries_failed_database_interrupt_without_losing_custody(
+        self,
+    ) -> None:
+        snapshot = object()
+
+        class FailOnceOperation:
+            def __init__(self) -> None:
+                self.attempts = 0
+
+            def interrupt_and_revoke(self) -> object:
+                self.attempts += 1
+                if self.attempts == 1:
+                    raise RuntimeError("interrupt")
+                return snapshot
+
+        operation = FailOnceOperation()
+        prepared = object()
+        transaction_attempt = object()
+        database = _MemoryProfileProviderDatabaseCustody(
+            token=None,  # type: ignore[arg-type]
+            activation_attempt=None,
+            prepared=prepared,  # type: ignore[arg-type]
+            state="active",
+            operation=operation,  # type: ignore[arg-type]
+            snapshot=None,
+            transaction_attempt=transaction_attempt,  # type: ignore[arg-type]
+        )
+        capsule = SimpleNamespace(
+            _VolatileMemoryProfilePlanCoordinationCapsule__lock=RLock(),
+            _VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody=[
+                database
+            ],
+        )
+        cleanup = profile_database_cleanup_module._MemoryProfileDatabaseCleanupMixin._revoke_profile_provider_databases_for_sequential_response_construction_cleanup  # noqa: E501, SLF001
+
+        with (
+            patch.object(
+                profile_database_cleanup_module,
+                "_MemoryProfileProviderDatabaseOperation",
+                FailOnceOperation,
+            ),
+            patch.object(
+                profile_database_cleanup_module,
+                "_validate_memory_profile_provider_database_snapshot",
+                side_effect=lambda value: value,
+            ),
+        ):
+            self.assertFalse(cleanup(capsule))
+            self.assertIs(database.operation, operation)
+            self.assertIs(database.prepared, prepared)
+            self.assertEqual(database.state, "active")
+
+            self.assertTrue(cleanup(capsule))
+
+        self.assertEqual(operation.attempts, 2)
+        self.assertIsNone(database.operation)
+        self.assertIsNone(database.prepared)
+        self.assertIsNone(database.transaction_attempt)
+        self.assertIs(database.snapshot, snapshot)
+        self.assertEqual(database.state, "revoked_closed")
+        self.assertEqual(
+            capsule._VolatileMemoryProfilePlanCoordinationCapsule__profile_provider_database_custody,
+            [],
+        )
+
+    def test_disabled_mode_does_not_enter_any_memory_resolution_path(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch.object(
+                runtime_support,
+                "prepare_sequential_bound_memory_admission",
+            ) as prepare_memory,
+            patch.object(
+                runtime_support,
+                "finalize_sequential_bound_memory_coordination",
+            ) as finalize_memory,
+            patch.object(
+                runtime_support,
+                "build_sequential_bound_memory_runtime_owners",
+            ) as build_memory,
+            sequential_runtime_fixture(
+                Path(temporary),
+                handler_source=_HANDLER_SOURCE,
+                memory_mode="disabled",
+            ),
+        ):
+            pass
+        prepare_memory.assert_not_called()
+        finalize_memory.assert_not_called()
+        build_memory.assert_not_called()
 
 
 if __name__ == "__main__":
