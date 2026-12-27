@@ -27,9 +27,6 @@ from tests.support.computer.supervision.direct import (
     _prepared,
 )
 
-TERMINAL_EVENT_ID = "00000000-0000-4000-8000-000000000007"
-OTHER_ID = "00000000-0000-4000-8000-000000000008"
-
 
 class ChallengeStateTests(unittest.TestCase):
     def test_same_second_prepare_approve_consume_is_valid(self) -> None:
@@ -90,6 +87,12 @@ class ChallengeStateTests(unittest.TestCase):
                     )
                     self.assertIs(invalidated.state, ComputerSupervisedChallengeState.INVALIDATED)
                     self.assertIs(invalidated.invalidation_code, code)
+                    for replacement in denied:
+                        with (
+                            self.subTest(reconstructed=replacement),
+                            self.assertRaises(ComputerExecutionSupervisionValidationError),
+                        ):
+                            replace(invalidated, invalidation_code=replacement)
             for code in denied:
                 with (
                     self.subTest(state=state.state, denied_code=code),
@@ -141,30 +144,6 @@ class ChallengeStateTests(unittest.TestCase):
                 state=ComputerSupervisedChallengeState.EXPIRED,
                 state_changed_at=EXPIRES_AT,
                 invalidation_code=ComputerSupervisedChallengeInvalidationCode.REPLACED,
-            )
-
-    def test_reconstructed_invalidated_state_cannot_bypass_reason_matrix(self) -> None:
-        prepared = _prepared()
-        prepared_invalidated = invalidate_computer_supervised_challenge(
-            prepared,
-            transitioned_at=ISSUED_AT,
-            invalidation_code=ComputerSupervisedChallengeInvalidationCode.REPLACED,
-        )
-        with self.assertRaises(ComputerExecutionSupervisionValidationError):
-            replace(
-                prepared_invalidated,
-                invalidation_code=ComputerSupervisedChallengeInvalidationCode.BINDING_CHANGED,
-            )
-        approved = approve_computer_supervised_challenge(prepared, transitioned_at=ISSUED_AT)
-        approved_invalidated = invalidate_computer_supervised_challenge(
-            approved,
-            transitioned_at=ISSUED_AT,
-            invalidation_code=ComputerSupervisedChallengeInvalidationCode.BINDING_CHANGED,
-        )
-        with self.assertRaises(ComputerExecutionSupervisionValidationError):
-            replace(
-                approved_invalidated,
-                invalidation_code=ComputerSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
             )
 
     def test_timestamp_and_expiry_are_exact(self) -> None:
