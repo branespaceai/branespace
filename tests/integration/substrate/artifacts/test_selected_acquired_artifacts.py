@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
 from branespace.app.services.agents.conversations.messages.message_graph import (
     prepare_text_blocks_content,
@@ -67,6 +67,7 @@ from tests.integration.substrate.artifacts.test_contextual_turn_storage import (
 )
 from tests.integration.substrate.restore.native import fixture as restore_fixture
 from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.home import initialized_home
 
 DIGEST = "sha256:" + "1" * 64
 ACTOR = "ai.example.agent"
@@ -346,8 +347,7 @@ class SQLiteSelectedAcquisitionTests(SelectedAcquisitionContract, unittest.TestC
     placeholder = "?"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = self.enterContext(select_core_storage(self.home))
         self.storage = selected.conversation_storage()
         self.prepare()
