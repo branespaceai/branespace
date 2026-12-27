@@ -7,11 +7,17 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.presenters.rendering_values import print_json_map
+from tests.support.connections.fixtures import OPENAI_CONNECTION_TYPE_ID, OPENAI_PLUGIN_ID
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.substrate.cli import (
     LocalCliTestCase,
     RecordingSecretVault,
 )
+
+
+def _connection_id(stdout: str) -> str:
+    line = next(line for line in stdout.splitlines() if line.startswith("connection_id: "))
+    return line.removeprefix("connection_id: ")
 
 
 class BranespaceCliTests(LocalCliTestCase):
@@ -104,64 +110,62 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("database_error: none", stdout)
             self.assertIn("returned_count: 0", stdout)
 
+    def _init_openai(self, home: Path) -> Path:
+        source = conformance_plugin_directory("provider.openai").parent
+        self.init_cli_home(home)
+        self.install_enable_activate(home, OPENAI_PLUGIN_ID, source)
+        return source
+
+    def _create_openai_connection(
+        self, home: Path, source: Path, *, settings_json: str, actor_id: str | None = None
+    ) -> str:
+        actor = [] if actor_id is None else ["--actor-id", actor_id]
+        stdout = self.assert_cli_success(
+            [
+                "connections",
+                "create",
+                "--home",
+                str(home),
+                "--plugin-source-root",
+                str(source),
+                "--connection-type-id",
+                OPENAI_CONNECTION_TYPE_ID,
+                "--display-name",
+                "OpenAI personal",
+                "--settings-json",
+                settings_json,
+                "--secret-refs-json",
+                '{"api_key":"os:openai.personal"}',
+                *actor,
+            ]
+        )
+        self.assertIn("Created connection", stdout)
+        return _connection_id(stdout)
+
     def test_connections_create_list_inspect_and_default_set(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = conformance_plugin_directory("provider.openai").parent
-            connection_type_id = "ai.branespace.provider.openai.connection.account"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
-            self.install_enable_activate(
+            plugin_source_root = self._init_openai(app_home)
+            connection_id = self._create_openai_connection(
                 app_home,
-                "ai.branespace.provider.openai",
                 plugin_source_root,
+                settings_json='{"organization_id":"org_123"}',
+                actor_id="user",
             )
-
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "connections",
-                    "create",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--connection-type-id",
-                    connection_type_id,
-                    "--display-name",
-                    "OpenAI personal",
-                    "--settings-json",
-                    '{"organization_id":"org_123"}',
-                    "--secret-refs-json",
-                    '{"api_key":"os:openai.personal"}',
-                    "--actor-id",
-                    "user",
-                ]
-            )
-
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            self.assertEqual(create_stderr, "")
-            self.assertIn("Created connection", create_stdout)
-            connection_id_line = next(
-                line for line in create_stdout.splitlines() if line.startswith("connection_id: ")
-            )
-            connection_id = connection_id_line.removeprefix("connection_id: ")
             self.assertTrue(connection_id.startswith("conn_"))
 
-            list_code, list_stdout, list_stderr = self.run_cli(
-                ["connections", "list", "--home", str(app_home)]
-            )
-            inspect_code, inspect_stdout, inspect_stderr = self.run_cli(
+            list_stdout = self.assert_cli_success(["connections", "list", "--home", str(app_home)])
+            inspect_stdout = self.assert_cli_success(
                 ["connections", "inspect", connection_id, "--home", str(app_home)]
             )
-            default_code, default_stdout, default_stderr = self.run_cli(
+            default_stdout = self.assert_cli_success(
                 [
                     "connections",
                     "default-set",
                     "--home",
                     str(app_home),
                     "--connection-type-id",
-                    connection_type_id,
+                    OPENAI_CONNECTION_TYPE_ID,
                     "--connection-id",
                     connection_id,
                     "--actor-id",
@@ -169,16 +173,10 @@ class BranespaceCliTests(LocalCliTestCase):
                 ]
             )
 
-        self.assertEqual(list_code, 0, list_stdout + list_stderr)
-        self.assertEqual(list_stderr, "")
         self.assertIn(connection_id, list_stdout)
-        self.assertEqual(inspect_code, 0, inspect_stdout + inspect_stderr)
-        self.assertEqual(inspect_stderr, "")
         self.assertIn(connection_id, inspect_stdout)
         self.assertIn("secret_refs:", inspect_stdout)
         self.assertIn('  "api_key": "os:openai.personal"', inspect_stdout)
-        self.assertEqual(default_code, 0, default_stdout + default_stderr)
-        self.assertEqual(default_stderr, "")
         self.assertIn(connection_id, default_stdout)
 
     def test_connections_onboard_reads_secret_values_from_stdin_and_does_not_echo_them(
@@ -186,17 +184,8 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = conformance_plugin_directory("provider.openai").parent
-            connection_type_id = "ai.branespace.provider.openai.connection.account"
             vault = RecordingSecretVault()
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
-            self.install_enable_activate(
-                app_home,
-                "ai.branespace.provider.openai",
-                plugin_source_root,
-            )
+            plugin_source_root = self._init_openai(app_home)
 
             with (
                 patch(
@@ -214,7 +203,7 @@ class BranespaceCliTests(LocalCliTestCase):
                         "--plugin-source-root",
                         str(plugin_source_root),
                         "--connection-type-id",
-                        connection_type_id,
+                        OPENAI_CONNECTION_TYPE_ID,
                         "--display-name",
                         "OpenAI personal",
                         "--settings-json",
@@ -228,10 +217,7 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertIn("Created connection", stdout)
         self.assertIn("os:conn_", stdout)
         self.assertNotIn("sk-test", stdout + stderr)
-        connection_id_line = next(
-            line for line in stdout.splitlines() if line.startswith("connection_id: ")
-        )
-        connection_id = connection_id_line.removeprefix("connection_id: ")
+        connection_id = _connection_id(stdout)
         self.assertEqual(
             vault.revealed_calls(),
             (("store", f"os:{connection_id}.api_key", "sk-test"),),
@@ -306,9 +292,7 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home = Path(tmpdir) / ".branespace"
             secret_ref = "os:cli.api_key"
             vault = RecordingSecretVault()
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
+            self.init_cli_home(app_home)
 
             with patch(
                 "branespace.app.services.governance.secrets.composition.default_secret_vault_registry",
@@ -426,42 +410,12 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_connections_update_disable_delete_lifecycle_escapes_strings(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = conformance_plugin_directory("provider.openai").parent
-            connection_type_id = "ai.branespace.provider.openai.connection.account"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
-            self.install_enable_activate(
-                app_home,
-                "ai.branespace.provider.openai",
-                plugin_source_root,
+            plugin_source_root = self._init_openai(app_home)
+            connection_id = self._create_openai_connection(
+                app_home, plugin_source_root, settings_json="{}"
             )
-            create_code, create_stdout, create_stderr = self.run_cli(
-                [
-                    "connections",
-                    "create",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                    "--connection-type-id",
-                    connection_type_id,
-                    "--display-name",
-                    "OpenAI personal",
-                    "--settings-json",
-                    "{}",
-                    "--secret-refs-json",
-                    '{"api_key":"os:openai.personal"}',
-                ]
-            )
-            self.assertEqual(create_code, 0, create_stdout + create_stderr)
-            self.assertEqual(create_stderr, "")
-            connection_id_line = next(
-                line for line in create_stdout.splitlines() if line.startswith("connection_id: ")
-            )
-            connection_id = connection_id_line.removeprefix("connection_id: ")
 
-            update_code, update_stdout, update_stderr = self.run_cli(
+            update_stdout = self.assert_cli_success(
                 [
                     "connections",
                     "update",
@@ -478,18 +432,16 @@ class BranespaceCliTests(LocalCliTestCase):
                     '{"api_key":"os:openai.team"}',
                 ]
             )
-            disable_code, disable_stdout, disable_stderr = self.run_cli(
+            disable_stdout = self.assert_cli_success(
                 ["connections", "disable", connection_id, "--home", str(app_home)]
             )
-            delete_code, delete_stdout, delete_stderr = self.run_cli(
+            delete_stdout = self.assert_cli_success(
                 ["connections", "delete", connection_id, "--home", str(app_home)]
             )
-            inspect_code, inspect_stdout, inspect_stderr = self.run_cli(
+            inspect_stdout = self.assert_cli_success(
                 ["connections", "inspect", connection_id, "--home", str(app_home)]
             )
 
-        self.assertEqual(update_code, 0, update_stdout + update_stderr)
-        self.assertEqual(update_stderr, "")
         self.assertIn('Updated connection: "OpenAI\\nteam"', update_stdout)
         self.assertIn('display_name: "OpenAI\\nteam"', update_stdout)
         self.assertIn("status: active", update_stdout)
@@ -498,20 +450,14 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertNotIn("\nteam", update_stdout)
         self.assertNotIn("\nadmin", update_stdout)
 
-        self.assertEqual(disable_code, 0, disable_stdout + disable_stderr)
-        self.assertEqual(disable_stderr, "")
         self.assertIn("Disabled connection", disable_stdout)
         self.assertIn("status: disabled", disable_stdout)
         self.assertIn('display_name: "OpenAI\\nteam"', disable_stdout)
 
-        self.assertEqual(delete_code, 0, delete_stdout + delete_stderr)
-        self.assertEqual(delete_stderr, "")
         self.assertIn("Deleted connection", delete_stdout)
         self.assertIn("status: deleted", delete_stdout)
         self.assertIn('display_name: "OpenAI\\nteam"', delete_stdout)
 
-        self.assertEqual(inspect_code, 0, inspect_stdout + inspect_stderr)
-        self.assertEqual(inspect_stderr, "")
         self.assertIn(connection_id, inspect_stdout)
         self.assertIn("status: deleted", inspect_stdout)
         self.assertIn('display_name: "OpenAI\\nteam"', inspect_stdout)
@@ -527,12 +473,7 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertNotIn("\nadmin", output)
 
     def test_connections_create_rejects_invalid_json(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
-            self.assertEqual(init_code, 0, init_stdout + init_stderr)
-            self.assertEqual(init_stderr, "")
-
+        with self.initialized_cli_home() as app_home:
             code, stdout, stderr = self.run_cli(
                 [
                     "connections",
