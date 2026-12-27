@@ -6,14 +6,11 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 from threading import Barrier
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
     load_migrations,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
@@ -45,6 +42,7 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeLiveBuildConflict,
 )
 from tests.support.memory.revectorization.authorization import NOW, _digest, _parts
+from tests.support.substrate.home import sqlite_schema_home
 
 LATER = "2026-07-18T08:00:01Z"
 LATEST = "2026-07-18T08:00:02Z"
@@ -160,15 +158,17 @@ def _raw_insert_authorization(
 
 class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmpdir.cleanup)
-        self.home = Path(self._tmpdir.name) / ".branespace"
-        ensure_home(self.home)
-        initialize_database(self.home)
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.home = sqlite_schema_home(root)
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         self.runtime = SQLiteRuntimeStore(self.connection)
         self.store = SQLiteMemoryRevectorizeJobAuthorizationStore(self.connection)
+
+    def _active_authorization(self) -> MemoryRevectorizeJobAuthorization:
+        _, authorization = _create_job_authorization(self.connection)
+        self.store.create(authorization=authorization, now=NOW)
+        return authorization
 
     def test_baseline_declares_physical_corpus_fence(self) -> None:
         migrations = [migration for migration in load_migrations() if migration.name == "memory"]
@@ -343,8 +343,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
         self.assertEqual(replacement.provider_id, "fixture.memory.revectorize.renamed")
 
     def test_acquisition_generation_fences_stale_contexts(self) -> None:
-        _, authorization = _create_job_authorization(self.connection)
-        self.store.create(authorization=authorization, now=NOW)
+        authorization = self._active_authorization()
 
         first = self.store.acquire(
             job_id=authorization.job_id,
@@ -425,8 +424,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
         )
 
     def test_concurrent_connections_receive_distinct_atomic_acquisition_generations(self) -> None:
-        _, authorization = _create_job_authorization(self.connection)
-        self.store.create(authorization=authorization, now=NOW)
+        authorization = self._active_authorization()
         barrier = Barrier(2)
 
         def acquire_on_own_connection(now: str) -> tuple[int, tuple[str, ...]]:
@@ -469,8 +467,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
             )
 
     def test_cancellation_and_cutover_have_one_winner_then_invalidate(self) -> None:
-        _, authorization = _create_job_authorization(self.connection)
-        self.store.create(authorization=authorization, now=NOW)
+        authorization = self._active_authorization()
         cancelled = self.store.transition(
             job_id=authorization.job_id,
             authorization_digest=authorization.digest,
@@ -526,8 +523,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
             )
 
     def test_job_cannot_terminalize_until_authorization_is_invalidated(self) -> None:
-        _, authorization = _create_job_authorization(self.connection)
-        self.store.create(authorization=authorization, now=NOW)
+        authorization = self._active_authorization()
         self.runtime.update_job_state(
             job_id=authorization.job_id,
             state=JobState.RUNNING,
@@ -554,8 +550,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
         self.assertEqual(completed.state.value, "completed")
 
     def test_cutover_reservation_requires_existing_exact_settings_revision(self) -> None:
-        _, authorization = _create_job_authorization(self.connection)
-        self.store.create(authorization=authorization, now=NOW)
+        authorization = self._active_authorization()
         plugin_id = authorization.payload["provider"]["provider_plugin_id"]
 
         with self.assertRaisesRegex(
@@ -597,8 +592,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
             )
 
     def test_cutover_reservation_temporarily_fences_exact_memory_plugin_settings(self) -> None:
-        _, authorization = _create_job_authorization(self.connection)
-        self.store.create(authorization=authorization, now=NOW)
+        authorization = self._active_authorization()
         plugin_id = authorization.payload["provider"]["provider_plugin_id"]
         coordinate = ("plugin", plugin_id, "kernel.plugin_settings.document.v1")
         sealed_revision = authorization.payload["desired_settings_revision"]
@@ -742,8 +736,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
             )
 
     def test_database_rejects_delete_identity_mutation_and_invalid_state_jump(self) -> None:
-        _, authorization = _create_job_authorization(self.connection)
-        self.store.create(authorization=authorization, now=NOW)
+        authorization = self._active_authorization()
 
         statements = (
             (
@@ -772,8 +765,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
         self.assertEqual(record.acquisition_generation, 0)
 
     def test_foreign_key_is_exact_job_id_and_authorization_row_cannot_outlive_job(self) -> None:
-        _, authorization = _create_job_authorization(self.connection)
-        self.store.create(authorization=authorization, now=NOW)
+        authorization = self._active_authorization()
 
         with self.assertRaises(sqlite3.IntegrityError):
             self.connection.execute("DELETE FROM jobs WHERE id = ?", (authorization.job_id,))
