@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations.messages.content import (
     MessageContentReader,
     PreparedMessageContent,
@@ -63,6 +63,7 @@ from tests.integration.substrate.persistence.test_conversation_storage import (
     ConversationStorageContract,
 )
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 
 def clock():
@@ -765,8 +766,7 @@ class SelectedSourcesContract:
 
 class SQLiteSelectedSourcesTests(SelectedSourcesContract, unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.selected = self.enterContext(select_core_storage(self.home))
         self.storage = self.selected.conversation_storage()
 
