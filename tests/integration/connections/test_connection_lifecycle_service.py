@@ -42,32 +42,41 @@ def _lifecycle_fixture(
 
 class ConnectionLifecycleServiceTests(unittest.TestCase):
     def test_create_persists_projection_and_appends_created_event(self) -> None:
-        store = FakeConnectionStore()
-        service, events, transactions = _lifecycle_fixture(store)
+        for owner in ("service", "caller"):
+            with self.subTest(transaction_owner=owner):
+                store = FakeConnectionStore()
+                service, events, transactions = _lifecycle_fixture(store)
 
-        record = service.create(
-            connection_id=CONNECTION_ID,
-            display_name="OpenAI personal",
-            connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-            declaring_plugin_id="ai.branespace.provider.openai",
-            connection_type_digest=DIGEST,
-            settings={"organization_id": "org_123"},
-            secret_refs={"api_key": "os:openai.personal"},
-            origin=ORIGIN,
-            actor_id="user",
-        )
+                arguments = dict(
+                    connection_id=CONNECTION_ID,
+                    display_name="OpenAI personal",
+                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                    declaring_plugin_id="ai.branespace.provider.openai",
+                    connection_type_digest=DIGEST,
+                    settings={"organization_id": "org_123"},
+                    secret_refs={"api_key": "os:openai.personal"},
+                    origin=ORIGIN,
+                    actor_id="user",
+                )
 
-        self.assertEqual(record.connection_id, CONNECTION_ID)
-        self.assertIs(record.status, ConnectionStatus.ACTIVE)
-        self.assertEqual(transactions.calls, ["begin", "commit"])
-        self.assertEqual(store.records[CONNECTION_ID], record)
-        self.assertEqual(len(events.appended), 1)
-        self.assertEqual(events.appended[0]["event_type"], CONNECTION_CREATED_EVENT_TYPE)
-        self.assertEqual(events.appended[0]["source"], CONNECTION_EVENT_SOURCE)
-        self.assertEqual(events.appended[0]["payload"]["connection_id"], CONNECTION_ID)
-        self.assertEqual(
-            events.appended[0]["payload"]["secret_refs"], {"api_key": "os:openai.personal"}
-        )
+                if owner == "caller":
+                    with transactions.transaction():
+                        record = service.create_in_current_transaction(**arguments)
+                        self.assertEqual(transactions.calls, ["begin"])
+                else:
+                    record = service.create(**arguments)
+
+                self.assertEqual(record.connection_id, CONNECTION_ID)
+                self.assertIs(record.status, ConnectionStatus.ACTIVE)
+                self.assertEqual(transactions.calls, ["begin", "commit"])
+                self.assertEqual(store.records[CONNECTION_ID], record)
+                self.assertEqual(len(events.appended), 1)
+                self.assertEqual(events.appended[0]["event_type"], CONNECTION_CREATED_EVENT_TYPE)
+                self.assertEqual(events.appended[0]["source"], CONNECTION_EVENT_SOURCE)
+                self.assertEqual(events.appended[0]["payload"]["connection_id"], CONNECTION_ID)
+                self.assertEqual(
+                    events.appended[0]["payload"]["secret_refs"], {"api_key": "os:openai.personal"}
+                )
 
     def test_update_replaces_settings_and_refs_and_rejects_deleted(self) -> None:
         store = FakeConnectionStore.with_active_openai()
@@ -109,47 +118,40 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
         self.assertEqual(len(events.appended), 1)
         self.assertEqual(transactions.calls, ["begin", "commit", "begin", "rollback"])
 
-    def test_update_rejects_connection_type_rebinding_without_event(self) -> None:
-        store = FakeConnectionStore.with_active_openai()
-        service, events, transactions = _lifecycle_fixture(store)
+    def test_update_rejects_rebinding_without_event(self) -> None:
+        for error, name, type_id, plugin_id in (
+            (
+                "connection type mismatch",
+                "Ollama runtime",
+                "ai.branespace.provider.ollama.connection.runtime",
+                "ai.branespace.provider.openai",
+            ),
+            (
+                "declaring plugin mismatch",
+                "OpenAI via other plugin",
+                OPENAI_CONNECTION_TYPE_ID,
+                "ai.branespace.provider.other",
+            ),
+        ):
+            with self.subTest(error=error):
+                store = FakeConnectionStore.with_active_openai()
+                service, events, transactions = _lifecycle_fixture(store)
+                with self.assertRaisesRegex(ConnectionValidationError, error):
+                    service.update(
+                        connection_id=CONNECTION_ID,
+                        display_name=name,
+                        connection_type_id=type_id,
+                        declaring_plugin_id=plugin_id,
+                        connection_type_digest=DIGEST,
+                        settings={},
+                        secret_refs={"api_key": "os:openai.personal"},
+                        origin=ORIGIN,
+                        actor_id="user",
+                    )
 
-        with self.assertRaisesRegex(ConnectionValidationError, "connection type mismatch"):
-            service.update(
-                connection_id=CONNECTION_ID,
-                display_name="Ollama runtime",
-                connection_type_id="ai.branespace.provider.ollama.connection.runtime",
-                declaring_plugin_id="ai.branespace.provider.openai",
-                connection_type_digest=DIGEST,
-                settings={},
-                secret_refs={"api_key": "os:openai.personal"},
-                origin=ORIGIN,
-                actor_id="user",
-            )
-
-        self.assertEqual(store.records[CONNECTION_ID], active_record())
-        self.assertEqual(events.appended, [])
-        self.assertEqual(transactions.calls, ["begin", "rollback"])
-
-    def test_update_rejects_declaring_plugin_rebinding_without_event(self) -> None:
-        store = FakeConnectionStore.with_active_openai()
-        service, events, transactions = _lifecycle_fixture(store)
-
-        with self.assertRaisesRegex(ConnectionValidationError, "declaring plugin mismatch"):
-            service.update(
-                connection_id=CONNECTION_ID,
-                display_name="OpenAI via other plugin",
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                declaring_plugin_id="ai.branespace.provider.other",
-                connection_type_digest=DIGEST,
-                settings={},
-                secret_refs={"api_key": "os:openai.personal"},
-                origin=ORIGIN,
-                actor_id="user",
-            )
-
-        self.assertEqual(store.records[CONNECTION_ID], active_record())
-        self.assertEqual(events.appended, [])
-        self.assertEqual(transactions.calls, ["begin", "rollback"])
+                self.assertEqual(store.records[CONNECTION_ID], active_record())
+                self.assertEqual(events.appended, [])
+                self.assertEqual(transactions.calls, ["begin", "rollback"])
 
     def test_disable_and_delete_are_noop_when_already_in_target_terminal_state(self) -> None:
         store = FakeConnectionStore.with_active_openai()
@@ -194,34 +196,6 @@ class ConnectionLifecycleServiceTests(unittest.TestCase):
             )
         self.assertEqual(len(events.appended), 1)
         self.assertEqual(transactions.calls, ["begin", "commit", "begin", "rollback"])
-
-    def test_create_in_current_transaction_appends_event_without_starting_nested_transaction(
-        self,
-    ) -> None:
-        store = FakeConnectionStore()
-        service, events, transactions = _lifecycle_fixture(store)
-
-        with transactions.transaction():
-            record = service.create_in_current_transaction(
-                connection_id=CONNECTION_ID,
-                display_name="OpenAI personal",
-                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                declaring_plugin_id="ai.branespace.provider.openai",
-                connection_type_digest=DIGEST,
-                settings={"organization_id": "org_123"},
-                secret_refs={"api_key": "os:openai.personal"},
-                origin=ORIGIN,
-                actor_id="user",
-            )
-
-        self.assertEqual(record.connection_id, CONNECTION_ID)
-        self.assertIs(record.status, ConnectionStatus.ACTIVE)
-        self.assertEqual(transactions.calls, ["begin", "commit"])
-        self.assertEqual(store.records[CONNECTION_ID], record)
-        self.assertEqual(len(events.appended), 1)
-        self.assertEqual(events.appended[0]["event_type"], CONNECTION_CREATED_EVENT_TYPE)
-        self.assertEqual(events.appended[0]["source"], CONNECTION_EVENT_SOURCE)
-        self.assertEqual(events.appended[0]["payload"]["connection_id"], CONNECTION_ID)
 
     def test_set_global_default_in_current_transaction_appends_event_without_nested_transaction(
         self,
