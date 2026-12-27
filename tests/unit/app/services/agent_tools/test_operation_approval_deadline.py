@@ -150,23 +150,17 @@ class OperationApprovalDeadlineTests(unittest.TestCase):
 class OperationApprovalPhaseTests(unittest.TestCase):
     def setUp(self):
         import tempfile
-        from pathlib import Path
 
-        from branespace.app.runtime.storage.selection import (
-            initialize_selected_core,
-            select_core_storage,
-        )
+        from branespace.app.runtime.storage.selection import select_core_storage
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
         )
         from branespace.app.services.agents.tools.execution.operations import (
             FunctionToolInvocationJournal,
         )
-        from branespace.bootstrap.home.paths import ensure_home
+        from tests.support.substrate.home import initialized_home
 
-        directory = self.enterContext(tempfile.TemporaryDirectory())
-        home = ensure_home(Path(directory) / "home")
-        initialize_selected_core(home)
+        home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = self.enterContext(select_core_storage(home))
         provider = selected.conversation_storage()
         with provider.session(readonly=True) as session, session.read_snapshot():
