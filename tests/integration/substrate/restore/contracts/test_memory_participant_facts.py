@@ -9,7 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.data_layer.common.transactions.fact_readers import FactComponents
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_EVENT_SOURCE,
@@ -36,6 +36,7 @@ from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixtur
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 
 class MemoryParticipantFactsContract:
@@ -625,8 +626,7 @@ class SQLiteMemoryParticipantFactsTests(MemoryParticipantFactsContract, TestCase
     dialect = "sqlite"
 
     def setUp(self):
-        home = Path(self.enterContext(TemporaryDirectory())) / "home"
-        initialize_selected_core(home)
+        home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.provider = self.enterContext(select_core_storage(home)).conversation_storage()
 
 

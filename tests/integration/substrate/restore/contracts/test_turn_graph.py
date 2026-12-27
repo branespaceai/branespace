@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
@@ -33,6 +33,7 @@ from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixtur
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 
 class _UndoFixture(Exception):
@@ -450,8 +451,7 @@ class SQLiteTurnGraphTests(TurnGraphContract, TestCase):
     dialect = "sqlite"
 
     def setUp(self):
-        self.home = Path(self.enterContext(TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
     def test_shared_content_does_not_expand_exact_message_relation_work(self):

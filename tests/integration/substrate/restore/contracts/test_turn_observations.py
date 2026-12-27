@@ -8,7 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.data_layer.common.agent_custody.turns import personal_reads
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
 from branespace.kernel.domain.governance.identity import PrincipalScope
@@ -25,6 +25,7 @@ from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixtur
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 
 class TurnObservationContract:
@@ -699,8 +700,7 @@ class SQLiteTurnObservationTests(TurnObservationContract, TestCase):
     dialect = "sqlite"
 
     def setUp(self):
-        self.home = Path(self.enterContext(TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize()
 
