@@ -41,7 +41,6 @@ from tests.support.capabilities.admission import (
     PROVIDER_PLUGIN_ID,
     RAISING_HANDLER_CALLER_PLUGIN_ID,
     RAISING_HANDLER_CAPABILITY_NAME,
-    RAISING_HANDLER_PROVIDER_PLUGIN_ID,
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
@@ -51,10 +50,9 @@ from tests.support.capabilities.admission import (
     handlerless_home,
     high_risk_inputs,
     lifecycle_states,
+    raising_handler_home,
     remove_canonical_grant_projection,
     write_broken_runtime_fixture,
-    write_raising_handler_caller_fixture,
-    write_raising_handler_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
@@ -452,21 +450,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_raising_handler_provider_fixture(plugin_source_root)
-            write_raising_handler_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                RAISING_HANDLER_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                RAISING_HANDLER_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = raising_handler_home(Path(tmpdir))
 
             result = _inspect(
                 app_home,

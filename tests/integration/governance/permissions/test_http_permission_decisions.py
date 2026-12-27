@@ -36,8 +36,7 @@ from tests.support.capabilities.admission import (
     event_types,
     grant_permission_gate,
     initialized_permission_gate_home,
-    write_raising_handler_caller_fixture,
-    write_raising_handler_provider_fixture,
+    raising_handler_home,
 )
 from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.plugins.lifecycle import (
@@ -231,21 +230,7 @@ class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
     def test_permission_decision_endpoint_does_not_invoke_allowed_provider_handler(
         self,
     ) -> None:
-        root = self.new_root()
-        app_home = initialized_home(root)
-        plugin_source_root = root / "plugins"
-        write_raising_handler_provider_fixture(plugin_source_root)
-        write_raising_handler_caller_fixture(plugin_source_root)
-        install_enable_activate_plugin(
-            app_home,
-            RAISING_HANDLER_PROVIDER_PLUGIN_ID,
-            plugin_source_root,
-        )
-        install_enable_activate_plugin(
-            app_home,
-            RAISING_HANDLER_CALLER_PLUGIN_ID,
-            plugin_source_root,
-        )
+        app_home, plugin_source_root = raising_handler_home(self.new_root())
 
         response = self._client(app_home, plugin_source_root).get(
             DECISION_PATH,

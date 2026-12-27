@@ -313,7 +313,9 @@ def handlerless_home(root: Path) -> tuple[Path, Path]:
     return home, source
 
 
-def write_raising_handler_provider_fixture(source_root: Path) -> Path:
+def raising_handler_home(root: Path) -> tuple[Path, Path]:
+    home = initialized_home(root)
+    source_root = root / "plugins"
     plugin_dir = source_root / "raising_handler_provider"
     module_name = "raising_handler_provider"
     _write_manifest(
@@ -345,24 +347,15 @@ def write_raising_handler_provider_fixture(source_root: Path) -> Path:
         ),
         encoding="utf-8",
     )
-    return plugin_dir / "plugin.json"
-
-
-def write_raising_handler_caller_fixture(source_root: Path) -> Path:
-    plugin_dir = source_root / "raising_handler_caller"
-    module_name = "raising_handler_caller"
-    _write_manifest(
-        plugin_dir,
+    write_caller_fixture(
+        source_root,
         plugin_id=RAISING_HANDLER_CALLER_PLUGIN_ID,
-        entrypoint=f"{module_name}:register",
-        provides=[],
-        requires=[RAISING_HANDLER_CAPABILITY_NAME],
+        capability_name=RAISING_HANDLER_CAPABILITY_NAME,
     )
-    (plugin_dir / f"{module_name}.py").write_text(
-        INERT_CALLER_SOURCE,
-        encoding="utf-8",
+    _activate_fixture_plugins(
+        home, source_root, (RAISING_HANDLER_PROVIDER_PLUGIN_ID, RAISING_HANDLER_CALLER_PLUGIN_ID)
     )
-    return plugin_dir / "plugin.json"
+    return home, source_root
 
 
 def event_ids(app_home: Path) -> tuple[str, ...]:

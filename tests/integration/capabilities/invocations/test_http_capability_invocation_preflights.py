@@ -35,7 +35,6 @@ from tests.support.capabilities.admission import (
     PROVIDER_PLUGIN_ID,
     RAISING_HANDLER_CALLER_PLUGIN_ID,
     RAISING_HANDLER_CAPABILITY_NAME,
-    RAISING_HANDLER_PROVIDER_PLUGIN_ID,
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
     activate_probe,
@@ -45,10 +44,9 @@ from tests.support.capabilities.admission import (
     grant_permission_gate,
     handlerless_home,
     initialized_permission_gate_home,
+    raising_handler_home,
     write_caller_fixture,
     write_provider_fixture,
-    write_raising_handler_caller_fixture,
-    write_raising_handler_provider_fixture,
 )
 from tests.support.http.local_server import (
     LocalHttpTestCase,
@@ -409,17 +407,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
         self.assertNotIn("plugin_source_root", response_repr)
 
     def test_preflight_endpoint_does_not_invoke_provider_handler(self) -> None:
-        root = self.new_root()
-        app_home = initialized_home(root)
-        plugin_source_root = root / "plugins"
-        write_raising_handler_provider_fixture(plugin_source_root)
-        write_raising_handler_caller_fixture(plugin_source_root)
-        install_enable_activate_plugin(
-            app_home, RAISING_HANDLER_PROVIDER_PLUGIN_ID, plugin_source_root
-        )
-        install_enable_activate_plugin(
-            app_home, RAISING_HANDLER_CALLER_PLUGIN_ID, plugin_source_root
-        )
+        app_home, plugin_source_root = raising_handler_home(self.new_root())
 
         with _mounted_client(app_home, plugin_source_root) as client:
             response = client.get(
