@@ -5,7 +5,6 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
@@ -59,6 +58,7 @@ from tests.support.computer.persistence.execution import (
     _rollback_then_report_unknown,
     _row_count,
 )
+from tests.support.substrate.home import initialized_home
 
 
 def _store(connection: sqlite3.Connection) -> SQLiteComputerExecutionStore:
@@ -88,10 +88,7 @@ def _fail_session_close():
 
 class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmpdir.cleanup)
-        self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_selected_core(self.app_home)
+        self.app_home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         with self._connection() as connection:
             self.startup_events = SQLiteEventStore(connection).list_events()
         self.approved, self.limits, self.policy, self.binding = _approved_challenge(self.app_home)
@@ -348,7 +345,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             self.assertEqual(_row_count(connection, "command_idempotency"), 0)
 
     def test_cli_t1_t2_never_create_idempotency_state(self) -> None:
-        cli_home = ensure_home(Path(self._tmpdir.name) / ".branespace-cli")
+        cli_home = ensure_home(self.app_home.parent / ".branespace-cli")
         initialize_selected_core(cli_home)
         approved, limits, policy, binding = _approved_challenge(
             cli_home,

@@ -56,6 +56,7 @@ from tests.support.computer.persistence.execution import (
     _prepared_challenge,
     _rollback_then_report_unknown,
 )
+from tests.support.substrate.home import initialized_home
 
 
 def _read_challenge(home: Path, challenge_id: str) -> ComputerSupervisedChallenge | None:
@@ -68,10 +69,7 @@ def _read_challenge(home: Path, challenge_id: str) -> ComputerSupervisedChalleng
 
 class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmpdir.cleanup)
-        self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_selected_core(self.app_home)
+        self.app_home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         (
             self.prepared,
             self.limits,
@@ -387,7 +385,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             start=1,
         ):
             with self.subTest(state=state):
-                home = ensure_home(Path(self._tmpdir.name) / f".branespace-denial-fault-{index}")
+                home = ensure_home(self.app_home.parent / f".branespace-denial-fault-{index}")
                 initialize_selected_core(home)
                 candidate, _, _, _ = _prepared_challenge()
 

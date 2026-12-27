@@ -3,12 +3,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.computer_executions.persistence import operations as persistence
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
@@ -38,14 +35,12 @@ from tests.support.computer.persistence.execution import (
     _response,
     _row_count,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmpdir.cleanup)
-        self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_selected_core(self.app_home)
+        self.app_home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         (
             self.approved,
             self.limits,
