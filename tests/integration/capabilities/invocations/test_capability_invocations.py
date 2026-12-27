@@ -28,7 +28,6 @@ from tests.support.capabilities.admission import (
     HIGH_PROVIDER_PLUGIN_ID,
     LOW_HANDLERLESS_CALLER_PLUGIN_ID,
     LOW_HANDLERLESS_CAPABILITY_NAME,
-    LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
@@ -37,10 +36,9 @@ from tests.support.capabilities.admission import (
     activate_probe,
     event_types,
     grant_keys,
+    handlerless_home,
     lifecycle_states,
     write_caller_fixture,
-    write_low_risk_handlerless_caller_fixture,
-    write_low_risk_handlerless_provider_fixture,
     write_provider_fixture,
 )
 from tests.support.capabilities.invocation import (
@@ -430,21 +428,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertIsNone(unavailable.response_envelope)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_low_risk_handlerless_provider_fixture(plugin_source_root)
-            write_low_risk_handlerless_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                LOW_HANDLERLESS_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = handlerless_home(Path(tmpdir))
             handler_missing = invoke_capability_provider(
                 storage_provider=pinned_sqlite_provider(app_home),
                 home=app_home,

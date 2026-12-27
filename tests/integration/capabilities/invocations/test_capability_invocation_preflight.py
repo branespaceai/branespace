@@ -35,7 +35,6 @@ from tests.support.capabilities.admission import (
     LOW_HANDLERLESS_CALLER_PLUGIN_ID,
     LOW_HANDLERLESS_CAPABILITY_NAME,
     LOW_HANDLERLESS_PROVIDER_ID,
-    LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
     LOW_RISK_REASON,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
@@ -49,12 +48,11 @@ from tests.support.capabilities.admission import (
     activate_probe,
     event_types,
     grant_keys,
+    handlerless_home,
     high_risk_inputs,
     lifecycle_states,
     remove_canonical_grant_projection,
     write_broken_runtime_fixture,
-    write_low_risk_handlerless_caller_fixture,
-    write_low_risk_handlerless_provider_fixture,
     write_raising_handler_caller_fixture,
     write_raising_handler_provider_fixture,
 )
@@ -297,21 +295,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_handlerless_low_risk_selected_provider_is_handler_missing(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_low_risk_handlerless_provider_fixture(plugin_source_root)
-            write_low_risk_handlerless_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                LOW_HANDLERLESS_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
+            app_home, plugin_source_root = handlerless_home(Path(tmpdir))
 
             result = _inspect(
                 app_home,

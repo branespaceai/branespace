@@ -31,7 +31,6 @@ from tests.support.capabilities.admission import (
     HIGH_RISK_REASON,
     LOW_HANDLERLESS_CALLER_PLUGIN_ID,
     LOW_HANDLERLESS_CAPABILITY_NAME,
-    LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
     LOW_RISK_REASON,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
@@ -41,10 +40,9 @@ from tests.support.capabilities.admission import (
     activate_probe,
     event_types,
     grant_keys,
+    handlerless_home,
     high_risk_inputs,
     lifecycle_states,
-    write_low_risk_handlerless_caller_fixture,
-    write_low_risk_handlerless_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
@@ -299,13 +297,7 @@ class CapabilityInvocationEnvelopePreparationTests(unittest.TestCase):
 
     def test_non_ready_preflight_states_do_not_produce_request_envelope(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_low_risk_handlerless_provider_fixture(plugin_source_root)
-            write_low_risk_handlerless_caller_fixture(plugin_source_root)
-            for plugin_id in (LOW_HANDLERLESS_PROVIDER_PLUGIN_ID, LOW_HANDLERLESS_CALLER_PLUGIN_ID):
-                install_enable_activate_plugin(app_home, plugin_id, plugin_source_root)
+            app_home, plugin_source_root = handlerless_home(Path(tmpdir))
 
             result = _prepare(
                 app_home,

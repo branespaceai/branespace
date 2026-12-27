@@ -198,6 +198,11 @@ def activate_diagnostic_providers(home: Path, source: Path, count: int) -> tuple
     for plugin_id, provider_id in zip(plugin_ids, provider_ids, strict=True):
         write_provider_fixture(source, plugin_id, provider_id)
 
+    _activate_fixture_plugins(home, source, plugin_ids)
+    return provider_ids
+
+
+def _activate_fixture_plugins(home: Path, source: Path, plugin_ids: tuple[str, ...]) -> None:
     # Share only the storage selection. Each command still opens its own session.
     with select_core_storage(home) as selected:
         config = selected.plugin_configuration_storage()
@@ -211,7 +216,6 @@ def activate_diagnostic_providers(home: Path, source: Path, count: int) -> tuple
             )
             if not result.activated:
                 raise AssertionError(f"{plugin_id}: {result.failure_code}")
-    return provider_ids
 
 
 def write_provider_fixture(
@@ -220,6 +224,7 @@ def write_provider_fixture(
     provider_id: str,
     *,
     capability_name: str = HIGH_CAPABILITY_NAME,
+    risk_class: str = "high",
 ) -> Path:
     module_name = plugin_id.rsplit(".", 1)[-1]
     plugin_dir = source_root / module_name
@@ -228,7 +233,7 @@ def write_provider_fixture(
         plugin_dir,
         plugin_id=plugin_id,
         entrypoint=f"{module_name}:register",
-        provides=[{"name": capability_name, "risk_class": "high"}],
+        provides=[{"name": capability_name, "risk_class": risk_class}],
         requires=[],
     )
     (plugin_dir / f"{module_name}.py").write_text(
@@ -241,7 +246,7 @@ def write_provider_fixture(
                 "    context.provide_capability(",
                 f"        provider_id={provider_id!r},",
                 f"        capability_name={capability_name!r},",
-                "        risk_class='high',",
+                f"        risk_class={risk_class!r},",
                 "    )",
                 "",
             )
@@ -251,16 +256,21 @@ def write_provider_fixture(
     return plugin_dir / "plugin.json"
 
 
-def write_caller_fixture(source_root: Path) -> Path:
-    module_name = HIGH_CALLER_PLUGIN_ID.rsplit(".", 1)[-1]
+def write_caller_fixture(
+    source_root: Path,
+    *,
+    plugin_id: str = HIGH_CALLER_PLUGIN_ID,
+    capability_name: str = HIGH_CAPABILITY_NAME,
+) -> Path:
+    module_name = plugin_id.rsplit(".", 1)[-1]
     plugin_dir = source_root / module_name
     plugin_dir.mkdir(parents=True)
     _write_manifest(
         plugin_dir,
-        plugin_id=HIGH_CALLER_PLUGIN_ID,
+        plugin_id=plugin_id,
         entrypoint=f"{module_name}:register",
         provides=[],
-        requires=[HIGH_CAPABILITY_NAME],
+        requires=[capability_name],
     )
     (plugin_dir / f"{module_name}.py").write_text(
         INERT_CALLER_SOURCE,
@@ -282,51 +292,25 @@ def write_broken_runtime_fixture(source_root: Path) -> Path:
     return plugin_dir / "plugin.json"
 
 
-def write_low_risk_handlerless_provider_fixture(source_root: Path) -> Path:
-    plugin_dir = source_root / "low_handlerless_provider"
-    module_name = "low_handlerless_provider"
-    _write_manifest(
-        plugin_dir,
-        plugin_id=LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
-        entrypoint=f"{module_name}:register",
-        provides=[{"name": LOW_HANDLERLESS_CAPABILITY_NAME, "risk_class": "low"}],
-        requires=[],
+def handlerless_home(root: Path) -> tuple[Path, Path]:
+    home = initialized_home(root)
+    source = root / "plugins"
+    write_provider_fixture(
+        source,
+        LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
+        LOW_HANDLERLESS_PROVIDER_ID,
+        capability_name=LOW_HANDLERLESS_CAPABILITY_NAME,
+        risk_class="low",
     )
-    (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    context.provide_capability(",
-                f"        provider_id={LOW_HANDLERLESS_PROVIDER_ID!r},",
-                f"        capability_name={LOW_HANDLERLESS_CAPABILITY_NAME!r},",
-                "        risk_class='low',",
-                "    )",
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
-    return plugin_dir / "plugin.json"
-
-
-def write_low_risk_handlerless_caller_fixture(source_root: Path) -> Path:
-    plugin_dir = source_root / "low_handlerless_caller"
-    module_name = "low_handlerless_caller"
-    _write_manifest(
-        plugin_dir,
+    write_caller_fixture(
+        source,
         plugin_id=LOW_HANDLERLESS_CALLER_PLUGIN_ID,
-        entrypoint=f"{module_name}:register",
-        provides=[],
-        requires=[LOW_HANDLERLESS_CAPABILITY_NAME],
+        capability_name=LOW_HANDLERLESS_CAPABILITY_NAME,
     )
-    (plugin_dir / f"{module_name}.py").write_text(
-        INERT_CALLER_SOURCE,
-        encoding="utf-8",
+    _activate_fixture_plugins(
+        home, source, (LOW_HANDLERLESS_PROVIDER_PLUGIN_ID, LOW_HANDLERLESS_CALLER_PLUGIN_ID)
     )
-    return plugin_dir / "plugin.json"
+    return home, source
 
 
 def write_raising_handler_provider_fixture(source_root: Path) -> Path:

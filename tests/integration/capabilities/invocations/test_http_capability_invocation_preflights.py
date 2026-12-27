@@ -25,7 +25,6 @@ from tests.support.capabilities.admission import (
     LOW_HANDLERLESS_CALLER_PLUGIN_ID,
     LOW_HANDLERLESS_CAPABILITY_NAME,
     LOW_HANDLERLESS_PROVIDER_ID,
-    LOW_HANDLERLESS_PROVIDER_PLUGIN_ID,
     LOW_RISK_REASON,
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
@@ -44,10 +43,9 @@ from tests.support.capabilities.admission import (
     event_types,
     grant_and_revoke_permission_gate,
     grant_permission_gate,
+    handlerless_home,
     initialized_permission_gate_home,
     write_caller_fixture,
-    write_low_risk_handlerless_caller_fixture,
-    write_low_risk_handlerless_provider_fixture,
     write_provider_fixture,
     write_raising_handler_caller_fixture,
     write_raising_handler_provider_fixture,
@@ -263,17 +261,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
         self.assertFalse(app_home.exists())
 
     def test_preflight_endpoint_reports_handler_missing(self) -> None:
-        root = self.new_root()
-        app_home = initialized_home(root)
-        plugin_source_root = root / "plugins"
-        write_low_risk_handlerless_provider_fixture(plugin_source_root)
-        write_low_risk_handlerless_caller_fixture(plugin_source_root)
-        install_enable_activate_plugin(
-            app_home, LOW_HANDLERLESS_PROVIDER_PLUGIN_ID, plugin_source_root
-        )
-        install_enable_activate_plugin(
-            app_home, LOW_HANDLERLESS_CALLER_PLUGIN_ID, plugin_source_root
-        )
+        app_home, plugin_source_root = handlerless_home(self.new_root())
 
         with _mounted_client(app_home, plugin_source_root) as client:
             response = client.get(
