@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from copy import deepcopy
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import UUID
@@ -22,27 +23,6 @@ from branespace.kernel.domain.extensions.plugin_views import (
 
 
 class PluginViewTypeTests(unittest.TestCase):
-    def test_legacy_declaration_digests_are_unchanged(self) -> None:
-        one = view_declaration()
-        two = PluginViewTypeDeclaration(
-            view_type_id="fixture.workspace.view.v2",
-            title=one.title,
-            description=one.description,
-            script_path=one.script_path,
-            record_access=one.record_access,
-            style_path=one.style_path,
-            bridge_version=2,
-            placement="system.module",
-        )
-        for declaration, digest in (
-            (one, "sha256:c31c7323c98cc3444296fccb6335acbb5308262262bf168b4a854880648f03f9"),
-            (two, "sha256:38fd4e2f75fa0db5a99e02777c59cd3bc3581f07102da6a324544609039ea147"),
-        ):
-            with self.subTest(bridge_version=declaration.bridge_version):
-                self.assertEqual(
-                    view_type_declaration_digest("ai.branespace.fixture.views", declaration), digest
-                )
-
     def test_declarations_normalize_set_like_access_and_operations(self) -> None:
         declaration = PluginViewTypeDeclaration(
             view_type_id="fixture.workspace.view.v1",
@@ -101,55 +81,33 @@ class PluginViewTypeTests(unittest.TestCase):
         )
 
     def test_declaration_digest_binds_plugin_and_normalized_meaning(self) -> None:
+        plugin = "ai.branespace.fixture.views"
         declaration = view_declaration()
-        equivalent = PluginViewTypeDeclaration(
-            view_type_id="fixture.workspace.view.v1",
-            title="Fixture workspace",
-            description="Browse fixture entries.",
-            script_path="web/workspace.js",
-            style_path="web/workspace.css",
-            record_access=(
-                PluginViewRecordAccessDeclaration(
-                    record_type_id="fixture.entry.v1",
-                    operations=("read", "query"),
-                ),
-            ),
-        )
-        changed = PluginViewTypeDeclaration(
-            view_type_id="fixture.workspace.view.v1",
-            title="Changed workspace",
-            description="Browse fixture entries.",
-            script_path="web/workspace.js",
-            style_path="web/workspace.css",
-            record_access=declaration.record_access,
-        )
-
-        digest = view_type_declaration_digest(
-            "ai.branespace.fixture.views",
+        digest = view_type_declaration_digest(plugin, declaration)
+        v2 = replace(
             declaration,
+            view_type_id="fixture.workspace.view.v2",
+            bridge_version=2,
+            placement="system.module",
         )
+        with self.subTest(bridge_version=1):
+            self.assertEqual(
+                digest, "sha256:c31c7323c98cc3444296fccb6335acbb5308262262bf168b4a854880648f03f9"
+            )
+        with self.subTest(bridge_version=2):
+            self.assertEqual(
+                view_type_declaration_digest(plugin, v2),
+                "sha256:38fd4e2f75fa0db5a99e02777c59cd3bc3581f07102da6a324544609039ea147",
+            )
 
-        self.assertEqual(
-            digest,
-            view_type_declaration_digest(
-                "ai.branespace.fixture.views",
-                equivalent,
-            ),
-        )
+        access = replace(declaration.record_access[0], operations=("read", "query"))
+        equivalent = replace(declaration, record_access=(access,))
+        changed = replace(declaration, title="Changed workspace")
+        self.assertEqual(digest, view_type_declaration_digest(plugin, equivalent))
         self.assertNotEqual(
-            digest,
-            view_type_declaration_digest(
-                "ai.branespace.fixture.other",
-                equivalent,
-            ),
+            digest, view_type_declaration_digest("ai.branespace.fixture.other", equivalent)
         )
-        self.assertNotEqual(
-            digest,
-            view_type_declaration_digest(
-                "ai.branespace.fixture.views",
-                changed,
-            ),
-        )
+        self.assertNotEqual(digest, view_type_declaration_digest(plugin, changed))
         self.assertEqual(validate_view_type_declaration_digest(digest), digest)
 
     def test_v2_requires_same_plugin_exact_provided_contract_and_preserves_v1_grammar(self):
