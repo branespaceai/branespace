@@ -37,143 +37,97 @@ class CapabilityRoutePolicyTests(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(CapabilityRouteValidationError):
                 CapabilityRouteRequest(**kwargs)  # type: ignore[arg-type]
 
-    def test_no_provider_returns_none_route(self) -> None:
-        decision = CapabilityRoutePolicy(registry_with()).decide(
-            CapabilityRouteRequest(capability_name="model.infer")
+    def test_routes_without_a_selection(self) -> None:
+        model = "model.infer"
+        local = ProviderSpec("models.local.default", "models.local", model)
+        zed = ProviderSpec("provider.zed", "models.zed", model, RiskClass.HIGH)
+        alpha = ProviderSpec("provider.alpha", "models.alpha", model)
+        browser = ProviderSpec(
+            "browser.local.default", "browser.local", "browser.navigate", RiskClass.HIGH
         )
-
-        self.assertIs(decision.state, CapabilityRouteState.NONE)
-        self.assertEqual(decision.reason, "capability has no active providers.")
-        self.assertEqual(decision.capability_name, "model.infer")
-        self.assertIsNone(decision.requested_provider_id)
-        self.assertEqual(decision.provider_count, 0)
-        self.assertIsNone(decision.selected_provider)
-        self.assertEqual(decision.providers, ())
-
-    def test_one_provider_without_explicit_provider_id_returns_selected_route(self) -> None:
-        registry = registry_with(
-            ProviderSpec(
-                "models.local.default",
-                plugin_id="models.local",
-                capability="model.infer",
-                risk_class=RiskClass.MEDIUM,
-            )
-        )
-
-        decision = CapabilityRoutePolicy(registry).decide(
-            CapabilityRouteRequest(capability_name="model.infer")
-        )
-
-        self.assertIs(decision.state, CapabilityRouteState.SELECTED)
-        self.assertEqual(decision.reason, "exactly one provider matched capability.")
-        self.assertEqual(decision.provider_count, 1)
-        self.assertIsNotNone(decision.selected_provider)
-        self.assertEqual(decision.selected_provider.provider_id, "models.local.default")
-        self.assertEqual(decision.selected_provider.provider_plugin_id, "models.local")
-        self.assertEqual(decision.selected_provider.capability_name, "model.infer")
-        self.assertEqual(decision.selected_provider.risk_class, "medium")
-        self.assertEqual(decision.providers, (decision.selected_provider,))
-
-    def test_multiple_providers_without_explicit_provider_id_returns_ambiguous_route(
-        self,
-    ) -> None:
-        registry = registry_with(
-            ProviderSpec(
-                "provider.zed",
-                plugin_id="models.zed",
-                capability="model.infer",
-                risk_class=RiskClass.HIGH,
+        for state, specs, requested, candidates, reason in (
+            (CapabilityRouteState.NONE, (), None, (), "capability has no active providers."),
+            (
+                CapabilityRouteState.AMBIGUOUS,
+                (zed, alpha),
+                None,
+                ("provider.alpha", "provider.zed"),
+                "capability has multiple active providers.",
             ),
-            ProviderSpec("provider.alpha", plugin_id="models.alpha", capability="model.infer"),
-        )
-
-        decision = CapabilityRoutePolicy(registry).decide(
-            CapabilityRouteRequest(capability_name="model.infer")
-        )
-
-        self.assertIs(decision.state, CapabilityRouteState.AMBIGUOUS)
-        self.assertEqual(decision.reason, "capability has multiple active providers.")
-        self.assertEqual(decision.provider_count, 2)
-        self.assertIsNone(decision.selected_provider)
-        self.assertEqual(
-            tuple(provider.provider_id for provider in decision.providers),
-            ("provider.alpha", "provider.zed"),
-        )
-
-    def test_explicit_provider_id_selects_matching_provider(self) -> None:
-        registry = registry_with(
-            ProviderSpec(
-                "models.local.default", plugin_id="models.local", capability="model.infer"
+            (
+                CapabilityRouteState.INVALID_PROVIDER,
+                (local,),
+                "missing.provider",
+                ("models.local.default",),
+                "requested provider is not active.",
             ),
-            ProviderSpec(
-                "models.hosted.default",
-                plugin_id="models.hosted",
-                capability="model.infer",
-                risk_class=RiskClass.MEDIUM,
-            ),
-        )
-
-        decision = CapabilityRoutePolicy(registry).decide(
-            CapabilityRouteRequest(
-                capability_name="model.infer",
-                provider_id="models.hosted.default",
-            )
-        )
-
-        self.assertIs(decision.state, CapabilityRouteState.SELECTED)
-        self.assertEqual(decision.reason, "explicit provider matched capability.")
-        self.assertEqual(decision.requested_provider_id, "models.hosted.default")
-        self.assertEqual(decision.provider_count, 2)
-        self.assertIsNotNone(decision.selected_provider)
-        self.assertEqual(decision.selected_provider.provider_id, "models.hosted.default")
-        self.assertEqual(decision.selected_provider.provider_plugin_id, "models.hosted")
-        self.assertEqual(decision.selected_provider.capability_name, "model.infer")
-        self.assertEqual(decision.selected_provider.risk_class, "medium")
-
-    def test_unknown_explicit_provider_id_returns_invalid_provider_route(self) -> None:
-        registry = registry_with(
-            ProviderSpec("models.local.default", plugin_id="models.local", capability="model.infer")
-        )
-
-        decision = CapabilityRoutePolicy(registry).decide(
-            CapabilityRouteRequest(
-                capability_name="model.infer",
-                provider_id="missing.provider",
-            )
-        )
-
-        self.assertIs(decision.state, CapabilityRouteState.INVALID_PROVIDER)
-        self.assertEqual(decision.reason, "requested provider is not active.")
-        self.assertEqual(decision.provider_count, 1)
-        self.assertIsNone(decision.selected_provider)
-
-    def test_explicit_provider_id_for_another_capability_returns_mismatch_route(self) -> None:
-        registry = registry_with(
-            ProviderSpec(
-                "models.local.default", plugin_id="models.local", capability="model.infer"
-            ),
-            ProviderSpec(
+            (
+                CapabilityRouteState.CAPABILITY_MISMATCH,
+                (local, browser),
                 "browser.local.default",
-                plugin_id="browser.local",
-                capability="browser.navigate",
-                risk_class=RiskClass.HIGH,
+                ("models.local.default",),
+                "requested provider does not provide requested capability.",
             ),
-        )
+        ):
+            with self.subTest(state=state):
+                request = (
+                    CapabilityRouteRequest(model)
+                    if requested is None
+                    else CapabilityRouteRequest(model, requested)
+                )
+                decision = CapabilityRoutePolicy(registry_with(*specs)).decide(request)
+                self.assertIs(decision.state, state)
+                self.assertEqual(decision.reason, reason)
+                self.assertEqual(decision.capability_name, model)
+                if requested is None:
+                    self.assertIsNone(decision.requested_provider_id)
+                else:
+                    self.assertEqual(decision.requested_provider_id, requested)
+                self.assertIsNone(decision.selected_provider)
+                self.assertEqual(decision.provider_count, len(candidates))
+                self.assertEqual(tuple(p.provider_id for p in decision.providers), candidates)
+                if not candidates:
+                    self.assertEqual(decision.providers, ())
 
-        decision = CapabilityRoutePolicy(registry).decide(
-            CapabilityRouteRequest(
-                capability_name="model.infer",
-                provider_id="browser.local.default",
-            )
-        )
-
-        self.assertIs(decision.state, CapabilityRouteState.CAPABILITY_MISMATCH)
-        self.assertEqual(
-            decision.reason,
-            "requested provider does not provide requested capability.",
-        )
-        self.assertEqual(decision.provider_count, 1)
-        self.assertIsNone(decision.selected_provider)
+    def test_single_and_explicit_provider_selection(self) -> None:
+        model = "model.infer"
+        local = ProviderSpec("models.local.default", "models.local", model, RiskClass.MEDIUM)
+        hosted = ProviderSpec("models.hosted.default", "models.hosted", model, RiskClass.MEDIUM)
+        for request, specs, expected, reason in (
+            (
+                CapabilityRouteRequest(model),
+                (local,),
+                local,
+                "exactly one provider matched capability.",
+            ),
+            (
+                CapabilityRouteRequest(model, "models.hosted.default"),
+                (ProviderSpec("models.local.default", "models.local", model), hosted),
+                hosted,
+                "explicit provider matched capability.",
+            ),
+        ):
+            with self.subTest(requested=request.provider_id):
+                decision = CapabilityRoutePolicy(registry_with(*specs)).decide(request)
+                self.assertIs(decision.state, CapabilityRouteState.SELECTED)
+                self.assertEqual(decision.reason, reason)
+                self.assertEqual(decision.capability_name, model)
+                self.assertEqual(decision.provider_count, len(specs))
+                selected = decision.selected_provider
+                self.assertIsNotNone(selected)
+                self.assertEqual(selected.provider_id, expected.provider_id)
+                self.assertEqual(selected.provider_plugin_id, expected.plugin_id)
+                self.assertEqual(selected.capability_name, model)
+                self.assertEqual(selected.risk_class, "medium")
+                if request.provider_id is None:
+                    self.assertIsNone(decision.requested_provider_id)
+                    self.assertEqual(decision.providers, (selected,))
+                else:
+                    self.assertEqual(decision.requested_provider_id, "models.hosted.default")
+                    self.assertEqual(
+                        tuple(p.provider_id for p in decision.providers),
+                        ("models.hosted.default", "models.local.default"),
+                    )
 
 
 if __name__ == "__main__":
