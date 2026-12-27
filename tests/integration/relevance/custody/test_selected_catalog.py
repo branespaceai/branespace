@@ -75,6 +75,7 @@ from tests.integration.relevance.federation.test_http import (
 )
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
+from tests.support.substrate.home import initialized_home
 from tests.unit.app.services.relevance._route_fixtures import mounted_runtime, runtime_support
 
 
@@ -438,8 +439,7 @@ class SQLiteSelectedCatalogTests(SelectedCatalogContract, unittest.TestCase):
         SQLiteSelectedRecordTests.prepare_record_schema(self)
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        selection.initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(selection.conversation_storage_scope(self.home))
 
 
