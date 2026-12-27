@@ -155,6 +155,10 @@ class PermissionRecoveryCommandTests(unittest.TestCase):
         result = recover_cli(home, actor_id="local-user")
         self._assert_recovered(home, before, result, previous="absent", actor="local-user")
 
+        with self.subTest("duplicate recovery"), self._unchanged(home):
+            duplicate = recover_cli(home, actor_id="local-user")
+            self._assert_refused(duplicate, "active", reason="permission already admitted")
+
     def test_local_http_permission_gate_recovery_before_grant_creates_active_grant(
         self,
     ) -> None:
@@ -162,6 +166,10 @@ class PermissionRecoveryCommandTests(unittest.TestCase):
         before = event_types(home)
         result = recover_http(home)
         self._assert_recovered(home, before, result, previous="absent", actor=None)
+
+        with self.subTest("duplicate recovery"), self._unchanged(home):
+            duplicate = recover_http(home)
+            self._assert_refused(duplicate, "active", reason="permission already admitted")
 
     def test_permission_gate_recovery_makes_promptability_not_promptable_active(self) -> None:
         home = initialized_permission_gate_home(self.tmpdir)
@@ -175,24 +183,6 @@ class PermissionRecoveryCommandTests(unittest.TestCase):
         self.assertEqual(result.preflight_state, "ready")
         self.assertEqual(result.admission_state, "admitted")
         self.assertTrue(result.permission_allowed)
-
-    def test_permission_gate_duplicate_recovery_after_absent_recovery_does_not_mutate(
-        self,
-    ) -> None:
-        home = initialized_permission_gate_home(self.tmpdir)
-        recover_cli(home, actor_id="local-user")
-        with self._unchanged(home):
-            result = recover_cli(home, actor_id="local-user")
-            self._assert_refused(result, "active", reason="permission already admitted")
-
-    def test_local_http_permission_gate_duplicate_recovery_after_absent_recovery_does_not_mutate(
-        self,
-    ) -> None:
-        home = initialized_permission_gate_home(self.tmpdir)
-        recover_http(home)
-        with self._unchanged(home):
-            result = recover_http(home)
-            self._assert_refused(result, "active", reason="permission already admitted")
 
     def test_permission_gate_recovery_after_revoke_reactivates_grant(self) -> None:
         home = initialized_permission_gate_home(self.tmpdir)
