@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import closing
 from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
@@ -22,6 +23,7 @@ ACKNOWLEDGE = "/api/v1/operational-status/reporting-gap/acknowledge"
 AUTHORIZATION = {"Authorization": "Bearer operational-test"}
 COMMAND = {"action_id": "inspect", "expected_revision": 2, "request_id": "request-1"}
 DEFAULT_VERIFIER = object()
+_ROUTES = (("GET", STATUS), ("GET", HISTORY), ("POST", ACTION), ("POST", ACKNOWLEDGE))
 
 
 class HttpOperationalTests(unittest.TestCase):
@@ -83,16 +85,12 @@ class HttpOperationalTests(unittest.TestCase):
         self.assertEqual(response.json()["failure"]["status"], "outcome_unknown")
 
     def test_all_routes_require_exactly_one_authorization_header_before_parsing(self):
+        endpoint = _endpoint()
+        client = self.enterContext(closing(_client(endpoint)))
         for headers in ({}, [("Authorization", "one"), ("Authorization", "two")]):
-            for method, path in (
-                ("GET", STATUS),
-                ("GET", HISTORY),
-                ("POST", ACTION),
-                ("POST", ACKNOWLEDGE),
-            ):
+            for method, path in _ROUTES:
                 with self.subTest(method=method, path=path, headers=headers):
-                    endpoint = _endpoint()
-                    response = _client(endpoint).request(
+                    response = client.request(
                         method, path + "?private-sentinel=bad", headers=headers, content="broken"
                     )
                     self.assertEqual(response.status_code, 401, response.text)
@@ -106,22 +104,18 @@ class HttpOperationalTests(unittest.TestCase):
             (None, 503),
             (FakeAuthorityVerifier(authority_scope=None), 503),
         ):
-            for method, path in (
-                ("GET", STATUS),
-                ("GET", HISTORY),
-                ("POST", ACTION),
-                ("POST", ACKNOWLEDGE),
-            ):
+            endpoint = _endpoint()
+            client = self.enterContext(closing(_client(endpoint, verifier=verifier)))
+            for method, path in _ROUTES:
                 with self.subTest(method=method, path=path, verifier=verifier):
-                    endpoint = _endpoint()
-                    response = _client(endpoint, verifier=verifier).request(
-                        method, path, headers=AUTHORIZATION, json=COMMAND
-                    )
+                    response = client.request(method, path, headers=AUTHORIZATION, json=COMMAND)
                     self.assertEqual(response.status_code, expected, response.text)
                     self.assertEqual(response.headers["cache-control"], "no-store")
                     self.assertEqual(endpoint.mock_calls, [])
 
     def test_read_queries_are_bounded_closed_and_reject_duplicates(self):
+        endpoint = _endpoint()
+        client = self.enterContext(closing(_client(endpoint)))
         for query in (
             "limit=0",
             "limit=101",
@@ -138,14 +132,15 @@ class HttpOperationalTests(unittest.TestCase):
         ):
             for path in (STATUS, HISTORY):
                 with self.subTest(path=path, query=query):
-                    endpoint = _endpoint()
-                    response = _client(endpoint).get(path + "?" + query, headers=AUTHORIZATION)
+                    response = client.get(path + "?" + query, headers=AUTHORIZATION)
                     self.assertEqual(response.status_code, 422, response.text)
                     self.assertEqual(response.headers["cache-control"], "no-store")
                     self.assertNotIn("private-sentinel", response.text)
                     self.assertEqual(endpoint.mock_calls, [])
 
     def test_cursor_and_identity_validation_precedes_the_endpoint(self):
+        endpoint = _endpoint()
+        client = self.enterContext(closing(_client(endpoint)))
         for path in (
             HISTORY + "?after=not-a-sequence",
             HISTORY + "?after=-1",
@@ -154,8 +149,7 @@ class HttpOperationalTests(unittest.TestCase):
             HISTORY.replace("failure-1", "invalid%20identity"),
         ):
             with self.subTest(path=path):
-                endpoint = _endpoint()
-                response = _client(endpoint).get(path, headers=AUTHORIZATION)
+                response = client.get(path, headers=AUTHORIZATION)
                 self.assertEqual(response.status_code, 422, response.text)
                 self.assertEqual(endpoint.mock_calls, [])
 
