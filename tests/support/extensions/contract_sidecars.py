@@ -12,15 +12,10 @@ from typing import Any
 from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
-from branespace.app.runtime.storage.selection import (
-    conversation_storage_scope,
-    initialize_selected_core,
-)
 from branespace.app.services.extensions.runtime.loading.runtime_loading import (
     inspect_plugin_runtime_loading,
     load_plugin_runtime_providers,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -37,7 +32,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, pinned_sqlite_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CAPABILITY_NAME = "fixture.execute"
@@ -81,13 +76,10 @@ class IdentityValue:
 
 class RuntimeFixture:
     def __init__(self, root: Path, *, include_steward: bool = True) -> None:
-        self.app_home = ensure_home(root / ".branespace")
         self.plugin_root = root / "plugins"
         self.plugin_root.mkdir(parents=True)
-        initialize_selected_core(self.app_home)
-        with conversation_storage_scope(self.app_home) as selected:
-            history = selected.runtime_catalog_facts().history
-        self.storage_provider = sqlite_storage_provider(self.app_home, expected_history=history)
+        self.app_home = initialized_home(root)
+        self.storage_provider = pinned_sqlite_provider(self.app_home)
         steward_data = steward_manifest_data()
         steward_manifest = PluginManifest.from_source_mapping(steward_data)
         self.contract_digest = capability_contract_digest(
