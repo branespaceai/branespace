@@ -29,7 +29,6 @@ from .profile_scoped_plan_admission_support import (
     MODEL_INFERENCE_COMPOSITE_SINGLE_HOP_EXECUTION_PROFILE,
     MODEL_PROVIDER_PLUGIN_ID,
     Any,
-    Callable,
     MemoryLimitsProfile,
     MemoryOperationPlanError,
     MemoryPolicyProfile,
@@ -274,59 +273,51 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
             "authority",
             "handler_callable",
         )
-        for replacement_kind in replacement_kinds:
-            with (
-                self.subTest(replacement_kind=replacement_kind),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                root = Path(tmpdir)
-                with _retention_fixture(root) as fixture:
-                    retention = _pin_retention_dependency(fixture)
-                    selections = _retention_selections(retention)
-                    lease = _begin_pin_observe(fixture, selections)
-                    drift = _equal_retention_route_reference_replacement(
-                        fixture,
-                        replacement_kind=replacement_kind,
-                    )
-                    options_resolver = _selected_embedding_options_resolver(fixture)
-                    original_options = object.__getattribute__(options_resolver, "resolver")
-                    callback_count = 0
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with _retention_fixture(root) as fixture:
+            logs = (
+                fixture.pin.memory_handler_log,
+                fixture.pin.model_handler_log,
+                root / "profile-retention-model-calls.log",
+            )
+            before = _durable_effect_counts(fixture.pin.app_home)
+            for replacement_kind in replacement_kinds:
+                with self.subTest(replacement_kind=replacement_kind):
+                    self._assert_retention_drift_denied(fixture, replacement_kind)
+                    self.assertEqual(_durable_effect_counts(fixture.pin.app_home), before)
+                    self.assertEqual([log for log in logs if log.exists()], [])
 
-                    def make_drift_during_options(
-                        drift_control: _DriftControl,
-                        resolver: Callable[..., Any],
-                    ) -> Callable[[object, object], object]:
-                        def drift_during_options(query: object, context: object) -> object:
-                            nonlocal callback_count
-                            callback_count += 1
-                            drift_control.mutate()
-                            return resolver(query, context)
+        self.assertEqual([log for log in logs if log.exists()], [])
 
-                        return drift_during_options
+    def _assert_retention_drift_denied(self, fixture, replacement_kind: str) -> None:
+        selections = _retention_selections(_pin_retention_dependency(fixture))
+        lease = _begin_pin_observe(fixture, selections)
+        drift = _equal_retention_route_reference_replacement(
+            fixture, replacement_kind=replacement_kind
+        )
+        options = _selected_embedding_options_resolver(fixture)
+        original = object.__getattribute__(options, "resolver")
+        callback_count = 0
 
-                    object.__setattr__(
-                        options_resolver,
-                        "resolver",
-                        make_drift_during_options(drift, original_options),
-                    )
-                    admitted = None
-                    try:
-                        with self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised:
-                            admitted = _admit_retention_observe(fixture, selections, lease)
-                    finally:
-                        drift.restore()
-                        object.__setattr__(options_resolver, "resolver", original_options)
-                        if admitted is not None:
-                            admitted._revoke()
+        def drift_during_options(query: object, context: object) -> object:
+            nonlocal callback_count
+            callback_count += 1
+            drift.mutate()
+            return original(query, context)
 
-                self.assertEqual(
-                    str(raised.exception),
-                    "Memory active-generation pin unavailable.",
-                )
-                self.assertEqual(callback_count, 1)
-                self.assertFalse(fixture.pin.memory_handler_log.exists())
-                self.assertFalse(fixture.pin.model_handler_log.exists())
-                self.assertFalse((root / "profile-retention-model-calls.log").exists())
+        admitted = None
+        object.__setattr__(options, "resolver", drift_during_options)
+        try:
+            with self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised:
+                admitted = _admit_retention_observe(fixture, selections, lease)
+        finally:
+            drift.restore()
+            object.__setattr__(options, "resolver", original)
+            if admitted is not None:
+                admitted._revoke()
+
+        self.assertEqual(str(raised.exception), "Memory active-generation pin unavailable.")
+        self.assertEqual(callback_count, 1)
 
     def test_retention_drift_denies_before_memory_resolver_callback(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -606,37 +597,21 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
     def test_embedding_callback_cannot_replace_exact_memory_route_references(
         self,
     ) -> None:
-        for replacement_kind in (
-            "provider",
-            "activation",
-            "sidecar",
-            "load_result",
-            "handler",
-        ):
-            with (
-                self.subTest(replacement_kind=replacement_kind),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                with mounted_fixture(_build_profile_pin_fixture, root=tmpdir) as fixture:
-                    pin_fixtures._insert_active_generation(fixture.pin)
+        with mounted_fixture(_build_profile_pin_fixture) as fixture:
+            pin_fixtures._insert_active_generation(fixture.pin)
+            before = _durable_effect_counts(fixture.pin.app_home)
+            for replacement_kind in ("provider", "activation", "sidecar", "load_result", "handler"):
+                with self.subTest(replacement_kind=replacement_kind):
                     replacement = _equal_memory_route_reference_replacement(
-                        fixture,
-                        replacement_kind=replacement_kind,
-                    )
-                    original_embedding_resolver = (
-                        _resolve_profile_scoped_model_embedding_operation_binding
+                        fixture, replacement_kind=replacement_kind
                     )
                     callback_count = 0
 
                     def resolve_then_replace(
-                        _replacement: _DriftControl = replacement,
-                        _original_embedding_resolver: Callable[..., Any] = (
-                            original_embedding_resolver
-                        ),
-                        **kwargs: object,
+                        _replacement: _DriftControl = replacement, **kwargs: Any
                     ) -> object:
                         nonlocal callback_count
-                        result = _original_embedding_resolver(**kwargs)
+                        result = _resolve_profile_scoped_model_embedding_operation_binding(**kwargs)
                         callback_count += 1
                         _replacement.mutate()
                         return result
@@ -644,7 +619,8 @@ class MemoryProfileScopedPlanAdmissionEmbeddingCases:
                     self._assert_recall_drift_denied(
                         fixture, resolve_then_replace, replacement.restore
                     )
-                self.assertEqual(callback_count, 1)
+                    self.assertEqual(callback_count, 1)
+                    self.assertEqual(_durable_effect_counts(fixture.pin.app_home), before)
 
     def _assert_recall_drift_denied(self, fixture, resolver, restore) -> None:
         admitted = None
