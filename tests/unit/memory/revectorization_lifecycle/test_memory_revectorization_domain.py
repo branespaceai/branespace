@@ -420,28 +420,19 @@ class MemoryRevectorizationDomainTests(unittest.TestCase):
             authorization,
         )
 
-    def test_all_durable_payloads_exclude_forbidden_values_and_keys(self) -> None:
-        binding = _binding()
-        scope = _scope(binding)
-        metadata = _metadata(binding, scope)
-        authorization = _authorization(binding, scope, metadata)
-        forbidden_keys = {
-            "action_id",
-            "bearer",
-            "bearer_token",
-            "content",
-            "generation_pin",
-            "idempotency_key",
-            "opaque_pin",
-            "operation_nonce",
-        }
-        for payload in (
-            binding.payload,
-            scope.payload,
-            metadata.payload,
-            authorization.payload,
-        ):
-            self.assertTrue(forbidden_keys.isdisjoint(_keys(payload)))
+        authorization_payload = _mutable(authorization.payload)
+        authorization_payload["action_id"] = _JOB_ID
+        with self.assertRaises(MemoryRevectorizationValidationError):
+            MemoryRevectorizeJobAuthorization.from_payload(authorization_payload)
+
+        for job_id in ("job-1", _JOB_ID.upper(), _StringSubclass(_JOB_ID)):
+            authorization_payload = _mutable(authorization.payload)
+            authorization_payload["job_id"] = job_id
+            with (
+                self.subTest(job_id=job_id),
+                self.assertRaises(MemoryRevectorizationValidationError),
+            ):
+                MemoryRevectorizeJobAuthorization.from_payload(authorization_payload)
 
     def test_binding_rejects_nonlocal_target_provider_and_egress(self) -> None:
         for replacement in (
@@ -555,6 +546,16 @@ class MemoryRevectorizationDomainTests(unittest.TestCase):
         scope = _scope(binding)
         metadata = _metadata(binding, scope)
         authorization = _authorization(binding, scope, metadata)
+        forbidden_keys = {
+            "action_id",
+            "bearer",
+            "bearer_token",
+            "content",
+            "generation_pin",
+            "idempotency_key",
+            "opaque_pin",
+            "operation_nonce",
+        }
         validator_payloads = (
             (validate_memory_revectorize_binding_payload, binding.payload),
             (validate_memory_revectorize_authority_scope_payload, scope.payload),
@@ -562,6 +563,9 @@ class MemoryRevectorizationDomainTests(unittest.TestCase):
             (validate_memory_revectorize_job_authorization_payload, authorization.payload),
         )
         for validator, payload in validator_payloads:
+            with self.subTest(validator=validator.__name__, case="forbidden keys"):
+                self.assertTrue(forbidden_keys.isdisjoint(_keys(payload)))
+
             extra = _mutable(payload)
             extra["opaque_pin"] = "forbidden"
             with (
@@ -584,25 +588,23 @@ class MemoryRevectorizationDomainTests(unittest.TestCase):
                 validator(subclassed)
 
     def test_schema_boolean_uppercase_digest_and_persistence_claims_fail_closed(self) -> None:
-        binding_payload = _mutable(_binding().payload)
+        binding = _binding()
+        binding_payload = _mutable(binding.payload)
         binding_payload["schema_version"] = True
         with self.assertRaises(MemoryRevectorizationValidationError):
             MemoryRevectorizeBinding.from_payload(binding_payload)
 
-        binding_payload = _mutable(_binding().payload)
+        binding_payload = _mutable(binding.payload)
         binding_payload["source"]["vector_space_digest"] = "sha256:" + ("A" * 64)
         with self.assertRaises(MemoryRevectorizationValidationError):
             MemoryRevectorizeBinding.from_payload(binding_payload)
 
-        metadata_payload = _mutable(_metadata().payload)
-        metadata_payload["payload_persisted"] = True
-        with self.assertRaises(MemoryRevectorizationValidationError):
-            MemoryRevectorizeJobMetadata.from_payload(metadata_payload)
-
-        metadata_payload = _mutable(_metadata().payload)
-        metadata_payload["response_data_persisted"] = 0
-        with self.assertRaises(MemoryRevectorizationValidationError):
-            MemoryRevectorizeJobMetadata.from_payload(metadata_payload)
+        metadata = _metadata(binding)
+        for field, value in (("payload_persisted", True), ("response_data_persisted", 0)):
+            payload = _mutable(metadata.payload)
+            payload[field] = value
+            with self.subTest(field=field), self.assertRaises(MemoryRevectorizationValidationError):
+                MemoryRevectorizeJobMetadata.from_payload(payload)
 
     def test_settings_revision_is_exact_bounded_and_digest_significant(self) -> None:
         first = _binding(desired_settings_revision="settings-revision-7")
@@ -655,21 +657,6 @@ class MemoryRevectorizationDomainTests(unittest.TestCase):
                 binding=binding,
                 authority_scope=scope,
             )
-
-    def test_job_authorization_rejects_a_second_identity_and_noncanonical_job_id(self) -> None:
-        authorization_payload = _mutable(_authorization().payload)
-        authorization_payload["action_id"] = _JOB_ID
-        with self.assertRaises(MemoryRevectorizationValidationError):
-            MemoryRevectorizeJobAuthorization.from_payload(authorization_payload)
-
-        for job_id in ("job-1", _JOB_ID.upper(), _StringSubclass(_JOB_ID)):
-            authorization_payload = _mutable(_authorization().payload)
-            authorization_payload["job_id"] = job_id
-            with (
-                self.subTest(job_id=job_id),
-                self.assertRaises(MemoryRevectorizationValidationError),
-            ):
-                MemoryRevectorizeJobAuthorization.from_payload(authorization_payload)
 
     def test_job_authorization_lifecycle_has_cancel_cutover_winner_fence(self) -> None:
         state = MemoryRevectorizeJobAuthorizationState
