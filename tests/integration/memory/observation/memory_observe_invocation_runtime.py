@@ -61,6 +61,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CONTRACT_ID,
     MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID,
 )
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_CONTRACT_DIGEST,
@@ -94,7 +95,6 @@ from tests.support.models.embedding_provider import (
     _write_provider_plugin as _write_embedding_provider,
 )
 from tests.support.models.inference_provider import grant_scoped_model_infer
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -170,13 +170,16 @@ def _build_fixture(
         encoding="utf-8",
     )
 
-    for plugin_id in (
-        EMBEDDING_PROVIDER_PLUGIN_ID,
-        MODEL_PROVIDER_PLUGIN_ID,
-        PROVIDER_ONE_PLUGIN_ID,
-        CALLER_PLUGIN_ID,
-    ):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
+    activate_capability_fixtures(
+        app_home,
+        source_root,
+        (
+            EMBEDDING_PROVIDER_PLUGIN_ID,
+            MODEL_PROVIDER_PLUGIN_ID,
+            PROVIDER_ONE_PLUGIN_ID,
+            CALLER_PLUGIN_ID,
+        ),
+    )
 
     runtime = load_plugin_runtime_providers(
         home=app_home,
