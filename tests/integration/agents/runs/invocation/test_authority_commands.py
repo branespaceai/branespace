@@ -6,7 +6,7 @@ from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core import authority_commands
 from branespace.app.services.agents.runs.core.authority_commands import (
     AUTHORITY_GRANT_FAILED_REASON,
@@ -61,6 +61,7 @@ from tests.support.agents.runs.bindings import (
     prepared_binding,
     runtime_snapshot,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class AgentRunAuthorityCommandTests(unittest.TestCase):
@@ -68,11 +69,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
             snapshot = runtime_snapshot()
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                side_effect=published_runtime(app_home, snapshot),
-            ) as load_runtime:
+            with patch_runtime(app_home, snapshot) as load_runtime:
                 result = grant_agent_run_authority(**command_arguments(app_home, resources))
 
             load_runtime.assert_called_once()
@@ -122,11 +119,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
     def test_grant_revoke_are_idempotent_and_reactivate_only_the_exact_scope(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                side_effect=published_runtime(app_home, runtime_snapshot()),
-            ):
+            with patch_runtime(app_home, runtime_snapshot()):
                 first = grant_agent_run_authority(**command_arguments(app_home, resources))
                 second = grant_agent_run_authority(**command_arguments(app_home, resources))
                 revoked = revoke_agent_run_authority(**command_arguments(app_home, resources))
@@ -158,11 +151,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                 scope_digest=prepared.model_authority_scope.digest,
             )
 
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                side_effect=published_runtime(app_home, runtime_snapshot()),
-            ):
+            with patch_runtime(app_home, runtime_snapshot()):
                 exact = grant_agent_run_authority(**command_arguments(app_home, resources))
                 other = grant_agent_run_authority(
                     **command_arguments(app_home, resources, model_id="example-model-2")
@@ -195,11 +184,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             grant_generic_agent_run(app_home)
             self.assertEqual(scoped_grants(app_home), ())
 
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                side_effect=published_runtime(app_home, runtime_snapshot()),
-            ):
+            with patch_runtime(app_home, runtime_snapshot()):
                 result = revoke_agent_run_authority(**command_arguments(app_home, resources))
 
             self.assertFalse(result.grant_found)
@@ -218,21 +203,10 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
     def test_manifest_drift_requires_a_new_exact_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             app_home = initialized_home(tmpdir)
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                side_effect=published_runtime(app_home, runtime_snapshot()),
-            ):
+            with patch_runtime(app_home, runtime_snapshot()):
                 original = grant_agent_run_authority(**command_arguments(app_home, resources))
-            with patch.object(
-                authority_commands,
-                "load_plugin_runtime_providers",
-                side_effect=published_runtime(
-                    app_home,
-                    runtime_snapshot(
-                        agent_manifest_digest="sha256:" + ("9" * 64),
-                    ),
-                ),
+            with patch_runtime(
+                app_home, runtime_snapshot(agent_manifest_digest="sha256:" + ("9" * 64))
             ):
                 drifted = grant_agent_run_authority(**command_arguments(app_home, resources))
 
@@ -310,11 +284,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             ):
                 with (
                     self.subTest(command=command.__name__),
-                    patch.object(
-                        authority_commands,
-                        "load_plugin_runtime_providers",
-                        side_effect=published_runtime(app_home, runtime_snapshot()),
-                    ),
+                    patch_runtime(app_home, runtime_snapshot()),
                     patch.object(
                         ScopedPermissionGrantService,
                         method_name,
@@ -349,11 +319,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             ):
                 with (
                     self.subTest(command=command.__name__),
-                    patch.object(
-                        authority_commands,
-                        "load_plugin_runtime_providers",
-                        side_effect=published_runtime(app_home, runtime_snapshot()),
-                    ),
+                    patch_runtime(app_home, runtime_snapshot()),
                     patch.object(
                         ScopedPermissionGrantService,
                         method,
@@ -367,7 +333,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                 self.assertNotIn("PRIVATE_DATABASE_DETAIL", str(raised.exception))
 
 
-def published_runtime(home, snapshot):
+def patch_runtime(home, snapshot):
     def load(*, storage_provider, **arguments):
         from dataclasses import replace
 
@@ -391,13 +357,7 @@ def published_runtime(home, snapshot):
             ),
         )
 
-    return load
-
-
-def initialized_home(tmpdir: str) -> Path:
-    app_home = Path(tmpdir) / "home"
-    initialize_selected_core(app_home)
-    return app_home
+    return patch.object(authority_commands, "load_plugin_runtime_providers", side_effect=load)
 
 
 def command_arguments(
