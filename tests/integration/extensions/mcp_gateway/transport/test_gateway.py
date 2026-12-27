@@ -27,14 +27,11 @@ from tests.support.extensions.mcp_gateway import (
 class McpGatewayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        cls.runtime, cls.handlers = load_gateway(Path(cls.temp.name))
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.runtime, cls.handlers = load_gateway(root)
+        cls.enterClassContext(cls.runtime)
         cls.http = cls.handlers["mcp.tool.invoke"].__wrapped__.__globals__["http"]
         cls.wire = cls.handlers["mcp.tool.invoke"].__wrapped__.__globals__["wire"]
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
 
     def test_actual_staged_provider_discovers_pages_then_invokes_exact_text_and_json(self):
         def behavior(body, headers):

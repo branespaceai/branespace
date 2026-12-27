@@ -73,14 +73,11 @@ class _HostContext(Context):
 class McpBearerCustodyGatewayTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        cls.runtime, cls.handlers = load_gateway(Path(cls.temp.name))
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.runtime, cls.handlers = load_gateway(root)
+        cls.enterClassContext(cls.runtime)
         cls.gateway = cls.handlers["mcp.tool.invoke"].__wrapped__.__globals__
         cls.http, cls.wire = cls.gateway["http"], cls.gateway["wire"]
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.temp.cleanup()
 
     def context(self, *, catalog=False):
         context = _HostContext(catalog=catalog)
