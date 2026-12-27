@@ -35,6 +35,7 @@ from tests.support.capabilities.admission import (
     event_ids,
     event_types,
     grant_permission_gate,
+    initialized_permission_gate_home,
     write_raising_handler_caller_fixture,
     write_raising_handler_provider_fixture,
 )
@@ -125,14 +126,20 @@ class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
     def test_permission_decision_endpoint_denies_high_risk_before_grant_then_allows_after_grant(
         self,
     ) -> None:
-        app_home = initialized_home(self.new_root())
-        install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-        install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-        client = self._client(app_home)
+        app_home = initialized_permission_gate_home(self.new_root())
 
+        def snapshot():
+            return event_types(app_home), event_ids(app_home), command_idempotency_rows(app_home)
+
+        before = snapshot()
+        client = self._client(app_home)
         denied = client.get(DECISION_PATH, params=GATE_PARAMS)
+        self.assertEqual(snapshot(), before)
+
         grant_permission_gate(app_home)
+        after_grant = snapshot()
         allowed = client.get(DECISION_PATH, params=GATE_PARAMS)
+        self.assertEqual(snapshot(), after_grant)
 
         self.assertEqual(denied.status_code, 200)
         denied_body = denied.json()
@@ -150,6 +157,12 @@ class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
         self.assertEqual(allowed_body["reason"], GRANT_MATCHED_REASON)
         self.assertEqual(allowed_body["provider_id"], PERMISSION_GATE_PROVIDER_ID)
         self.assertEqual(allowed_body["risk_class"], "high")
+
+        for body in (denied_body, allowed_body):
+            body_repr = repr(body)
+            self.assertNotIn('"permission_gate": "granted"', body_repr)
+            self.assertNotIn('"permission_gate":"granted"', body_repr)
+            self.assertNotIn("'permission_gate': 'granted'", body_repr)
 
     def test_permission_decision_endpoint_reports_missing_database_without_creating_it(
         self,
@@ -214,27 +227,6 @@ class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
             response.json(),
             {"detail": "Permission decision service was not configured."},
         )
-
-    def test_permission_decision_endpoint_does_not_mutate_or_invoke_provider(self) -> None:
-        app_home = initialized_home(self.new_root())
-        install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-        install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
-        before_event_types = event_types(app_home)
-        before_event_ids = event_ids(app_home)
-        before_idempotency_rows = command_idempotency_rows(app_home)
-
-        response = self._client(app_home).get(DECISION_PATH, params=GATE_PARAMS)
-        body = response.json()
-
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(body["allowed"])
-        self.assertEqual(event_types(app_home), before_event_types)
-        self.assertEqual(event_ids(app_home), before_event_ids)
-        self.assertEqual(command_idempotency_rows(app_home), before_idempotency_rows)
-        body_repr = repr(body)
-        self.assertNotIn('"permission_gate": "granted"', body_repr)
-        self.assertNotIn('"permission_gate":"granted"', body_repr)
-        self.assertNotIn("'permission_gate': 'granted'", body_repr)
 
     def test_permission_decision_endpoint_does_not_invoke_allowed_provider_handler(
         self,
