@@ -85,7 +85,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 
 class SequentialHttpRouteResponseTests(unittest.TestCase):
-    setUp = route_tests.SequentialHttpRouteTests.setUp
+    _setup_routes = route_tests.SequentialHttpRouteTests.setUp
     assert_no_store = route_tests.SequentialHttpRouteTests.assert_no_store
     _headers = route_tests.SequentialHttpRouteTests._headers
     _client = route_tests.SequentialHttpRouteTests._client
@@ -173,6 +173,7 @@ class SequentialHttpRouteResponseTests(unittest.TestCase):
         fixture._assert_no_t1_facts()
 
     def test_endpoint_response_identities_and_response_ceiling_fail_closed(self) -> None:
+        self._setup_routes()
         self.endpoint.prepare_result = _prepare_result(web=False)
         prepare = self.client.post(
             CHALLENGES,
@@ -352,6 +353,7 @@ class SequentialHttpRouteResponseTests(unittest.TestCase):
         )
 
     def test_framework_redirects_and_method_errors_are_no_store_and_do_no_work(self) -> None:
+        self._setup_routes()
         route_paths = (
             CHALLENGES,
             f"{CHALLENGES}/{_id(1)}/approval-decisions",
