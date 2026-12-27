@@ -167,21 +167,18 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         )
 
     def test_serves_reserved_listener_publishes_ready_and_requests_drain(self) -> None:
-        _BaseServer.last_instance = None
-        uvicorn = _fake_uvicorn_module(server_type=_StartedServer)
         listener = Mock()
-        listener.getsockname.return_value = ("127.0.0.1", 49153)
         request_drain_signal = asyncio.Event()
         publish_ready = Mock()
         app = object()
 
-        with patch.dict(sys.modules, {"uvicorn": uvicorn}):
-            serve_web_shell_core_child(
-                app=app,
-                listener=listener,
-                request_drain_signal=request_drain_signal,
-                publish_ready=publish_ready,
-            )
+        _serve_fake(
+            _StartedServer,
+            app=app,
+            listener=listener,
+            request_drain_signal=request_drain_signal,
+            publish_ready=publish_ready,
+        )
 
         server = _BaseServer.last_instance
         assert server is not None
@@ -201,23 +198,17 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         )
 
     def test_native_accept_failure_drains_and_cannot_report_planned_rollover(self) -> None:
-        uvicorn = _fake_uvicorn_module(server_type=_InternalRolloverServer)
         acceptor = SimpleNamespace(start=AsyncMock(), failure=OSError("injected accept failure"))
-        listener = Mock()
-        listener.getsockname.return_value = ("127.0.0.1", 49153)
         drain = asyncio.Event()
         begin = Mock()
         with (
-            patch.dict(sys.modules, {"uvicorn": uvicorn}),
             patch.object(web_shell_core_child, "_WINDOWS_RETAINED_LISTENER", True),
             patch.object(web_shell_core_child, "RetainedListenerServer", return_value=acceptor),
             self.assertRaisesRegex(WebShellCoreChildError, "stopped accepting"),
         ):
-            serve_web_shell_core_child(
-                app=object(),
-                listener=listener,
+            _serve_fake(
+                _InternalRolloverServer,
                 request_drain_signal=drain,
-                publish_ready=Mock(),
                 runtime_rollover_requested=lambda: True,
                 begin_request_drain=begin,
             )
@@ -230,23 +221,14 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         begin.assert_not_called()
 
     def test_native_start_failure_settles_lifespan_without_publishing_readiness(self) -> None:
-        uvicorn = _fake_uvicorn_module(server_type=_StartedServer)
         acceptor = SimpleNamespace(start=AsyncMock(side_effect=OSError("injected start failure")))
-        listener = Mock()
-        listener.getsockname.return_value = ("127.0.0.1", 49153)
         ready = Mock()
         with (
-            patch.dict(sys.modules, {"uvicorn": uvicorn}),
             patch.object(web_shell_core_child, "_WINDOWS_RETAINED_LISTENER", True),
             patch.object(web_shell_core_child, "RetainedListenerServer", return_value=acceptor),
             self.assertRaisesRegex(OSError, "injected start failure"),
         ):
-            serve_web_shell_core_child(
-                app=object(),
-                listener=listener,
-                request_drain_signal=asyncio.Event(),
-                publish_ready=ready,
-            )
+            _serve_fake(_StartedServer, publish_ready=ready)
         ready.assert_not_called()
         _BaseServer.last_instance.lifespan.shutdown.assert_awaited_once_with()
         self.assertFalse(_BaseServer.last_instance.started)
@@ -261,10 +243,6 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         )
         for server_type, expected, managed_drain in cases:
             with self.subTest(server_type=server_type.__name__):
-                _BaseServer.last_instance = None
-                uvicorn = _fake_uvicorn_module(server_type=server_type)
-                listener = Mock()
-                listener.getsockname.return_value = ("127.0.0.1", 49153)
                 request_drain_signal = asyncio.Event()
 
                 def fence_admission(drain=request_drain_signal):
@@ -274,15 +252,12 @@ class WebShellCoreChildServerTests(unittest.TestCase):
 
                 begin_drain = Mock(side_effect=fence_admission)
 
-                with patch.dict(sys.modules, {"uvicorn": uvicorn}):
-                    completed = serve_web_shell_core_child(
-                        app=object(),
-                        listener=listener,
-                        request_drain_signal=request_drain_signal,
-                        publish_ready=Mock(),
-                        runtime_rollover_requested=lambda: True,
-                        begin_request_drain=begin_drain,
-                    )
+                completed = _serve_fake(
+                    server_type,
+                    request_drain_signal=request_drain_signal,
+                    runtime_rollover_requested=lambda: True,
+                    begin_request_drain=begin_drain,
+                )
 
                 self.assertIs(completed, expected)
                 self.assertTrue(request_drain_signal.is_set())
@@ -295,18 +270,9 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 )
 
     def test_failed_admission_fence_does_not_start_managed_drain(self) -> None:
-        uvicorn = _fake_uvicorn_module(server_type=_InternalRolloverServer)
-        listener = Mock()
-        listener.getsockname.return_value = ("127.0.0.1", 49153)
-        with (
-            patch.dict(sys.modules, {"uvicorn": uvicorn}),
-            self.assertRaisesRegex(RuntimeError, "fence unavailable"),
-        ):
-            serve_web_shell_core_child(
-                app=object(),
-                listener=listener,
-                request_drain_signal=asyncio.Event(),
-                publish_ready=Mock(),
+        with self.assertRaisesRegex(RuntimeError, "fence unavailable"):
+            _serve_fake(
+                _InternalRolloverServer,
                 runtime_rollover_requested=lambda: True,
                 begin_request_drain=Mock(side_effect=RuntimeError("fence unavailable")),
             )
@@ -318,21 +284,15 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 lost = threading.Event()
                 if when == "before_tick":
                     lost.set()
-                uvicorn = _fake_uvicorn_module(server_type=_InternalRolloverServer)
-                listener = Mock()
-                listener.getsockname.return_value = ("127.0.0.1", 49153)
                 drain = asyncio.Event()
                 begin = Mock(side_effect=lost.set)
-                with patch.dict(sys.modules, {"uvicorn": uvicorn}):
-                    completed = serve_web_shell_core_child(
-                        app=object(),
-                        listener=listener,
-                        request_drain_signal=drain,
-                        publish_ready=Mock(),
-                        runtime_rollover_requested=lambda: True,
-                        parent_shutdown_requested=lost.is_set,
-                        begin_request_drain=begin,
-                    )
+                completed = _serve_fake(
+                    _InternalRolloverServer,
+                    request_drain_signal=drain,
+                    runtime_rollover_requested=lambda: True,
+                    parent_shutdown_requested=lost.is_set,
+                    begin_request_drain=begin,
+                )
                 server = _BaseServer.last_instance
                 self.assertFalse(completed)
                 self.assertTrue(drain.is_set())
@@ -342,21 +302,9 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 self.assertEqual(begin.call_count, int(when == "during_drain"))
 
     def test_rejects_server_that_never_started_without_publishing_ready(self) -> None:
-        uvicorn = _fake_uvicorn_module(server_type=_NotStartedServer)
-        listener = Mock()
-        listener.getsockname.return_value = ("127.0.0.1", 49153)
         publish_ready = Mock()
-
-        with (
-            patch.dict(sys.modules, {"uvicorn": uvicorn}),
-            self.assertRaisesRegex(WebShellCoreChildError, "listener did not start"),
-        ):
-            serve_web_shell_core_child(
-                app=object(),
-                listener=listener,
-                request_drain_signal=asyncio.Event(),
-                publish_ready=publish_ready,
-            )
+        with self.assertRaisesRegex(WebShellCoreChildError, "listener did not start"):
+            _serve_fake(_NotStartedServer, publish_ready=publish_ready)
 
         publish_ready.assert_not_called()
 
@@ -480,11 +428,18 @@ class _NotStartedServer(_BaseServer):
         self.sockets = sockets
 
 
-def _fake_uvicorn_module(*, server_type: type[_BaseServer]) -> ModuleType:
-    module = ModuleType("uvicorn")
-    module.Config = _Config
-    module.Server = server_type
-    return module
+def _serve_fake(server_type: type[_BaseServer], **options) -> bool:
+    _BaseServer.last_instance = None
+    uvicorn = ModuleType("uvicorn")
+    uvicorn.Config = _Config
+    uvicorn.Server = server_type
+    listener = options.setdefault("listener", Mock())
+    listener.getsockname.return_value = ("127.0.0.1", 49153)
+    options.setdefault("app", object())
+    options.setdefault("request_drain_signal", asyncio.Event())
+    options.setdefault("publish_ready", Mock())
+    with patch.dict(sys.modules, {"uvicorn": uvicorn}):
+        return serve_web_shell_core_child(**options)
 
 
 def _stop_process(process: subprocess.Popen[str]) -> None:
