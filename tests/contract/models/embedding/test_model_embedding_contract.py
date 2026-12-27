@@ -218,121 +218,69 @@ class ModelEmbeddingContractTests(unittest.TestCase):
         self.assertEqual(len(dimensions_response.float_vectors[0]), 8192)
         self.assertEqual(len(count_response.float_vectors), 64)
 
-    def test_response_rejects_vector_count_and_dimension_bounds(self) -> None:
+    def test_response_rejects_semantic_drift_without_echoing_values(self) -> None:
+        def reject(case: str, payload: dict[str, object]) -> None:
+            with self.subTest(case=case):
+                with self.assertRaises(ModelEmbeddingContractValidationError) as raised:
+                    ModelEmbeddingResponse.from_payload(payload)
+                self.assertNotIn("secret-123", str(raised.exception))
+
         too_many_vectors = tuple((1.0,) for _ in range(65))
         too_many_dimensions = tuple(1.0 for _ in range(8193))
-        invalid_payloads = (
-            {**response_payload(), "vectors": []},
-            response_payload(*too_many_vectors, dimensions=1),
-            response_payload((1.0,), dimensions=0),
-            response_payload((1.0,), dimensions=True),
-            response_payload(too_many_dimensions, dimensions=8193),
-        )
+        reject("no vectors", {**response_payload(), "vectors": []})
+        reject("too many vectors", response_payload(*too_many_vectors, dimensions=1))
+        reject("zero dimensions", response_payload((1.0,), dimensions=0))
+        reject("boolean dimensions", response_payload((1.0,), dimensions=True))
+        reject("too many dimensions", response_payload(too_many_dimensions, dimensions=8193))
+        reject("dimension mismatch", response_payload((1.0, 2.0), dimensions=3))
+        reject("NaN", response_payload((math.nan, 1.0)))
+        reject("positive infinity", response_payload((math.inf, 1.0)))
+        reject("negative infinity", response_payload((-math.inf, 1.0)))
+        reject("zero vector", response_payload((0.0, -0.0)))
 
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ModelEmbeddingContractValidationError),
-            ):
-                ModelEmbeddingResponse.from_payload(payload)
-
-    def test_response_rejects_noncanonical_or_malformed_vector_bytes(self) -> None:
-        canonical = encoded_vector(1.0, 2.0)
-        invalid_data = (
-            "%%%secret-123%%%",
-            f"{canonical}=",
-            f"\n{canonical}",
-            canonical.rstrip("="),
-            "AACAPx==",
-        )
-
-        for index, data in enumerate(invalid_data):
-            payload = response_payload()
-            payload["vectors"][0]["data"] = data  # type: ignore[index]
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ModelEmbeddingContractValidationError) as raised,
-            ):
-                ModelEmbeddingResponse.from_payload(payload)
-
-            self.assertNotIn("secret-123", str(raised.exception))
-
-    def test_response_rejects_invalid_vector_space_identity_fields(self) -> None:
-        invalid_mutations = (
-            ("provider_id", ""),
-            ("provider_id", "p" * 256),
-            ("provider_plugin_id", " padded "),
-            ("provider_artifact_digest", "sha256:" + "A" * 64),
-            ("provider_artifact_digest", "sha257:" + "a" * 64),
-            ("revision_id", "invalid\ud800revision"),
-            ("query_preprocessing_id", ""),
-            ("document_preprocessing_id", "p" * 256),
-            ("normalization", "provider_default"),
-            ("distance_metric", "dot_product"),
-        )
-
-        for field_name, value in invalid_mutations:
-            payload = response_payload()
-            payload["vector_space"][field_name] = value  # type: ignore[index]
-            with (
-                self.subTest(field_name=field_name),
-                self.assertRaises(ModelEmbeddingContractValidationError),
-            ):
-                ModelEmbeddingResponse.from_payload(payload)
-
-    def test_response_rejects_dimension_mismatch_nonfinite_and_zero_vectors(self) -> None:
-        invalid_payloads = (
-            response_payload((1.0, 2.0), dimensions=3),
-            response_payload((math.nan, 1.0)),
-            response_payload((math.inf, 1.0)),
-            response_payload((-math.inf, 1.0)),
-            response_payload((0.0, -0.0)),
-        )
-
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ModelEmbeddingContractValidationError),
-            ):
-                ModelEmbeddingResponse.from_payload(payload)
-
-    def test_response_rejects_semantic_drift_without_echoing_values(self) -> None:
-        invalid_vector_space = response_payload()["vector_space"]
-        invalid_payloads = (
-            {},
-            {**response_payload(), "schema_version": 2},
-            {**response_payload(), "schema_version": True},
+        reject("empty response", {})
+        reject("schema version", {**response_payload(), "schema_version": 2})
+        reject("boolean version", {**response_payload(), "schema_version": True})
+        reject("extra response field", {**response_payload(), "unexpected": "secret-123"})
+        reject(
+            "extra vector field",
             {
                 **response_payload(),
                 "vectors": [{"data": encoded_vector(1.0, 2.0), "extra": "secret-123"}],
             },
-            {
-                **response_payload(),
-                "vector_space": {**invalid_vector_space, "schema_id": "secret-123"},
-            },
-            {
-                **response_payload(),
-                "vector_space": {**invalid_vector_space, "encoding": "secret-123"},
-            },
-            {
-                **response_payload(),
-                "vector_space": {**invalid_vector_space, "revision_kind": "secret-123"},
-            },
-            {
-                **response_payload(),
-                "vector_space": {**invalid_vector_space, "extra": "secret-123"},
-            },
-            {**response_payload(), "unexpected": "secret-123"},
         )
 
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ModelEmbeddingContractValidationError) as raised,
-            ):
-                ModelEmbeddingResponse.from_payload(payload)
+        canonical = encoded_vector(1.0, 2.0)
+        for case, data in (
+            ("invalid alphabet", "%%%secret-123%%%"),
+            ("extra padding", f"{canonical}="),
+            ("leading newline", f"\n{canonical}"),
+            ("missing padding", canonical.rstrip("=")),
+            ("noncanonical bits", "AACAPx=="),
+        ):
+            payload = response_payload()
+            payload["vectors"][0]["data"] = data  # type: ignore[index]
+            reject(case, payload)
 
-            self.assertNotIn("secret-123", str(raised.exception))
+        for case, field, value in (
+            ("empty provider", "provider_id", ""),
+            ("long provider", "provider_id", "p" * 256),
+            ("padded plugin", "provider_plugin_id", " padded "),
+            ("uppercase digest", "provider_artifact_digest", "sha256:" + "A" * 64),
+            ("digest prefix", "provider_artifact_digest", "sha257:" + "a" * 64),
+            ("invalid revision", "revision_id", "invalid\ud800revision"),
+            ("empty query id", "query_preprocessing_id", ""),
+            ("long document id", "document_preprocessing_id", "p" * 256),
+            ("normalization", "normalization", "provider_default"),
+            ("metric", "distance_metric", "dot_product"),
+            ("space schema", "schema_id", "secret-123"),
+            ("encoding", "encoding", "secret-123"),
+            ("revision kind", "revision_kind", "secret-123"),
+            ("extra space field", "extra", "secret-123"),
+        ):
+            payload = response_payload()
+            payload["vector_space"][field] = value  # type: ignore[index]
+            reject(case, payload)
 
     def test_request_response_validation_enforces_cardinality_model_and_order(self) -> None:
         request = ModelEmbeddingRequest.from_payload(request_payload("first", "second"))
