@@ -89,37 +89,25 @@ class DomainValidationTests(unittest.TestCase):
                 updated_at="2026-06-11T00:00:00.000Z",
             )
 
-    def test_event_required_string_rejects_non_string_with_domain_error(self) -> None:
-        with self.assertRaises(EventValidationError):
-            require_event_value("event_type", 42)  # type: ignore[arg-type]
+    def test_required_strings_reject_non_strings_and_padding(self) -> None:
+        for validate, field, padded, error in (
+            (require_event_value, "event_type", " kernel.started ", EventValidationError),
+            (require_setting_value, "key", " theme ", SettingsValidationError),
+        ):
+            for value in (42, padded):
+                with self.subTest(field=field, value=value), self.assertRaises(error):
+                    validate(field, value)  # type: ignore[arg-type]
 
-    def test_event_required_string_rejects_padded_values(self) -> None:
-        with self.assertRaises(EventValidationError):
-            require_event_value("event_type", " kernel.started ")
-
-    def test_event_sequence_rejects_bool(self) -> None:
-        with self.assertRaises(EventValidationError):
-            Event(
-                sequence=True,  # type: ignore[arg-type]
-                id="event-1",
-                event_type="kernel.started",
-                actor_id=None,
-                source="kernel.test",
-                payload={},
-                created_at="2026-06-11T00:00:00.000Z",
-            )
-
-    def test_event_payload_must_be_json_object_with_string_keys(self) -> None:
-        invalid_payloads = (
-            {"not_json": object()},
-            {1: "integer key"},
-            {"nested": {1: "integer key"}},
-        )
-
-        for payload in invalid_payloads:
-            with self.subTest(payload=payload), self.assertRaises(EventValidationError):
+    def test_event_rejects_boolean_sequence_and_invalid_json_payloads(self) -> None:
+        for case, sequence, payload in (
+            ("boolean sequence", True, {}),
+            ("non-JSON value", 1, {"not_json": object()}),
+            ("integer key", 1, {1: "integer key"}),
+            ("nested integer key", 1, {"nested": {1: "integer key"}}),
+        ):
+            with self.subTest(case=case), self.assertRaises(EventValidationError):
                 Event(
-                    sequence=1,
+                    sequence=sequence,
                     id="event-1",
                     event_type="kernel.started",
                     actor_id=None,
@@ -192,14 +180,6 @@ class DomainValidationTests(unittest.TestCase):
                 created_at="2026-06-11T00:00:00.000Z",
                 updated_at="2026-06-11T00:00:00.000Z",
             )
-
-    def test_setting_required_string_rejects_non_string_with_domain_error(self) -> None:
-        with self.assertRaises(SettingsValidationError):
-            require_setting_value("key", 42)  # type: ignore[arg-type]
-
-    def test_setting_required_string_rejects_padded_values(self) -> None:
-        with self.assertRaises(SettingsValidationError):
-            require_setting_value("key", " theme ")
 
     def test_setting_domain_validates_json_value_and_secret_boundary(self) -> None:
         with self.assertRaises(SettingsValidationError):
