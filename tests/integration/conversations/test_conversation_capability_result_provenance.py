@@ -39,12 +39,21 @@ from tests.support.substrate.home import initialized_home
 
 
 class ConversationCapabilityResultProvenanceTests(unittest.TestCase):
-    def test_inspect_message_capability_result_provenance_reports_trace_metadata(
-        self,
-    ) -> None:
+    def test_empty_message_provenance_and_bidirectional_capability_result_links(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "seed")
+            seed = seed_sqlite_text(app_home, "ordinary private text")
+            ordinary = inspect_message_capability_result_provenance(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                home=app_home,
+                message_id=seed.message_id,
+            )
+            with self.subTest("ordinary message"):
+                self.assertTrue(ordinary.found)
+                self.assertEqual(ordinary.relation_count, 0)
+                self.assertEqual(ordinary.relations, ())
+                self.assertNotIn("ordinary private text", repr(ordinary))
+
             trace = append_capability_trace_event(app_home)
             result_message = append_capability_result_message(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
@@ -52,96 +61,55 @@ class ConversationCapabilityResultProvenanceTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 conversation_id=seed.conversation_id,
                 trace_event_id=trace.id,
-                text_blocks=("private search result",),
+                text_blocks=("private search result and private linked result",),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-
-            result = inspect_message_capability_result_provenance(
+            message = inspect_message_capability_result_provenance(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 message_id=result_message.message_id,
             )
-
-        self.assertIsNone(result.database_error)
-        self.assertTrue(result.found)
-        self.assertEqual(result.message_id, result_message.message_id)
-        self.assertEqual(result.brane_type, "core.message")
-        self.assertEqual(result.relation_count, 1)
-        relation = result.relations[0]
-        self.assertEqual(
-            relation.relation_type,
-            CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
-        )
-        self.assertEqual(
-            relation.relation_id,
-            result_message.capability_result_provenance_relation_id,
-        )
-        self.assertEqual(relation.message_id, result_message.message_id)
-        self.assertEqual(relation.trace_event_id, trace.id)
-        self.assertIsNone(relation.relation_error)
-        self.assertTrue(relation.trace_event.found)
-        self.assertEqual(
-            relation.trace_event.event_type,
-            CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-        )
-        self.assertEqual(relation.trace_event.invocation_id, "capability-invocation-1")
-        self.assertEqual(relation.trace_event.invocation_state, "succeeded")
-        self.assertEqual(relation.trace_event.capability_name, "fixture.search")
-        self.assertEqual(
-            relation.trace_event.selected_provider_plugin_id,
-            "ai.branespace.fixture.search",
-        )
-        self.assertNotIn("private search result", repr(result))
-
-    def test_inspect_message_without_capability_result_provenance_reports_empty(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            message = seed_sqlite_text(app_home, "ordinary private text")
-
-            result = inspect_message_capability_result_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id=message.message_id,
-            )
-
-        self.assertTrue(result.found)
-        self.assertEqual(result.relation_count, 0)
-        self.assertEqual(result.relations, ())
-        self.assertNotIn("ordinary private text", repr(result))
-
-    def test_inspect_capability_invocation_message_links_reports_linked_messages(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "seed")
-            trace = append_capability_trace_event(app_home)
-            result_message = append_capability_result_message(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                conversation_id=seed.conversation_id,
-                trace_event_id=trace.id,
-                text_blocks=("private linked result",),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            result = inspect_capability_invocation_message_links(
+            invocation = inspect_capability_invocation_message_links(
                 storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 trace_event_id=trace.id,
             )
 
-        self.assertIsNone(result.database_error)
-        self.assertEqual(result.trace_event_id, trace.id)
-        self.assertTrue(result.trace_event.found)
-        self.assertEqual(result.trace_event.invocation_state, "succeeded")
-        self.assertEqual(result.relation_count, 1)
-        self.assertEqual(result.relations[0].message_id, result_message.message_id)
-        self.assertEqual(result.relations[0].trace_event_id, trace.id)
-        self.assertNotIn("private linked result", repr(result))
+        self.assertTrue(message.found)
+        self.assertEqual(message.message_id, result_message.message_id)
+        self.assertEqual(message.brane_type, "core.message")
+        self.assertEqual(invocation.trace_event_id, trace.id)
+        self.assertTrue(invocation.trace_event.found)
+        self.assertEqual(invocation.trace_event.invocation_state, "succeeded")
+
+        for anchor, result in (("message", message), ("invocation", invocation)):
+            with self.subTest(anchor=anchor):
+                self.assertIsNone(result.database_error)
+                self.assertEqual(result.relation_count, 1)
+                relation = result.relations[0]
+                self.assertEqual(
+                    relation.relation_type,
+                    CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
+                )
+                self.assertEqual(
+                    relation.relation_id, result_message.capability_result_provenance_relation_id
+                )
+                self.assertEqual(relation.message_id, result_message.message_id)
+                self.assertEqual(relation.trace_event_id, trace.id)
+                self.assertIsNone(relation.relation_error)
+                self.assertTrue(relation.trace_event.found)
+                self.assertEqual(
+                    relation.trace_event.event_type, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
+                )
+                self.assertEqual(relation.trace_event.invocation_id, "capability-invocation-1")
+                self.assertEqual(relation.trace_event.invocation_state, "succeeded")
+                self.assertEqual(relation.trace_event.capability_name, "fixture.search")
+                self.assertEqual(
+                    relation.trace_event.selected_provider_plugin_id, "ai.branespace.fixture.search"
+                )
+                self.assertNotIn("ordinary private text", repr(result))
+                self.assertNotIn("private search result", repr(result))
+                self.assertNotIn("private linked result", repr(result))
 
 
 class SelectedCapabilityMessageContract:
