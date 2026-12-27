@@ -105,10 +105,8 @@ class SelectedRejectionContract(fixture.SelectedModelFixture):
         )
         self.assert_no_tool_effect()
 
-    def test_duplicate_receipt_is_rejected_after_reopening_without_another_event(self):
-        self.arrange_rejection()
-        event = self.record()
         with (
+            self.subTest("duplicate receipt after reopening"),
             self.reopen().session() as writer,
             writer.transaction() as scope,
             self.assertRaises(ToolProposalRejectionPersistenceError),
