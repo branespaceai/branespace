@@ -470,95 +470,72 @@ class SavedToolBindingAuthorityTests(unittest.TestCase):
         with self.assertRaises(SequentialRunChallengeValidationError):
             function_tool_request_schema_id("agent.run.unknown.v1")
 
-    def test_optional_artifact_model_scope_cannot_borrow_legacy_grants(self):
+    def test_context_model_scopes_reject_legacy_grants_and_preserve_saved_context(self):
         bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
-        optional = model_scope(bindings, OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE)
-        self.assertEqual(optional.schema_id, OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID)
-        self.assertEqual(
-            optional.payload["tool_context"]["model_contract_id"], "model.infer.contextual_tools.v2"
-        )
-        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
-            legacy = model_scope(bindings, profile)
-            with self.subTest(profile=profile):
-                self.assertNotEqual(optional.digest, legacy.digest)
-                with self.assertRaises(AgentToolContractValidationError):
-                    ModelToolsAuthorityScope(legacy.schema_id, optional.payload)
-                with self.assertRaises(AgentToolContractValidationError):
-                    ModelToolsAuthorityScope(optional.schema_id, legacy.payload)
-
-    def test_instruction_profile_requires_new_scope_without_borrowing_any_legacy_grant(self):
-        bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
-        current = model_scope(bindings, INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE)
-        self.assertEqual(current.schema_id, INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID)
-        self.assertEqual(
-            current.payload["tool_context"]["model_contract_id"], "model.infer.contextual_tools.v3"
-        )
-        for profile in (
-            FUNCTION_TOOLS_PROFILE,
-            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        earlier = [
+            model_scope(bindings, FUNCTION_TOOLS_PROFILE),
+            model_scope(bindings, CONTEXTUAL_FUNCTION_TOOLS_PROFILE),
+        ]
+        for profile, schema, contract in (
+            (
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+                "model.infer.contextual_tools.v2",
+            ),
+            (
+                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+                "model.infer.contextual_tools.v3",
+            ),
+            (
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
+                UNIFIED_MODEL_TOOLS_SCOPE_ID,
+                "model.infer.contextual_tools.v4",
+            ),
         ):
+            current = model_scope(bindings, profile)
+            context = current.payload["tool_context"]
             with self.subTest(profile=profile):
-                old = model_scope(bindings, profile)
-                self.assertNotEqual(current.digest, old.digest)
-                with self.assertRaises(AgentToolContractValidationError):
-                    ModelToolsAuthorityScope(old.schema_id, current.payload)
-                with self.assertRaises(AgentToolContractValidationError):
-                    ModelToolsAuthorityScope(current.schema_id, old.payload)
-        requirement = AgentRunSequentialRuntimeRequirementDescriptor(
+                self.assertEqual(current.schema_id, schema)
+                self.assertEqual(context["model_contract_id"], contract)
+            for old in earlier:
+                with self.subTest(profile=profile, legacy=old.schema_id):
+                    self.assertNotEqual(current.digest, old.digest)
+                    if profile == UNIFIED_FUNCTION_TOOLS_PROFILE:
+                        for key in (
+                            "saved_profile_tool_binding_set_digest",
+                            "tool_definition_set_digest",
+                        ):
+                            self.assertEqual(context[key], old.payload["tool_context"][key])
+                    with self.assertRaises(AgentToolContractValidationError):
+                        ModelToolsAuthorityScope(old.schema_id, current.payload)
+                    with self.assertRaises(AgentToolContractValidationError):
+                        ModelToolsAuthorityScope(current.schema_id, old.payload)
+            earlier.append(current)
+
+        instruction = AgentRunSequentialRuntimeRequirementDescriptor(
             provider_id="ai.example.agent",
             provider_plugin_id="ai.example",
             execution_profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
         )
         self.assertEqual(
-            requirement.payload["model_contract_id"], "model.infer.contextual_tools.v3"
+            instruction.payload["model_contract_id"], "model.infer.contextual_tools.v3"
         )
         self.assertEqual(
-            requirement.digest,
+            instruction.digest,
             "sha256:3c1fdf23c50d95d891691f1a9ad36cf708bfbbd24d5bf6840a2d6befdf562aad",
         )
 
-    def test_unified_profile_requires_exact_new_model_scope_and_preserves_saved_context(self):
-        bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
-        current = model_scope(bindings, UNIFIED_FUNCTION_TOOLS_PROFILE)
-        self.assertEqual(current.schema_id, UNIFIED_MODEL_TOOLS_SCOPE_ID)
-        self.assertEqual(
-            current.payload["tool_context"]["model_contract_id"], "model.infer.contextual_tools.v4"
-        )
-        for profile in (
-            FUNCTION_TOOLS_PROFILE,
-            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-        ):
-            with self.subTest(profile=profile):
-                old = model_scope(bindings, profile)
-                self.assertNotEqual(current.digest, old.digest)
-                for key in ("saved_profile_tool_binding_set_digest", "tool_definition_set_digest"):
-                    self.assertEqual(
-                        current.payload["tool_context"][key], old.payload["tool_context"][key]
-                    )
-                with self.assertRaises(AgentToolContractValidationError):
-                    ModelToolsAuthorityScope(old.schema_id, current.payload)
-                with self.assertRaises(AgentToolContractValidationError):
-                    ModelToolsAuthorityScope(current.schema_id, old.payload)
-        requirement = AgentRunSequentialRuntimeRequirementDescriptor(
+        unified = AgentRunSequentialRuntimeRequirementDescriptor(
             provider_id="ai.example.agent",
             provider_plugin_id="ai.example",
             execution_profile=UNIFIED_FUNCTION_TOOLS_PROFILE,
         )
-        self.assertEqual(
-            requirement.payload["model_contract_id"], "model.infer.contextual_tools.v4"
-        )
-        previous = AgentRunSequentialRuntimeRequirementDescriptor(
-            provider_id="ai.example.agent",
-            provider_plugin_id="ai.example",
-            execution_profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-        )
+        self.assertEqual(unified.payload["model_contract_id"], "model.infer.contextual_tools.v4")
         ignored = {"execution_profile", "model_contract_id", "model_contract_digest"}
         self.assertEqual(
-            {key: value for key, value in requirement.payload.items() if key not in ignored},
-            {key: value for key, value in previous.payload.items() if key not in ignored},
+            {key: value for key, value in unified.payload.items() if key not in ignored},
+            {key: value for key, value in instruction.payload.items() if key not in ignored},
         )
 
     def test_optional_agent_package_keeps_artifacts_host_private_and_legacy_shape(self):
