@@ -63,6 +63,36 @@ from tests.integration.relevance.maintenance._fixtures import (
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
+def create_coordination(home: Path, job_metadata, *, target: int):
+    with closing(connect_existing_database(database_path(home))) as connection:
+        transactions = SQLiteUnitOfWork(connection)
+        runtime = RuntimeService(
+            runtime=SQLiteRuntimeStore(connection),
+            events=SQLiteEventStore(connection),
+            transactions=transactions,
+        )
+        store = SQLiteRelevanceHostProjectionCoordinationStore(
+            connection,
+            transactions=transactions,
+        )
+        with transactions.transaction() as scope:
+            job = runtime.create_job_in_current_transaction(
+                scope=scope,
+                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                payload=job_metadata.payload,
+                actor_id="test",
+            )
+            return store.create(
+                scope=scope,
+                authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
+                    job_id=job.id,
+                    metadata=job_metadata,
+                ),
+                target_corpus_revision=target,
+                now=NOW,
+            )
+
+
 class _MaintenanceHarness(
     LegacyAuthorizedMaintenanceHarness,
     RelevanceHostProjectionMaintenanceService,
@@ -906,34 +936,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
         self.assertEqual(retained.inflight_operation, operation)
 
     def _create(self, metadata, *, target: int):
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            runtime = RuntimeService(
-                runtime=runtime_store,
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            store = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection,
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
-                job = runtime.create_job_in_current_transaction(
-                    scope=scope,
-                    job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
-                    payload=metadata.payload,
-                    actor_id="test",
-                )
-                return store.create(
-                    scope=scope,
-                    authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
-                        job_id=job.id,
-                        metadata=metadata,
-                    ),
-                    target_corpus_revision=target,
-                    now=NOW,
-                )
+        return create_coordination(self.home, metadata, target=target)
 
     def _record(self, job_id: str):
         with closing(connect_existing_database(database_path(self.home))) as connection:

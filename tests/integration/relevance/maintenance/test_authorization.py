@@ -31,19 +31,15 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
-    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionFacetDeclaration,
     RelevanceHostProjectionFacetSet,
-    RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionLifecycleState,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.relevance.maintenance._fixtures import NOW, metadata
+from tests.integration.relevance.maintenance.test_service import create_coordination
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 
@@ -235,33 +231,7 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
             provider_plugin_id=scope.provider_plugin_id,
             maintenance_authority_scope_digest=scope.digest,
         )
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            store = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection,
-                transactions=transactions,
-            )
-            with transactions.transaction() as transaction_scope:
-                job = runtime.create_job_in_current_transaction(
-                    scope=transaction_scope,
-                    job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
-                    payload=value.payload,
-                    actor_id="test",
-                )
-                return store.create(
-                    scope=transaction_scope,
-                    authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
-                        job_id=job.id,
-                        metadata=value,
-                    ),
-                    target_corpus_revision=1,
-                    now=NOW,
-                )
+        return create_coordination(self.home, value, target=1)
 
     def _grant(self, authority_scope=None) -> None:
         scope = self.scope if authority_scope is None else authority_scope

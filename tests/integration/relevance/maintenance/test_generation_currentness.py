@@ -44,16 +44,11 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
-    RELEVANCE_HOST_PROJECTION_JOB_TYPE,
-    RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionLifecycleState,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
     ProjectionStorageUnavailable,
 )
@@ -66,6 +61,7 @@ from tests.integration.relevance.maintenance.test_service import (
     _MaintenanceHarness,
     _not_committed_outcome,
     _receipt,
+    create_coordination,
 )
 from tests.integration.relevance.performance.meter import SQLiteMeter
 from tests.integration.relevance.storage.test_message_vectors import vector_space
@@ -822,34 +818,7 @@ def _ordinary_prepared(*, response):
 
 
 def _create_coordination(home: Path, *, target: int):
-    job_metadata = metadata(1)
-    with closing(connect_existing_database(database_path(home))) as connection:
-        transactions = SQLiteUnitOfWork(connection)
-        runtime = RuntimeService(
-            runtime=SQLiteRuntimeStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=transactions,
-        )
-        store = SQLiteRelevanceHostProjectionCoordinationStore(
-            connection,
-            transactions=transactions,
-        )
-        with transactions.transaction() as scope:
-            job = runtime.create_job_in_current_transaction(
-                scope=scope,
-                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
-                payload=job_metadata.payload,
-                actor_id="test",
-            )
-            return store.create(
-                scope=scope,
-                authorization=RelevanceHostProjectionJobAuthorization.from_metadata(
-                    job_id=job.id,
-                    metadata=job_metadata,
-                ),
-                target_corpus_revision=target,
-                now=NOW,
-            )
+    return create_coordination(home, metadata(1), target=target)
 
 
 if __name__ == "__main__":
