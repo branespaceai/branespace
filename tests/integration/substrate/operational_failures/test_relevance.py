@@ -9,7 +9,6 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.operational_failures import commands
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
 from branespace.app.services.operational_failures.relevance import (
@@ -60,15 +59,12 @@ from branespace.kernel.domain.relevance.message_source import (
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
 from tests.integration.relevance.maintenance import test_service as fixtures
 from tests.integration.relevance.maintenance._fixtures import metadata
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class RelevanceOperationalFailureTests(TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         # This owner harness supplies a synthetic source, while all coordination
         # and failure observations below use the real SQLite stores.
         self.source_revision = 1
@@ -566,14 +562,8 @@ class CanonicalRelevanceRevisionTests(TestCase):
     _fail_before_dispatch = RelevanceOperationalFailureTests._fail_before_dispatch
 
     def setUp(self):
-        from branespace.app.runtime.storage.selection import initialize_selected_core
-        from branespace.bootstrap.home.paths import ensure_home
-
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
-        self.home = ensure_home(self.root / "home")
-        initialize_selected_core(self.home)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = initialized_home(self.root)
         self.provider = sqlite_storage_provider(self.home)
         self.storage = RelevanceProjectionStorage(self.home, storage_provider=self.provider)
 
