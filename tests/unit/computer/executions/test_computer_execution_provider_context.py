@@ -17,29 +17,12 @@ from branespace.kernel.domain.computer.resources.computer_execution_provider_con
 from branespace.kernel.domain.computer.resources.execution_limits_policies import (
     ComputerExecutionLimits,
 )
-from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-)
+from tests.support.computer.resources.descriptors import _limits
 
 OPERATION_ID = "00000000-0000-4000-8000-000000000001"
 OTHER_OPERATION_ID = "00000000-0000-4000-8000-000000000002"
 DEADLINE_MONOTONIC_NS = 8_000_000_000_000
 OBSERVED_MONOTONIC_NS = DEADLINE_MONOTONIC_NS - 1_000_000_000
-
-
-def _limits(*, deadline_milliseconds: int = 120_000) -> ComputerExecutionLimits:
-    return ComputerExecutionLimits(
-        schema_id=COMPUTER_EXECUTION_LIMITS_SCHEMA_ID,
-        deadline_milliseconds=deadline_milliseconds,
-        stdout_bytes=786_432,
-        stderr_bytes=786_432,
-        argument_count=128,
-        argument_bytes=8_192,
-        aggregate_argument_bytes=65_536,
-        command_line_limit=None,
-        command_line_unit="none",
-        concurrency=1,
-    )
 
 
 def _control(
@@ -102,12 +85,7 @@ class ComputerExecutionProviderContextTests(unittest.TestCase):
                 self.subTest(value=value),
                 self.assertRaises(ComputerExecutionProviderContextValidationError),
             ):
-                seal_computer_execution_provider_context(
-                    operation_id=value,  # type: ignore[arg-type]
-                    observed_monotonic_ns=OBSERVED_MONOTONIC_NS,
-                    deadline_monotonic_ns=DEADLINE_MONOTONIC_NS,
-                    limits=_limits(),
-                )
+                _control(operation_id=value)  # type: ignore[arg-type]
 
     def test_monotonic_observation_requires_an_exact_non_negative_signed_64_bit_value(
         self,
