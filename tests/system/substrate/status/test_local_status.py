@@ -3,11 +3,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from json import dumps
 from pathlib import Path
 
 from branespace.app.runtime.inspection.status import local_kernel_status
-from branespace.app.runtime.storage.selection import initialize_selected_core as initialize_database
 from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 from branespace.app.services.extensions.runtime import (
     ActiveProviderInspectionResult,
@@ -31,7 +29,13 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.status import StatusState
 from branespace.kernel.services.permissions.grants import PermissionGrantService
-from tests.support.substrate.cli import append_malformed_activation_event
+from tests.support.substrate.cli import (
+    append_malformed_activation_event,
+    grant_permission,
+    install_lifecycle_record,
+    write_manifest,
+)
+from tests.support.substrate.home import initialized_home
 
 
 class LocalNodeStatusProbeTests(unittest.TestCase):
@@ -56,8 +60,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_kernel_migration_checksum_drift_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(tmpdir)
 
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -74,8 +77,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_status_does_not_scan_repo_plugin_sources_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(tmpdir)
 
             status = local_kernel_status(app_home)
             source_manifests = check_named(status.checks, "source plugin manifests")
@@ -87,8 +89,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
     def test_status_reports_explicit_plugin_source_catalog_counts(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
-            app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             write_manifest(
                 plugin_source_root / "fixture.provider" / "plugin.json",
@@ -182,8 +183,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(tmpdir)
 
             status = local_kernel_status(
                 app_home,
@@ -209,8 +209,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
     def test_invalid_explicit_plugin_source_manifest_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
-            app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             manifest_path = plugin_source_root / "broken.plugin" / "plugin.json"
             manifest_path.parent.mkdir(parents=True)
@@ -225,8 +224,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_status_reports_durable_installed_and_enabled_plugin_counts(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(tmpdir)
 
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLitePluginLifecycleStore(connection)
@@ -260,8 +258,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(tmpdir)
             grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -297,8 +294,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_permission_grant_status_counts_revoked_rows_separately(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(tmpdir)
             grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -320,8 +316,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_activation_preflight_passes_when_no_plugins_are_enabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(tmpdir)
 
             status = local_kernel_status(app_home)
             activation_preflight = check_named(status.checks, "activation preflight")
@@ -341,28 +336,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_activation_preflight_reports_eligible_enabled_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir).resolve()
-            app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_id = "ai.branespace.fixture.enabled"
-            manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                entrypoints={"python": "fixture_runtime:Plugin"},
-            )
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                store.install(
-                    plugin_id=plugin_id,
-                    name="Enabled Plugin",
-                    version="0.1.0",
-                    source_root=str(plugin_source_root),
-                    manifest_path=str(manifest_path),
-                )
-                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+            app_home, plugin_source_root, _ = _enabled_plugin(Path(tmpdir).resolve())
 
             status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
             activation_preflight = check_named(status.checks, "activation preflight")
@@ -375,28 +349,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_status_reports_activated_plugins_from_matching_activation_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir).resolve()
-            app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_id = "ai.branespace.fixture.enabled"
-            manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                entrypoints={"python": "fixture_runtime:Plugin"},
-            )
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                store.install(
-                    plugin_id=plugin_id,
-                    name="Enabled Plugin",
-                    version="0.1.0",
-                    source_root=str(plugin_source_root),
-                    manifest_path=str(manifest_path),
-                )
-                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+            app_home, plugin_source_root, plugin_id = _enabled_plugin(Path(tmpdir).resolve())
 
             activate_plugin(
                 home=app_home,
@@ -415,28 +368,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_status_reports_malformed_activation_events_as_registry_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir).resolve()
-            app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
-            plugin_source_root = root / "plugin-sources"
-            plugin_id = "ai.branespace.fixture.enabled"
-            manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
-            write_manifest(
-                manifest_path,
-                plugin_id=plugin_id,
-                entrypoints={"python": "fixture_runtime:Plugin"},
-            )
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                store.install(
-                    plugin_id=plugin_id,
-                    name="Enabled Plugin",
-                    version="0.1.0",
-                    source_root=str(plugin_source_root),
-                    manifest_path=str(manifest_path),
-                )
-                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+            app_home, plugin_source_root, plugin_id = _enabled_plugin(Path(tmpdir).resolve())
             append_malformed_activation_event(app_home, plugin_id=plugin_id)
 
             status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
@@ -453,23 +385,20 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
-            app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             plugin_id = "ai.branespace.fixture.blocked"
             manifest_path = plugin_source_root / "fixture.blocked" / "plugin.json"
             write_manifest(manifest_path, plugin_id=plugin_id, entrypoints={})
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                store.install(
-                    plugin_id=plugin_id,
-                    name="Blocked Plugin",
-                    version="0.1.0",
-                    source_root=str(plugin_source_root),
-                    manifest_path=str(manifest_path),
-                )
-                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Blocked Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
 
             status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
             activation_preflight = check_named(status.checks, "activation preflight")
@@ -485,8 +414,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
     def test_activation_preflight_blocks_enabled_plugin_with_source_conflict(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir).resolve()
-            app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(root)
             plugin_source_root = root / "plugin-sources"
             plugin_id = "ai.branespace.fixture.conflicted"
             manifest_path = plugin_source_root / "fixture.conflicted-a" / "plugin.json"
@@ -501,16 +429,14 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
                 entrypoints={"python": "fixture_runtime:Plugin"},
             )
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLitePluginLifecycleStore(connection)
-                store.install(
-                    plugin_id=plugin_id,
-                    name="Conflicted Plugin",
-                    version="0.1.0",
-                    source_root=str(plugin_source_root),
-                    manifest_path=str(manifest_path),
-                )
-                store.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+            install_lifecycle_record(
+                app_home,
+                plugin_id=plugin_id,
+                name="Conflicted Plugin",
+                state=PluginLifecycleState.ENABLED,
+                source_root=str(plugin_source_root),
+                manifest_path=str(manifest_path),
+            )
 
             status = local_kernel_status(app_home, plugin_source_roots=[plugin_source_root])
             source_manifests = check_named(status.checks, "source plugin manifests")
@@ -536,8 +462,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_invalid_plugin_lifecycle_row_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(tmpdir)
 
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -583,26 +508,6 @@ def check_named(checks, name: str):
     raise AssertionError(f"status check not found: {name}")
 
 
-def grant_permission(
-    app_home: Path,
-    *,
-    caller_plugin_id: str,
-    capability_name: str,
-    risk_class: RiskClass,
-) -> None:
-    with closing(connect_database(database_path(app_home))) as connection:
-        PermissionGrantService(
-            grants=SQLitePermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        ).grant(
-            caller_plugin_id=caller_plugin_id,
-            capability_name=capability_name,
-            risk_class=risk_class,
-            actor_id="system",
-        )
-
-
 def revoke_permission(
     app_home: Path,
     *,
@@ -623,50 +528,25 @@ def revoke_permission(
         )
 
 
-def write_manifest(
-    path: Path,
-    *,
-    plugin_id: str,
-    provides: tuple[str, ...] = (),
-    requires: tuple[str, ...] = (),
-    brane_types: tuple[str, ...] = (),
-    relation_types: tuple[str, ...] = (),
-    event_types: tuple[str, ...] = (),
-    projections: tuple[str, ...] = (),
-    streams: tuple[str, ...] = (),
-    entrypoints: dict[str, str] | None = None,
-    settings_schema: dict[str, object] | None = None,
-) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        dumps(
-            {
-                "id": plugin_id,
-                "name": plugin_id,
-                "version": "0.1.0",
-                "type": "feature",
-                "entrypoints": entrypoints if entrypoints is not None else {},
-                "capabilities": {
-                    "provides": [
-                        {
-                            "name": name,
-                            "risk_class": "low",
-                        }
-                        for name in provides
-                    ],
-                    "requires": list(requires),
-                },
-                "brane_types": list(brane_types),
-                "relation_types": list(relation_types),
-                "event_types": list(event_types),
-                "projections": list(projections),
-                "streams": list(streams),
-                "migrations": [],
-                "settings_schema": settings_schema if settings_schema is not None else {},
-            }
-        ),
-        encoding="utf-8",
+def _enabled_plugin(root: Path) -> tuple[Path, Path, str]:
+    app_home = initialized_home(root)
+    plugin_source_root = root / "plugin-sources"
+    plugin_id = "ai.branespace.fixture.enabled"
+    manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
+    write_manifest(
+        manifest_path,
+        plugin_id=plugin_id,
+        entrypoints={"python": "fixture_runtime:Plugin"},
     )
+    install_lifecycle_record(
+        app_home,
+        plugin_id=plugin_id,
+        name="Enabled Plugin",
+        state=PluginLifecycleState.ENABLED,
+        source_root=str(plugin_source_root),
+        manifest_path=str(manifest_path),
+    )
+    return app_home, plugin_source_root, plugin_id
 
 
 if __name__ == "__main__":
