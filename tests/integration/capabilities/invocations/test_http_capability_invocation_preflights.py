@@ -20,7 +20,6 @@ from tests.support.capabilities.admission import (
     HIGH_CALLER_PLUGIN_ID,
     HIGH_CAPABILITY_NAME,
     HIGH_PROVIDER_ID,
-    HIGH_PROVIDER_PLUGIN_ID,
     HIGH_RISK_REASON,
     LOW_HANDLERLESS_CALLER_PLUGIN_ID,
     LOW_HANDLERLESS_CAPABILITY_NAME,
@@ -37,27 +36,24 @@ from tests.support.capabilities.admission import (
     RAISING_HANDLER_CAPABILITY_NAME,
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
+    activate_capability_fixtures,
     activate_probe,
     event_ids,
     event_types,
     grant_and_revoke_permission_gate,
     grant_permission_gate,
     handlerless_home,
+    high_risk_inputs,
     initialized_permission_gate_home,
     raising_handler_home,
     single_probe_home,
-    write_caller_fixture,
-    write_provider_fixture,
 )
 from tests.support.http.local_server import (
     LocalHttpTestCase,
     create_permission_inspection_app,
     create_server_app_with_local_secret,
 )
-from tests.support.plugins.lifecycle import (
-    install_enable_activate_plugin,
-    write_manifest,
-)
+from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import initialized_home, pinned_sqlite_provider
 
 SNAPSHOT_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.snapshot_provider"
@@ -190,8 +186,9 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
             plugin_source_root,
             counter_path=counter_path,
         )
-        install_enable_activate_plugin(app_home, SNAPSHOT_PROVIDER_PLUGIN_ID, plugin_source_root)
-        install_enable_activate_plugin(app_home, SNAPSHOT_CALLER_PLUGIN_ID, plugin_source_root)
+        activate_capability_fixtures(
+            app_home, plugin_source_root, (SNAPSHOT_PROVIDER_PLUGIN_ID, SNAPSHOT_CALLER_PLUGIN_ID)
+        )
 
         app = create_server_app_with_local_secret(
             app_home=app_home, plugin_source_roots=(plugin_source_root,)
@@ -283,15 +280,8 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
         self.assertFalse(body["providers"][0]["handler_registered"])
 
     def _high_risk_preflight(self, provider_id):
-        root = self.new_root()
-        app_home = initialized_home(root)
-        plugin_source_root = root / "plugins"
-        write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-        write_caller_fixture(plugin_source_root)
-        install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-        install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
-
-        with _mounted_client(app_home, plugin_source_root) as client:
+        inputs = high_risk_inputs(initialized_home(self.new_root()))
+        with _mounted_client(inputs["home"], inputs["plugin_source_roots"][0]) as client:
             return client.get(
                 PREFLIGHT,
                 params={
