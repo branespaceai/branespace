@@ -6,7 +6,7 @@ import json
 import tempfile
 import unittest
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -140,10 +140,13 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
             ("lifetime", replace(valid, expires_at="2026-08-02T17:59:59Z")),
         )
 
+        command = StubWebShellPresenterBootstrapCommand(None)
+        app = app_for_presenter_command(command)
         for label, malformed in cases:
-            with self.subTest(label=label):
-                command = StubWebShellPresenterBootstrapCommand(malformed)
-                response = TestClient(app_for_presenter_command(command)).post(
+            with self.subTest(label=label), closing(TestClient(app)) as client:
+                command.projection = malformed
+                command.redemptions.clear()
+                response = client.post(
                     "/api/v1/shell/presenter-sessions",
                     headers={
                         "Authorization": "Bearer local-secret",
