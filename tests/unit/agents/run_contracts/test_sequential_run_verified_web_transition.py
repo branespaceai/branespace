@@ -102,72 +102,50 @@ class SequentialRunVerifiedWebTransitionTests(unittest.TestCase):
             ("challenge", "prepare_result", "decision", "transitioned_at"),
         )
 
-    def test_exact_approve_transitions_correlated_web_challenge(self) -> None:
-        prepare_result, prepared = _web_fixture()
+    def test_verified_web_decisions_preserve_the_prepared_challenge(self) -> None:
+        result, prepared = _web_fixture()
+        with self.subTest(decision="approve"):
+            approved = _decide(prepared, result, SequentialRunApprovalDecisionValue.APPROVE)
+            self.assertEqual(approved.state, SequentialRunSupervisedChallengeState.APPROVED)
+            self.assertEqual(approved.payload["approved_at"], "2026-07-26T12:00:01Z")
+            self.assertIsNone(approved.invalidation_code)
+            self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
 
-        approved = _decide(prepared, prepare_result, SequentialRunApprovalDecisionValue.APPROVE)
+        with self.subTest(decision="deny"):
+            denied = _decide(prepared, result, SequentialRunApprovalDecisionValue.DENY)
+            self.assertEqual(denied.state, SequentialRunSupervisedChallengeState.INVALIDATED)
+            self.assertEqual(
+                denied.invalidation_code,
+                SequentialRunSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
+            )
+            self.assertIsNone(denied.payload["approved_at"])
+            self.assertIsNone(denied.payload["job_id"])
+            self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
 
-        self.assertEqual(approved.state, SequentialRunSupervisedChallengeState.APPROVED)
-        self.assertEqual(approved.payload["approved_at"], "2026-07-26T12:00:01Z")
-        self.assertIsNone(approved.invalidation_code)
-        self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
-
-    def test_exact_deny_invalidates_as_presenter_denied(self) -> None:
-        prepare_result, prepared = _web_fixture()
-
-        denied = _decide(prepared, prepare_result, SequentialRunApprovalDecisionValue.DENY)
-
-        self.assertEqual(denied.state, SequentialRunSupervisedChallengeState.INVALIDATED)
-        self.assertEqual(
-            denied.invalidation_code,
-            SequentialRunSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
+    def test_verified_web_rejects_unmatched_or_inexact_inputs(self) -> None:
+        result, prepared = _web_fixture()
+        approve = SequentialRunApprovalDecisionValue.APPROVE
+        cli_result, cli_prepared = _http_cli_presenter_fixture()
+        mismatched = SequentialRunSupervisedChallenge(
+            {**prepared.payload, "presenter_session_id": _id(15)}
         )
-        self.assertIsNone(denied.payload["approved_at"])
-        self.assertIsNone(denied.payload["job_id"])
-
-    def test_non_web_presenter_and_non_enum_decision_reject(self) -> None:
-        prepare_result, prepared = _http_cli_presenter_fixture()
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _decide(prepared, prepare_result, SequentialRunApprovalDecisionValue.APPROVE)
-
-        web_result, web_prepared = _web_fixture()
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _decide(web_prepared, web_result, "approve")  # type: ignore[arg-type]
-
-    def test_mismatched_session_and_noncanonical_time_reject_without_transition(self) -> None:
-        prepare_result, prepared = _web_fixture()
-        mismatched_payload = dict(prepared.payload)
-        mismatched_payload["presenter_session_id"] = _id(15)
-        mismatched = SequentialRunSupervisedChallenge(mismatched_payload)
-
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _decide(mismatched, prepare_result, SequentialRunApprovalDecisionValue.APPROVE)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _decide(
-                prepared,
-                prepare_result,
-                SequentialRunApprovalDecisionValue.APPROVE,
-                transitioned_at="2026-07-26T12:00:01.000Z",
-            )
+        error = SequentialRunChallengeValidationError
+        with self.subTest(case="CLI presenter"), self.assertRaises(error):
+            _decide(cli_prepared, cli_result, approve)
+        with self.subTest(case="non-enum decision"), self.assertRaises(error):
+            _decide(prepared, result, "approve")  # type: ignore[arg-type]
+        with self.subTest(case="mismatched session"), self.assertRaises(error):
+            _decide(mismatched, result, approve)
+        with self.subTest(case="noncanonical time"), self.assertRaises(error):
+            _decide(prepared, result, approve, transitioned_at="2026-07-26T12:00:01.000Z")
         self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
 
-    def test_only_exact_current_prepared_state_and_prepare_result_are_admitted(self) -> None:
-        prepare_result, prepared = _web_fixture()
-        approved = _decide(prepared, prepare_result, SequentialRunApprovalDecisionValue.APPROVE)
-
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _decide(
-                approved,
-                prepare_result,
-                SequentialRunApprovalDecisionValue.APPROVE,
-                transitioned_at="2026-07-26T12:00:02Z",
-            )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _decide(
-                prepared,
-                prepare_result.to_transport_payload(),  # type: ignore[arg-type]
-                SequentialRunApprovalDecisionValue.APPROVE,
-            )
+        approved = _decide(prepared, result, approve)
+        with self.subTest(case="already approved"), self.assertRaises(error):
+            _decide(approved, result, approve, transitioned_at="2026-07-26T12:00:02Z")
+        with self.subTest(case="raw prepare result"), self.assertRaises(error):
+            _decide(prepared, result.to_transport_payload(), approve)  # type: ignore[arg-type]
+        self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
 
 
 if __name__ == "__main__":
