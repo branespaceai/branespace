@@ -32,6 +32,30 @@ _READINESS_NONCE = "00000000-0000-4000-8000-000000000777"
 
 
 class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture):
+    def _invocation(self, operation_id: str, readiness_handler: object | None = None):
+        mounted, sealed = self.sealed_route(
+            handler=lambda _request, _context: {},
+            authority_kind="external",
+            readiness_handler=readiness_handler,
+        )
+        scope = self.make_request("external").authority_scope
+        return {
+            "app_home": _APP_HOME,
+            "plugin_source_roots": (),
+            "mounted_runtime": mounted,
+            "sealed_route": sealed,
+            "authority_scope": scope,
+            "operation_id": operation_id,
+            "operation_nonce": _READINESS_NONCE,
+            "deadline_unix_ms": _NOW_UNIX_MS + 5_000,
+            "connection_binding_digest": scope.payload["connection"]["binding_digest"],
+            "consume_operation_nonce": lambda _value: True,
+            "revalidate_grant": lambda *_args: True,
+            "revalidate_currentness": lambda *_args: True,
+            "invocation_lane": RelevanceAuthorityLocalReadinessLane(),
+            "now_unix_ms": lambda: _NOW_UNIX_MS,
+        }
+
     def test_exact_facet_is_invoked_once_between_currentness_fences(self) -> None:
         calls: list[str] = []
         context_box: dict[str, RelevanceAuthorityLocalReadinessProviderContext] = {}
@@ -52,12 +76,7 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
             calls.append("handler")
             return _response(binding)
 
-        mounted, sealed = self.sealed_route(
-            handler=lambda _request, _context: {},
-            authority_kind="external",
-            readiness_handler=handler,
-        )
-        scope = self.make_request("external").authority_scope
+        kwargs = self._invocation("00000000-0000-4000-8000-000000000776", handler)
 
         def currentness(*_args: object) -> bool:
             calls.append("currentness")
@@ -72,22 +91,12 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
             calls.append("nonce")
             return True
 
-        result = invoke_relevance_authority_local_readiness(
-            app_home=_APP_HOME,
-            plugin_source_roots=(),
-            mounted_runtime=mounted,
-            sealed_route=sealed,
-            authority_scope=scope,
-            operation_id="00000000-0000-4000-8000-000000000776",
-            operation_nonce=_READINESS_NONCE,
-            deadline_unix_ms=_NOW_UNIX_MS + 5_000,
-            connection_binding_digest=scope.payload["connection"]["binding_digest"],
+        kwargs.update(
             consume_operation_nonce=nonce,
             revalidate_grant=grant,
             revalidate_currentness=currentness,
-            invocation_lane=RelevanceAuthorityLocalReadinessLane(),
-            now_unix_ms=lambda: _NOW_UNIX_MS,
         )
+        result = invoke_relevance_authority_local_readiness(**kwargs)
 
         self.assertIs(result.state, RelevanceAuthorityLocalReadinessInvocationState.OBSERVED)
         self.assertIs(result.reason, RelevanceAuthorityLocalReadinessInvocationReason.OBSERVED)
@@ -108,28 +117,7 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
             handler_calls += 1
             return {"secret": "not a readiness response"}
 
-        mounted, sealed = self.sealed_route(
-            handler=lambda _request, _context: {},
-            authority_kind="external",
-            readiness_handler=malformed_handler,
-        )
-        scope = self.make_request("external").authority_scope
-        kwargs = {
-            "app_home": _APP_HOME,
-            "plugin_source_roots": (),
-            "mounted_runtime": mounted,
-            "sealed_route": sealed,
-            "authority_scope": scope,
-            "operation_id": "00000000-0000-4000-8000-000000000778",
-            "operation_nonce": _READINESS_NONCE,
-            "deadline_unix_ms": _NOW_UNIX_MS + 5_000,
-            "connection_binding_digest": scope.payload["connection"]["binding_digest"],
-            "consume_operation_nonce": lambda _value: True,
-            "revalidate_grant": lambda *_args: True,
-            "revalidate_currentness": lambda *_args: True,
-            "invocation_lane": RelevanceAuthorityLocalReadinessLane(),
-            "now_unix_ms": lambda: _NOW_UNIX_MS,
-        }
+        kwargs = self._invocation("00000000-0000-4000-8000-000000000778", malformed_handler)
         invalid = invoke_relevance_authority_local_readiness(**kwargs)
         self.assertIs(
             invalid.state,
@@ -163,27 +151,9 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
         self.assertEqual(handler_calls, 1)
 
     def test_missing_readiness_facet_and_expired_deadline_do_not_dispatch(self) -> None:
-        mounted, sealed = self.sealed_route(
-            handler=lambda _request, _context: {},
-            authority_kind="external",
-        )
-        scope = self.make_request("external").authority_scope
-        result = invoke_relevance_authority_local_readiness(
-            app_home=_APP_HOME,
-            plugin_source_roots=(),
-            mounted_runtime=mounted,
-            sealed_route=sealed,
-            authority_scope=scope,
-            operation_id="00000000-0000-4000-8000-000000000779",
-            operation_nonce=_READINESS_NONCE,
-            deadline_unix_ms=_NOW_UNIX_MS - 1,
-            connection_binding_digest=scope.payload["connection"]["binding_digest"],
-            consume_operation_nonce=lambda _value: True,
-            revalidate_grant=lambda *_args: True,
-            revalidate_currentness=lambda *_args: True,
-            invocation_lane=RelevanceAuthorityLocalReadinessLane(),
-            now_unix_ms=lambda: _NOW_UNIX_MS,
-        )
+        kwargs = self._invocation("00000000-0000-4000-8000-000000000779")
+        kwargs["deadline_unix_ms"] = _NOW_UNIX_MS - 1
+        result = invoke_relevance_authority_local_readiness(**kwargs)
         self.assertIs(result.state, RelevanceAuthorityLocalReadinessInvocationState.UNAVAILABLE)
         self.assertIs(
             result.reason,
@@ -193,7 +163,6 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
     def test_timed_out_readiness_handler_cannot_use_retained_connection_secret(self) -> None:
         started, release, settled = threading.Event(), threading.Event(), threading.Event()
         connection_ready = threading.Event()
-        lane = RelevanceAuthorityLocalReadinessLane()
         failures: list[BaseException] = []
         reads: list[object] = []
         current = [_NOW_UNIX_MS]
@@ -213,12 +182,8 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
                 settled.set()
             return _response(binding)
 
-        mounted, sealed = self.sealed_route(
-            handler=lambda _request, _context: {},
-            authority_kind="external",
-            readiness_handler=handler,
-        )
-        scope = self.make_request("external").authority_scope
+        kwargs = self._invocation("00000000-0000-4000-8000-000000000780", handler)
+        lane = kwargs["invocation_lane"]
         deadline = _NOW_UNIX_MS + 250
         connection = self.connection
         default = SimpleNamespace(
@@ -244,23 +209,12 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
             ),
         ):
             try:
-                result = invoke_relevance_authority_local_readiness(
-                    app_home=_APP_HOME,
-                    plugin_source_roots=(),
-                    mounted_runtime=mounted,
-                    sealed_route=sealed,
-                    authority_scope=scope,
-                    operation_id="00000000-0000-4000-8000-000000000780",
-                    operation_nonce=_READINESS_NONCE,
+                kwargs.update(
                     deadline_unix_ms=deadline,
-                    connection_binding_digest=scope.payload["connection"]["binding_digest"],
-                    consume_operation_nonce=lambda _value: True,
-                    revalidate_grant=lambda *_args: True,
-                    revalidate_currentness=lambda *_args: True,
-                    invocation_lane=lane,
                     vault=SimpleNamespace(read_secret=read_secret),
                     now_unix_ms=lambda: current[0],
                 )
+                result = invoke_relevance_authority_local_readiness(**kwargs)
                 self.assertTrue(connection_ready.is_set())
                 current[0] = deadline
             finally:
@@ -277,14 +231,10 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
         self.assertIs(type(failures[0]), RuntimeConnectionResolutionError)
 
     def test_readiness_cannot_release_after_final_grant_crosses_deadline(self) -> None:
-        mounted, sealed = self.sealed_route(
-            handler=lambda _request, _context: {},
-            authority_kind="external",
-            readiness_handler=lambda _request, context: _response(
-                context.operation_binding_context
-            ),
+        kwargs = self._invocation(
+            "00000000-0000-4000-8000-000000000781",
+            lambda _request, context: _response(context.operation_binding_context),
         )
-        scope = self.make_request("external").authority_scope
         deadline = _NOW_UNIX_MS + 5_000
         current = [_NOW_UNIX_MS]
         grant_calls = 0
@@ -296,22 +246,10 @@ class RelevanceAuthorityLocalReadinessInvocationTests(SelectedInvocationFixture)
                 current[0] = deadline
             return True
 
-        result = invoke_relevance_authority_local_readiness(
-            app_home=_APP_HOME,
-            plugin_source_roots=(),
-            mounted_runtime=mounted,
-            sealed_route=sealed,
-            authority_scope=scope,
-            operation_id="00000000-0000-4000-8000-000000000781",
-            operation_nonce=_READINESS_NONCE,
-            deadline_unix_ms=deadline,
-            connection_binding_digest=scope.payload["connection"]["binding_digest"],
-            consume_operation_nonce=lambda _value: True,
-            revalidate_grant=grant,
-            revalidate_currentness=lambda *_args: True,
-            invocation_lane=RelevanceAuthorityLocalReadinessLane(),
-            now_unix_ms=lambda: current[0],
+        kwargs.update(
+            deadline_unix_ms=deadline, revalidate_grant=grant, now_unix_ms=lambda: current[0]
         )
+        result = invoke_relevance_authority_local_readiness(**kwargs)
 
         self.assertIs(
             result.state, RelevanceAuthorityLocalReadinessInvocationState.DEADLINE_EXCEEDED
