@@ -78,11 +78,13 @@ def activate_openai_plugin(app_home: Path) -> None:
         config = selected.plugin_configuration_storage()
         install_plugin(**args, plugin_source_roots=PLUGIN_SOURCE_ROOTS, storage_provider=config)
         enable_plugin(**args, storage_provider=config)
-        activate_plugin(
+        result = activate_plugin(
             **args,
             plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             storage_provider=selected.conversation_storage(),
         )
+        if not result.activated:
+            raise AssertionError(f"{OPENAI_PLUGIN_ID}: {result.failure_code}")
 
 
 @contextmanager
