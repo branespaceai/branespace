@@ -46,9 +46,6 @@ from branespace.app.services.construction_flows.runtime_fence import (
 )
 from branespace.kernel.domain.construction_flows.executions import (
     CaptureSourceAction,
-    ConstructionGateAdmission,
-    ConstructionGateRecord,
-    ConstructionSinkAdmission,
     ConstructionSourceRecord,
     EvaluateGateAction,
     InvokeSinkAction,
@@ -58,12 +55,10 @@ from branespace.kernel.domain.construction_flows.executions import (
 )
 from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionAdmissionReason,
-    ConstructionAdmissionState,
     ConstructionDisposition,
     ConstructionExecutionId,
     ConstructionFlowTransitionError,
     ConstructionFlowValidationError,
-    ConstructionGateResultState,
     ConstructionGateVerdict,
     ConstructionStageResultState,
     ConstructionWithholdReason,
@@ -90,6 +85,7 @@ from .app_fixtures import (
     snapshot,
 )
 from .fixtures import digest, make_plan, make_request
+from .test_evaluation import _admit_gate, _admit_sink, _record_gate
 
 
 class ConstructionFlowAdversarialTests(unittest.TestCase):
@@ -759,44 +755,13 @@ def _ready_sink_action(
     )
     if type(action) is not RevalidateGateAction:
         raise AssertionError("gate revalidation unavailable")
-    action = evaluator.record_gate_admission(
-        action,
-        ConstructionGateAdmission(
-            execution_id=action.execution_id,
-            plan_commitment=action.plan_commitment,
-            gate_binding_commitment=action.gate_binding_commitment,
-            generation_commitment=action.generation.generation_commitment,
-            state=ConstructionAdmissionState.ADMITTED,
-            reason=ConstructionAdmissionReason.CURRENT,
-        ),
-    )
+    action = _admit_gate(evaluator, action)
     if type(action) is not EvaluateGateAction:
         raise AssertionError("gate action unavailable")
-    action = evaluator.record_gate_result(
-        action,
-        ConstructionGateRecord(
-            execution_id=action.execution_id,
-            plan_commitment=action.plan_commitment,
-            gate_binding_commitment=action.gate_binding_commitment,
-            generation_commitment=action.generation.generation_commitment,
-            state=ConstructionGateResultState.SUCCEEDED,
-            verdict=ConstructionGateVerdict.ALLOW,
-        ),
-    )
+    action = _record_gate(evaluator, action, ConstructionGateVerdict.ALLOW)
     if type(action) is not RevalidateSinkAction:
         raise AssertionError("sink revalidation unavailable")
-    action = evaluator.record_sink_admission(
-        action,
-        ConstructionSinkAdmission(
-            execution_id=action.execution_id,
-            plan_commitment=action.plan_commitment,
-            sink_binding_commitment=action.sink_binding_commitment,
-            generation_commitment=action.generation.generation_commitment,
-            release_commitment=action.release_commitment,
-            state=ConstructionAdmissionState.ADMITTED,
-            reason=ConstructionAdmissionReason.CURRENT,
-        ),
-    )
+    action = _admit_sink(evaluator, action)
     if type(action) is not InvokeSinkAction:
         raise AssertionError("sink action unavailable")
     return evaluator, action
