@@ -42,28 +42,16 @@ class BraneSQLiteReadTests(unittest.TestCase):
             app_home = sqlite_schema_home(tmpdir)
             later, ignored, earlier_b, earlier_a = create_ordered_branes(app_home)
 
-            conversations = read_branes_by_type(
-                database_path(app_home),
-                brane_type="core.conversation",
-                limit=10,
-            )
-
-        self.assertEqual(conversations, (earlier_a, earlier_b, later))
-        self.assertNotIn(ignored, conversations)
-
-    def test_read_branes_by_type_respects_limit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = sqlite_schema_home(tmpdir)
-            later, _ignored, earlier_b, earlier_a = create_ordered_branes(app_home)
-
-            conversations = read_branes_by_type(
-                database_path(app_home),
-                brane_type="core.conversation",
-                limit=2,
-            )
-
-        self.assertEqual(conversations, (earlier_a, earlier_b))
-        self.assertNotIn(later, conversations)
+            for limit, expected, excluded in (
+                (10, (earlier_a, earlier_b, later), ignored),
+                (2, (earlier_a, earlier_b), later),
+            ):
+                with self.subTest(limit=limit):
+                    conversations = read_branes_by_type(
+                        database_path(app_home), brane_type="core.conversation", limit=limit
+                    )
+                    self.assertEqual(conversations, expected)
+                    self.assertNotIn(excluded, conversations)
 
     def test_brane_read_helpers_translate_invalid_materialized_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -139,21 +127,14 @@ def create_ordered_branes(app_home: Path):
             earlier_b = registry.create_brane(brane_type="core.conversation", actor_id=None)
             earlier_a = registry.create_brane(brane_type="core.conversation", actor_id=None)
 
-        connection.execute(
+        connection.executemany(
             "UPDATE branes SET created_at = ? WHERE id = ?",
-            ("2026-07-05T10:00:00.000Z", later.id),
-        )
-        connection.execute(
-            "UPDATE branes SET created_at = ? WHERE id = ?",
-            ("2026-07-05T10:00:00.000Z", ignored.id),
-        )
-        connection.execute(
-            "UPDATE branes SET created_at = ? WHERE id = ?",
-            ("2026-07-05T09:00:00.000Z", earlier_b.id),
-        )
-        connection.execute(
-            "UPDATE branes SET created_at = ? WHERE id = ?",
-            ("2026-07-05T09:00:00.000Z", earlier_a.id),
+            (
+                ("2026-07-05T10:00:00.000Z", later.id),
+                ("2026-07-05T10:00:00.000Z", ignored.id),
+                ("2026-07-05T09:00:00.000Z", earlier_b.id),
+                ("2026-07-05T09:00:00.000Z", earlier_a.id),
+            ),
         )
         connection.commit()
 
