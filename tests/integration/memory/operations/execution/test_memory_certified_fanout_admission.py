@@ -87,6 +87,29 @@ def _admit_semantic_recall(fixture: semantic_fixtures._Fixture, scope_id: str):
     )
 
 
+def _admit_recall(fixture, prebinding: _MemoryRecallPrebindingPlan):
+    return _admit_memory_recall_plan(
+        home=fixture.app_home,
+        plugin_source_roots=(fixture.source_root,),
+        mounted_runtime=fixture.mounted_runtime,
+        prebinding_plan=prebinding,
+    )
+
+
+def _invoke_recall(fixture, admitted, text: str):
+    return _invoke_memory_recall_plan(
+        app_home=fixture.app_home,
+        plugin_source_roots=(fixture.source_root,),
+        mounted_runtime=fixture.mounted_runtime,
+        plan=admitted,
+        text_inputs=(text,),
+        parent_operation_id=str(uuid4()),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        vault=None,
+        revalidate_outer_flow=lambda: None,
+    )
+
+
 class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
     def test_unpinned_recall_and_observe_are_certified_without_pin_database_access(
         self,
@@ -100,12 +123,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                 "_prepare_memory_active_generation_pin_database",
                 side_effect=AssertionError("pin database must not open"),
             ):
-                recall = _admit_memory_recall_plan(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    prebinding_plan=recall_prebinding,
-                )
+                recall = _admit_recall(fixture, recall_prebinding)
                 observe = _admit_memory_observe_plan(
                     home=fixture.app_home,
                     plugin_source_roots=(fixture.source_root,),
@@ -150,12 +168,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                     side_effect=admit_lane,
                 ),
             ):
-                admitted = _admit_memory_recall_plan(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    prebinding_plan=prebinding,
-                )
+                admitted = _admit_recall(fixture, prebinding)
 
             self.assertEqual(events[:2], ["allocate", "allocate"])
             self.assertEqual(
@@ -185,12 +198,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                 ),
                 self.assertRaises(_MemoryActiveGenerationPinUnavailable),
             ):
-                _admit_memory_recall_plan(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    prebinding_plan=prebinding,
-                )
+                _admit_recall(fixture, prebinding)
 
             self.assertEqual(len(captured), 1)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
@@ -219,12 +227,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                 ),
                 self.assertRaises(_MemoryActiveGenerationPinUnavailable),
             ):
-                _admit_memory_recall_plan(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    prebinding_plan=_recall_prebinding_plan(fixture, provider_numbers=(1,)),
-                )
+                _admit_recall(fixture, _recall_prebinding_plan(fixture, provider_numbers=(1,)))
 
             self.assertEqual(len(captured), 1)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
@@ -232,11 +235,8 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
 
     def test_admitted_plan_cannot_be_subsetted_or_reordered(self) -> None:
         with _fanout_fixture() as fixture:
-            admitted = _admit_memory_recall_plan(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                prebinding_plan=_recall_prebinding_plan(fixture, provider_numbers=(1, 2)),
+            admitted = _admit_recall(
+                fixture, _recall_prebinding_plan(fixture, provider_numbers=(1, 2))
             )
 
             for lanes in (admitted.lanes[:1], tuple(reversed(admitted.lanes))):
@@ -285,11 +285,8 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
 
     def test_base_exception_revokes_attempted_and_unattempted_fanout_lanes(self) -> None:
         with _fanout_fixture() as fixture:
-            admitted = _admit_memory_recall_plan(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                prebinding_plan=_recall_prebinding_plan(fixture, provider_numbers=(1, 2)),
+            admitted = _admit_recall(
+                fixture, _recall_prebinding_plan(fixture, provider_numbers=(1, 2))
             )
             fatal = _FatalProbe("semantic interruption")
             with (
@@ -300,17 +297,7 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
                 ),
                 self.assertRaises(_FatalProbe) as raised,
             ):
-                _invoke_memory_recall_plan(
-                    app_home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    plan=admitted,
-                    text_inputs=("private cleanup sentinel",),
-                    parent_operation_id=str(uuid4()),
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=None,
-                    revalidate_outer_flow=lambda: None,
-                )
+                _invoke_recall(fixture, admitted, "private cleanup sentinel")
 
             self.assertIs(raised.exception, fatal)
             for lane in admitted.lanes:
@@ -319,28 +306,15 @@ class MemoryCertifiedFanoutAdmissionTests(unittest.TestCase):
 
     def test_base_exception_during_fanout_validation_still_revokes_the_plan(self) -> None:
         with _fanout_fixture() as fixture:
-            admitted = _admit_memory_recall_plan(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                prebinding_plan=_recall_prebinding_plan(fixture, provider_numbers=(1,)),
+            admitted = _admit_recall(
+                fixture, _recall_prebinding_plan(fixture, provider_numbers=(1,))
             )
             fatal = _FatalProbe("validation interruption")
             with (
                 patch.object(fanout_execution, "_validate_structural_inputs", side_effect=fatal),
                 self.assertRaises(_FatalProbe) as raised,
             ):
-                _invoke_memory_recall_plan(
-                    app_home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    plan=admitted,
-                    text_inputs=("private validation sentinel",),
-                    parent_operation_id=str(uuid4()),
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=None,
-                    revalidate_outer_flow=lambda: None,
-                )
+                _invoke_recall(fixture, admitted, "private validation sentinel")
 
             self.assertIs(raised.exception, fatal)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
