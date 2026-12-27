@@ -99,17 +99,63 @@ class PluginDomainRecordTypesManifestTests(unittest.TestCase):
             "fixture.record.v1",
         )
 
-    def test_manifest_rejects_unknown_or_missing_domain_record_fields(self) -> None:
-        unknown = {**valid_domain_record_type(), "handler": "fixture:mutate"}
-        missing = valid_domain_record_type()
-        missing.pop("record_schema_id")
-
-        for declaration in (unknown, missing):
-            with (
-                self.subTest(declaration=declaration),
-                self.assertRaises(PluginManifestValidationError),
-            ):
+    def test_manifest_rejects_invalid_domain_record_declarations(self) -> None:
+        def reject(case: str, declaration: dict[str, object]) -> None:
+            with self.subTest(case=case), self.assertRaises(PluginManifestValidationError):
                 PluginManifest.from_source_mapping(manifest_data(domain_record_types=[declaration]))
+
+        missing = valid_domain_record_type()
+        del missing["record_schema_id"]
+        reject("missing schema id", missing)
+        for field, value in (
+            ("handler", "fixture:mutate"),
+            ("version_brane_type", "fixture.record"),
+            ("version_content_relation_type", "fixture.record.has_version"),
+            ("replaced_event_type", "fixture.record.created"),
+            ("stable_brane_type", "fixture.undeclared"),
+            ("has_version_relation_type", "fixture.undeclared_relation"),
+            ("created_event_type", "fixture.undeclared_event"),
+        ):
+            reject(field, valid_domain_record_type() | {field: value})
+
+        open_schema = {"type": "object", "properties": {}, "required": []}
+        reject("open schema", valid_domain_record_type() | {"record_schema": open_schema})
+        for name, spec in (
+            ("score", {"type": "number"}),
+            (
+                "tags",
+                {
+                    "type": "array",
+                    "items": {"type": "string", "maxLength": 32},
+                    "uniqueItems": True,
+                },
+            ),
+            ("api_key", {"type": "string", "maxLength": 64}),
+        ):
+            schema = {
+                "type": "object",
+                "properties": {name: spec},
+                "required": [name],
+                "additionalProperties": False,
+            }
+            reject(name, valid_domain_record_type() | {"record_schema": schema})
+
+        for case, label, summaries in (
+            ("relative label", "name", ["/organization"]),
+            ("missing label", "/missing", []),
+            ("organization label", "/organization", []),
+            ("too many summaries", "/name", ["/status"] * 9),
+            ("duplicate summary", "/name", ["/status", "/status"]),
+        ):
+            display = {"label_field": label, "summary_fields": summaries}
+            reject(case, valid_domain_record_type() | {"display": display})
+        reject(
+            "missing semantic field", valid_domain_record_type() | {"semantic_fields": ["/missing"]}
+        )
+        reject(
+            "too many semantic fields",
+            valid_domain_record_type() | {"semantic_fields": ["/name"] * 17},
+        )
 
     def test_manifest_rejects_more_than_thirty_two_or_duplicate_types(self) -> None:
         too_many = [
@@ -138,88 +184,6 @@ class PluginDomainRecordTypesManifestTests(unittest.TestCase):
                     domain_record_types=[valid_domain_record_type(), valid_domain_record_type()]
                 )
             )
-
-    def test_manifest_requires_distinct_roles_declared_by_same_manifest(self) -> None:
-        invalid_declarations = (
-            {**valid_domain_record_type(), "version_brane_type": "fixture.record"},
-            {
-                **valid_domain_record_type(),
-                "version_content_relation_type": "fixture.record.has_version",
-            },
-            {
-                **valid_domain_record_type(),
-                "replaced_event_type": "fixture.record.created",
-            },
-            {
-                **valid_domain_record_type(),
-                "stable_brane_type": "fixture.undeclared",
-            },
-            {
-                **valid_domain_record_type(),
-                "has_version_relation_type": "fixture.undeclared_relation",
-            },
-            {
-                **valid_domain_record_type(),
-                "created_event_type": "fixture.undeclared_event",
-            },
-        )
-
-        for declaration in invalid_declarations:
-            with (
-                self.subTest(declaration=declaration),
-                self.assertRaises(PluginManifestValidationError),
-            ):
-                PluginManifest.from_source_mapping(manifest_data(domain_record_types=[declaration]))
-
-    def test_manifest_reuses_closed_capability_contract_schema_language(self) -> None:
-        invalid_schemas = (
-            {"type": "object", "properties": {}, "required": []},
-            {
-                "type": "object",
-                "properties": {"score": {"type": "number"}},
-                "required": ["score"],
-                "additionalProperties": False,
-            },
-            {
-                "type": "object",
-                "properties": {
-                    "tags": {
-                        "type": "array",
-                        "items": {"type": "string", "maxLength": 32},
-                        "uniqueItems": True,
-                    }
-                },
-                "required": ["tags"],
-                "additionalProperties": False,
-            },
-            {
-                "type": "object",
-                "properties": {"api_key": {"type": "string", "maxLength": 64}},
-                "required": ["api_key"],
-                "additionalProperties": False,
-            },
-        )
-
-        for schema in invalid_schemas:
-            declaration = {**valid_domain_record_type(), "record_schema": schema}
-            with self.subTest(schema=schema), self.assertRaises(PluginManifestValidationError):
-                PluginManifest.from_source_mapping(manifest_data(domain_record_types=[declaration]))
-
-    def test_manifest_rejects_invalid_or_non_string_selectors(self) -> None:
-        invalid_updates = (
-            {"display": {"label_field": "name", "summary_fields": ["/organization"]}},
-            {"display": {"label_field": "/missing", "summary_fields": []}},
-            {"display": {"label_field": "/organization", "summary_fields": []}},
-            {"display": {"label_field": "/name", "summary_fields": ["/status"] * 9}},
-            {"display": {"label_field": "/name", "summary_fields": ["/status", "/status"]}},
-            {"semantic_fields": ["/missing"]},
-            {"semantic_fields": ["/name"] * 17},
-        )
-
-        for update in invalid_updates:
-            declaration = {**valid_domain_record_type(), **update}
-            with self.subTest(update=update), self.assertRaises(PluginManifestValidationError):
-                PluginManifest.from_source_mapping(manifest_data(domain_record_types=[declaration]))
 
     def test_activation_allows_empty_entrypoint_for_domain_record_contract_only(self) -> None:
         manifest = PluginManifest.from_mapping(
