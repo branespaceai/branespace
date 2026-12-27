@@ -7,7 +7,6 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -17,7 +16,6 @@ from branespace.app.services.governance.connections.lifecycle.commands import (
     create_connection,
     set_global_default_connection,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT_DIGEST
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
@@ -29,7 +27,7 @@ from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_ID,
 )
 from tests.support.extensions.contract_sidecars import base_manifest_data
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, pinned_sqlite_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN = "ai.fixture.native_checks"
@@ -41,10 +39,7 @@ PRIVATE_OUTPUT = "PRIVATE_COMPATIBILITY_PROVIDER_RESPONSE"
 
 class NativeToolProviderFixture:
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.directory = Path(directory.name).resolve()
-        self.home = ensure_home(self.directory / "home")
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.initialize_storage()
         self.root = self.directory / "plugins"
         for plugin in ("core.models", "core.tools"):
@@ -91,13 +86,8 @@ class NativeToolProviderFixture:
         self.restart()
 
     def initialize_storage(self):
-        initialize_selected_core(self.home)
-        with (
-            sqlite_storage_provider(self.home).session(readonly=True) as session,
-            session.read_snapshot(),
-        ):
-            history = session.history.current()
-        self.provider = sqlite_storage_provider(self.home, expected_history=history)
+        self.home = initialized_home(self.directory)
+        self.provider = pinned_sqlite_provider(self.home)
 
     def onboarding_context(self):
         return None

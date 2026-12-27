@@ -54,6 +54,7 @@ from branespace.app.services.governance.connections.lifecycle.commands import (
 from branespace.app.services.governance.connections.lifecycle.queries import (
     resolve_global_default_connection,
 )
+from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
@@ -946,7 +947,7 @@ class PostgreSQLNativeToolCompatibilityHttpTests(NativeToolCompatibilityHttpTest
     initialize = native.SelectedInboxContract.initialize
 
     def initialize_storage(self):
-        home = self.home
+        home = ensure_home(self.directory / "home")
         native.PostgreSQLInboxTests.setUp(self)
         self.home = home
 
