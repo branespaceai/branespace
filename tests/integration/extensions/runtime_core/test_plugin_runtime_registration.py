@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.extensions.plugin_runtime.composition import (
     AppPluginRuntimeObservationRecorder,
 )
@@ -39,13 +39,13 @@ from tests.support.conversations.selected import (
     SessionIntercept,
     SQLiteProvenanceFixture,
 )
+from tests.support.substrate.home import initialized_home
 
 
 @contextmanager
 def observation_storage():
     with tempfile.TemporaryDirectory() as tmpdir:
-        home = ensure_home(Path(tmpdir) / ".branespace")
-        initialize_selected_core(home)
+        home = initialized_home(tmpdir)
         with select_core_storage(home) as selected:
             provider = selected.conversation_storage()
             with provider.session(readonly=True) as session, session.read_snapshot():
@@ -762,21 +762,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_record_plugin_runtime_observation_rejects_padded_kind(self) -> None:
-        with observation_storage() as (app_home, options, before):
-            with self.assertRaises(ValueError):
-                record_plugin_runtime_observation(
-                    **options,
-                    plugin_id="ai.branespace.fixture.observer",
-                    hook_id="startup",
-                    signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    kind=" ready ",
-                    data={},
-                )
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                self.assertEqual(SQLiteEventStore(connection).list_events(), before)
+        self._assert_rejected_observation(kind=" ready ", data={})
 
     def test_record_plugin_runtime_observation_rejects_non_object_data(self) -> None:
+        self._assert_rejected_observation(kind="ready", data=[])
+
+    def _assert_rejected_observation(self, *, kind, data) -> None:
         with observation_storage() as (app_home, options, before):
             with self.assertRaises(ValueError):
                 record_plugin_runtime_observation(
@@ -784,8 +775,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     plugin_id="ai.branespace.fixture.observer",
                     hook_id="startup",
                     signal_name=APP_LIFECYCLE_READY_SIGNAL,
-                    kind="ready",
-                    data=[],
+                    kind=kind,
+                    data=data,
                 )
 
             with closing(connect_database(database_path(app_home))) as connection:
