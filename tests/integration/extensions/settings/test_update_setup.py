@@ -67,12 +67,13 @@ UNRELATED = "fixture.setup.unrelated"
 COMPACTION = "fixture.setup.compaction"
 
 
-def _create_basic(session, *, name, model_plugin=MODEL, compaction=None):
-    service = AgentRunCompositionPresetService(
-        presets=session.presets,
-        events=session.events,
-        transactions=session.transactions,
+def _basic_service(session):
+    return AgentRunCompositionPresetService(
+        presets=session.presets, events=session.events, transactions=session.transactions
     )
+
+
+def _create_basic(service, *, name, model_plugin=MODEL, compaction=None):
     document = AgentRunCompositionPresetDocument(
         name,
         AGENT + ".default",
@@ -110,8 +111,20 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
     def basic(self, *, model_plugin=MODEL, name="Basic", compaction=None):
         with self.provider.session() as session:
             return _create_basic(
-                session, name=name, model_plugin=model_plugin, compaction=compaction
+                _basic_service(session), name=name, model_plugin=model_plugin, compaction=compaction
             )
+
+    def _replace_basic(self, target, **changes):
+        with self.provider.session() as session:
+            service = _basic_service(session)
+            return service.replace(
+                preset_id=target.preset_id,
+                expected_revision=target.revision,
+                document=replace(target.document, **changes),
+                timestamp=TIME,
+                command_origin="local.cli",
+                actor_id="fixture",
+            ).record
 
     def native_agent(self, *, compaction=None):
         with self.provider.session() as session:
@@ -537,7 +550,8 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
     def test_profile_inventory_crosses_page_boundary_without_omitting_or_repeating_owners(self):
         self.plugin(MODEL)
         with self.provider.session() as session:
-            profiles = [_create_basic(session, name=f"Basic {index}") for index in range(101)]
+            service = _basic_service(session)
+            profiles = [_create_basic(service, name=f"Basic {index}") for index in range(101)]
         router = self.routing(profiles[-1])
         before = self.events()
         with (
@@ -698,23 +712,7 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
     def test_stale_candidate_revision_needs_profile_review_before_router_preparation(self):
         target = self.basic()
         router = self.routing(target)
-        with self.provider.session() as session:
-            replacement = (
-                AgentRunCompositionPresetService(
-                    presets=session.presets,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                .replace(
-                    preset_id=target.preset_id,
-                    expected_revision=target.revision,
-                    document=replace(target.document, display_name="Changed Basic"),
-                    timestamp=TIME,
-                    command_origin="local.cli",
-                    actor_id="fixture",
-                )
-                .record
-            )
+        replacement = self._replace_basic(target, display_name="Changed Basic")
         self.assertNotEqual(target.revision, replacement.revision)
         before = self.events()
         with (
@@ -763,23 +761,11 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
     def test_router_pinned_to_old_provider_is_not_lost_when_destination_changes_provider(self):
         target = self.basic()
         router = self.routing(target)
-        with self.provider.session() as session:
-            AgentRunCompositionPresetService(
-                presets=session.presets,
-                events=session.events,
-                transactions=session.transactions,
-            ).replace(
-                preset_id=target.preset_id,
-                expected_revision=target.revision,
-                document=replace(
-                    target.document,
-                    model_provider_id=UNRELATED + ".default",
-                    model_provider_plugin_id=UNRELATED,
-                ),
-                timestamp=TIME,
-                command_origin="local.cli",
-                actor_id="fixture",
-            )
+        self._replace_basic(
+            target,
+            model_provider_id=UNRELATED + ".default",
+            model_provider_plugin_id=UNRELATED,
+        )
         with patch.object(
             UpdateSetupInspection, "_basic", return_value=("permissions", "permissions_required")
         ) as basic:
