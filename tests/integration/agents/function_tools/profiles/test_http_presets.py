@@ -676,15 +676,7 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
             delegation_lifetime_seconds=600,
         )
 
-    def test_public_review_preserves_supported_model_scopes_and_rejects_invalid_roles(self):
-        projection = self.endpoint.inspect_grant_requirements(
-            authority_scope=self.scope,
-            shell_origin=self.origin,
-            presenter_session_id=self.headers["Branespace-Presenter-Session-Id"],
-            preset_id=self.f.profile.record.preset_id,
-            **self.query,
-        )
-        events = self.f.harness.events.list_events()
+    def _assert_model_scopes_and_invalid_roles(self, projection, read):
         model, *remaining = projection.requirements
         for scope in (
             "model.infer.tools.authority_scope.v1",
@@ -696,9 +688,7 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
                 requirement = replace(
                     model, grant=replace(model.grant, authority_scope_schema_id=scope)
                 )
-                public = replace(projection, requirements=(requirement, *remaining))
-                with patch.object(self.endpoint, "inspect_grant_requirements", return_value=public):
-                    response = self.client.get(self.path, params=self.query)
+                response = read((requirement, *remaining))
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(
@@ -713,14 +703,9 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
                 invalid = replace(
                     model, role=role, grant=replace(model.grant, authority_scope_schema_id=scope)
                 )
-                public = replace(projection, requirements=(invalid, *remaining))
-                with patch.object(self.endpoint, "inspect_grant_requirements", return_value=public):
-                    response = self.client.get(self.path, params=self.query)
+                response = read((invalid, *remaining))
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertNotIn(scope, response.text)
-        self.assertEqual(self.f.harness.events.list_events(), events)
-        self.assertEqual(self.f.harness.requests(), [])
-        self.assertFalse(self.f.harness.computer_calls.exists())
 
     def test_public_review_includes_compaction_without_relaxing_exact_grant_validation(self):
         projection = self.endpoint.inspect_grant_requirements(
@@ -731,6 +716,22 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
             **self.query,
         )
         events = self.f.harness.events.list_events()
+
+        def read(requirements):
+            public = replace(projection, requirements=tuple(requirements))
+            with patch.object(
+                self.endpoint, "inspect_grant_requirements", return_value=public
+            ) as inspect:
+                response = self.client.get(self.path, params=self.query)
+            inspect.assert_called_once()
+            return response
+
+        with self.subTest(group="model scopes and roles"):
+            self._assert_model_scopes_and_invalid_roles(projection, read)
+        self.assertEqual(self.f.harness.events.list_events(), events)
+        self.assertEqual(self.f.harness.requests(), [])
+        self.assertFalse(self.f.harness.computer_calls.exists())
+
         model, context, *tools = projection.requirements
         retention = replace(
             model,
@@ -759,11 +760,6 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
                 authority_scope_digest="sha256:" + "d" * 64,
             ),
         )
-
-        def read(requirements):
-            public = replace(projection, requirements=tuple(requirements))
-            with patch.object(self.endpoint, "inspect_grant_requirements", return_value=public):
-                return self.client.get(self.path, params=self.query)
 
         valid = [model, context, retention, summary, *tools]
         response = read(valid)
