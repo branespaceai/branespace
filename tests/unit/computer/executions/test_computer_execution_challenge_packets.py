@@ -211,68 +211,33 @@ class ComputerExecutionChallengePacketVerificationTests(unittest.TestCase):
     def test_verification_returns_exact_revalidated_values_and_recomputed_proof(
         self,
     ) -> None:
-        payload, packet, plan, challenge = _values()
-        parsed = parse_unique_computer_execution_challenge_packet(payload)
-        assert parsed is not None
-
-        verified = verify_computer_execution_challenge_packet(
-            parsed=parsed,
-            challenge=challenge,
-        )
-
-        self.assertIsInstance(verified, VerifiedComputerExecutionChallengePacket)
-        assert verified is not None
-        self.assertIsNot(verified.challenge, challenge)
-        self.assertEqual(verified.challenge, challenge)
-        self.assertIsNot(verified.packet, parsed.packet)
-        self.assertEqual(verified.packet, packet)
-        self.assertEqual(verified.request, packet.request)
-        self.assertEqual(
-            verified.contract_id,
-            COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-        )
-        self.assertIsNot(verified.plan, plan)
-        self.assertEqual(verified.plan, plan)
-        self.assertEqual(verified.fingerprint, challenge.fingerprint)
-
-    def test_verified_challenge_is_detached_from_the_persistence_object(self) -> None:
-        payload, _, _, challenge = _values()
-        parsed = parse_unique_computer_execution_challenge_packet(payload)
-        assert parsed is not None
-        verified = verify_computer_execution_challenge_packet(
-            parsed=parsed,
-            challenge=challenge,
-        )
-        assert verified is not None
-        original_binding_digest = verified.challenge.binding_digest
-
-        object.__setattr__(
-            challenge,
-            "binding_digest",
-            "sha256:" + ("6" * 64),
-        )
-
-        self.assertEqual(verified.challenge.binding_digest, original_binding_digest)
-        self.assertNotEqual(
-            verified.challenge.binding_digest,
-            challenge.binding_digest,
-        )
-
-    def test_verifier_is_origin_policy_free(self) -> None:
         for origin in ("local.cli", "local.http"):
             with self.subTest(origin=origin):
-                payload, _, _, challenge = _values(command_origin=origin)
+                payload, packet, plan, challenge = _values(command_origin=origin)
                 parsed = parse_unique_computer_execution_challenge_packet(payload)
                 assert parsed is not None
-
                 verified = verify_computer_execution_challenge_packet(
-                    parsed=parsed,
-                    challenge=challenge,
+                    parsed=parsed, challenge=challenge
                 )
-
-                self.assertIsNotNone(verified)
+                self.assertIsInstance(verified, VerifiedComputerExecutionChallengePacket)
                 assert verified is not None
+                self.assertIsNot(verified.challenge, challenge)
+                self.assertEqual(verified.challenge, challenge)
+                self.assertIsNot(verified.packet, parsed.packet)
+                self.assertEqual(verified.packet, packet)
+                self.assertEqual(verified.request, packet.request)
+                self.assertEqual(
+                    verified.contract_id, COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID
+                )
+                self.assertIsNot(verified.plan, plan)
+                self.assertEqual(verified.plan, plan)
                 self.assertEqual(verified.plan.command_origin, origin)
+                self.assertEqual(verified.fingerprint, challenge.fingerprint)
+
+                original_binding_digest = verified.challenge.binding_digest
+                object.__setattr__(challenge, "binding_digest", "sha256:" + ("6" * 64))
+                self.assertEqual(verified.challenge.binding_digest, original_binding_digest)
+                self.assertNotEqual(verified.challenge.binding_digest, challenge.binding_digest)
 
     def test_identity_reference_request_mac_and_challenge_corruption_fail_closed(
         self,
