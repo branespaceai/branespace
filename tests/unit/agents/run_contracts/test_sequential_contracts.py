@@ -109,24 +109,30 @@ def _computer_plan() -> dict[str, Any]:
     }
 
 
-def _move_metadata(role: str = "model_inference") -> dict[str, Any]:
-    value: dict[str, Any] = {
-        "schema_id": AGENT_RUN_SEQUENTIAL_MOVE_METADATA_SCHEMA_ID,
+def _agent_fact(schema_id: str) -> dict[str, Any]:
+    return {
+        "schema_id": schema_id,
         "schema_version": 1,
         "invocation_id": _id(1),
         "agent_provider_id": "agent.provider",
         "agent_provider_plugin_id": "ai.example.agent",
         "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
         "binding_digest": _DIGEST,
-        "authority_scope_schema_id": "agent.run.sequential.authority_scope.v1",
         "authority_scope_digest": _OTHER_DIGEST,
+        "payload_persisted": False,
+        "response_data_persisted": False,
+    }
+
+
+def _move_metadata(role: str = "model_inference") -> dict[str, Any]:
+    value: dict[str, Any] = {
+        **_agent_fact(AGENT_RUN_SEQUENTIAL_MOVE_METADATA_SCHEMA_ID),
+        "authority_scope_schema_id": "agent.run.sequential.authority_scope.v1",
         "delegation_id": _id(2),
         "delegation_scope_digest": _DIGEST,
         "delegation_revision_at_admission": 3,
         "move_role": role,
         "role_binding_digest": _OTHER_DIGEST,
-        "payload_persisted": False,
-        "response_data_persisted": False,
     }
     if role == "memory_recall":
         value.update(
@@ -153,17 +159,10 @@ def _move_metadata(role: str = "model_inference") -> dict[str, Any]:
 
 def _selection() -> dict[str, Any]:
     return {
-        "schema_id": AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID,
-        "schema_version": 1,
-        "invocation_id": _id(1),
+        **_agent_fact(AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID),
         "job_id": _id(2),
         "run_id": _id(3),
         "move_id": _id(4),
-        "agent_provider_id": "agent.provider",
-        "agent_provider_plugin_id": "ai.example.agent",
-        "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-        "binding_digest": _DIGEST,
-        "authority_scope_digest": _OTHER_DIGEST,
         "memory_mode": "bound",
         "memory_recall_move_id": _id(5),
         "layout_entries": [
@@ -171,54 +170,36 @@ def _selection() -> dict[str, Any]:
             {"position": 2, "kind": "memory", "handle_ordinal": 0},
             {"position": 3, "kind": "transient", "handle_ordinal": 0},
         ],
-        "payload_persisted": False,
-        "response_data_persisted": False,
     }
 
 
 def _model_intent() -> dict[str, Any]:
     return {
-        "schema_id": AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_INTENT_SCHEMA_ID,
-        "schema_version": 1,
-        "invocation_id": _id(1),
+        **_agent_fact(AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_INTENT_SCHEMA_ID),
         "child_model_invocation_id": _id(6),
         "job_id": _id(2),
         "run_id": _id(3),
         "move_id": _id(4),
         "model_input_selection_event_id": _id(7),
         "initiator": _initiator(),
-        "agent_provider_id": "agent.provider",
-        "agent_provider_plugin_id": "ai.example.agent",
         "model_provider_id": "model.provider",
         "model_provider_plugin_id": "ai.example.model",
         "model_id": "model-1",
-        "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-        "binding_digest": _DIGEST,
         "authority_scope_schema_id": "agent.run.sequential.authority_scope.v1",
-        "authority_scope_digest": _OTHER_DIGEST,
         "model_authority_scope_schema_id": "model.infer.authority_scope.v1",
         "model_authority_scope_digest": _DIGEST,
         "request_schema_id": "model.infer.request.v1",
         "response_schema_id": "model.infer.response.v1",
-        "payload_persisted": False,
-        "response_data_persisted": False,
     }
 
 
 def _terminal_closure(*, tail: bool = False) -> dict[str, Any]:
     return {
-        "schema_id": AGENT_RUN_SEQUENTIAL_TERMINAL_CLOSURE_SCHEMA_ID,
-        "schema_version": 1,
+        **_agent_fact(AGENT_RUN_SEQUENTIAL_TERMINAL_CLOSURE_SCHEMA_ID),
         "terminal_kind": "failed",
-        "invocation_id": _id(1),
         "job_id": _id(2),
         "run_id": _id(3),
         "initiator": _initiator(),
-        "agent_provider_id": "agent.provider",
-        "agent_provider_plugin_id": "ai.example.agent",
-        "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-        "binding_digest": _DIGEST,
-        "authority_scope_digest": _OTHER_DIGEST,
         "delegation_id": _id(4),
         "delegation_scope_digest": _DIGEST,
         "delegation_revision_before_close": 4,
@@ -233,8 +214,6 @@ def _terminal_closure(*, tail: bool = False) -> dict[str, Any]:
         "reason_code": "model_inference_failed",
         "worker_termination_proven": True,
         "outer_trace_recorded": False,
-        "payload_persisted": False,
-        "response_data_persisted": False,
         "recorded_at": _NOW,
     }
 
@@ -562,50 +541,30 @@ class SequentialContractTests(unittest.TestCase):
             validate_agent_run_sequential_terminal_closure_payload(invalid)
 
     def test_observation_claim_and_terminal_enforce_correlation_and_fact_order(self) -> None:
-        claim = {
-            "schema_id": AGENT_RUN_SEQUENTIAL_OBSERVATION_CLAIM_SCHEMA_ID,
-            "schema_version": 1,
-            "invocation_id": _id(1),
+        observation = {
             "job_id": _id(2),
             "run_id": _id(3),
-            "agent_provider_id": "agent.provider",
-            "agent_provider_plugin_id": "ai.example.agent",
-            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-            "binding_digest": _DIGEST,
-            "authority_scope_digest": _OTHER_DIGEST,
             "memory_observe_provider_id": "memory.observe.provider",
             "memory_observe_binding_digest": _DIGEST,
             "memory_scope_digest": _OTHER_DIGEST,
-            "parent_operation_id": _id(1),
-            "payload_persisted": False,
-            "response_data_persisted": False,
             "recorded_at": _NOW,
+        }
+        claim = {
+            **_agent_fact(AGENT_RUN_SEQUENTIAL_OBSERVATION_CLAIM_SCHEMA_ID),
+            **observation,
+            "parent_operation_id": _id(1),
         }
         self.assertEqual(
             validate_agent_run_sequential_observation_claim_payload(claim)["parent_operation_id"],
             _id(1),
         )
         terminal = {
-            "schema_id": AGENT_RUN_SEQUENTIAL_OBSERVATION_TERMINAL_SCHEMA_ID,
-            "schema_version": 1,
-            "invocation_id": _id(1),
-            "job_id": _id(2),
-            "run_id": _id(3),
+            **_agent_fact(AGENT_RUN_SEQUENTIAL_OBSERVATION_TERMINAL_SCHEMA_ID),
+            **observation,
             "claim_event_id": _id(4),
-            "agent_provider_id": "agent.provider",
-            "agent_provider_plugin_id": "ai.example.agent",
-            "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-            "binding_digest": _DIGEST,
-            "authority_scope_digest": _OTHER_DIGEST,
-            "memory_observe_provider_id": "memory.observe.provider",
-            "memory_observe_binding_digest": _DIGEST,
-            "memory_scope_digest": _OTHER_DIGEST,
             "observation_lane_state": "succeeded",
             "memory_intent_event_id": _id(5),
             "memory_outcome_event_id": _id(6),
-            "payload_persisted": False,
-            "response_data_persisted": False,
-            "recorded_at": _NOW,
         }
         self.assertEqual(
             validate_agent_run_sequential_observation_terminal_payload(terminal)[
