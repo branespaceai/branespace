@@ -82,6 +82,55 @@ def _live_unavailable_runner() -> _RecordingRunner:
     )
 
 
+class MemoryRevectorizationContractTests(unittest.TestCase):
+    def test_driver_surface_has_no_polling_thread_or_scheduler_controls(self) -> None:
+        for method, parameter in (
+            (_MemoryRevectorizationDriver.discover_startup_job_ids, "limit"),
+            (_MemoryRevectorizationDriver.recover_startup, "limit"),
+            (_MemoryRevectorizationDriver.wake_job, "job_id"),
+        ):
+            with self.subTest(method=method.__name__):
+                self.assertEqual(tuple(inspect.signature(method).parameters), ("self", parameter))
+                self.assertFalse(inspect.iscoroutinefunction(method))
+        for forbidden_name in ("poll", "run_forever", "schedule", "start", "stop", "submit"):
+            self.assertNotIn(forbidden_name, _MemoryRevectorizationDriver.__dict__)
+
+    def test_closed_results_and_lane_predicates_reject_raw_enum_strings(self) -> None:
+        completed = _MemoryRevectorizationStartupDiscoveryState.COMPLETED
+        duplicate = "123e4567-e89b-42d3-a456-426614174000"
+        for state, job_ids in (
+            ("completed", ()),
+            (completed, ("not-a-job-id",)),
+            (completed, ([],)),
+            (completed, (duplicate, duplicate)),
+        ):
+            with (
+                self.subTest(state=state, job_ids=job_ids),
+                self.assertRaisesRegex(ValueError, "startup discovery result is invalid"),
+            ):
+                _MemoryRevectorizationStartupDiscoveryResult(
+                    state=state,  # type: ignore[arg-type]
+                    job_ids=job_ids,  # type: ignore[arg-type]
+                )
+        with self.assertRaisesRegex(ValueError, "Job drive result is invalid"):
+            _MemoryRevectorizationJobDriveResult(
+                state=_MemoryRevectorizationJobDriveState.TERMINAL,
+                runner_attempt_count=0,
+                terminal_job_state="completed",  # type: ignore[arg-type]
+            )
+        with self.assertRaisesRegex(ValueError, "Core decision is invalid"):
+            _MemoryRevectorizationCoreDecision(
+                state=_MemoryRevectorizationCoreDecisionState.TERMINAL,
+                terminal_job_state="cancelled",  # type: ignore[arg-type]
+            )
+        self.assertFalse(
+            _is_monotonic_lane_successor(
+                _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
+                "cutover_reserved_reconciliation",
+            )
+        )
+
+
 class MemoryRevectorizationDriverTests(unittest.TestCase):
     def setUp(self) -> None:
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -449,53 +498,6 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
                 mounted_runtime=self.mounted_runtime,
                 _runner=runner,
             )
-
-    def test_driver_surface_has_no_polling_thread_or_scheduler_controls(self) -> None:
-        for method, parameter in (
-            (_MemoryRevectorizationDriver.discover_startup_job_ids, "limit"),
-            (_MemoryRevectorizationDriver.recover_startup, "limit"),
-            (_MemoryRevectorizationDriver.wake_job, "job_id"),
-        ):
-            with self.subTest(method=method.__name__):
-                self.assertEqual(tuple(inspect.signature(method).parameters), ("self", parameter))
-                self.assertFalse(inspect.iscoroutinefunction(method))
-        for forbidden_name in ("poll", "run_forever", "schedule", "start", "stop", "submit"):
-            self.assertNotIn(forbidden_name, _MemoryRevectorizationDriver.__dict__)
-
-    def test_closed_results_and_lane_predicates_reject_raw_enum_strings(self) -> None:
-        completed = _MemoryRevectorizationStartupDiscoveryState.COMPLETED
-        duplicate = "123e4567-e89b-42d3-a456-426614174000"
-        for state, job_ids in (
-            ("completed", ()),
-            (completed, ("not-a-job-id",)),
-            (completed, ([],)),
-            (completed, (duplicate, duplicate)),
-        ):
-            with (
-                self.subTest(state=state, job_ids=job_ids),
-                self.assertRaisesRegex(ValueError, "startup discovery result is invalid"),
-            ):
-                _MemoryRevectorizationStartupDiscoveryResult(
-                    state=state,  # type: ignore[arg-type]
-                    job_ids=job_ids,  # type: ignore[arg-type]
-                )
-        with self.assertRaisesRegex(ValueError, "Job drive result is invalid"):
-            _MemoryRevectorizationJobDriveResult(
-                state=_MemoryRevectorizationJobDriveState.TERMINAL,
-                runner_attempt_count=0,
-                terminal_job_state="completed",  # type: ignore[arg-type]
-            )
-        with self.assertRaisesRegex(ValueError, "Core decision is invalid"):
-            _MemoryRevectorizationCoreDecision(
-                state=_MemoryRevectorizationCoreDecisionState.TERMINAL,
-                terminal_job_state="cancelled",  # type: ignore[arg-type]
-            )
-        self.assertFalse(
-            _is_monotonic_lane_successor(
-                _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
-                "cutover_reserved_reconciliation",
-            )
-        )
 
     def _driver(self, runner: _RecordingRunner) -> _MemoryRevectorizationDriver:
         return _MemoryRevectorizationDriver(
