@@ -98,30 +98,19 @@ class PluginSettingsActionsManifestTests(unittest.TestCase):
             manifest_contract_digest(changed),
         )
 
-    def test_settings_action_rejects_missing_fields(self) -> None:
-        for field_name in (
-            "id",
-            "label",
-            "description",
-            "placement",
-            "operation_contract_reference",
-        ):
+    def test_settings_action_requires_exact_fields(self) -> None:
+        for field in ("id", "label", "description", "placement", "operation_contract_reference"):
             action = settings_action()
-            action.pop(field_name)
-            data = manifest_data()
-            data["settings_actions"] = [action]
-
+            del action[field]
             with (
-                self.subTest(field_name=field_name),
+                self.subTest(missing=field),
                 self.assertRaisesRegex(
-                    PluginManifestValidationError,
-                    "settings_actions item is missing fields",
+                    PluginManifestValidationError, "settings_actions item is missing fields"
                 ),
             ):
-                PluginManifest.from_mapping(data)
+                PluginManifest.from_mapping(manifest_data() | {"settings_actions": [action]})
 
-    def test_settings_action_rejects_executable_or_authority_fields(self) -> None:
-        prohibited_fields = (
+        for field in (
             "schema_id",
             "callable",
             "module",
@@ -133,21 +122,15 @@ class PluginSettingsActionsManifestTests(unittest.TestCase):
             "provider_id",
             "risk_class",
             "authority",
-        )
-        for field_name in prohibited_fields:
-            action = settings_action()
-            action[field_name] = "prohibited"
-            data = manifest_data()
-            data["settings_actions"] = [action]
-
+        ):
+            action = settings_action() | {field: "prohibited"}
             with (
-                self.subTest(field_name=field_name),
+                self.subTest(prohibited=field),
                 self.assertRaisesRegex(
-                    PluginManifestValidationError,
-                    "settings_actions item contains unknown fields",
+                    PluginManifestValidationError, "settings_actions item contains unknown fields"
                 ),
             ):
-                PluginManifest.from_mapping(data)
+                PluginManifest.from_mapping(manifest_data() | {"settings_actions": [action]})
 
     def test_settings_actions_reject_invalid_collection_shapes_and_limits(self) -> None:
         invalid_values = (
@@ -178,52 +161,49 @@ class PluginSettingsActionsManifestTests(unittest.TestCase):
         ):
             PluginManifest.from_mapping(data)
 
-    def test_settings_action_id_is_a_bounded_lowercase_dotted_identifier(self) -> None:
-        invalid_ids = ("Memory.Revectorize", "memory revectorize", "a" * 256)
-        for action_id in invalid_ids:
-            data = manifest_data()
-            data["settings_actions"] = [settings_action(action_id=action_id)]
+    def test_settings_action_validates_id_presentation_and_operation_reference(self) -> None:
+        def reject(case: str, **fields: object) -> None:
+            action = settings_action() | fields
+            with self.subTest(case=case), self.assertRaises(PluginManifestValidationError):
+                PluginManifest.from_mapping(manifest_data() | {"settings_actions": [action]})
 
-            with (
-                self.subTest(action_id=action_id[:40]),
-                self.assertRaises(PluginManifestValidationError),
-            ):
-                PluginManifest.from_mapping(data)
+        reject("uppercase id", id="Memory.Revectorize")
+        reject("space in id", id="memory revectorize")
+        reject("long id", id="a" * 256)
+        reject("empty label", label="")
+        reject("leading space", label=" padded")
+        reject("trailing no-break space", label="padded\N{NO-BREAK SPACE}")
+        reject("label surrogate", label="\ud800")
+        reject("label byte limit", label="é" * 65)
+        reject("empty description", description="")
+        reject("trailing space", description="padded ")
+        reject("description surrogate", description="\udfff")
+        reject("description length", description="x" * 1_025)
 
-    def test_settings_action_presentation_is_unpadded_unicode_scalar_and_byte_bounded(
-        self,
-    ) -> None:
-        invalid_fields = (
-            ("label", ""),
-            ("label", " padded"),
-            ("label", "padded\N{NO-BREAK SPACE}"),
-            ("label", "\ud800"),
-            ("label", "é" * 65),
-            ("description", ""),
-            ("description", "padded "),
-            ("description", "\udfff"),
-            ("description", "x" * 1_025),
-        )
-        for field_name, invalid_value in invalid_fields:
-            action = settings_action()
-            action[field_name] = invalid_value
-            data = manifest_data()
-            data["settings_actions"] = [action]
+        missing_digest = operation_contract_reference()
+        del missing_digest["contract_digest"]
+        for case, reference in (
+            (
+                "command",
+                operation_contract_reference()
+                | {"command": "kernel.memory_revectorizations.start"},
+            ),
+            ("missing digest", missing_digest),
+            (
+                "unversioned id",
+                operation_contract_reference() | {"contract_id": "memory.revectorize"},
+            ),
+            (
+                "malformed digest",
+                operation_contract_reference() | {"contract_digest": "sha256:not-a-digest"},
+            ),
+        ):
+            reject(case, operation_contract_reference=reference)
 
-            with (
-                self.subTest(field_name=field_name, value_length=len(invalid_value)),
-                self.assertRaises(PluginManifestValidationError),
-            ):
-                PluginManifest.from_mapping(data)
-
-        boundary = settings_action(
-            label="é" * 64,
-            description="x" * 1_024,
-        )
-        data = manifest_data()
-        data["settings_actions"] = [boundary]
-        manifest = PluginManifest.from_mapping(data)
+        boundary = settings_action(label="é" * 64, description="x" * 1_024)
+        manifest = PluginManifest.from_mapping(manifest_data() | {"settings_actions": [boundary]})
         self.assertEqual(manifest.settings_actions[0].label, "é" * 64)
+        self.assertEqual(manifest.settings_actions[0].description, "x" * 1_024)
 
     def test_settings_action_requires_literal_settings_placement(self) -> None:
         for placement in ("plugin.detail", "plugin.settings.revectorize", None):
@@ -238,37 +218,6 @@ class PluginSettingsActionsManifestTests(unittest.TestCase):
                     PluginManifestValidationError,
                     "settings_actions.placement must be plugin.settings",
                 ),
-            ):
-                PluginManifest.from_mapping(data)
-
-    def test_settings_action_requires_exact_adr117_operation_reference(self) -> None:
-        invalid_references = (
-            {
-                **operation_contract_reference(),
-                "command": "kernel.memory_revectorizations.start",
-            },
-            {
-                "steward_plugin_id": "ai.branespace.core.memory",
-                "contract_id": "memory.revectorize.v1",
-            },
-            {
-                **operation_contract_reference(),
-                "contract_id": "memory.revectorize",
-            },
-            {
-                **operation_contract_reference(),
-                "contract_digest": "sha256:not-a-digest",
-            },
-        )
-        for reference in invalid_references:
-            action = settings_action()
-            action["operation_contract_reference"] = reference
-            data = manifest_data()
-            data["settings_actions"] = [action]
-
-            with (
-                self.subTest(reference=reference),
-                self.assertRaises(PluginManifestValidationError),
             ):
                 PluginManifest.from_mapping(data)
 
