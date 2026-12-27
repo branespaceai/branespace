@@ -4,7 +4,7 @@ import asyncio
 import json
 import tempfile
 import unittest
-from contextlib import closing, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -14,10 +14,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
 )
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
-from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
-    mount_plugin_runtime,
-)
+from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.models.embedding import bound_invocations, bound_storage
 from branespace.data_layer.sqlite.database import manager
 from branespace.kernel.domain.governance.commands import (
@@ -41,6 +38,17 @@ from tests.support.models.embedding_invocations import (
     revoke_embedding_authority,
 )
 from tests.support.models.embedding_provider import build_model_embedding_fixture
+
+
+@contextmanager
+def _mounted(fixture):
+    mounted = load_and_mount_plugin_runtime(
+        home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,)
+    )
+    try:
+        yield mounted
+    finally:
+        asyncio.run(mounted.stop())
 
 
 class EmbeddingDispatchCheckpointTests(unittest.TestCase):
@@ -192,16 +200,7 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
             self.fixture = build_model_embedding_fixture(Path(temporary.name))
         grant_embedding_authority(self.fixture)
         self.child = _child(self.fixture, purpose=MODEL_EMBED_DOCUMENT_PURPOSE)
-        runtime = load_plugin_runtime_providers(
-            home=self.fixture.app_home,
-            plugin_source_roots=(self.fixture.plugin_source_root,),
-        )
-        self.mounted = mount_plugin_runtime(
-            home=self.fixture.app_home,
-            source_roots=(self.fixture.plugin_source_root,),
-            loading_result=runtime,
-        )
-        self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
+        self.mounted = self.enterContext(_mounted(self.fixture))
 
     def invoke(self, *, revalidate=lambda: None, mounted=None, checkpoint=None):
         return bound_invocations._invoke_presealed_model_embedding(
@@ -550,17 +549,10 @@ class MultimodalParentFallbackTests(unittest.TestCase):
             fixture = build_multimodal_fixture(directory)
         child = resolve_child(fixture)
         grant_child(fixture, child)
-        runtime = load_plugin_runtime_providers(
-            home=fixture.app_home,
-            plugin_source_roots=(fixture.plugin_source_root,),
+        mounted = self.enterContext(_mounted(fixture))
+        provider, history = bound_storage.embedding_storage_binding(
+            fixture.app_home, mounted.loading_result
         )
-        mounted = mount_plugin_runtime(
-            home=fixture.app_home,
-            source_roots=(fixture.plugin_source_root,),
-            loading_result=runtime,
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
-        provider, history = bound_storage.embedding_storage_binding(fixture.app_home, runtime)
         boundaries, active = [], []
 
         @contextmanager
@@ -619,6 +611,10 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
     routes = ("multimodal_mounted", "multimodal_unmounted", "text_unmounted")
 
     def exercise(self, route, change="none", *, phase="checkpoint", checkpoint=True):
+        with ExitStack() as scope:
+            self._exercise(scope, route, change, phase, checkpoint)
+
+    def _exercise(self, scope, route, change, phase, checkpoint):
         import sys
         from types import SimpleNamespace
 
@@ -638,7 +634,7 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
         )
         from tests.support.models.embedding_invocations import all_events
 
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = Path(scope.enter_context(tempfile.TemporaryDirectory()))
         mounted = None
         if route.startswith("multimodal"):
             with executable_embedding_caller() if route == "multimodal_mounted" else nullcontext():
@@ -647,16 +643,7 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
             grant_child(fixture, child)
             inputs = {"material_inputs": (image_material(),)}
             if route == "multimodal_mounted":
-                runtime = load_plugin_runtime_providers(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                )
-                mounted = mount_plugin_runtime(
-                    home=fixture.app_home,
-                    source_roots=(fixture.plugin_source_root,),
-                    loading_result=runtime,
-                )
-                self.addCleanup(lambda: asyncio.run(mounted.stop()))
+                mounted = scope.enter_context(_mounted(fixture))
         else:
             fixture = build_model_embedding_fixture(root)
             grant_embedding_authority(fixture)
