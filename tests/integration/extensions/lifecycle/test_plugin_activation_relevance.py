@@ -50,11 +50,7 @@ class PluginActivationRelevanceCapacityTests(unittest.TestCase):
             replace(base, id=f"fixture.relevance.padded_{i}", name=f"Padded relevance source {i}")
             for i in range(48)
         )
-        first_over = next(
-            count
-            for count in range(1, len(manifests) + 1)
-            if projected_catalog_size(manifests[:count]) > MAX_ACTIVATED_RELEVANCE_CATALOG_BYTES
-        )
+        first_over = first_oversized_prefix(manifests)
         admitted = manifests[: first_over - 1]
         self.assertGreater(len(admitted), 0)
         self.assertFalse(capacity_exceeded(admitted))
@@ -68,19 +64,17 @@ class PluginActivationRelevanceCapacityTests(unittest.TestCase):
             )
             for i in range(48)
         )
-        admitted_count = (
-            next(
-                count
-                for count in range(1, len(manifests) + 1)
-                if projected_catalog_size(manifests[:count]) > MAX_ACTIVATED_RELEVANCE_CATALOG_BYTES
-            )
-            - 1
-        )
+        admitted_count = first_oversized_prefix(manifests) - 1
         admitted = manifests[:admitted_count]
-        projected_entries = projected_entries_for(admitted)
-        actual_entries = (
-            *projected_entries[:-1],
-            source_entry(admitted[-1], activation_lifecycle_revision=admitted_count),
+        actual_entries = tuple(
+            source_entry(manifest, activation_lifecycle_revision=index)
+            for index, manifest in enumerate(admitted, 1)
+        )
+        projected_entries = (
+            *actual_entries[:-1],
+            source_entry(
+                admitted[-1], activation_lifecycle_revision=MAX_ACTIVATION_LIFECYCLE_REVISION
+            ),
         )
         self.assertFalse(capacity_exceeded(admitted))
         self.assertLessEqual(
@@ -179,27 +173,27 @@ class RelevanceRuntimeArtifactManifestTests(unittest.TestCase):
 
 
 def capacity_exceeded(manifests: tuple[PluginManifest, ...]) -> bool:
-    incumbents, candidate = manifests[:-1], manifests[-1]
+    candidate = manifests[-1]
     lifecycle_records = tuple(lifecycle_record(manifest) for manifest in manifests)
     activation_candidates = tuple(
         ActivationManifestCandidate(
             plugin_id=manifest.id,
-            manifest_path=lifecycle_record(manifest).manifest_path,
+            manifest_path=lifecycle_records[index].manifest_path,
             manifest=manifest,
         )
-        for manifest in manifests
+        for index, manifest in enumerate(manifests)
     )
     statuses = {
         manifest.id: PluginActivationStatus(
             plugin_id=manifest.id,
             activated=True,
             version=manifest.version,
-            manifest_path=lifecycle_record(manifest).manifest_path,
+            manifest_path=lifecycle_records[index].manifest_path,
             manifest_digest=manifest_contract_digest(manifest),
             event_id=f"event-{index + 1}",
             event_sequence=index + 1,
         )
-        for index, manifest in enumerate(incumbents)
+        for index, manifest in enumerate(manifests[:-1])
     }
     return activation_declaration_catalog_capacity_exceeded(
         lifecycle_records=lifecycle_records,
@@ -210,20 +204,17 @@ def capacity_exceeded(manifests: tuple[PluginManifest, ...]) -> bool:
     )
 
 
-def projected_catalog_size(manifests: tuple[PluginManifest, ...]) -> int:
-    return len(activated_relevance_source_catalog_bytes(projected_entries_for(manifests)))
-
-
-def projected_entries_for(manifests: tuple[PluginManifest, ...]) -> tuple[dict[str, object], ...]:
-    return tuple(
-        source_entry(
-            manifest,
-            activation_lifecycle_revision=(
-                MAX_ACTIVATION_LIFECYCLE_REVISION if index == len(manifests) - 1 else index + 1
-            ),
+def first_oversized_prefix(manifests: tuple[PluginManifest, ...]) -> int:
+    incumbents = []
+    for count, manifest in enumerate(manifests, 1):
+        candidate = source_entry(
+            manifest, activation_lifecycle_revision=MAX_ACTIVATION_LIFECYCLE_REVISION
         )
-        for index, manifest in enumerate(manifests)
-    )
+        size = len(activated_relevance_source_catalog_bytes((*incumbents, candidate)))
+        if size > MAX_ACTIVATED_RELEVANCE_CATALOG_BYTES:
+            return count
+        incumbents.append(source_entry(manifest, activation_lifecycle_revision=count))
+    raise AssertionError("Padded manifests did not exceed the relevance catalog byte limit")
 
 
 def source_entry(
