@@ -36,10 +36,84 @@ from tests.integration.substrate.operational_failures import test_relevance as o
 from tests.support.substrate.home import sqlite_storage_provider
 
 
+class MaintenanceDiagnosticTests(TestCase):
+    def test_database_diagnostic_prints_only_closed_storage_port_labels(self):
+        def native_error():
+            error = sqlite3.OperationalError("private SQL, account, path and credential")
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            error.sqlite_errorname = "private forged error name"
+            return error
+
+        custom = type("private_sqlite_error", (sqlite3.OperationalError,), {})
+        runtime = RuntimeError("private text")
+        subclass = custom("private text")
+        for error in (runtime, subclass):
+            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+            error.sqlite_errorname = "SQLITE_BUSY"
+
+        native = native_error()
+        backend = DatabaseSessionError("private backend wrapper", sqlite_cause=native)
+        backend.__cause__ = native
+        wrapped = CoreStorageUnavailable("private storage wrapper")
+        wrapped.__cause__ = backend
+        lookalike = RuntimeError("private external exception")
+        lookalike.sqlite_error_name = "private attribute"
+        lookalike.sqlite_error_code = "private attribute"
+
+        cases = (
+            ("raw SQLite", native_error(), "settle_receipt", "unavailable"),
+            ("runtime lookalike", runtime, "settle_receipt", "unavailable"),
+            ("SQLite subclass", subclass, "settle_receipt", "unavailable"),
+            ("storage wrapper", wrapped, "acquire", "storage_unavailable"),
+            ("attribute lookalike", lookalike, "acquire", "unavailable"),
+        )
+        for label, error, stage, expected in cases:
+            with self.subTest(case=label):
+                with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+                    diagnostics.report_maintenance_failure(None, error, stage=stage)
+                self.assertIn(f"database_errors={expected}", captured.output[0])
+                self.assertNotIn("SQLITE_BUSY", captured.output[0])
+                self.assertNotIn("private", captured.output[0])
+                self.assertIsNone(captured.records[0].exc_info)
+
+    def test_maintenance_diagnostics_follow_cause_without_leaking_plugin_type_or_paths(self):
+        namespace = {}
+        exec(
+            compile(
+                "def fail():\n    raise ValueError('private request and credential')\n",
+                diagnostics._CORE_PREFIX + "app/services/relevance/example.py",
+                "exec",
+            ),
+            namespace,
+        )
+        private_exception = type("private_account_error", (Exception,), {})
+        try:
+            try:
+                namespace["fail"]()
+            except ValueError as cause:
+                raise private_exception("private response") from cause
+        except Exception as error:
+            with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+                diagnostics.report_maintenance_failure(None, error, stage="drive")
+        message = captured.records[0].getMessage()
+        self.assertIn("exception_families=Exception,ValueError", message)
+        self.assertIn("host_sites=unavailable", message)
+        self.assertNotIn("private", message)
+        self.assertNotIn(diagnostics._CORE_PREFIX, message)
+        self.assertIsNone(captured.records[0].exc_info)
+        with patch.object(diagnostics._LOGGER, "warning") as warning:
+            diagnostics.report_maintenance_failure(None, ValueError(), stage="private stage")
+            warning.assert_not_called()
+        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
+            diagnostics.report_maintenance_failure(
+                SimpleNamespace(job_id="job", inflight_operation=None),
+                private_exception(),
+                stage="drive",
+            )
+        self.assertIn("host_sites=unavailable", captured.output[0])
+
+
 class IndexingSettlementTests(TestCase):
-    setUpClass = classmethod(
-        operational_fixtures.RelevanceOperationalFailureTests.setUpClass.__func__
-    )
     setUp = operational_fixtures.RelevanceOperationalFailureTests.setUp
     _create = operational_fixtures.RelevanceOperationalFailureTests._create
     _record = operational_fixtures.RelevanceOperationalFailureTests._record
@@ -55,49 +129,6 @@ class IndexingSettlementTests(TestCase):
         return commands.read_active_failure(
             key, storage_provider=sqlite_storage_provider(self.home)
         )
-
-    def test_raw_database_failure_diagnostic_before_session_exit_is_content_free(self):
-        native = sqlite3.OperationalError("private SQL, account, path and credential")
-        native.sqlite_errorcode = sqlite3.SQLITE_BUSY
-        native.sqlite_errorname = "private forged error name"
-        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
-            diagnostics.report_maintenance_failure(None, native, stage="settle_receipt")
-        self.assertIn("database_errors=unavailable", captured.output[0])
-        self.assertNotIn("SQLITE_BUSY", captured.output[0])
-        self.assertNotIn("private", captured.output[0])
-        self.assertIsNone(captured.records[0].exc_info)
-
-    def test_raw_database_lookalikes_are_not_trusted_for_diagnostics(self):
-        custom = type("private_sqlite_error", (sqlite3.OperationalError,), {})
-        for error in (RuntimeError("private text"), custom("private text")):
-            error.sqlite_errorcode = sqlite3.SQLITE_BUSY
-            error.sqlite_errorname = "SQLITE_BUSY"
-            with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
-                diagnostics.report_maintenance_failure(None, error, stage="settle_receipt")
-            self.assertIn("database_errors=unavailable", captured.output[0])
-            self.assertNotIn("private", captured.output[0])
-
-    def test_database_diagnostic_prints_only_closed_storage_port_labels(self):
-        native = sqlite3.OperationalError("private SQL, account, path and credential")
-        native.sqlite_errorcode = sqlite3.SQLITE_BUSY
-        native.sqlite_errorname = "private forged error name"
-        backend = DatabaseSessionError("private backend wrapper", sqlite_cause=native)
-        backend.__cause__ = native
-        wrapped = CoreStorageUnavailable("private storage wrapper")
-        wrapped.__cause__ = backend
-        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
-            diagnostics.report_maintenance_failure(None, wrapped, stage="acquire")
-        self.assertIn("database_errors=storage_unavailable", captured.output[0])
-        self.assertNotIn("SQLITE_BUSY", captured.output[0])
-        self.assertNotIn("private", captured.output[0])
-        self.assertIsNone(captured.records[0].exc_info)
-        lookalike = RuntimeError("private external exception")
-        lookalike.sqlite_error_name = "private attribute"
-        lookalike.sqlite_error_code = "private attribute"
-        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
-            diagnostics.report_maintenance_failure(None, lookalike, stage="acquire")
-        self.assertIn("database_errors=unavailable", captured.output[0])
-        self.assertNotIn("private", captured.output[0])
 
     def test_unexpected_acquisition_failure_has_content_free_diagnostic_and_no_dispatch(self):
         owner, original = self._owner_and_first_job()
@@ -220,42 +251,6 @@ class IndexingSettlementTests(TestCase):
         self.assertEqual(
             [item["phase"] for item in owner.requests], ["execute"] + ["recover_receipt"] * 3
         )
-
-    def test_maintenance_diagnostics_follow_cause_without_leaking_plugin_type_or_paths(self):
-        namespace = {}
-        exec(
-            compile(
-                "def fail():\n    raise ValueError('private request and credential')\n",
-                diagnostics._CORE_PREFIX + "app/services/relevance/example.py",
-                "exec",
-            ),
-            namespace,
-        )
-        private_exception = type("private_account_error", (Exception,), {})
-        try:
-            try:
-                namespace["fail"]()
-            except ValueError as cause:
-                raise private_exception("private response") from cause
-        except Exception as error:
-            with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
-                diagnostics.report_maintenance_failure(None, error, stage="drive")
-        message = captured.records[0].getMessage()
-        self.assertIn("exception_families=Exception,ValueError", message)
-        self.assertIn("host_sites=unavailable", message)
-        self.assertNotIn("private", message)
-        self.assertNotIn(diagnostics._CORE_PREFIX, message)
-        self.assertIsNone(captured.records[0].exc_info)
-        with patch.object(diagnostics._LOGGER, "warning") as warning:
-            diagnostics.report_maintenance_failure(None, ValueError(), stage="private stage")
-            warning.assert_not_called()
-        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
-            diagnostics.report_maintenance_failure(
-                SimpleNamespace(job_id="job", inflight_operation=None),
-                private_exception(),
-                stage="drive",
-            )
-        self.assertIn("host_sites=unavailable", captured.output[0])
 
     def test_worker_diagnostic_preserves_uncertainty_and_excludes_private_errors(self):
         owner, original = self._owner_and_first_job()
