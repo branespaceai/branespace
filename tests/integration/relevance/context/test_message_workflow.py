@@ -14,7 +14,6 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
     AppRelevanceMessageNeighborhoodEndpoint,
 )
@@ -62,7 +61,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
     SpatialSemanticNeighborhoodEndpointUnavailable,
 )
 from tests.integration.relevance.federation.test_http import _route_app
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 def identity() -> str:
@@ -71,10 +70,7 @@ def identity() -> str:
 
 class MessageRelevanceWorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.home = Path(self.temp.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         provider = sqlite_storage_provider(self.home)
