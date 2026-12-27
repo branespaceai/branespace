@@ -4,13 +4,10 @@ import json
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
-from pathlib import Path
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.settings.store import (
@@ -24,6 +21,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import (
 )
 from branespace.kernel.domain.substrate.settings import SettingsValidationError
 from branespace.kernel.services.substrate.settings.service import SettingsService
+from tests.support.substrate.home import sqlite_schema_home
 
 
 def _set_global_theme(repository: SettingsService, *, mode: str):
@@ -39,8 +37,7 @@ def _set_global_theme(repository: SettingsService, *, mode: str):
 class SettingsServiceSQLiteIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
         tmpdir = self.enterContext(tempfile.TemporaryDirectory())
-        self.app_home = ensure_home(Path(tmpdir) / ".branespace")
-        initialize_database(self.app_home)
+        self.app_home = sqlite_schema_home(tmpdir)
 
     def open_connection(self):
         return closing(connect_database(database_path(self.app_home)))

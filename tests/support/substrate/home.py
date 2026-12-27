@@ -152,6 +152,24 @@ def _home_has_existing_storage_state(app_home: Path) -> bool:
     return False
 
 
+def sqlite_schema_home(root: Path | str, *, directory: str = ".branespace") -> Path:
+    """Prepare a fresh SQLite test home without selecting a storage provider."""
+    root = Path(root)
+    raw_home = root / directory
+    eligible = _can_use_schema_template(root, raw_home)
+    app_home = ensure_home(raw_home)
+    if not eligible or _home_has_existing_storage_state(app_home):
+        sqlite_manager.initialize_database(app_home)
+        return app_home
+
+    with (
+        _ensure_schema_template().open("rb") as source,
+        database_path(app_home).open("xb") as target,
+    ):
+        shutil.copyfileobj(source, target)
+    return app_home
+
+
 def initialized_home(root: Path | str) -> Path:
     root_path = Path(root)
     raw_home = root_path / ".branespace"

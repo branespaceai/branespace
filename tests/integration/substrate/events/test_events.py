@@ -8,11 +8,9 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import (
     EventReadError,
@@ -38,6 +36,7 @@ from branespace.kernel.domain.substrate.secrets import (
     secret_stored_payload,
     secret_updated_payload,
 )
+from tests.support.substrate.home import sqlite_schema_home
 
 SECRET_REF = "os:conn_0123456789abcdef0123456789abcdef.api_key"
 CONNECTION_ID = "conn_0123456789abcdef0123456789abcdef"
@@ -647,9 +646,7 @@ class EventRepositoryTests(unittest.TestCase):
 
 
 def initialized_database_path(tmpdir: str, *, directory: str = ".branespace") -> Path:
-    app_home = ensure_home(Path(tmpdir) / directory)
-    initialize_database(app_home)
-    return database_path(app_home)
+    return database_path(sqlite_schema_home(tmpdir, directory=directory))
 
 
 @contextmanager

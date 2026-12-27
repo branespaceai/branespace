@@ -6,7 +6,6 @@ import secrets
 import tempfile
 import unittest
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -45,13 +44,13 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterBootstrap,
     WebShellPresenterSession,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     BINDING_CREDENTIAL_SCHEMA,
     SQLiteLocalShellBrowserBindingStore,
 )
 from tests.support.http.selected_shell import sign as _sign
+from tests.support.substrate.home import sqlite_schema_home
 
 INSTALLATION_ID = "10000000-0000-4000-8000-000000000001"
 HOST_GENERATION_ID = "10000000-0000-4000-8000-000000000002"
@@ -192,10 +191,8 @@ class LocalShellBrowserBindingCoordinatorTests(unittest.TestCase):
         issue.assert_not_called()
 
     def setUp(self) -> None:
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.app_home = ensure_home(Path(self.temporary.name) / ".branespace")
-        initialize_database(self.app_home)
+        tmpdir = self.enterContext(tempfile.TemporaryDirectory())
+        self.app_home = sqlite_schema_home(tmpdir)
         self.store = SQLiteLocalShellBrowserBindingStore(database_path(self.app_home))
         self.monotonic = 100.0
         self.gate = BrowserBindingAuthorityGate(
