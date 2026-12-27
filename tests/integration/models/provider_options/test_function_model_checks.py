@@ -81,7 +81,7 @@ class FunctionModelCompatibilityHttpTests(NativeToolProviderFixture, TestCase):
     close = native_http.NativeToolCompatibilityHttpTests.close
     restart = native_http.NativeToolCompatibilityHttpTests.restart
 
-    def install(self, root, home, plugin_id, manifest, source):
+    def install(self, plugin_id, manifest, source):
         references = manifest["capabilities"]["provides"][0]["contract_references"]
         for contract_id in PACKAGES:
             package = dict(
@@ -111,9 +111,7 @@ class FunctionModelCompatibilityHttpTests(NativeToolProviderFixture, TestCase):
             f"'contract_digest':{model_tool_package_digest(PACKAGES[0])!r}}}))"
             f"\nCATALOG = {CATALOG!r}\n"
         )
-        super().install(
-            root, home, plugin_id, manifest, source + f"\nCONNECTION = {CONNECTION!r}\n" + _MODEL
-        )
+        super().install(plugin_id, manifest, source + f"\nCONNECTION = {CONNECTION!r}\n" + _MODEL)
 
     @property
     def runtime(self):

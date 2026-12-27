@@ -61,23 +61,8 @@ class NativeToolProviderFixture:
         self.release = self.directory / "release-handler"
         self.configure()
         self.install_provider()
-        created = create_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_source_roots=(self.root,),
-            connection_type_id=CONNECTION,
-            display_name="Test account",
-            settings={"account": "first"},
-            secret_refs={},
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        self.connection_id = created.connection_id
-        set_global_default_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            connection_type_id=CONNECTION,
-            connection_id=self.connection_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        self.connection_id = self.connect_account(
+            CONNECTION, display_name="Test account", account="first"
         )
         self.mounted = None
         self.client = None
@@ -88,6 +73,23 @@ class NativeToolProviderFixture:
     def initialize_storage(self):
         self.home = initialized_home(self.directory)
         self.provider = pinned_sqlite_provider(self.home)
+
+    def connect_account(self, connection_type, *, display_name, account):
+        target = dict(
+            storage_provider=self.provider,
+            home=self.home,
+            connection_type_id=connection_type,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        created = create_connection(
+            **target,
+            plugin_source_roots=(self.root,),
+            display_name=display_name,
+            settings={"account": account},
+            secret_refs={},
+        )
+        set_global_default_connection(**target, connection_id=created.connection_id)
+        return created.connection_id
 
     def onboarding_context(self):
         return None
@@ -105,8 +107,8 @@ class NativeToolProviderFixture:
         result = activate_plugin(**values)
         self.assertTrue(result.activated, result)
 
-    def install(self, root, home, plugin_id, manifest, source):
-        folder = root / plugin_id
+    def install(self, plugin_id, manifest, source):
+        folder = self.root / plugin_id
         folder.mkdir(parents=True)
         (folder / "plugin.json").write_text(json.dumps(manifest))
         (folder / "runtime.py").write_text(source)
@@ -132,24 +134,9 @@ class NativeToolProviderFixture:
         manifest = json.loads((original / "plugin.json").read_text().replace(PLUGIN, plugin))
         source = (original / "runtime.py").read_text().replace(PLUGIN, plugin)
         source = source.replace(repr(str(self.control)), repr(str(control)))
-        self.install(self.root, self.home, plugin, manifest, source)
-        connection_type = CONNECTION.replace(PLUGIN, plugin)
-        connection = create_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_source_roots=(self.root,),
-            connection_type_id=connection_type,
-            display_name="Later provider",
-            settings={"account": "later"},
-            secret_refs={},
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        set_global_default_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            connection_type_id=connection_type,
-            connection_id=connection.connection_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        self.install(plugin, manifest, source)
+        self.connect_account(
+            CONNECTION.replace(PLUGIN, plugin), display_name="Later provider", account="later"
         )
         self.restart()
         return plugin
@@ -202,8 +189,6 @@ class NativeToolProviderFixture:
             }
         ]
         self.install(
-            self.root,
-            self.home,
             PLUGIN,
             manifest,
             f"""
