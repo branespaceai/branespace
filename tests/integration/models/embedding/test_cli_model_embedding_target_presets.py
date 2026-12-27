@@ -25,101 +25,45 @@ class CliModelEmbeddingTargetPresetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
 
-            create_code, create_stdout, create_stderr = run_cli(
-                [
-                    "model-embedding",
-                    "presets",
-                    "create",
-                    *document_args(),
-                    "--home",
-                    str(app_home),
-                ]
-            )
+            def presets(*arguments: str) -> tuple[int, str, str]:
+                return run_cli(["model-embedding", "presets", *arguments, "--home", str(app_home)])
+
+            create_code, create_stdout, create_stderr = presets("create", *document_args())
             created = list_model_embedding_target_presets(home=app_home).presets[0]
-            list_code, list_stdout, list_stderr = run_cli(
-                ["model-embedding", "presets", "list", "--home", str(app_home)]
-            )
-            replace_code, _, replace_stderr = run_cli(
-                [
-                    "model-embedding",
-                    "presets",
-                    "replace",
-                    created.preset_id,
-                    "--expected-revision",
-                    created.revision,
-                    *document_args(
-                        display_name="Updated",
-                        embedding_model_id="pplx-embed-context-v1-4B",
-                    ),
-                    "--home",
-                    str(app_home),
-                ]
+            list_code, list_stdout, list_stderr = presets("list")
+            replace_code, _, replace_stderr = presets(
+                "replace",
+                created.preset_id,
+                "--expected-revision",
+                created.revision,
+                *document_args(
+                    display_name="Updated",
+                    embedding_model_id="pplx-embed-context-v1-4B",
+                ),
             )
             replaced = get_model_embedding_target_preset(
                 home=app_home,
                 preset_id=created.preset_id,
             )
-            stale_code, _, stale_stderr = run_cli(
-                [
-                    "model-embedding",
-                    "presets",
-                    "set-default",
-                    created.preset_id,
-                    "--expected-revision",
-                    created.revision,
-                    "--home",
-                    str(app_home),
-                ]
+            stale_code, _, stale_stderr = presets(
+                "set-default", created.preset_id, "--expected-revision", created.revision
             )
-            default_code, default_stdout, default_stderr = run_cli(
-                [
-                    "model-embedding",
-                    "presets",
-                    "set-default",
-                    created.preset_id,
-                    "--expected-revision",
-                    replaced.revision,
-                    "--home",
-                    str(app_home),
-                ]
+            default_code, default_stdout, default_stderr = presets(
+                "set-default", created.preset_id, "--expected-revision", replaced.revision
             )
             default = list_model_embedding_target_presets(home=app_home).default
             assert default is not None
-            clear_code, clear_stdout, clear_stderr = run_cli(
-                [
-                    "model-embedding",
-                    "presets",
-                    "clear-default",
-                    "--expected-preset-id",
-                    default.preset_id,
-                    "--expected-preset-revision",
-                    default.preset_revision,
-                    "--home",
-                    str(app_home),
-                ]
+            clear_code, clear_stdout, clear_stderr = presets(
+                "clear-default",
+                "--expected-preset-id",
+                default.preset_id,
+                "--expected-preset-revision",
+                default.preset_revision,
             )
-            delete_code, delete_stdout, delete_stderr = run_cli(
-                [
-                    "model-embedding",
-                    "presets",
-                    "delete",
-                    created.preset_id,
-                    "--expected-revision",
-                    replaced.revision,
-                    "--home",
-                    str(app_home),
-                ]
+            delete_code, delete_stdout, delete_stderr = presets(
+                "delete", created.preset_id, "--expected-revision", replaced.revision
             )
-            show_code, show_stdout, show_stderr = run_cli(
-                [
-                    "model-embedding",
-                    "presets",
-                    "show",
-                    created.preset_id,
-                    "--home",
-                    str(app_home),
-                ]
-            )
+            show_code, show_stdout, show_stderr = presets("show", created.preset_id)
 
             with closing(connect_database(database_path(app_home))) as connection:
                 events = tuple(
