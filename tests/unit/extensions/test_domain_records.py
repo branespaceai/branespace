@@ -83,16 +83,8 @@ class DomainRecordTests(unittest.TestCase):
             validate_domain_record_document(declaration, value)
 
     def test_document_validation_uses_canonical_signed_integer_contract(self) -> None:
-        declaration = DomainRecordTypeDeclaration(
-            record_type_id="fixture.counter.v1",
-            stable_brane_type="fixture.counter",
-            version_brane_type="fixture.counter_version",
-            has_version_relation_type="fixture.counter.has_version",
-            version_content_relation_type="fixture.counter.has_content",
-            created_event_type="fixture.counter.created",
-            replaced_event_type="fixture.counter.replaced",
-            tombstoned_event_type="fixture.counter.tombstoned",
-            record_schema_id="fixture.counter.schema.v1",
+        declaration = _declaration(
+            "counter",
             record_schema={
                 "type": "object",
                 "properties": {
@@ -113,16 +105,8 @@ class DomainRecordTests(unittest.TestCase):
             )
 
     def test_record_reference_value_must_be_one_canonical_uuid(self) -> None:
-        declaration = DomainRecordTypeDeclaration(
-            record_type_id="fixture.contact.v1",
-            stable_brane_type="fixture.contact",
-            version_brane_type="fixture.contact_version",
-            has_version_relation_type="fixture.contact.has_version",
-            version_content_relation_type="fixture.contact.has_content",
-            created_event_type="fixture.contact.created",
-            replaced_event_type="fixture.contact.replaced",
-            tombstoned_event_type="fixture.contact.tombstoned",
-            record_schema_id="fixture.contact.schema.v1",
+        declaration = _declaration(
+            "contact",
             record_schema={
                 "type": "object",
                 "properties": {
@@ -181,16 +165,8 @@ class DomainRecordTests(unittest.TestCase):
         )
 
     def test_text_projection_omits_absent_optional_selected_fields(self) -> None:
-        declaration = DomainRecordTypeDeclaration(
-            record_type_id="fixture.optional.v1",
-            stable_brane_type="fixture.optional",
-            version_brane_type="fixture.optional_version",
-            has_version_relation_type="fixture.optional.has_version",
-            version_content_relation_type="fixture.optional.has_content",
-            created_event_type="fixture.optional.created",
-            replaced_event_type="fixture.optional.replaced",
-            tombstoned_event_type="fixture.optional.tombstoned",
-            record_schema_id="fixture.optional.schema.v1",
+        declaration = _declaration(
+            "optional",
             record_schema={
                 "type": "object",
                 "properties": {
@@ -331,16 +307,8 @@ class DomainRecordTests(unittest.TestCase):
             validate_domain_record_lifecycle_state("deleted")
 
     def test_json_pointer_escaping_resolves_declared_nested_property(self) -> None:
-        declaration = DomainRecordTypeDeclaration(
-            record_type_id="fixture.nested.v1",
-            stable_brane_type="fixture.nested",
-            version_brane_type="fixture.nested_version",
-            has_version_relation_type="fixture.nested.has_version",
-            version_content_relation_type="fixture.nested.has_content",
-            created_event_type="fixture.nested.created",
-            replaced_event_type="fixture.nested.replaced",
-            tombstoned_event_type="fixture.nested.tombstoned",
-            record_schema_id="fixture.nested.schema.v1",
+        declaration = _declaration(
+            "nested",
             record_schema={
                 "type": "object",
                 "properties": {
@@ -376,17 +344,25 @@ class DomainRecordTests(unittest.TestCase):
         )
 
 
-def domain_record_declaration(*, maximum_name_length: int = 160) -> DomainRecordTypeDeclaration:
+def _declaration(name: str, **fields) -> DomainRecordTypeDeclaration:
+    stem = f"fixture.{name}"
     return DomainRecordTypeDeclaration(
-        record_type_id="fixture.record.v1",
-        stable_brane_type="fixture.record",
-        version_brane_type="fixture.record_version",
-        has_version_relation_type="fixture.record.has_version",
-        version_content_relation_type="fixture.record.has_content",
-        created_event_type="fixture.record.created",
-        replaced_event_type="fixture.record.replaced",
-        tombstoned_event_type="fixture.record.tombstoned",
-        record_schema_id="fixture.record.schema.v1",
+        record_type_id=f"{stem}.v1",
+        stable_brane_type=stem,
+        version_brane_type=f"{stem}_version",
+        has_version_relation_type=f"{stem}.has_version",
+        version_content_relation_type=f"{stem}.has_content",
+        created_event_type=f"{stem}.created",
+        replaced_event_type=f"{stem}.replaced",
+        tombstoned_event_type=f"{stem}.tombstoned",
+        record_schema_id=f"{stem}.schema.v1",
+        **fields,
+    )
+
+
+def domain_record_declaration(*, maximum_name_length: int = 160) -> DomainRecordTypeDeclaration:
+    return _declaration(
+        "record",
         record_schema={
             "type": "object",
             "properties": {
