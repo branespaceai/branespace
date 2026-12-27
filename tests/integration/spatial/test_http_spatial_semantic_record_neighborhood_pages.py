@@ -3,8 +3,7 @@ from __future__ import annotations
 import unittest
 import uuid
 from pathlib import Path
-
-from fastapi.testclient import TestClient
+from unittest.mock import Mock
 
 from branespace.app.server.features.spatial_semantic_record_neighborhoods import (
     AppSpatialSemanticRecordNeighborhoodEndpoint,
@@ -33,16 +32,17 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_record_neighbo
 )
 from tests.support.conversations.fixtures import ProjectionOnlyStorage
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.http.local_server import LocalHttpTestCase
 
 PATH = "/api/v1/spatial-semantic-record-neighborhoods/paged-query"
 AUTHORIZATION = {"Authorization": "Bearer spatial-record-page-test"}
 CORPUS_WATERMARK = "sha256:" + "9" * 64
 
 
-class HttpSpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
+class HttpSpatialSemanticRecordNeighborhoodPageTests(LocalHttpTestCase):
     def test_initial_and_continuation_are_authority_bound_closed_pages(self) -> None:
         endpoint = _Endpoint()
-        client = TestClient(_app(endpoint, authority_scope="local-node:record-a"))
+        client = self.client(_app(endpoint, authority_scope="local-node:record-a"))
 
         initial = client.post(
             PATH,
@@ -94,12 +94,12 @@ class HttpSpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
 
     def test_exact_forms_bounds_and_verified_scopes_are_preserved(self) -> None:
         endpoint = _Endpoint()
-        first = TestClient(_app(endpoint, authority_scope="local-node:first")).post(
+        first = self.client(_app(endpoint, authority_scope="local-node:first")).post(
             PATH,
             headers=AUTHORIZATION,
             json={"focus_session_id": _id(1), "page_size": 12},
         )
-        second = TestClient(_app(endpoint, authority_scope="local-node:second")).post(
+        second = self.client(_app(endpoint, authority_scope="local-node:second")).post(
             PATH,
             headers=AUTHORIZATION,
             json={"focus_session_id": _id(1), "page_size": 12},
@@ -112,7 +112,7 @@ class HttpSpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
         )
 
         endpoint.calls.clear()
-        client = TestClient(_app(endpoint))
+        client = self.client(_app(endpoint))
         for payload in (
             {"focus_session_id": _id(1)},
             {"focus_session_id": _id(1), "page_size": 12, "cursor": "opaque"},
@@ -141,7 +141,7 @@ class HttpSpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 400, duplicate.text)
         self.assertEqual(duplicate.headers["cache-control"], "no-store")
 
-        denied = TestClient(_app(endpoint, allowed=False)).post(
+        denied = self.client(_app(endpoint, allowed=False)).post(
             PATH,
             headers=AUTHORIZATION,
             content='{"private-sentinel":"raw"}',
@@ -184,13 +184,18 @@ class HttpSpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
                 "Spatial semantic-record cursor is stale.",
             ),
         )
+        endpoint = Mock(spec_set=_Endpoint)
+        client = self.client(_app(endpoint))
         for exception_type, status, detail in cases:
             with self.subTest(exception_type=exception_type):
-                response = TestClient(_app(_FailingEndpoint(exception_type))).post(
+                endpoint.paged_query.reset_mock()
+                endpoint.paged_query.side_effect = exception_type("private-sentinel")
+                response = client.post(
                     PATH,
                     headers=AUTHORIZATION,
                     json={"focus_session_id": _id(1), "page_size": 12},
                 )
+                endpoint.paged_query.assert_called_once()
                 self.assertEqual(response.status_code, status, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(response.json(), {"detail": detail})
@@ -308,14 +313,6 @@ class _Endpoint:
             rank=1 if cursor is None else 256,
             next_cursor=None if cursor is not None else "sp2.next.cursor",
         )
-
-
-class _FailingEndpoint:
-    def __init__(self, exception_type: type[Exception]) -> None:
-        self._exception_type = exception_type
-
-    def paged_query(self, **_: object) -> SpatialSemanticRecordNeighborhoodPageProjection:
-        raise self._exception_type("private-sentinel")
 
 
 class _V2Service:

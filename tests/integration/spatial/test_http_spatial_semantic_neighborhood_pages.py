@@ -4,8 +4,7 @@ import unittest
 import uuid
 from dataclasses import replace
 from pathlib import Path
-
-from fastapi.testclient import TestClient
+from unittest.mock import Mock
 
 from branespace.app.server.features.spatial_semantic_neighborhoods import (
     AppSpatialSemanticNeighborhoodEndpoint,
@@ -41,12 +40,13 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
 )
 from tests.integration.spatial.spatial_adversarial_fixtures import _spatial_storage
 from tests.support.http.fakes import StaticStatusService
+from tests.support.http.local_server import LocalHttpTestCase
 
 PATH = "/api/v1/spatial-semantic-neighborhoods/paged-query"
 AUTHORIZATION = {"Authorization": "Bearer spatial-page-test"}
 
 
-class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
+class HttpSpatialSemanticNeighborhoodPageTests(LocalHttpTestCase):
     def test_original_score_details_survive_http_without_changing_ordinal_rank(self) -> None:
         descriptor = {
             "value": "0.64",
@@ -71,7 +71,7 @@ class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
                     ),
                 )
 
-        response = TestClient(_route_app(ScoredEndpoint())).post(
+        response = self.client(_route_app(ScoredEndpoint())).post(
             PATH,
             headers=AUTHORIZATION,
             json={"focus_session_id": _id(1), "page_size": 12},
@@ -84,7 +84,7 @@ class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
 
     def test_initial_and_continuation_forms_are_closed_and_no_store(self) -> None:
         endpoint = _Endpoint()
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
 
         initial = client.post(
             PATH,
@@ -147,12 +147,12 @@ class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
         endpoint = _Endpoint()
         payload = {"focus_session_id": _id(1), "page_size": 12}
 
-        first = TestClient(_route_app(endpoint, authority_scope="local-node:first")).post(
+        first = self.client(_route_app(endpoint, authority_scope="local-node:first")).post(
             PATH,
             headers=AUTHORIZATION,
             json=payload,
         )
-        second = TestClient(_route_app(endpoint, authority_scope="local-node:second")).post(
+        second = self.client(_route_app(endpoint, authority_scope="local-node:second")).post(
             PATH,
             headers=AUTHORIZATION,
             json=payload,
@@ -167,7 +167,7 @@ class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
 
     def test_query_forms_are_exact_bounded_and_authority_precedes_body(self) -> None:
         endpoint = _Endpoint()
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         rejected_payloads = (
             {"focus_session_id": _id(1)},
             {"focus_session_id": _id(1), "page_size": 12, "cursor": "opaque"},
@@ -204,7 +204,7 @@ class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
         self.assertEqual(duplicate.status_code, 400, duplicate.text)
         self.assertEqual(duplicate.headers["cache-control"], "no-store")
 
-        denied = TestClient(_route_app(endpoint, allowed=False)).post(
+        denied = self.client(_route_app(endpoint, allowed=False)).post(
             PATH,
             headers=AUTHORIZATION,
             content='{"private-sentinel":"raw"}',
@@ -247,13 +247,18 @@ class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
                 "Spatial semantic-neighborhood cursor is stale.",
             ),
         )
+        endpoint = Mock(spec_set=_Endpoint)
+        client = self.client(_route_app(endpoint))
         for exception_type, status, detail in cases:
             with self.subTest(exception_type=exception_type):
-                response = TestClient(_route_app(_FailingEndpoint(exception_type))).post(
+                endpoint.paged_query.reset_mock()
+                endpoint.paged_query.side_effect = exception_type("private-sentinel")
+                response = client.post(
                     PATH,
                     headers=AUTHORIZATION,
                     json={"focus_session_id": _id(1), "page_size": 12},
                 )
+                endpoint.paged_query.assert_called_once()
                 self.assertEqual(response.status_code, status, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(response.json(), {"detail": detail})
@@ -434,14 +439,6 @@ class _Endpoint:
                 ),
             ),
         )
-
-
-class _FailingEndpoint:
-    def __init__(self, exception_type: type[Exception]) -> None:
-        self._exception_type = exception_type
-
-    def paged_query(self, **_: object) -> SpatialSemanticNeighborhoodPageProjection:
-        raise self._exception_type("private-sentinel")
 
 
 class _V2Service:
