@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,6 +32,25 @@ from branespace.kernel.domain.substrate.connections import (
     connection_disabled_payload,
     connection_updated_payload,
 )
+from tests.support.substrate.home import sqlite_schema_home
+
+
+@contextmanager
+def _personal_connection(*, settings: dict[str, str]):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        app_home = sqlite_schema_home(tmpdir)
+        with closing(connect_database(database_path(app_home))) as connection:
+            store = SQLiteConnectionStore(connection)
+            record = store.create(
+                connection_id=CONNECTION_ID,
+                display_name="Personal OpenAI",
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                declaring_plugin_id="ai.branespace.provider.openai",
+                connection_type_digest=DIGEST,
+                settings=settings,
+                secret_refs={"api_key": "os:openai.personal"},
+            )
+            yield app_home, store, record
 
 
 class ConnectionSQLiteTests(unittest.TestCase):
@@ -45,29 +64,19 @@ class ConnectionSQLiteTests(unittest.TestCase):
         self.assertEqual(connection_migrations[0].name, "governance")
 
     def test_connection_round_trip_and_default_projection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLiteConnectionStore(connection)
-                record = store.create(
-                    connection_id=CONNECTION_ID,
-                    display_name="Personal OpenAI",
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    declaring_plugin_id="ai.branespace.provider.openai",
-                    connection_type_digest=DIGEST,
-                    settings={"organization_id": "org_123"},
-                    secret_refs={"api_key": "os:openai.personal"},
-                )
-                default = store.set_global_default(
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    connection_id=CONNECTION_ID,
-                )
-                fetched = store.get(CONNECTION_ID)
-                listed = store.list_records()
-                default_read = store.get_global_default(OPENAI_CONNECTION_TYPE_ID)
-                read_back = read_connection_records(database_path(app_home))
+        with _personal_connection(settings={"organization_id": "org_123"}) as (
+            app_home,
+            store,
+            record,
+        ):
+            default = store.set_global_default(
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                connection_id=CONNECTION_ID,
+            )
+            fetched = store.get(CONNECTION_ID)
+            listed = store.list_records()
+            default_read = store.get_global_default(OPENAI_CONNECTION_TYPE_ID)
+            read_back = read_connection_records(database_path(app_home))
 
         self.assertEqual(record.connection_id, CONNECTION_ID)
         self.assertEqual(record.display_name, "Personal OpenAI")
@@ -80,41 +89,27 @@ class ConnectionSQLiteTests(unittest.TestCase):
         self.assertEqual(default_read, default)
 
     def test_update_disable_and_delete_keep_tombstone_inspectable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLiteConnectionStore(connection)
-                store.create(
-                    connection_id=CONNECTION_ID,
-                    display_name="Personal OpenAI",
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    declaring_plugin_id="ai.branespace.provider.openai",
-                    connection_type_digest=DIGEST,
-                    settings={},
-                    secret_refs={"api_key": "os:openai.personal"},
-                )
-                updated = store.update(
-                    connection_id=CONNECTION_ID,
-                    display_name="OpenAI team",
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    declaring_plugin_id="ai.branespace.provider.openai",
-                    connection_type_digest=DIGEST,
-                    settings={"base_url": "https://api.openai.com/v1"},
-                    secret_refs={"api_key": "os:openai.team"},
-                )
-                disabled = store.mark_disabled(connection_id=CONNECTION_ID)
-                updated_disabled = store.update(
-                    connection_id=CONNECTION_ID,
-                    display_name="OpenAI team renamed",
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    declaring_plugin_id="ai.branespace.provider.openai",
-                    connection_type_digest=DIGEST,
-                    settings={"base_url": "https://api.openai.com/v1"},
-                    secret_refs={"api_key": "os:openai.team"},
-                )
-                deleted = store.mark_deleted(connection_id=CONNECTION_ID)
+        with _personal_connection(settings={}) as (_, store, _):
+            updated = store.update(
+                connection_id=CONNECTION_ID,
+                display_name="OpenAI team",
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                declaring_plugin_id="ai.branespace.provider.openai",
+                connection_type_digest=DIGEST,
+                settings={"base_url": "https://api.openai.com/v1"},
+                secret_refs={"api_key": "os:openai.team"},
+            )
+            disabled = store.mark_disabled(connection_id=CONNECTION_ID)
+            updated_disabled = store.update(
+                connection_id=CONNECTION_ID,
+                display_name="OpenAI team renamed",
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                declaring_plugin_id="ai.branespace.provider.openai",
+                connection_type_digest=DIGEST,
+                settings={"base_url": "https://api.openai.com/v1"},
+                secret_refs={"api_key": "os:openai.team"},
+            )
+            deleted = store.mark_deleted(connection_id=CONNECTION_ID)
 
         self.assertEqual(updated.display_name, "OpenAI team")
         self.assertEqual(updated.settings, {"base_url": "https://api.openai.com/v1"})
@@ -135,25 +130,11 @@ class ConnectionSQLiteTests(unittest.TestCase):
         self.assertLessEqual(deleted.created_at, deleted.updated_at)
 
     def test_deleted_connection_cannot_be_disabled_again(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLiteConnectionStore(connection)
-                store.create(
-                    connection_id=CONNECTION_ID,
-                    display_name="Personal OpenAI",
-                    connection_type_id=OPENAI_CONNECTION_TYPE_ID,
-                    declaring_plugin_id="ai.branespace.provider.openai",
-                    connection_type_digest=DIGEST,
-                    settings={},
-                    secret_refs={"api_key": "os:openai.personal"},
-                )
-                deleted = store.mark_deleted(connection_id=CONNECTION_ID)
-                with self.assertRaises(ConnectionValidationError):
-                    store.mark_disabled(connection_id=CONNECTION_ID)
-                retained = store.get(CONNECTION_ID)
+        with _personal_connection(settings={}) as (_, store, _):
+            deleted = store.mark_deleted(connection_id=CONNECTION_ID)
+            with self.assertRaises(ConnectionValidationError):
+                store.mark_disabled(connection_id=CONNECTION_ID)
+            retained = store.get(CONNECTION_ID)
 
         self.assertEqual(retained, deleted)
         self.assertIs(retained.status, ConnectionStatus.DELETED)
@@ -161,8 +142,7 @@ class ConnectionSQLiteTests(unittest.TestCase):
 
     def test_read_rejects_sql_valid_domain_invalid_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = sqlite_schema_home(tmpdir)
 
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -419,10 +399,7 @@ class ConnectionSQLiteTests(unittest.TestCase):
 
 class ConnectionCanonicalReadTests(unittest.TestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.home = ensure_home(Path(temporary.name) / ".branespace")
-        initialize_database(self.home)
+        self.home = sqlite_schema_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         self.store = SQLiteConnectionStore(self.connection)
