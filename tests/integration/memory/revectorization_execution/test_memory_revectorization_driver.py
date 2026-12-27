@@ -451,57 +451,34 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             )
 
     def test_driver_surface_has_no_polling_thread_or_scheduler_controls(self) -> None:
-        self.assertEqual(
-            tuple(
-                inspect.signature(_MemoryRevectorizationDriver.discover_startup_job_ids).parameters
-            ),
-            ("self", "limit"),
-        )
-        self.assertEqual(
-            tuple(inspect.signature(_MemoryRevectorizationDriver.recover_startup).parameters),
-            ("self", "limit"),
-        )
-        self.assertEqual(
-            tuple(inspect.signature(_MemoryRevectorizationDriver.wake_job).parameters),
-            ("self", "job_id"),
-        )
-        self.assertFalse(inspect.iscoroutinefunction(_MemoryRevectorizationDriver.recover_startup))
-        self.assertFalse(
-            inspect.iscoroutinefunction(_MemoryRevectorizationDriver.discover_startup_job_ids)
-        )
-        self.assertFalse(inspect.iscoroutinefunction(_MemoryRevectorizationDriver.wake_job))
-        for forbidden_name in (
-            "poll",
-            "run_forever",
-            "schedule",
-            "start",
-            "stop",
-            "submit",
+        for method, parameter in (
+            (_MemoryRevectorizationDriver.discover_startup_job_ids, "limit"),
+            (_MemoryRevectorizationDriver.recover_startup, "limit"),
+            (_MemoryRevectorizationDriver.wake_job, "job_id"),
         ):
+            with self.subTest(method=method.__name__):
+                self.assertEqual(tuple(inspect.signature(method).parameters), ("self", parameter))
+                self.assertFalse(inspect.iscoroutinefunction(method))
+        for forbidden_name in ("poll", "run_forever", "schedule", "start", "stop", "submit"):
             self.assertNotIn(forbidden_name, _MemoryRevectorizationDriver.__dict__)
 
     def test_closed_results_and_lane_predicates_reject_raw_enum_strings(self) -> None:
-        with self.assertRaisesRegex(ValueError, "startup discovery result is invalid"):
-            _MemoryRevectorizationStartupDiscoveryResult(
-                state="completed",  # type: ignore[arg-type]
-                job_ids=(),
-            )
-        with self.assertRaisesRegex(ValueError, "startup discovery result is invalid"):
-            _MemoryRevectorizationStartupDiscoveryResult(
-                state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
-                job_ids=("not-a-job-id",),
-            )
-        with self.assertRaisesRegex(ValueError, "startup discovery result is invalid"):
-            _MemoryRevectorizationStartupDiscoveryResult(
-                state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
-                job_ids=([],),  # type: ignore[arg-type]
-            )
-        with self.assertRaisesRegex(ValueError, "startup discovery result is invalid"):
-            duplicate_job_id = "123e4567-e89b-42d3-a456-426614174000"
-            _MemoryRevectorizationStartupDiscoveryResult(
-                state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
-                job_ids=(duplicate_job_id, duplicate_job_id),
-            )
+        completed = _MemoryRevectorizationStartupDiscoveryState.COMPLETED
+        duplicate = "123e4567-e89b-42d3-a456-426614174000"
+        for state, job_ids in (
+            ("completed", ()),
+            (completed, ("not-a-job-id",)),
+            (completed, ([],)),
+            (completed, (duplicate, duplicate)),
+        ):
+            with (
+                self.subTest(state=state, job_ids=job_ids),
+                self.assertRaisesRegex(ValueError, "startup discovery result is invalid"),
+            ):
+                _MemoryRevectorizationStartupDiscoveryResult(
+                    state=state,  # type: ignore[arg-type]
+                    job_ids=job_ids,  # type: ignore[arg-type]
+                )
         with self.assertRaisesRegex(ValueError, "Job drive result is invalid"):
             _MemoryRevectorizationJobDriveResult(
                 state=_MemoryRevectorizationJobDriveState.TERMINAL,
@@ -535,7 +512,9 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         with self._connection() as connection:
             return tuple(self._insert_live_job(connection, index)[0] for index in range(count))
 
-    def _create_live_job(self, *, index: int):
+    def _create_live_job(
+        self, *, index: int
+    ) -> tuple[Job, MemoryRevectorizeJobAuthorization, _AuthorizationParts]:
         with self._connection() as connection:
             return self._insert_live_job(connection, index)
 
