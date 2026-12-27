@@ -67,69 +67,77 @@ class ToolArgumentNormalizationTests(unittest.TestCase):
                     schema.parse_arguments(normalized)
         self.assertEqual(self.normalize("{x: 1e309}"), '{"x": 1e309}')
 
-    def test_truncation_and_concatenation_require_model_correction(self) -> None:
-        for raw in (
-            "{x: 123}{x: 123}",
-            '{"x":1}{"x":2}',
-            "{x: 123",
-            '{x: "unfinished}',
-            "{x: tru}",
-            "{x: 1e}",
-            "{x: -}",
-            "{x: 1.",
-            "{x: [1, 2",
-            "{x:",
-            "{x: 1,",
-            "{x:}",
-            "{x: [,]}",
-        ):
-            with self.subTest(raw=raw), self.assertRaises(ToolArgumentsJSONError):
-                self.normalize(raw)
-
-    def test_rejects_duplicate_decoded_keys(self) -> None:
-        for raw in (
-            "{x:1,x:1}",
-            '{x:1,"x":2}',
-            '{"x":1,"\\u0078":2}',
-            "{a: [{x:1,x:2}]}",
-            '{"a":0,a:0,}',
-        ):
-            with self.subTest(raw=raw), self.assertRaises(ToolArgumentsJSONError):
-                self.normalize(raw)
-
     def test_rejects_non_json_and_unsupported_repairs(self) -> None:
-        for raw in (
-            "{x: NaN}",
-            "{x: Infinity}",
-            "{x: -Infinity}",
-            "{x: undefined}",
-            "{'x': 1}",
-            "{x: None}",
-            "{x: True}",
-            "{x: 01}",
-            "{x: +1}",
-            "{x: 1 // comment\n}",
-            "{/*comment*/x: 1}",
-            "{x 1}",
-            "{,}",
-            "{x:1,,}",
-            "{x:[,]}",
-            "{x:[1,,]}",
-            "[{x:1}]",
-            "null",
-            "{} suffix",
-            "prefix {}",
-            "```python\n{}\n```",
-            "```json\n{}\n```\n{}",
-            "```json\n{}",
-            "{}\n```",
-            '{x: "\\q"}',
-            '{x: "\x00"}',
-            '{x: "\\ud800"}',
-            "{é: 1}",
-        ):
-            with self.subTest(raw=raw), self.assertRaises(ToolArgumentsJSONError):
-                self.normalize(raw)
+        cases = {
+            "truncation or concatenation": (
+                "{x: 123}{x: 123}",
+                '{"x":1}{"x":2}',
+                "{x: 123",
+                '{x: "unfinished}',
+                "{x: tru}",
+                "{x: 1e}",
+                "{x: -}",
+                "{x: 1.",
+                "{x: [1, 2",
+                "{x:",
+                "{x: 1,",
+                "{x:}",
+                "{x: [,]}",
+            ),
+            "duplicate decoded key": (
+                "{x:1,x:1}",
+                '{x:1,"x":2}',
+                '{"x":1,"\\u0078":2}',
+                "{a: [{x:1,x:2}]}",
+                '{"a":0,a:0,}',
+            ),
+            "unsupported syntax": (
+                "{x: NaN}",
+                "{x: Infinity}",
+                "{x: -Infinity}",
+                "{x: undefined}",
+                "{'x': 1}",
+                "{x: None}",
+                "{x: True}",
+                "{x: 01}",
+                "{x: +1}",
+                "{x: 1 // comment\n}",
+                "{/*comment*/x: 1}",
+                "{x 1}",
+                "{,}",
+                "{x:1,,}",
+                "{x:[,]}",
+                "{x:[1,,]}",
+                "[{x:1}]",
+                "null",
+                "{} suffix",
+                "prefix {}",
+                "```python\n{}\n```",
+                "```json\n{}\n```\n{}",
+                "```json\n{}",
+                "{}\n```",
+                '{x: "\\q"}',
+                '{x: "\x00"}',
+                '{x: "\\ud800"}',
+                "{é: 1}",
+            ),
+            "private input": (
+                '{secret: "private-token}',
+                '{secret: "\\q"}',
+                "{private_token:1}{x:2}",
+            ),
+        }
+        for group, values in cases.items():
+            for index, raw in enumerate(values):
+                with self.subTest(group=group, index=index):
+                    with self.assertRaises(ToolArgumentsJSONError) as error:
+                        self.normalize(raw)
+                    self.assertEqual(
+                        str(error.exception),
+                        "tool arguments require a complete unambiguous JSON object",
+                    )
+                    self.assertIsNone(error.exception.__cause__)
+                    self.assertTrue(error.exception.__suppress_context__)
 
     def test_bounds_utf8_input_and_quote_expansion(self) -> None:
         self.assertEqual(self.normalize("{}", max_bytes=2), "{}")
@@ -152,20 +160,6 @@ class ToolArgumentNormalizationTests(unittest.TestCase):
             self.normalize('{"x":' + "[" * 64 + "0" + "]" * 64 + "}")
         with self.assertRaises(ToolArgumentsJSONError):
             self.normalize('{"x":[' + "0," * 65536 + "0]}", max_bytes=2 * 1024 * 1024)
-
-    def test_error_contains_no_input(self) -> None:
-        for raw in ('{secret: "private-token}', '{secret: "\\q"}', "{private_token:1}{x:2}"):
-            with self.subTest(raw=raw):
-                try:
-                    self.normalize(raw)
-                except ToolArgumentsJSONError as exc:
-                    self.assertEqual(
-                        str(exc), "tool arguments require a complete unambiguous JSON object"
-                    )
-                    self.assertIsNone(exc.__cause__)
-                    self.assertTrue(exc.__suppress_context__)
-                else:
-                    self.fail("invalid object was accepted")
 
 
 if __name__ == "__main__":
