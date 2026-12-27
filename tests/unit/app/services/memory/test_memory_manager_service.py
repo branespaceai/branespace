@@ -114,102 +114,53 @@ class MemoryManagerServiceTests(unittest.TestCase):
             "ai.branespace.memory.local_vector.item_forget",
         )
 
-    def test_forget_handler_failure_after_known_commit_is_outcome_unknown(self) -> None:
-        action_id = str(uuid.uuid4())
-        operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.WRITE))
-        called = []
+    def test_forget_failures_after_known_commit_are_outcome_unknown(self) -> None:
+        for failure in ("handler", "response", "route"):
+            with self.subTest(failure=failure):
+                action_id = str(uuid.uuid4())
+                operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.WRITE))
+                sentinel = f"sentinel-private-{failure}-detail"
+                called = []
 
-        def handler(request, context):
-            called.append(request.action_id)
-            context.provider_database.with_transaction(lambda _session: None)
-            raise RuntimeError("sentinel-private-handler-detail")
+                def handler(request, context, *, called=called, failure=failure, sentinel=sentinel):
+                    called.append(request.action_id)
+                    response = _forget_handler(request, context)
+                    if failure == "handler":
+                        raise RuntimeError(sentinel)
+                    if failure == "response":
+                        response["private"] = sentinel
+                    return response
 
-        with (
-            _service() as service,
-            _patched_invocation(handler=handler, operation=operation),
-            self.assertRaises(MemoryManagerOutcomeUnknown) as raised,
+                drift = (None, RuntimeError(sentinel)) if failure == "route" else None
+                with (
+                    _service() as service,
+                    _patched_invocation(
+                        handler=handler, operation=operation, revalidate_side_effect=drift
+                    ),
+                    self.assertRaises(MemoryManagerOutcomeUnknown) as raised,
+                ):
+                    service.forget(_forget_request(action_id))
+
+                self.assertTrue(operation.revoked)
+                self.assertEqual(called, [action_id])
+                self.assertNotIn(sentinel, str(raised.exception))
+
+    def test_forget_distinguishes_mixed_commits_from_full_rollback(self) -> None:
+        rollback = MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK
+        for first, error in (
+            (MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED, MemoryManagerOutcomeUnknown),
+            (rollback, MemoryManagerUnavailable),
         ):
-            service.forget(_forget_request(action_id))
+            with self.subTest(first=first):
+                operation = _Operation(_write_snapshot(first, rollback))
+                with (
+                    _service() as service,
+                    _patched_invocation(handler=_forget_handler, operation=operation),
+                    self.assertRaises(error),
+                ):
+                    service.forget(_forget_request(str(uuid.uuid4())))
 
-        self.assertTrue(operation.revoked)
-        self.assertEqual(called, [action_id])
-        self.assertNotIn("sentinel-private-handler-detail", str(raised.exception))
-
-    def test_forget_invalid_response_after_known_commit_is_outcome_unknown(self) -> None:
-        action_id = str(uuid.uuid4())
-        operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.WRITE))
-
-        def handler(_request, context):
-            context.provider_database.with_transaction(lambda _session: None)
-            return {
-                "schema_version": 1,
-                "outcome": "forgotten",
-                "private": "sentinel-private-response-detail",
-            }
-
-        with (
-            _service() as service,
-            _patched_invocation(handler=handler, operation=operation),
-            self.assertRaises(MemoryManagerOutcomeUnknown) as raised,
-        ):
-            service.forget(_forget_request(action_id))
-
-        self.assertTrue(operation.revoked)
-        self.assertNotIn("sentinel-private-response-detail", str(raised.exception))
-
-    def test_forget_route_drift_after_known_commit_is_outcome_unknown(self) -> None:
-        action_id = str(uuid.uuid4())
-        operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.WRITE))
-
-        with (
-            _service() as service,
-            _patched_invocation(
-                handler=_forget_handler,
-                operation=operation,
-                revalidate_side_effect=(None, RuntimeError("sentinel-private-route-detail")),
-            ),
-            self.assertRaises(MemoryManagerOutcomeUnknown) as raised,
-        ):
-            service.forget(_forget_request(action_id))
-
-        self.assertTrue(operation.revoked)
-        self.assertNotIn("sentinel-private-route-detail", str(raised.exception))
-
-    def test_forget_mixed_commit_and_rollback_is_outcome_unknown(self) -> None:
-        action_id = str(uuid.uuid4())
-        operation = _Operation(
-            _write_snapshot(
-                MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-            )
-        )
-
-        with (
-            _service() as service,
-            _patched_invocation(handler=_forget_handler, operation=operation),
-            self.assertRaises(MemoryManagerOutcomeUnknown),
-        ):
-            service.forget(_forget_request(action_id))
-
-        self.assertTrue(operation.revoked)
-
-    def test_forget_all_rolled_back_is_unavailable(self) -> None:
-        action_id = str(uuid.uuid4())
-        operation = _Operation(
-            _write_snapshot(
-                MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-                MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-            )
-        )
-
-        with (
-            _service() as service,
-            _patched_invocation(handler=_forget_handler, operation=operation),
-            self.assertRaises(MemoryManagerUnavailable),
-        ):
-            service.forget(_forget_request(action_id))
-
-        self.assertTrue(operation.revoked)
+                self.assertTrue(operation.revoked)
 
     def test_forget_missing_snapshot_after_handler_entry_is_outcome_unknown(self) -> None:
         action_id = str(uuid.uuid4())
