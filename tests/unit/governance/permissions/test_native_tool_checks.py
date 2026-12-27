@@ -71,7 +71,8 @@ class NativeToolCheckPolicyTests(unittest.TestCase):
                     parameters["command"] = replace(parameters["command"], origin=origin)
                     self.assertIsNone(NativeToolCheckPolicy.require_allowed(**parameters))
 
-    def test_command_origin_actor_and_caller_are_not_effect_authority(self):
+    def test_native_check_requires_a_local_operator_command_and_explicit_consent(self):
+        base = self.parameters()
         for change in (
             {"command_name": "kernel.capability_invocations.invoke"},
             {"origin": "remote.channel"},
@@ -81,14 +82,11 @@ class NativeToolCheckPolicyTests(unittest.TestCase):
             {"caller_plugin_id": "fixture.provider"},
         ):
             with self.subTest(change=change):
-                parameters = self.parameters()
-                parameters["command"] = replace(parameters["command"], **change)
-                self.require_denied(**parameters)
+                self.require_denied(**(base | {"command": replace(base["command"], **change)}))
 
-    def test_consent_must_be_explicit_boolean_true(self):
         for value in (None, False, 1, "true"):
-            with self.subTest(value=value):
-                self.require_denied(**(self.parameters() | {"allow_billable_check": value}))
+            with self.subTest(allow_billable_check=value):
+                self.require_denied(**(base | {"allow_billable_check": value}))
 
     def test_unregistered_equal_descriptor_and_unsealed_registry_are_denied(self):
         parameters = self.parameters()
@@ -120,27 +118,21 @@ class NativeToolCheckPolicyTests(unittest.TestCase):
             with self.subTest(reservation=replacement):
                 self.require_denied(**(parameters | {"reservation": replacement}))
 
-    def test_changed_model_connection_or_template_requires_new_consumption(self):
-        parameters = self.parameters()
+    def test_changed_or_invalid_scope_is_denied_even_with_a_recomputed_digest(self):
+        base = self.parameters()
         for field, value in (
             ("model_id", "different-model"),
             ("connection_fingerprint", "sha256:" + "e" * 64),
             ("template_digest", "sha256:" + "f" * 64),
         ):
             with self.subTest(field=field):
-                changed_scope = parameters["scope"] | {field: value}
-                self.require_denied(**(parameters | {"scope": changed_scope}))
+                scope = base["scope"] | {field: value}
+                changed = base | {"scope": scope}
+                self.require_denied(**changed)
                 self.require_denied(
-                    **(
-                        parameters
-                        | {
-                            "scope": changed_scope,
-                            "scope_digest": scoped_authority_scope_digest(changed_scope),
-                        }
-                    )
+                    **(changed | {"scope_digest": scoped_authority_scope_digest(scope)})
                 )
 
-    def test_scope_cannot_substitute_provider_even_with_matching_reservation(self):
         for field, value in (
             ("provider_id", "different.provider"),
             ("provider_plugin_id", "different.plugin"),
@@ -148,19 +140,12 @@ class NativeToolCheckPolicyTests(unittest.TestCase):
             ("model_id", " "),
             ("template_digest", "invalid"),
         ):
-            with self.subTest(field=field):
-                parameters = self.parameters()
-                scope = parameters["scope"] | {field: value}
+            with self.subTest(field=field, matching_reservation=True):
+                scope = base["scope"] | {field: value}
                 digest = scoped_authority_scope_digest(scope)
+                reservation = NativeToolCheckReservation(_OPERATION_ID, digest, True)
                 self.require_denied(
-                    **(
-                        parameters
-                        | {
-                            "scope": scope,
-                            "scope_digest": digest,
-                            "reservation": NativeToolCheckReservation(_OPERATION_ID, digest, True),
-                        }
-                    )
+                    **(base | {"scope": scope, "scope_digest": digest, "reservation": reservation})
                 )
 
     def test_invalid_ids_and_reservation_shapes_fail_with_fixed_diagnostic(self):
