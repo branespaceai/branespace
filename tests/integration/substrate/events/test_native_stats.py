@@ -67,6 +67,68 @@ def observation(invocation="call-1", *, metrics=None, provider="provider.first")
     )
 
 
+def _recorder(store, expected):
+    return InvocationNativeStats(
+        store,
+        **{k: v for k, v in expected.payload.items() if k not in {"schema_version", "metrics"}},
+    )
+
+
+class NativeMetricContractTests(unittest.TestCase):
+    def test_native_metrics_are_optional_closed_numeric_values(self):
+        for metrics in [
+            {INPUT_TOKENS: True},
+            {INPUT_TOKENS: -1},
+            {INPUT_TOKENS: 1.5},
+            {INPUT_TOKENS: float("nan")},
+            {INPUT_TOKENS: "PRIVATE"},
+            {"provider.custom_json": {"secret": "PRIVATE"}},
+            {},
+            {INPUT_TOKENS: 2**53},
+            {INPUT_TOKENS: 2**53 - 1, OUTPUT_TOKENS: 1},
+        ]:
+            with self.subTest(metrics=metrics), self.assertRaises(ValueError):
+                validate_native_metrics(metrics, "model.infer")
+        self.assertEqual(
+            dict(validate_native_metrics({INPUT_TOKENS: 0}, "model.infer")), {INPUT_TOKENS: 0}
+        )
+        with self.assertRaises(ValueError):
+            validate_native_metrics({INPUT_TOKENS: 2}, "unrelated.capability")
+        with self.assertRaises(ValueError):
+            validate_native_metrics({OUTPUT_TOKENS: 2}, "model.embed")
+
+    def test_core_recorder_merges_distinct_metrics_but_never_sums_repeated_reports(self):
+        store = Mock()
+        recorder = _recorder(store, observation())
+        recorder.record({INPUT_TOKENS: 100})
+        recorder.record({INPUT_TOKENS: 999, OUTPUT_TOKENS: 25})
+        recorder.finish()
+        recorder.record({OUTPUT_TOKENS: 1000})
+        recorder.finish()
+        store.record.assert_called_once_with(observation())
+
+    def test_recording_failure_is_not_retried_or_propagated(self):
+        store = Mock()
+        store.record.side_effect = RuntimeError("uncertain commit")
+        recorder = _recorder(store, observation())
+        recorder.record({INPUT_TOKENS: 1})
+        recorder.finish()
+        recorder.finish()
+        store.record.assert_called_once()
+
+    def test_core_daily_summary_uses_only_the_repository_port(self):
+        store = Mock()
+        store.read_daily.return_value = (
+            NativeStatsDay(date(2026, 9, 21), {INPUT_TOKENS: 8, OUTPUT_TOKENS: 2}, 1, 1),
+        )
+        summary = token_usage_summary(store, days=7, today=date(2026, 9, 21))
+        self.assertEqual(len(summary.daily), 7)
+        self.assertEqual(summary.daily[0].total_tokens, 0)
+        self.assertEqual(summary.daily[-1].total_tokens, 10)
+        self.assertEqual((summary.reported_calls, summary.unreported_calls), (1, 1))
+        store.read_daily.assert_called_once()
+
+
 class NativeStatisticsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -106,28 +168,6 @@ class NativeStatisticsTests(unittest.TestCase):
                 (str(uuid.uuid4()), kind, source, json.dumps(payload), created_at),
             )
 
-    def test_native_metrics_are_optional_closed_numeric_values(self):
-        for metrics in [
-            {INPUT_TOKENS: True},
-            {INPUT_TOKENS: -1},
-            {INPUT_TOKENS: 1.5},
-            {INPUT_TOKENS: float("nan")},
-            {INPUT_TOKENS: "PRIVATE"},
-            {"provider.custom_json": {"secret": "PRIVATE"}},
-            {},
-            {INPUT_TOKENS: 2**53},
-            {INPUT_TOKENS: 2**53 - 1, OUTPUT_TOKENS: 1},
-        ]:
-            with self.subTest(metrics=metrics), self.assertRaises(ValueError):
-                validate_native_metrics(metrics, "model.infer")
-        self.assertEqual(
-            dict(validate_native_metrics({INPUT_TOKENS: 0}, "model.infer")), {INPUT_TOKENS: 0}
-        )
-        with self.assertRaises(ValueError):
-            validate_native_metrics({INPUT_TOKENS: 2}, "unrelated.capability")
-        with self.assertRaises(ValueError):
-            validate_native_metrics({OUTPUT_TOKENS: 2}, "model.embed")
-
     def test_upgrade_preserves_existing_events_and_does_not_invent_old_counts(self):
         shutil.copy2(self.legacy_path, self.path)
         self.insert_event(
@@ -145,39 +185,6 @@ class NativeStatisticsTests(unittest.TestCase):
         self.assertEqual(
             token_usage_summary(self.repo, days=30, today=self.today).total_tokens, 125
         )
-
-    def test_core_recorder_merges_distinct_metrics_but_never_sums_repeated_reports(self):
-        store = Mock()
-        recorder = InvocationNativeStats(
-            store,
-            **{
-                k: v
-                for k, v in observation().payload.items()
-                if k not in {"schema_version", "metrics"}
-            },
-        )
-        recorder.record({INPUT_TOKENS: 100})
-        recorder.record({INPUT_TOKENS: 999, OUTPUT_TOKENS: 25})
-        recorder.finish()
-        recorder.record({OUTPUT_TOKENS: 1000})
-        recorder.finish()
-        store.record.assert_called_once_with(observation())
-
-    def test_recording_failure_is_not_retried_or_propagated(self):
-        store = Mock()
-        store.record.side_effect = RuntimeError("uncertain commit")
-        recorder = InvocationNativeStats(
-            store,
-            **{
-                k: v
-                for k, v in observation().payload.items()
-                if k not in {"schema_version", "metrics"}
-            },
-        )
-        recorder.record({INPUT_TOKENS: 1})
-        recorder.finish()
-        recorder.finish()
-        store.record.assert_called_once()
 
     def test_persistence_deduplication_and_rebuild_across_repository_instances(self):
         self.repo.record(observation())
@@ -225,18 +232,6 @@ class NativeStatisticsTests(unittest.TestCase):
         after = token_usage_summary(self.repo, days=7, today=self.today)
         self.assertEqual((before.total_tokens, after.total_tokens), (0, 0))
         self.assertEqual((before.reported_calls, after.reported_calls), (0, 1))
-
-    def test_core_daily_summary_uses_only_the_repository_port(self):
-        store = Mock()
-        store.read_daily.return_value = (
-            NativeStatsDay(date(2026, 9, 21), {INPUT_TOKENS: 8, OUTPUT_TOKENS: 2}, 1, 1),
-        )
-        summary = token_usage_summary(store, days=7, today=date(2026, 9, 21))
-        self.assertEqual(len(summary.daily), 7)
-        self.assertEqual(summary.daily[0].total_tokens, 0)
-        self.assertEqual(summary.daily[-1].total_tokens, 10)
-        self.assertEqual((summary.reported_calls, summary.unreported_calls), (1, 1))
-        store.read_daily.assert_called_once()
 
     def test_source_guards_reject_forged_projection_values(self):
         self.repo.record(observation())
@@ -355,14 +350,7 @@ class NativeStatisticsTests(unittest.TestCase):
                     ),
                     patch.object(self.repo, "record", wraps=self.repo.record) as record,
                 ):
-                    recorder = InvocationNativeStats(
-                        self.repo,
-                        **{
-                            k: v
-                            for k, v in expected.payload.items()
-                            if k not in {"schema_version", "metrics"}
-                        },
-                    )
+                    recorder = _recorder(self.repo, expected)
                     recorder.record(expected.metrics)
                     recorder.finish()
                     recorder.finish()
