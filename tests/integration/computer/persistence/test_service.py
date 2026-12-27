@@ -52,6 +52,7 @@ from tests.support.computer.persistence.execution import (
     T2_AT,
     T2_RETRY_AT,
     _approved_challenge,
+    _ApprovedExecutionMixin,
     _commit_then_report_unknown,
     _http_idempotency,
     _response,
@@ -86,65 +87,12 @@ def _fail_session_close():
     return patch.object(SQLiteConversationStorageProvider, "session", close_failing_session)
 
 
-class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
+class ComputerExecutionPersistenceServiceTests(_ApprovedExecutionMixin, unittest.TestCase):
     def setUp(self) -> None:
         self.app_home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         with self._connection() as connection:
             self.startup_events = SQLiteEventStore(connection).list_events()
-        self.approved, self.limits, self.policy, self.binding = _approved_challenge(self.app_home)
-        self.idempotency = _http_idempotency(self.approved)
-
-    def _connection(self):
-        return closing(connect_existing_database(database_path(self.app_home)))
-
-    def _fresh_provider(self) -> SQLiteConversationStorageProvider:
-        return SQLiteConversationStorageProvider(database_path(self.app_home))
-
-    def _persist_t1(
-        self,
-        idempotency: persistence.ComputerExecutionHttpIdempotency,
-        *,
-        authority_id: str = AUTHORITY_ID,
-        operation_id: str = OPERATION_ID,
-        recorded_at: str = T1_AT,
-    ) -> persistence.ComputerExecutionT1PersistenceResult:
-        return persistence.persist_t1(
-            storage_provider=self._fresh_provider(),
-            app_home=self.app_home,
-            approved_challenge=self.approved,
-            authority_id=authority_id,
-            operation_id=operation_id,
-            binding=self.binding,
-            policy=self.policy,
-            limits=self.limits,
-            recorded_at=recorded_at,
-            http_idempotency=idempotency,
-        )
-
-    def _persist_t1_receipt(self) -> persistence.ComputerExecutionT1WriteReceipt:
-        result = self._persist_t1(self.idempotency)
-        self.assertIs(result.state, persistence.ComputerExecutionT1PersistenceState.WRITTEN)
-        self.assertIsNotNone(result.receipt)
-        assert result.receipt is not None
-        return result.receipt
-
-    def _persist_and_confirm_t1(self) -> persistence.ComputerExecutionT1Confirmation:
-        return persistence.confirm_t1(
-            storage_provider=self._fresh_provider(),
-            app_home=self.app_home,
-            receipt=self._persist_t1_receipt(),
-        )
-
-    def _persist_t2(
-        self, t1: persistence.ComputerExecutionT1Confirmation, *, recorded_at: str = T2_AT
-    ) -> persistence.ComputerExecutionT2WriteReceipt:
-        return persistence.persist_t2(
-            storage_provider=self._fresh_provider(),
-            app_home=self.app_home,
-            t1=t1,
-            response=_response(),
-            recorded_at=recorded_at,
-        )
+        self._arrange_approval()
 
     def _classify_duplicate(self, idempotency: persistence.ComputerExecutionHttpIdempotency):
         return persistence.classify_http_duplicate(
@@ -165,17 +113,6 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
         self.assertIsNotNone(inspection)
         assert inspection is not None
         return inspection
-
-    def _assert_quarantine_hint(
-        self, error: persistence.ComputerExecutionPersistenceOutcomeUnknownError
-    ) -> None:
-        self.assertEqual(
-            error.quarantine_hint,
-            persistence.ComputerExecutionQuarantineHint(
-                operation_id=OPERATION_ID,
-                physical_resource_lock_id=self.binding.physical_resource_lock_id,
-            ),
-        )
 
     def test_http_idempotency_capsule_snapshots_and_validates_inputs(self) -> None:
         scope = self.idempotency.scope
