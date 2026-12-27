@@ -18,6 +18,7 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 )
 from branespace.app.services.governance.capabilities.invocations import (
     invoke_capability_provider,
+    invoke_prepared_capability_provider,
 )
 from branespace.app.services.governance.capabilities.invocations import (
     membrane as invocation_membrane,
@@ -34,6 +35,39 @@ from branespace.kernel.domain.governance.commands import (
 )
 from tests.support.capabilities.generic_exclusions import GenericInvocationFixture
 from tests.support.substrate.home import sqlite_storage_provider
+
+
+def assert_forged_prepared_denied(
+    case: TestCase,
+    invocation: GenericInvocationFixture,
+    identity_cases: tuple[tuple[str, str, str], ...],
+    *,
+    other_name: str,
+    reason: str,
+) -> None:
+    for preparation_name, request_name, selected_name in identity_cases:
+        prepared = invocation.prepared(
+            preparation_capability_name=preparation_name,
+            request_capability_name=request_name,
+            selected_capability_name=selected_name,
+        )
+        with (
+            case.subTest(
+                preparation_name=preparation_name,
+                request_name=request_name,
+                selected_name=selected_name,
+            ),
+            patch.object(
+                invocation_queries,
+                "_invoke_untyped_prepared_capability_provider",
+                return_value=invocation.successful_result(other_name),
+            ) as raw_invoke,
+        ):
+            result = invoke_prepared_capability_provider(prepared)
+            case.assertEqual(result.invocation_state, "command_denied")
+            case.assertEqual(result.invocation_reason, reason)
+            case.assertIsNone(result.app_home)
+            raw_invoke.assert_not_called()
 
 
 def assert_forged_handlers_denied(

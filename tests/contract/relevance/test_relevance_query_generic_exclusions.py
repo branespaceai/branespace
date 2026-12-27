@@ -9,9 +9,6 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
     generic_capability_invocation_unsupported_reason,
 )
 from branespace.app.services.governance.capabilities.invocations import (
-    invoke_prepared_capability_provider,
-)
-from branespace.app.services.governance.capabilities.invocations import (
     membrane as invocation_membrane,
 )
 from branespace.app.services.governance.capabilities.invocations import (
@@ -19,6 +16,7 @@ from branespace.app.services.governance.capabilities.invocations import (
 )
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
 from tests.support.capabilities.generic_exclusion_checks import (
+    assert_forged_prepared_denied,
     assert_http_preflight_and_cli_denied,
     assert_local_http_denied,
     assert_traced_cli_denied,
@@ -79,28 +77,13 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
         identity_cases = three_identity_cases(
             RELEVANCE_QUERY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
         )
-        for preparation_name, request_name, selected_name in identity_cases:
-            prepared = _INVOCATION.prepared(
-                preparation_capability_name=preparation_name,
-                request_capability_name=request_name,
-                selected_capability_name=selected_name,
-            )
-            with (
-                self.subTest(
-                    preparation_name=preparation_name,
-                    request_name=request_name,
-                    selected_name=selected_name,
-                ),
-                patch.object(
-                    invocation_queries,
-                    "_invoke_untyped_prepared_capability_provider",
-                ) as raw_invoke,
-            ):
-                result = invoke_prepared_capability_provider(prepared)
-
-            self.assertEqual(result.invocation_state, "command_denied")
-            self.assertEqual(result.invocation_reason, _UNSUPPORTED_REASON)
-            raw_invoke.assert_not_called()
+        assert_forged_prepared_denied(
+            self,
+            _INVOCATION,
+            identity_cases,
+            other_name=_OTHER_CAPABILITY_NAME,
+            reason=_UNSUPPORTED_REASON,
+        )
 
         handler = MagicMock()
         for request_name, selected_name, handler_name in identity_cases:

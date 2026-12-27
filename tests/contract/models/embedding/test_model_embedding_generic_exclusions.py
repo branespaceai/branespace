@@ -17,7 +17,6 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 )
 from branespace.app.services.governance.capabilities.invocations import (
     invoke_capability_provider,
-    invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
 )
 from branespace.app.services.governance.capabilities.invocations.queries import (
@@ -32,6 +31,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
+from tests.support.capabilities.generic_exclusion_checks import assert_forged_prepared_denied
 from tests.support.capabilities.generic_exclusions import (
     GenericInvocationFixture,
     three_identity_cases,
@@ -162,54 +162,13 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
         load_runtime.assert_not_called()
 
     def test_forged_prepared_identity_is_denied_without_raw_execution(self) -> None:
-        cases = (
-            (
-                "preparation capability",
-                MODEL_EMBED_CAPABILITY_NAME,
-                OTHER_CAPABILITY_NAME,
-                OTHER_CAPABILITY_NAME,
-            ),
-            (
-                "request capability",
-                OTHER_CAPABILITY_NAME,
-                MODEL_EMBED_CAPABILITY_NAME,
-                OTHER_CAPABILITY_NAME,
-            ),
-            (
-                "selected capability",
-                OTHER_CAPABILITY_NAME,
-                OTHER_CAPABILITY_NAME,
-                MODEL_EMBED_CAPABILITY_NAME,
-            ),
+        assert_forged_prepared_denied(
+            self,
+            _INVOCATION,
+            three_identity_cases(MODEL_EMBED_CAPABILITY_NAME, OTHER_CAPABILITY_NAME),
+            other_name=OTHER_CAPABILITY_NAME,
+            reason=GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
         )
-        for (
-            identity,
-            preparation_capability_name,
-            request_capability_name,
-            selected_capability_name,
-        ) in cases:
-            prepared = _INVOCATION.prepared(
-                preparation_capability_name=preparation_capability_name,
-                request_capability_name=request_capability_name,
-                selected_capability_name=selected_capability_name,
-            )
-            with (
-                self.subTest(identity=identity),
-                patch(
-                    "branespace.app.services.governance.capabilities.invocations.queries."
-                    "_invoke_untyped_prepared_capability_provider",
-                    return_value=_INVOCATION.successful_result(OTHER_CAPABILITY_NAME),
-                ) as raw_invoke,
-            ):
-                result = invoke_prepared_capability_provider(prepared)
-
-            self.assertEqual(result.invocation_state, "command_denied")
-            self.assertEqual(
-                result.invocation_reason,
-                GENERIC_MODEL_EMBED_UNSUPPORTED_REASON,
-            )
-            self.assertIsNone(result.app_home)
-            raw_invoke.assert_not_called()
 
     def test_raw_prepared_sink_denies_every_forged_embedding_identity(self) -> None:
         cases = three_identity_cases(MODEL_EMBED_CAPABILITY_NAME, OTHER_CAPABILITY_NAME)

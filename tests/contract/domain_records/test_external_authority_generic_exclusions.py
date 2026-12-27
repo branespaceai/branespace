@@ -13,7 +13,6 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
 )
 from branespace.app.services.governance.capabilities.invocations import (
     invoke_capability_provider,
-    invoke_prepared_capability_provider,
 )
 from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
@@ -30,6 +29,7 @@ from branespace.kernel.domain.governance.commands import (
 )
 from tests.support.capabilities.generic_exclusion_checks import (
     assert_forged_handlers_denied,
+    assert_forged_prepared_denied,
     assert_forged_traces_denied,
     assert_http_preflight_and_cli_denied,
     assert_local_http_denied,
@@ -123,29 +123,13 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
         identity_cases = three_identity_cases(
             DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
         )
-        for preparation_name, request_name, selected_name in identity_cases:
-            prepared = _INVOCATION.prepared(
-                preparation_capability_name=preparation_name,
-                request_capability_name=request_name,
-                selected_capability_name=selected_name,
-            )
-            with (
-                self.subTest(
-                    preparation_name=preparation_name,
-                    request_name=request_name,
-                    selected_name=selected_name,
-                ),
-                patch.object(
-                    invocation_queries,
-                    "_invoke_untyped_prepared_capability_provider",
-                ) as raw_invoke,
-            ):
-                result = invoke_prepared_capability_provider(prepared)
-
-            self.assertEqual(result.invocation_state, "command_denied")
-            self.assertEqual(result.invocation_reason, _UNSUPPORTED_REASON)
-            self.assertIsNone(result.app_home)
-            raw_invoke.assert_not_called()
+        assert_forged_prepared_denied(
+            self,
+            _INVOCATION,
+            identity_cases,
+            other_name=_OTHER_CAPABILITY_NAME,
+            reason=_UNSUPPORTED_REASON,
+        )
 
         handler_calls = 0
 
@@ -236,29 +220,13 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
         identity_cases = three_identity_cases(
             DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
         )
-        for preparation_name, request_name, selected_name in identity_cases:
-            prepared = _INVOCATION.prepared(
-                preparation_capability_name=preparation_name,
-                request_capability_name=request_name,
-                selected_capability_name=selected_name,
-            )
-            with (
-                self.subTest(
-                    preparation_name=preparation_name,
-                    request_name=request_name,
-                    selected_name=selected_name,
-                ),
-                patch.object(
-                    invocation_queries,
-                    "_invoke_untyped_prepared_capability_provider",
-                ) as raw_invoke,
-            ):
-                result = invoke_prepared_capability_provider(prepared)
-
-            self.assertEqual(result.invocation_state, "command_denied")
-            self.assertEqual(result.invocation_reason, _PLUGIN_LOCAL_UNSUPPORTED_REASON)
-            self.assertIsNone(result.app_home)
-            raw_invoke.assert_not_called()
+        assert_forged_prepared_denied(
+            self,
+            _INVOCATION,
+            identity_cases,
+            other_name=_OTHER_CAPABILITY_NAME,
+            reason=_PLUGIN_LOCAL_UNSUPPORTED_REASON,
+        )
 
         handler = MagicMock()
         assert_forged_handlers_denied(

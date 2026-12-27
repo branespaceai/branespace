@@ -45,6 +45,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
 )
+from tests.support.capabilities.generic_exclusion_checks import assert_forged_prepared_denied
 from tests.support.capabilities.generic_exclusions import (
     GenericInvocationFixture,
     four_identity_cases,
@@ -202,35 +203,14 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
 
     def test_forged_prepared_identity_denies_without_raw_execution(self) -> None:
         for capability_name in TYPED_CAPABILITY_NAMES:
-            cases = three_identity_cases(capability_name, OTHER_CAPABILITY_NAME)
-            for preparation_name, request_name, selected_name in cases:
-                prepared = _INVOCATION.prepared(
-                    preparation_capability_name=preparation_name,
-                    request_capability_name=request_name,
-                    selected_capability_name=selected_name,
+            with self.subTest(capability_name=capability_name):
+                assert_forged_prepared_denied(
+                    self,
+                    _INVOCATION,
+                    three_identity_cases(capability_name, OTHER_CAPABILITY_NAME),
+                    other_name=OTHER_CAPABILITY_NAME,
+                    reason=generic_unsupported_reason(capability_name),
                 )
-                with (
-                    self.subTest(
-                        capability_name=capability_name,
-                        preparation_name=preparation_name,
-                        request_name=request_name,
-                        selected_name=selected_name,
-                    ),
-                    patch.object(
-                        invocation_queries,
-                        "_invoke_untyped_prepared_capability_provider",
-                        return_value=_INVOCATION.successful_result(OTHER_CAPABILITY_NAME),
-                    ) as raw_invoke,
-                ):
-                    result = invoke_prepared_capability_provider(prepared)
-
-                self.assertEqual(result.invocation_state, "command_denied")
-                self.assertEqual(
-                    result.invocation_reason,
-                    generic_unsupported_reason(capability_name),
-                )
-                self.assertIsNone(result.app_home)
-                raw_invoke.assert_not_called()
 
     def test_raw_prepared_sink_denies_every_forged_excluded_identity(self) -> None:
         for capability_name in TYPED_CAPABILITY_NAMES:
