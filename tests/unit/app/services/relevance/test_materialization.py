@@ -87,54 +87,50 @@ class DomainRecordRelevanceMaterializationTests(unittest.TestCase):
         assert first.material is not None and second.material is not None
         self.assertNotEqual(first.material.material_digest, second.material.material_digest)
 
-    def test_empty_or_missing_selected_text_is_ineligible(self) -> None:
-        activated = _activated()
-        facet = _facet(activated)
-        for document in ({"name": "  "}, {"other": "value"}):
-            with self.subTest(document=document):
-                result = materialize_domain_record_text_facet(
-                    activated=activated,
-                    facet=facet,
-                    read_current_record=lambda document=document: _source(
-                        activated,
-                        document=document,
-                    ),
-                )
-                self.assertIs(result.state, RelevanceMaterializationState.INELIGIBLE)
-                self.assertEqual(result.reason_code, "canonical_facet_material_empty")
-
-    def test_tombstoned_or_missing_record_is_ineligible(self) -> None:
-        activated = _activated()
-        facet = _facet(activated)
-        tombstoned = replace(_source(activated), lifecycle_state="tombstoned", document=None)
-        for reader, reason in (
-            (lambda: None, "canonical_record_missing"),
-            (lambda: tombstoned, "canonical_record_not_active"),
+    def test_ineligible_record_material(self) -> None:
+        record_type = _activated()
+        empty = "canonical_facet_material_empty"
+        tombstone = replace(_source(record_type), lifecycle_state="tombstoned", document=None)
+        for case, source, reason in (
+            ("blank text", _source(record_type, document={"name": "  "}), empty),
+            ("missing field", _source(record_type, document={"other": "value"}), empty),
+            ("missing record", None, "canonical_record_missing"),
+            ("tombstone", tombstone, "canonical_record_not_active"),
         ):
-            with self.subTest(reason=reason):
+            with self.subTest(case=case):
+                activated = _activated()
                 result = materialize_domain_record_text_facet(
                     activated=activated,
-                    facet=facet,
-                    read_current_record=reader,
+                    facet=_facet(activated),
+                    read_current_record=lambda source=source: source,
                 )
                 self.assertIs(result.state, RelevanceMaterializationState.INELIGIBLE)
                 self.assertEqual(result.reason_code, reason)
+                self.assertIsNone(result.material)
 
-    def test_invalid_or_oversized_canonical_text_is_unavailable(self) -> None:
-        activated = _activated()
-        facet = _facet(activated)
-        for value in (7, "x" * (MAX_RELEVANCE_MATERIAL_TEXT_CHARACTERS + 1), "bad\x00text"):
-            with self.subTest(value_type=type(value).__name__):
+    def test_unavailable_record_material(self) -> None:
+        record_type = _activated()
+        too_long = "x" * (MAX_RELEVANCE_MATERIAL_TEXT_CHARACTERS + 1)
+        for case, source in (
+            ("integer", _source(record_type, document={"name": 7})),
+            ("oversized", _source(record_type, document={"name": too_long})),
+            ("embedded NUL", _source(record_type, document={"name": "bad\x00text"})),
+            (
+                "wrong digest",
+                replace(_source(record_type), declaration_digest="sha256:" + "f" * 64),
+            ),
+            ("missing version", replace(_source(record_type), current_version_brane_id="")),
+        ):
+            with self.subTest(case=case):
+                activated = _activated()
                 result = materialize_domain_record_text_facet(
                     activated=activated,
-                    facet=facet,
-                    read_current_record=lambda value=value: _source(
-                        activated,
-                        document={"name": value},
-                    ),
+                    facet=_facet(activated),
+                    read_current_record=lambda source=source: source,
                 )
                 self.assertIs(result.state, RelevanceMaterializationState.UNAVAILABLE)
                 self.assertEqual(result.reason_code, "canonical_facet_material_invalid")
+                self.assertIsNone(result.material)
 
     def test_unsupported_recipe_or_material_kind_does_not_read_canonical_record(self) -> None:
         activated = _activated()
@@ -162,23 +158,6 @@ class DomainRecordRelevanceMaterializationTests(unittest.TestCase):
                 )
                 self.assertIs(result.state, RelevanceMaterializationState.UNSUPPORTED)
         self.assertEqual(calls, 0)
-
-    def test_stale_or_mismatched_source_fails_closed(self) -> None:
-        activated = _activated()
-        facet = _facet(activated)
-        cases = (
-            replace(_source(activated), declaration_digest="sha256:" + "f" * 64),
-            replace(_source(activated), current_version_brane_id=""),
-        )
-        for source in cases:
-            with self.subTest(source=source):
-                result = materialize_domain_record_text_facet(
-                    activated=activated,
-                    facet=facet,
-                    read_current_record=lambda source=source: source,
-                )
-                self.assertIs(result.state, RelevanceMaterializationState.UNAVAILABLE)
-                self.assertEqual(result.reason_code, "canonical_facet_material_invalid")
 
     def test_reader_failure_is_explicitly_unavailable(self) -> None:
         activated = _activated()
