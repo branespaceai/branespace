@@ -375,61 +375,49 @@ class SequentialCommandResultContractTests(unittest.TestCase):
 
     def test_response_is_success_only_exact_correlated_and_redacted_from_repr(self) -> None:
         sentinel = "TRANSIENT_PROVIDER_OUTPUT_MUST_NOT_APPEAR"
-        payload = _payload("succeeded")
-        payload["response"] = _response(output=sentinel)
-        result = _parse_start(payload)
+        base = _payload("succeeded")
+        result = _parse_start(dict(base, response=_response(output=sentinel)))
         self.assertNotIn(sentinel, repr(result))
         self.assertEqual(repr(result), "<AgentRunSequentialCommandResult redacted>")
 
-        zero_move = _payload("succeeded")
-        zero_move["response"]["move_count"] = 0
-        zero_move["response"]["final_move_id"] = None
-        parsed_zero = _parse_start(zero_move)
+        zero_move = dict(_response(), move_count=0, final_move_id=None)
+        parsed_zero = _parse_start(dict(base, response=zero_move))
         assert parsed_zero.response is not None
         self.assertEqual(parsed_zero.response.payload["move_count"], 0)
 
-        missing = _payload("succeeded")
-        missing["response"] = None
-        with self.assertRaises(AgentRunSequentialContractValidationError):
-            _parse_start(missing)
-        replay = _payload("failed")
-        replay["response"] = _response()
-        with self.assertRaises(AgentRunSequentialContractValidationError):
-            _parse_start(replay)
-        mismatch = _payload("succeeded")
-        mismatch["response"]["job_id"] = _id(99)
-        with self.assertRaises(AgentRunSequentialContractValidationError):
-            _parse_start(mismatch)
-        malformed = _payload("succeeded")
-        malformed["response"]["extra"] = True
-        with self.assertRaises(AgentRunSequentialContractValidationError):
-            _parse_start(malformed)
-        incoherent_move = _payload("succeeded")
-        incoherent_move["response"]["move_count"] = 0
-        with self.assertRaises(AgentRunSequentialContractValidationError):
-            _parse_start(incoherent_move)
+        for label, payload in (
+            ("missing", dict(base, response=None)),
+            ("replayed", dict(_payload("failed"), response=_response())),
+            ("job mismatch", dict(base, response=dict(_response(), job_id=_id(99)))),
+            ("extra field", dict(base, response=dict(_response(), extra=True))),
+            ("incoherent move", dict(base, response=dict(_response(), move_count=0))),
+        ):
+            with (
+                self.subTest(case=label),
+                self.assertRaises(AgentRunSequentialContractValidationError),
+            ):
+                _parse_start(payload)
 
     def test_parser_rejects_unknown_missing_coerced_uuid_and_unknown_enum_values(self) -> None:
         base = _payload("succeeded")
-        malformed: list[dict[str, Any]] = []
-        malformed.append({**base, "unknown": True})
         missing = dict(base)
         missing.pop("reason_code")
-        malformed.append(missing)
-        malformed.extend(
-            [
-                {**base, "schema_id": "agent.run.sequential.command_result.v2"},
-                {**base, "schema_version": True},
-                {**base, "state": "future_state"},
-                {**base, "lifecycle_present": 1},
-                {**base, "challenge_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".upper()},
-                {**base, "job_id": "00000000-0000-0000-0000-000000000000"},
-                {**base, "observation_lane_state": "complete"},
-            ]
-        )
-        for ordinal, payload in enumerate(malformed):
+        for label, payload in (
+            ("unknown field", dict(base, unknown=True)),
+            ("missing reason", missing),
+            ("schema", dict(base, schema_id="agent.run.sequential.command_result.v2")),
+            ("boolean version", dict(base, schema_version=True)),
+            ("unknown state", dict(base, state="future_state")),
+            ("integer lifecycle", dict(base, lifecycle_present=1)),
+            (
+                "uppercase challenge",
+                dict(base, challenge_id="AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"),
+            ),
+            ("nil job", dict(base, job_id="00000000-0000-0000-0000-000000000000")),
+            ("unknown lane", dict(base, observation_lane_state="complete")),
+        ):
             with (
-                self.subTest(case=ordinal),
+                self.subTest(case=label),
                 self.assertRaises(AgentRunSequentialContractValidationError),
             ):
                 _parse_start(payload)
