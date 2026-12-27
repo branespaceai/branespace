@@ -499,6 +499,7 @@ class NativeRecipientProjectionTests(unittest.TestCase):
         from contextlib import ExitStack
         from pathlib import Path
 
+        from branespace.data_layer.common.authorization_journal.ceremony.projection import access
         from branespace.data_layer.common.authorization_journal.resource.current_projection import (
             complete_projection,
         )
@@ -618,37 +619,41 @@ class NativeRecipientProjectionTests(unittest.TestCase):
             return [dict(row) for row in db.execute(sql, args).fetchall()]
 
         with ExitStack() as stack:
-            from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
-                ProjectionAccess,
-            )
-
             # This fake executes the portable compare-and-set statements individually.
             # Native procedure execution is covered by the disposable database suites.
+            projection = access.ProjectionAccess
             stack.enter_context(
-                patch.object(
-                    ProjectionAccess, "write", autospec=True, side_effect=ProjectionAccess.write
-                )
+                patch.object(projection, "write", autospec=True, side_effect=projection.write)
             )
             if engine != "postgresql":
                 statements = importlib.import_module(
                     f"branespace.data_layer.{engine}.database.statements"
                 )
-                for target in (module, statements):
-                    for key, call in (
-                        ("execute", lambda db, sql, args: db.execute(sql, args).rowcount),
-                        ("row", lambda db, sql, args: db.execute(sql, args).fetchone()),
-                        ("rows", read_rows),
-                    ):
-                        stack.enter_context(patch.object(target, key, side_effect=call))
+                # Patching the driver module leaks its fakes into lazy imports.
+                native_statements = access._native_statements
+
+                def projection_statements(dialect):
+                    self.assertIs(native_statements(dialect), statements)
+                    return module
+
+                stack.enter_context(
+                    patch.object(access, "_native_statements", projection_statements)
+                )
+                stack.enter_context(
+                    patch.multiple(
+                        module,
+                        execute=lambda db, sql, args: db.execute(sql, args).rowcount,
+                        row=lambda db, sql, args: db.execute(sql, args).fetchone(),
+                        rows=read_rows,
+                    )
+                )
                 if engine == "oracle":
 
                     def returning(db, sql, args, *, outputs):
                         result = db.execute(sql.split(" INTO :returned_")[0], args).fetchone()
                         return {name: result[index] for index, (name, _) in enumerate(outputs)}
 
-                    stack.enter_context(
-                        patch.object(module, "execute_returning", side_effect=returning)
-                    )
+                    stack.enter_context(patch.object(module, "execute_returning", returning))
             store = getattr(module, name + "EventStore")(database, Transactions())
             yield module, store, database, CATALOG_EVENTS[3], rejected, reserved
 
