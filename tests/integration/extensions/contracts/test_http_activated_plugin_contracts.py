@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from json import dumps, loads
+from json import dumps
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -13,21 +13,9 @@ from branespace.app.server.features.extensions.plugin_management.composition imp
     AppActivatedPluginContractReader,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-    PLUGIN_EVENT_SOURCE,
-    PluginLifecycleState,
-    PluginManifest,
-)
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.integration.substrate.operational import test_notifications_http as http
 from tests.support.extensions.plugin_activation import valid_connection_type
+from tests.support.extensions.runtime_loading import activate_plugins
 
 
 class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
@@ -59,12 +47,7 @@ class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
             )
             initialize_selected_core(app_home)
 
-            with closing(connect_database(database_path(app_home))) as connection:
-                lifecycle = SQLitePluginLifecycleStore(connection)
-                events = SQLiteEventStore(connection)
-                install_enabled(lifecycle, activated_path)
-                activated_manifest = load_manifest(activated_path)
-                append_activation_success(events, activated_path, activated_manifest)
+            activate_plugins(app_home, activated_path)
 
             with TestClient(
                 create_server_app(app_home=app_home, plugin_source_roots=(plugin_source_root,))
@@ -131,17 +114,17 @@ class HttpActivatedPluginContractSurfaceTests(unittest.TestCase):
                 event_types=("fixture.source.created",),
             )
 
-            response = TestClient(
-                http.create_asgi_app(
-                    services=http.HttpServices(
-                        status_service=http.StaticStatusService(http.KernelStatus(checks=())),
-                        activated_plugin_contract_reader=AppActivatedPluginContractReader(
-                            app_home=app_home,
-                            plugin_source_roots=(plugin_source_root,),
-                        ),
-                    )
+            app = http.create_asgi_app(
+                services=http.HttpServices(
+                    status_service=http.StaticStatusService(http.KernelStatus(checks=())),
+                    activated_plugin_contract_reader=AppActivatedPluginContractReader(
+                        app_home=app_home,
+                        plugin_source_roots=(plugin_source_root,),
+                    ),
                 )
-            ).get("/api/v1/activated-plugin-contracts")
+            )
+            with closing(TestClient(app)) as client:
+                response = client.get("/api/v1/activated-plugin-contracts")
 
             self.assertFalse(app_home.exists())
 
@@ -191,41 +174,6 @@ def write_manifest(
         encoding="utf-8",
     )
     return path
-
-
-def load_manifest(path: Path) -> PluginManifest:
-    return PluginManifest.from_mapping(loads(path.read_text(encoding="utf-8")))
-
-
-def install_enabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path) -> None:
-    manifest = load_manifest(manifest_path)
-    lifecycle.install(
-        plugin_id=manifest.id,
-        name=manifest.name,
-        version=manifest.version,
-        source_root=str(manifest_path.parent.parent),
-        manifest_path=str(manifest_path),
-    )
-    lifecycle.update_state(plugin_id=manifest.id, state=PluginLifecycleState.ENABLED)
-
-
-def append_activation_success(
-    events: SQLiteEventStore,
-    manifest_path: Path,
-    manifest: PluginManifest,
-) -> None:
-    events.append(
-        event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-        actor_id=None,
-        source=PLUGIN_EVENT_SOURCE,
-        payload={
-            "plugin_id": manifest.id,
-            "name": manifest.name,
-            "version": manifest.version,
-            "manifest_path": str(manifest_path),
-            "manifest_digest": manifest_contract_digest(manifest),
-        },
-    )
 
 
 if __name__ == "__main__":

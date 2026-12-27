@@ -3,7 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from json import dumps, loads
+from json import dumps
 from pathlib import Path
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
@@ -16,12 +16,15 @@ from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLi
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
-    PluginLifecycleState,
     PluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from tests.support.extensions.runtime_loading import (
+    append_activation_success,
+    install_enabled,
+    load_manifest,
+)
 
 
 class ActivatedPluginContractQueryTests(unittest.TestCase):
@@ -210,10 +213,6 @@ def write_manifest(
     return path
 
 
-def load_manifest(path: Path) -> PluginManifest:
-    return PluginManifest.from_mapping(loads(path.read_text(encoding="utf-8")))
-
-
 def plugin_manifest(
     *,
     plugin_id: str,
@@ -238,18 +237,6 @@ def plugin_manifest(
     )
 
 
-def install_enabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path) -> None:
-    manifest = load_manifest(manifest_path)
-    lifecycle.install(
-        plugin_id=manifest.id,
-        name=manifest.name,
-        version=manifest.version,
-        source_root=str(manifest_path.parent.parent),
-        manifest_path=str(manifest_path),
-    )
-    lifecycle.update_state(plugin_id=manifest.id, state=PluginLifecycleState.ENABLED)
-
-
 def install_disabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path) -> None:
     manifest = load_manifest(manifest_path)
     lifecycle.install(
@@ -258,25 +245,6 @@ def install_disabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path)
         version=manifest.version,
         source_root=str(manifest_path.parent.parent),
         manifest_path=str(manifest_path),
-    )
-
-
-def append_activation_success(
-    events: SQLiteEventStore,
-    manifest_path: Path,
-    manifest: PluginManifest,
-) -> None:
-    events.append(
-        event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-        actor_id=None,
-        source=PLUGIN_EVENT_SOURCE,
-        payload={
-            "plugin_id": manifest.id,
-            "name": manifest.name,
-            "version": manifest.version,
-            "manifest_path": str(manifest_path),
-            "manifest_digest": manifest_contract_digest(manifest),
-        },
     )
 
 
