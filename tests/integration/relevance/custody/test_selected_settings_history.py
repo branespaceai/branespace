@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
 from branespace.app.services.relevance.sources import compatibility
@@ -29,6 +29,7 @@ from tests.integration.relevance.custody.test_selected_projection_coordination i
     SelectedProjectionContract,
 )
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.home import initialized_home
 from tests.unit.app.services.relevance._route_fixtures import source as source_fixture
 
 PLUGIN = "crm.records"
@@ -369,8 +370,7 @@ class SelectedSettingsHistoryContract:
 
 class SQLiteSelectedSettingsHistoryTests(SelectedSettingsHistoryContract, unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
     def reader_module(self):

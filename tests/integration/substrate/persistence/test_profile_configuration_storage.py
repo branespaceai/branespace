@@ -10,7 +10,7 @@ from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
 )
@@ -42,6 +42,7 @@ from tests.integration.agents.runs.composition import test_sequential_preset_v5_
 from tests.integration.substrate.persistence import test_personal_turn_storage as turns_fixture
 from tests.integration.substrate.persistence.test_direct_turn_storage import DirectTurnContract
 from tests.integration.substrate.restore.native import fixture as restore_fixture
+from tests.support.substrate.home import initialized_home
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 from tests.support.substrate.oracle_profiles import prepare_profiles
 
@@ -496,8 +497,7 @@ class SQLiteProfileConfigurationTests(ProfileConfigurationContract, unittest.Tes
     placeholder = "?"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize()
 
