@@ -26,7 +26,10 @@ from tests.system.agents.runs.dynamic_callbacks.controller import (
     _revoked_host_callback,
 )
 from tests.system.agents.runs.dynamic_callbacks.operation import (
+    DynamicAgentAuthorityRequirements,
     DynamicAgentOperationPreparationDenied,
+    DynamicAgentOperationSelection,
+    PreparedDynamicAgentOperation,
     dynamic_agent_operation_binding_digest,
     grant_dynamic_agent_operation_authorities,
     prepare_fixture_operation,
@@ -297,8 +300,7 @@ class DynamicAgentOperationPreparationTests(DynamicAgentCallbackProofAssertions,
     def test_prepares_exact_selected_intersection_with_two_active_providers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
-
+            requirements = grant_dynamic_agent_operation_authorities(fixture)
             prepared = prepare_fixture_operation(fixture)
 
             active_model_providers = fixture.runtime_snapshot.active_capabilities.descriptors_for(
@@ -354,72 +356,68 @@ class DynamicAgentOperationPreparationTests(DynamicAgentCallbackProofAssertions,
                 discovery.records
             )
             self.assertFalse(unscoped_catalog.all_references_resolved())
+
+            with self.subTest("caller scope and grants exclude resource policy"):
+                self._assert_scope(requirements, prepared)
+            self._assert_binding_changes(prepared.selection)
             self.assert_no_lifecycle_rows(fixture.app_home)
 
-    def test_caller_scope_and_grant_snapshot_contain_no_resource_policy(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            requirements = grant_dynamic_agent_operation_authorities(fixture)
-            prepared = prepare_fixture_operation(fixture)
+    def _assert_scope(
+        self,
+        requirements: DynamicAgentAuthorityRequirements,
+        prepared: PreparedDynamicAgentOperation,
+    ) -> None:
+        self.assertEqual(
+            set(requirements.caller_operation_scope),
+            {
+                "schema_version",
+                "binding_digest",
+                "caller_plugin_id",
+                "agent_plugin_id",
+                "model_provider_id",
+                "model_provider_plugin_id",
+                "model_id",
+            },
+        )
+        self.assertEqual(len(prepared.authority_snapshot.records), 2)
+        names = set(prepared.selection.__dataclass_fields__) | set(
+            requirements.caller_operation_scope
+        )
+        forbidden_terms = (
+            "max_moves",
+            "move_limit",
+            "token",
+            "cost",
+            "time_budget",
+            "timeout",
+            "deadline",
+            "remaining_budget",
+        )
+        self.assertFalse(
+            any(term in name for name in names for term in forbidden_terms),
+            names,
+        )
 
-            self.assertEqual(
-                set(requirements.caller_operation_scope),
-                {
-                    "schema_version",
-                    "binding_digest",
-                    "caller_plugin_id",
-                    "agent_plugin_id",
-                    "model_provider_id",
-                    "model_provider_plugin_id",
-                    "model_id",
-                },
-            )
-            self.assertEqual(len(prepared.authority_snapshot.records), 2)
-            names = {field_name for field_name in prepared.selection.__dataclass_fields__} | set(
-                requirements.caller_operation_scope
-            )
-            forbidden_terms = (
-                "max_moves",
-                "move_limit",
-                "token",
-                "cost",
-                "time_budget",
-                "timeout",
-                "deadline",
-                "remaining_budget",
-            )
-            self.assertFalse(
-                any(term in name for name in names for term in forbidden_terms),
-                names,
-            )
+    def _assert_binding_changes(self, selection: DynamicAgentOperationSelection) -> None:
+        original = dynamic_agent_operation_binding_digest(selection)
 
-    def test_each_selected_identity_changes_the_private_binding_digest(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
-            selection = prepare_fixture_operation(fixture).selection
-            original = dynamic_agent_operation_binding_digest(selection)
+        changed_selections = (
+            replace(selection, caller_plugin_id="tests.dynamic_agent_callback.other_caller"),
+            replace(selection, agent_plugin_id="tests.dynamic_agent_callback.other_agent"),
+            replace(
+                selection,
+                model_provider_id="tests.dynamic_agent_callback.other_provider.default",
+            ),
+            replace(
+                selection,
+                model_provider_plugin_id="tests.dynamic_agent_callback.other_provider",
+            ),
+            replace(selection, model_id="tests.dynamic_agent_callback.other_model"),
+        )
 
-            changed_selections = (
-                replace(selection, caller_plugin_id="tests.dynamic_agent_callback.other_caller"),
-                replace(selection, agent_plugin_id="tests.dynamic_agent_callback.other_agent"),
-                replace(
-                    selection,
-                    model_provider_id="tests.dynamic_agent_callback.other_provider.default",
-                ),
-                replace(
-                    selection,
-                    model_provider_plugin_id="tests.dynamic_agent_callback.other_provider",
-                ),
-                replace(selection, model_id="tests.dynamic_agent_callback.other_model"),
-            )
-
-            self.assertTrue(
-                all(
-                    dynamic_agent_operation_binding_digest(changed) != original
-                    for changed in changed_selections
-                )
-            )
+        for changed in changed_selections:
+            with self.subTest(selection=changed):
+                self.assertNotEqual(dynamic_agent_operation_binding_digest(changed), original)
 
     def test_missing_or_revoked_exact_grant_denies_before_lifecycle(self) -> None:
         for revoked_grant in (None, "caller", "model"):
