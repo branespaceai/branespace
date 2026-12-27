@@ -30,6 +30,23 @@ from tests.integration.onboarding import test_selected_provider_preparation as p
 fixture = preparation.fixture
 
 
+def _ollama_selection(url=None):
+    return {
+        "provider_key": "ollama",
+        "model_id": fixture.MODEL_ID,
+        "settings": {} if url is None else {"base_url": url},
+        "secret_values": {},
+    }
+
+
+def _apply(client, inference, embedding):
+    return client.post(
+        "/api/v1/onboarding/apply",
+        headers=fixture.AUTHORIZATION,
+        json={"inference": inference, "embedding": embedding},
+    )
+
+
 class SelectedFoundationContract:
     arrange = preparation.SelectedProviderPreparationContract.arrange
     client = preparation.SelectedProviderPreparationContract.client
@@ -53,17 +70,8 @@ class SelectedFoundationContract:
                 item for item in status.json()["foundations"] if item["plugin_id"] == plugin_id
             )
             self.assertFalse(foundation["source_discovered"])
-            selection = {
-                "provider_key": "ollama",
-                "model_id": fixture.MODEL_ID,
-                "settings": {},
-                "secret_values": {},
-            }
-            response = client.post(
-                "/api/v1/onboarding/apply",
-                headers=fixture.AUTHORIZATION,
-                json={"inference": selection, "embedding": selection},
-            )
+            selection = _ollama_selection()
+            response = _apply(client, selection, selection)
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(response.json()["failure_code"], "plugin_source_unavailable")
             self.assertEqual(response.json()["repair_plugin_ids"], [plugin_id])
@@ -73,17 +81,8 @@ class SelectedFoundationContract:
     def test_apply_creates_selected_standard_agent_and_preserves_it_after_reopen(self):
         self.arrange()
         with fixture.ollama_fixture() as url, self.client() as client:
-            selection = {
-                "provider_key": "ollama",
-                "model_id": fixture.MODEL_ID,
-                "settings": {"base_url": url},
-                "secret_values": {},
-            }
-            response = client.post(
-                "/api/v1/onboarding/apply",
-                headers=fixture.AUTHORIZATION,
-                json={"inference": selection, "embedding": selection},
-            )
+            selection = _ollama_selection(url)
+            response = _apply(client, selection, selection)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["state"], "configured")
             self.assertFalse(response.json()["restart_required"], response.text)
@@ -161,28 +160,15 @@ class SelectedFoundationContract:
                     self.assertIn(code, {item.code for item in projected.readiness_blockers})
             before = self.snapshot()
             selection["settings"] = {}
-            repeated = client.post(
-                "/api/v1/onboarding/apply",
-                headers=fixture.AUTHORIZATION,
-                json={"inference": selection, "embedding": selection},
-            )
+            repeated = _apply(client, selection, selection)
             self.assertEqual(repeated.status_code, 200, repeated.text)
             self.assertEqual(self.snapshot(), before)
 
     def test_reapply_preserves_explicit_tool_customization_at_the_managed_identity(self):
         self.arrange()
         with fixture.ollama_fixture() as url, self.client() as client:
-            selection = {
-                "provider_key": "ollama",
-                "model_id": fixture.MODEL_ID,
-                "settings": {"base_url": url},
-                "secret_values": {},
-            }
-            response = client.post(
-                "/api/v1/onboarding/apply",
-                headers=fixture.AUTHORIZATION,
-                json={"inference": selection, "embedding": selection},
-            )
+            selection = _ollama_selection(url)
+            response = _apply(client, selection, selection)
             self.assertEqual(response.status_code, 200, response.text)
             with self.provider.session() as session:
                 current = session.agent_profile_presets.get_default()
@@ -218,11 +204,7 @@ class SelectedFoundationContract:
                 )
             before = self.snapshot()
             selection["settings"] = {}
-            repeated = client.post(
-                "/api/v1/onboarding/apply",
-                headers=fixture.AUTHORIZATION,
-                json={"inference": selection, "embedding": selection},
-            )
+            repeated = _apply(client, selection, selection)
             self.assertEqual(repeated.status_code, 422, repeated.text)
             self.assertEqual(
                 repeated.json()["failure_code"], "managed_sequential_preset_unavailable"
@@ -255,18 +237,9 @@ class SelectedFoundationContract:
                     yield session
 
         with fixture.ollama_fixture() as url:
-            selection = {
-                "provider_key": "ollama",
-                "model_id": fixture.MODEL_ID,
-                "settings": {"base_url": url},
-                "secret_values": {},
-            }
+            selection = _ollama_selection(url)
             with self.client(provider=UnavailableProfileReader()) as client:
-                response = client.post(
-                    "/api/v1/onboarding/apply",
-                    headers=fixture.AUTHORIZATION,
-                    json={"inference": selection, "embedding": selection},
-                )
+                response = _apply(client, selection, selection)
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(
                 response.json()["failure_code"], "managed_sequential_preset_unavailable"
@@ -284,11 +257,7 @@ class SelectedFoundationContract:
             self.assertEqual(len(connections), 1)
             selection["settings"] = {}
             with self.client() as client:
-                retry = client.post(
-                    "/api/v1/onboarding/apply",
-                    headers=fixture.AUTHORIZATION,
-                    json={"inference": selection, "embedding": selection},
-                )
+                retry = _apply(client, selection, selection)
             self.assertEqual(retry.status_code, 200, retry.text)
             self.assertEqual(self.snapshot()[1], connections)
             with self.reopen().session(readonly=True) as session, session.read_snapshot():
@@ -318,63 +287,31 @@ class SelectedFoundationContract:
             ),
             self.client() as client,
         ):
-            first = client.post(
-                "/api/v1/onboarding/apply",
-                headers=fixture.AUTHORIZATION,
-                json={
-                    "inference": {
+            for model_id, settings, secrets in (
+                (
+                    "gpt-6.2-astra",
+                    {"web_search_action_budget": 8, "reasoning_effort": "default"},
+                    {"api_key": "sk-test-roundtrip"},
+                ),
+                ("gpt-5.6-sol", {}, {}),
+                ("gpt-6.2-astra", {}, {}),
+            ):
+                response = _apply(
+                    client,
+                    {
                         "provider_key": "openai",
-                        "model_id": "gpt-6.2-astra",
-                        "settings": {"web_search_action_budget": 8, "reasoning_effort": "default"},
-                        "secret_values": {"api_key": "sk-test-roundtrip"},
+                        "model_id": model_id,
+                        "settings": settings,
+                        "secret_values": secrets,
                     },
-                    "embedding": {
-                        "provider_key": "openai",
-                        "model_id": "text-embedding-3-small",
-                        "settings": {},
-                        "secret_values": {},
-                    },
-                },
-            )
-            self.assertEqual(first.status_code, 200, first.text)
-            second = client.post(
-                "/api/v1/onboarding/apply",
-                headers=fixture.AUTHORIZATION,
-                json={
-                    "inference": {
-                        "provider_key": "openai",
-                        "model_id": "gpt-5.6-sol",
-                        "settings": {},
-                        "secret_values": {},
-                    },
-                    "embedding": {
+                    {
                         "provider_key": "openai",
                         "model_id": "text-embedding-3-small",
                         "settings": {},
                         "secret_values": {},
                     },
-                },
-            )
-            self.assertEqual(second.status_code, 200, second.text)
-            third = client.post(
-                "/api/v1/onboarding/apply",
-                headers=fixture.AUTHORIZATION,
-                json={
-                    "inference": {
-                        "provider_key": "openai",
-                        "model_id": "gpt-6.2-astra",
-                        "settings": {},
-                        "secret_values": {},
-                    },
-                    "embedding": {
-                        "provider_key": "openai",
-                        "model_id": "text-embedding-3-small",
-                        "settings": {},
-                        "secret_values": {},
-                    },
-                },
-            )
-            self.assertEqual(third.status_code, 200, third.text)
+                )
+                self.assertEqual(response.status_code, 200, response.text)
             status = client.get("/api/v1/onboarding", headers=fixture.AUTHORIZATION).json()
             self.assertEqual(status["readiness_state"], "ready")
             self.assertEqual(status["default_inference"]["model_id"], "gpt-6.2-astra")
