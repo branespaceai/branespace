@@ -50,7 +50,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
             patch.object(journal, "_validate_sources", journal._validate_sources_observed),
             patch.object(session_type, "observe_core_writer_reads", counted),
         ):
-            self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
+            self.assert_two_turn_compaction()
         self.assertEqual(len(observations), 4)
         # The compaction writer validates both the derivation and the published
         # summary against the same unchanged source graph before it writes.
@@ -81,7 +81,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
                 side_effect=AssertionError("generic callback entered observed loop"),
             ),
         ):
-            self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
+            self.assert_two_turn_compaction()
         self.assertGreater(len(calls), 2)
 
     def test_observed_source_loop_rejects_rolled_back_local_mutation(self):
@@ -131,7 +131,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
             )
         self.assertEqual([event.payload["summary_count"] for event in published], [0])
 
-    def test_batched_history_and_context_preserve_actual_compaction(self):
+    def _assert_batched_reads(self, scenario):
         from branespace.app.services.agents.sessions.context import history
         from branespace.app.services.models.context import readback
 
@@ -142,24 +142,17 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
             patch.object(readback, "_link_rows", wraps=readback._link_rows) as links,
             patch.object(readback, "_event_rows", wraps=readback._event_rows) as events,
         ):
-            self.test_two_agent_turns_compact_history_and_keep_canonical_messages()
-        self.assertTrue(all(observation.call_count for observation in (graph, links, events)))
+            scenario()
+        for observation in (graph, links, events):
+            observation.assert_called()
+
+    def test_batched_history_and_context_preserve_actual_compaction(self):
+        self._assert_batched_reads(self.assert_two_turn_compaction)
 
     def test_batched_context_preserves_revocation_before_publication(self):
-        from branespace.app.services.agents.sessions.context import history
-        from branespace.app.services.models.context import readback
+        self._assert_batched_reads(self._assert_revoked_grant_blocks_publication)
 
-        with (
-            patch.object(
-                history, "_history_relation_sets", wraps=history._history_relation_sets
-            ) as graph,
-            patch.object(readback, "_link_rows", wraps=readback._link_rows) as links,
-            patch.object(readback, "_event_rows", wraps=readback._event_rows) as events,
-        ):
-            self.test_revoked_compaction_grant_cannot_publish_a_summary()
-        self.assertTrue(all(observation.call_count for observation in (graph, links, events)))
-
-    def test_revoked_compaction_grant_cannot_publish_a_summary(self):
+    def _assert_revoked_grant_blocks_publication(self):
         from branespace.app.services.models.context.journal import ContextJournal
         from branespace.kernel.services.permissions.scoped_grants import (
             ScopedPermissionGrantService,
@@ -405,7 +398,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertTrue(any("context turn cancelled" in item for item in self.failures))
         self.assertEqual(self.source.requests(), [])
 
-    def test_two_agent_turns_compact_history_and_keep_canonical_messages(self):
+    def assert_two_turn_compaction(self):
         progress = []
         for _ in range(2):
             turn = execute_function_tool_cli_turn(

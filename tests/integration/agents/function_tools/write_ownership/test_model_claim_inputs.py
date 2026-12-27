@@ -69,7 +69,7 @@ class ModelClaimInputTests(test_agent_runtime.SelectedWorkerFixture, unittest.Te
 
     def test_real_context_turns_adopt_complete_claim_inputs(self):
         self._assert_two_claims(
-            test_agent_runtime.AgentContextRuntimeTests.test_two_agent_turns_compact_history_and_keep_canonical_messages
+            test_agent_runtime.AgentContextRuntimeTests.assert_two_turn_compaction
         )
 
     def test_real_claim_reads_prefix_and_both_policies_in_one_data_statement(self):
