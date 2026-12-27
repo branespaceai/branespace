@@ -88,6 +88,19 @@ class ConstructionOperatorRegistrationTests(unittest.TestCase):
         self.assertEqual(claim.contract_id, _CONTRACT_ID)
         self.assertEqual(claim.contract_digest, _DIGEST)
 
+        with self.assertRaisesRegex(
+            ProviderContractSidecarValidationError,
+            "registered atomically",
+        ):
+            context.declare_provider_contract(
+                provider_id=_PROVIDER_ID,
+                steward_plugin_id=_STEWARD_PLUGIN_ID,
+                contract_id="construction.transform.second.v1",
+                contract_digest="sha256:" + "2" * 64,
+            )
+
+        self.assertEqual(context.provider_contract_claims, (claim,))
+
     def test_generic_registration_rejects_only_the_exact_reserved_capability(self) -> None:
         context = RuntimeRegistrationContext(plugin_id=_PLUGIN_ID)
 
@@ -196,29 +209,6 @@ class ConstructionOperatorRegistrationTests(unittest.TestCase):
                 self.assertEqual(context.provider_descriptors, ())
                 self.assertEqual(context.provider_handlers, ())
                 self.assertEqual(context.provider_contract_claims, ())
-
-    def test_separate_contract_declaration_is_rejected_for_construction_provider(self) -> None:
-        context = RuntimeRegistrationContext(plugin_id=_PLUGIN_ID)
-        context.provide_construction_operator(
-            provider_id=_PROVIDER_ID,
-            steward_plugin_id=_STEWARD_PLUGIN_ID,
-            contract_id=_CONTRACT_ID,
-            contract_digest=_DIGEST,
-            handler=transform,
-        )
-
-        with self.assertRaisesRegex(
-            ProviderContractSidecarValidationError,
-            "registered atomically",
-        ):
-            context.declare_provider_contract(
-                provider_id=_PROVIDER_ID,
-                steward_plugin_id=_STEWARD_PLUGIN_ID,
-                contract_id="construction.transform.second.v1",
-                contract_digest="sha256:" + "2" * 64,
-            )
-
-        self.assertEqual(len(context.provider_contract_claims), 1)
 
     def test_publication_accepts_one_retained_handler_and_one_matching_sidecar(self) -> None:
         retained = retained_handler_with_runtime_import_scope(
