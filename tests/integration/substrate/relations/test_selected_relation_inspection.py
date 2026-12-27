@@ -28,6 +28,7 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.substrate_inspection.routes import relations_router
 from tests.integration.substrate.restore.native import fixture
 from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 QUERY_MODULE = "branespace.app.services.substrate_inspection.relations.queries"
 PRIVATE_MARKER = "private-relation-inspection-marker"
@@ -314,9 +315,8 @@ class SQLiteSelectedRelationInspectionTests(_RelationCases, unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.home = self.root / "home"
+        self.home = initialized_home(self.root)
         self.absent_home = self.root / "absent"
-        initialize_selected_core(self.home)
         selected = select_core_storage(self.home)
         self.addCleanup(selected.close)
         self.storage = selected.conversation_storage()

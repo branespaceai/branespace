@@ -30,6 +30,7 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.substrate_inspection.routes import settings_router
 from tests.integration.substrate.restore.native import fixture
 from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 PRIVATE_MARKER = "private-settings-inspection-marker"
 
@@ -181,18 +182,17 @@ class SQLiteSelectedSettingsInspectionTests(SettingCases, unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.home = self.root / "home"
+        self.home = initialized_home(self.root)
         self.absent_home = self.root / "absent"
-        initialize_selected_core(self.home)
-        self.provider = select_core_storage(self.home).plugin_configuration_storage()
+        selected = self.enterContext(select_core_storage(self.home))
+        self.provider = selected.plugin_configuration_storage()
         self.writer = self.provider
 
     def foreign_pin(self):
         other = self.root / "foreign"
         initialize_selected_core(other)
-        return replace(
-            self.provider, path=select_core_storage(other).plugin_configuration_storage().path
-        )
+        with select_core_storage(other) as selected:
+            return replace(self.provider, path=selected.plugin_configuration_storage().path)
 
     def test_absent_and_unselected_homes_are_not_created_or_adopted(self):
         for home in (self.absent_home, self.root / "bare"):

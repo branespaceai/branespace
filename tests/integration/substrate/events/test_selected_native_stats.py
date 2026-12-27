@@ -44,6 +44,7 @@ from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.substrate.events.test_native_stats import invocation_inputs, observation
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 
 class SelectedNativeStatisticsTests(unittest.TestCase):
@@ -51,8 +52,7 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        self.home = self.root / "personal"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.root)
         self.selected = select_core_storage(self.home)
         self.addCleanup(self.selected.close)
         self.path = self.selected.home / self.selected.binding.destination
