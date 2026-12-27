@@ -9,7 +9,6 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -32,9 +31,6 @@ from branespace.data_layer.sqlite.runtime.provider_selection import (
     migration_manifest_digest,
 )
 from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
-from branespace.kernel.domain.capabilities.capability_invocations import (
-    CapabilityInvocationRequestEnvelope,
-)
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     OUTPUT_TOKENS,
@@ -46,7 +42,7 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
-from tests.integration.substrate.events.test_native_stats import observation
+from tests.integration.substrate.events.test_native_stats import invocation_inputs, observation
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
 
@@ -64,30 +60,9 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
         self.today = datetime.now(UTC).date()
 
     def invoke(self, handler, **keywords):
-        request = CapabilityInvocationRequestEnvelope(
-            str(uuid4()),
-            "model.infer",
-            "local.cli",
-            "caller.plugin",
-            "model.infer",
-            None,
-            "provider.first",
-            "provider.first.plugin",
-            "model.infer",
-            "high",
-            {},
-        )
+        request, preparation = invocation_inputs(self.home, str(uuid4()), "model.infer")
         result = _invoke_provider_handler_membrane(
-            preparation=SimpleNamespace(
-                app_home=self.home,
-                command_name="model.infer",
-                command_origin="local.cli",
-                command_allowed=True,
-                command_reason="allowed",
-                caller_plugin_id="caller.plugin",
-                capability_name="model.infer",
-                requested_provider_id=None,
-            ),
+            preparation=preparation,
             request_envelope=request,
             handler_ref=ProviderHandlerReference(
                 "provider.first",

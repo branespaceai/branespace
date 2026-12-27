@@ -67,6 +67,33 @@ def observation(invocation="call-1", *, metrics=None, provider="provider.first")
     )
 
 
+def invocation_inputs(home, invocation, capability):
+    request = CapabilityInvocationRequestEnvelope(
+        invocation,
+        capability,
+        "local.cli",
+        "caller.plugin",
+        capability,
+        None,
+        "provider.first",
+        "provider.first.plugin",
+        capability,
+        "high",
+        {},
+    )
+    preparation = SimpleNamespace(
+        app_home=home,
+        command_name=capability,
+        command_origin="local.cli",
+        command_allowed=True,
+        command_reason="allowed",
+        caller_plugin_id="caller.plugin",
+        capability_name=capability,
+        requested_provider_id=None,
+    )
+    return request, preparation
+
+
 def _recorder(store, expected):
     return InvocationNativeStats(
         store,
@@ -263,29 +290,7 @@ class NativeStatisticsTests(unittest.TestCase):
             context.record_native_stats({INPUT_TOKENS: 10, OUTPUT_TOKENS: 5})
             raise ValueError("provider translation failed")
 
-        request = CapabilityInvocationRequestEnvelope(
-            "membrane",
-            "model.infer",
-            "local.cli",
-            "caller.plugin",
-            "model.infer",
-            None,
-            "provider.first",
-            "provider.first.plugin",
-            "model.infer",
-            "high",
-            {},
-        )
-        preparation = SimpleNamespace(
-            app_home=self.home,
-            command_name="model.infer",
-            command_origin="local.cli",
-            command_allowed=True,
-            command_reason="allowed",
-            caller_plugin_id="caller.plugin",
-            capability_name="model.infer",
-            requested_provider_id=None,
-        )
+        request, preparation = invocation_inputs(self.home, "membrane", "model.infer")
         result = _invoke_provider_handler_membrane(
             native_stats_repository=self.repo,
             preparation=preparation,
@@ -390,29 +395,7 @@ class NativeStatisticsTests(unittest.TestCase):
                         context.record_native_stats({INPUT_TOKENS: 19, OUTPUT_TOKENS: 0})
                         return {"output": "fixture result"}
 
-                    request = CapabilityInvocationRequestEnvelope(
-                        invocation,
-                        capability,
-                        "local.cli",
-                        "caller.plugin",
-                        capability,
-                        None,
-                        "provider.first",
-                        "provider.first.plugin",
-                        capability,
-                        "high",
-                        {},
-                    )
-                    preparation = SimpleNamespace(
-                        app_home=self.home,
-                        command_name=capability,
-                        command_origin="local.cli",
-                        command_allowed=True,
-                        command_reason="allowed",
-                        caller_plugin_id="caller.plugin",
-                        capability_name=capability,
-                        requested_provider_id=None,
-                    )
+                    request, preparation = invocation_inputs(self.home, invocation, capability)
                     with closing(connect_existing_database(self.path)) as contender:
                         if transaction is not None:
                             contender.execute(transaction)
