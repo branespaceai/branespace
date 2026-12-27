@@ -67,6 +67,31 @@ UNRELATED = "fixture.setup.unrelated"
 COMPACTION = "fixture.setup.compaction"
 
 
+def _create_basic(session, *, name, model_plugin=MODEL, compaction=None):
+    service = AgentRunCompositionPresetService(
+        presets=session.presets,
+        events=session.events,
+        transactions=session.transactions,
+    )
+    document = AgentRunCompositionPresetDocument(
+        name,
+        AGENT + ".default",
+        AGENT,
+        model_plugin + ".default",
+        model_plugin,
+        "synthetic-model",
+        compaction_provider_id=compaction + ".default" if compaction else None,
+        compaction_provider_plugin_id=compaction,
+    )
+    return service.create(
+        preset_id=new_preset_id(),
+        document=document,
+        timestamp=TIME,
+        command_origin="local.cli",
+        actor_id="fixture",
+    ).record
+
+
 class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
     activate = runtime_fixture.RuntimeStorageContract.activate
 
@@ -84,29 +109,8 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
 
     def basic(self, *, model_plugin=MODEL, name="Basic", compaction=None):
         with self.provider.session() as session:
-            return (
-                AgentRunCompositionPresetService(
-                    presets=session.presets,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                .create(
-                    preset_id=new_preset_id(),
-                    document=AgentRunCompositionPresetDocument(
-                        name,
-                        AGENT + ".default",
-                        AGENT,
-                        model_plugin + ".default",
-                        model_plugin,
-                        "synthetic-model",
-                        compaction_provider_id=compaction + ".default" if compaction else None,
-                        compaction_provider_plugin_id=compaction,
-                    ),
-                    timestamp=TIME,
-                    command_origin="local.cli",
-                    actor_id="fixture",
-                )
-                .record
+            return _create_basic(
+                session, name=name, model_plugin=model_plugin, compaction=compaction
             )
 
     def native_agent(self, *, compaction=None):
@@ -532,7 +536,8 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
 
     def test_profile_inventory_crosses_page_boundary_without_omitting_or_repeating_owners(self):
         self.plugin(MODEL)
-        profiles = [self.basic(name=f"Basic {index}") for index in range(101)]
+        with self.provider.session() as session:
+            profiles = [_create_basic(session, name=f"Basic {index}") for index in range(101)]
         router = self.routing(profiles[-1])
         before = self.events()
         with (
