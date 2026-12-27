@@ -41,35 +41,40 @@ class SelectedInspectionContract(SelectedHostFixture):
             home=self.home, job_id=job_id, storage_provider=self.reopen(), **values
         )
 
-    def test_cli_inspection_reads_selected_run_without_resuming_it(self):
+    def test_public_selected_run_inspection_reads_actual_worker_closure(self):
         result = self.launch()
         self.assertEqual(result.state, "succeeded", result.reason_code)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             before = storage.events.list_events()
-        code, stdout, stderr = selected_cli(
-            self, "agent-runs", "function-tool-inspect", result.job_id, "--page-limit", "1"
-        )
-        self.assertEqual((code, stderr), (0, ""), stdout)
-        inspected = json.loads(stdout)
-        self.assertEqual(inspected["classification"], "completed")
-        self.assertEqual(inspected["record"]["run_id"], result.run_id)
-        self.assertNotIn(FINAL["assistant_text"], stdout)
+            history = storage.history.current()
+
+        with self.subTest("CLI inspection without resuming"):
+            code, stdout, stderr = selected_cli(
+                self, "agent-runs", "function-tool-inspect", result.job_id, "--page-limit", "1"
+            )
+            self.assertEqual((code, stderr), (0, ""), stdout)
+            inspected = json.loads(stdout)
+            self.assertEqual(inspected["classification"], "completed")
+            self.assertEqual(inspected["record"]["run_id"], result.run_id)
+            self.assertNotIn(FINAL["assistant_text"], stdout)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             self.assertEqual(storage.events.list_events(), before)
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_public_selected_run_inspection_reads_actual_worker_closure(self):
-        result = self.launch()
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        inspected = self.read(result.job_id)
-        self.assertEqual(inspected["classification"], "completed", inspected)
-        self.assertEqual(inspected["record"]["run_id"], result.run_id)
-        self.assertEqual(inspected["record"]["move_count"], result.response["move_count"])
+        with self.subTest("direct inspection"):
+            inspected = self.read(result.job_id)
+            self.assertEqual(inspected["classification"], "completed", inspected)
+            self.assertEqual(inspected["record"]["run_id"], result.run_id)
+            self.assertEqual(inspected["record"]["move_count"], result.response["move_count"])
+        with self.subTest("foreign history cannot supply proof"):
+            foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
+            inspected = self.read(result.job_id, expected_history=foreign)
+            self.assertEqual(inspected["classification"], "unavailable")
+            self.assertIsNone(inspected["record"])
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_corruption_before_requested_page_blocks_the_whole_projection(self):
-        result = self.launch()
         with self.reopen().session() as storage, storage.transaction():
+            self.assertEqual(storage.events.list_events(), before)
             event = storage.events.list_events_by_type(
                 event_types=(MOVE_STATE_CHANGED_EVENT_TYPE,),
                 move_id=result.response["final_move_id"],
@@ -81,19 +86,11 @@ class SelectedInspectionContract(SelectedHostFixture):
                 actor_id=event.actor_id,
                 payload=event.payload,
             )
-        inspected = self.read(result.job_id, after_sequence=256, page_limit=1)
-        self.assertEqual(inspected["classification"], "structural_invalid")
-        self.assertIsNone(inspected["record"])
+        with self.subTest("corruption before requested page"):
+            inspected = self.read(result.job_id, after_sequence=256, page_limit=1)
+            self.assertEqual(inspected["classification"], "structural_invalid")
+            self.assertIsNone(inspected["record"])
         self.assertEqual(len(self.source.requests()), 1)
-
-    def test_foreign_history_cannot_supply_a_completion_proof(self):
-        result = self.launch()
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            history = storage.history.current()
-        foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
-        inspected = self.read(result.job_id, expected_history=foreign)
-        self.assertEqual(inspected["classification"], "unavailable")
-        self.assertIsNone(inspected["record"])
 
     def test_actual_tool_receipt_and_terminal_tail_are_proven_beyond_visible_page(self):
         self.arrange_host()
