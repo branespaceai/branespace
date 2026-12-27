@@ -102,6 +102,19 @@ class SecretRefTests(unittest.TestCase):
             "PROVIDERPASSWORD",
             "PROVIDERCREDENTIALS",
             "BROWSERCOOKIES",
+            # Only the exact secret_ref and secret_refs spellings are exempt.
+            "SecretRef",
+            "SecretRefs",
+            "SECRET_REF",
+            "SECRET_REFS",
+            "secret-ref",
+            "secret refs",
+            "secretref",
+            "secretrefs",
+            " secret_ref",
+            "secret_ref_",
+            "\u200bsecret_ref",
+            "secret_refs😀",
         )
         allowed_keys = (
             "secret_ref",
@@ -149,26 +162,6 @@ class SecretRefTests(unittest.TestCase):
         for key in sorted(cases):
             with self.subTest(key=key):
                 self.assertEqual(is_secret_key(key), previous_secret_key_predicate(key))
-
-    def test_secret_reference_exemptions_require_the_exact_original_spelling(self) -> None:
-        for key in ("secret_ref", "secret_refs"):
-            self.assertFalse(is_secret_key(key))
-        for key in (
-            "SecretRef",
-            "SecretRefs",
-            "SECRET_REF",
-            "SECRET_REFS",
-            "secret-ref",
-            "secret refs",
-            "secretref",
-            "secretrefs",
-            " secret_ref",
-            "secret_ref_",
-            "\u200bsecret_ref",
-            "secret_refs😀",
-        ):
-            with self.subTest(key=key):
-                self.assertTrue(is_secret_key(key))
 
     def test_native_matching_preserves_invalid_and_subclass_input_behavior(self) -> None:
         class UnhashableString(str):
