@@ -317,31 +317,16 @@ class AgentRunDurablePayloadTests(unittest.TestCase):
                 self.assertNotIn("input", payload)
                 self.assertNotIn("output", payload)
 
-    def test_every_durable_field_rejects_a_different_json_type(self) -> None:
-        cases = (
-            (parse_agent_run_job_metadata_payload, valid_job_metadata_payload()),
-            (parse_agent_run_move_metadata_payload, valid_move_metadata_payload()),
-            (parse_agent_run_model_inference_intent_payload, valid_intent_payload()),
-            (parse_agent_run_failure_closure_payload, valid_failure_payload()),
-        )
-        for parser, payload in cases:
             for field_name, value in payload.items():
                 with (
-                    self.subTest(parser=parser.__name__, field=field_name),
+                    self.subTest(parser=parser.__name__, field=field_name, invalid="type"),
                     self.assertRaises(AgentRunContractValidationError),
                 ):
                     parser(dict(payload) | {field_name: wrong_json_type(value)})
 
-    def test_durable_persistence_flags_are_exact_false(self) -> None:
-        for parser, payload in (
-            (parse_agent_run_job_metadata_payload, valid_job_metadata_payload()),
-            (parse_agent_run_move_metadata_payload, valid_move_metadata_payload()),
-            (parse_agent_run_model_inference_intent_payload, valid_intent_payload()),
-            (parse_agent_run_failure_closure_payload, valid_failure_payload()),
-        ):
             for field_name in ("payload_persisted", "response_data_persisted"):
                 with (
-                    self.subTest(parser=parser.__name__, field=field_name),
+                    self.subTest(parser=parser.__name__, field=field_name, invalid=True),
                     self.assertRaises(AgentRunContractValidationError),
                 ):
                     parser(dict(payload) | {field_name: True})
