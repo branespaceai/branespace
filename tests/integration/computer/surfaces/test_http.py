@@ -141,19 +141,20 @@ class HttpComputerExecutionTests(unittest.TestCase):
             (ComputerExecutionPreparationState.APPROVED_EXISTS, 409),
             (ComputerExecutionPreparationState.ACTIVE_LIMIT_REACHED, 409),
         )
+        endpoint = _Endpoint()
+        client = self.enterContext(closing(self._client(endpoint)))
         for state, expected_status in cases:
-            endpoint = _Endpoint(
-                preparation=ComputerExecutionPreparationOutcome(
-                    state=state,
-                    prepare_result=None,
-                )
-            )
             with self.subTest(state=state):
-                response = self._client(endpoint).post(
+                endpoint.calls.clear()
+                endpoint.preparation = ComputerExecutionPreparationOutcome(
+                    state=state, prepare_result=None
+                )
+                response = client.post(
                     "/api/v1/computer-execution-challenges",
                     headers=AUTHORIZATION,
                     json={"private": PRIVATE_MARKER},
                 )
+                self.assertEqual([name for name, _ in endpoint.calls], ["prepare"])
                 self.assertEqual(response.status_code, expected_status, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertNotIn(PRIVATE_MARKER, response.text)
@@ -278,15 +279,20 @@ class HttpComputerExecutionTests(unittest.TestCase):
             (ComputerExecutionDirectResultState.RESOURCE_QUARANTINED, 423),
             (ComputerExecutionDirectResultState.OUTCOME_UNKNOWN, 503),
         )
+        endpoint = _Endpoint()
+        client = self.enterContext(closing(self._client(endpoint)))
         packet = _prepare_result().challenge_packet.to_transport_payload()
         for state, expected_status in cases:
             with self.subTest(state=state):
                 result = _metadata_result(state)
-                response = self._client(_Endpoint(execution=result)).post(
+                endpoint.calls.clear()
+                endpoint.execution = result
+                response = client.post(
                     "/api/v1/computer-executions",
                     headers={**AUTHORIZATION, **IDEMPOTENCY},
                     json=packet,
                 )
+                self.assertEqual([name for name, _ in endpoint.calls], ["execute_supervised"])
                 self.assertEqual(response.status_code, expected_status, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(response.json(), result.to_payload())
@@ -300,10 +306,11 @@ class HttpComputerExecutionTests(unittest.TestCase):
             ("[]", 422),
             ("{", 400),
         )
+        endpoint = _Endpoint()
+        client = self.enterContext(closing(self._client(endpoint)))
         for raw_body, expected_status in invalid_bodies:
-            endpoint = _Endpoint()
             with self.subTest(raw_body=raw_body):
-                response = self._client(endpoint).post(
+                response = client.post(
                     "/api/v1/computer-execution-challenges",
                     headers=AUTHORIZATION,
                     content=raw_body,
@@ -312,8 +319,7 @@ class HttpComputerExecutionTests(unittest.TestCase):
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(endpoint.calls, [])
 
-        endpoint = _Endpoint()
-        oversized = self._client(endpoint).post(
+        oversized = client.post(
             "/api/v1/computer-execution-challenges",
             headers=AUTHORIZATION,
             content=b"{" + (b" " * 131_072),
