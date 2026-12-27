@@ -13,7 +13,7 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
-from branespace.data_layer.sqlite.database.manager import connect_database, initialize_database
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.configuration.composition import (
     SQLitePluginConfigurationSession,
 )
@@ -46,16 +46,13 @@ from tests.integration.extensions.registry_sources.test_registry_source_persiste
     active_record,
     source_document,
 )
+from tests.support.substrate.home import sqlite_schema_home
 
 
 class RegistrySourceAdapterContract:
     def create(self, *, source_id=SOURCE_ID, document=None):
         return (
-            PluginRegistrySourceService(
-                sources=self.session.registry_sources,
-                events=self.session.events,
-                transactions=self.session,
-            )
+            self.service()
             .create(
                 source_id=source_id,
                 document=source_document() if document is None else document,
@@ -77,6 +74,9 @@ class RegistrySourceAdapterContract:
         return self.session.registry_sources.list_records(
             limit=101, after_source_id=None, include_deleted=False
         )
+
+    def events_of_type(self, event_type):
+        return self.session.events.list_events_by_type(event_types=(event_type,))
 
     def test_create_replace_delete_and_released_identity(self):
         first = self.create()
@@ -171,12 +171,7 @@ class RegistrySourceAdapterContract:
         ):
             self.create()
         self.assertEqual(self.records(), ())
-        self.assertEqual(
-            self.session.events.list_events_by_type(
-                event_types=(PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE,)
-            ),
-            (),
-        )
+        self.assertEqual(self.events_of_type(PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE), ())
 
     def test_history_fork_rejected_even_with_current_projection(self):
         first = self.create()
@@ -284,14 +279,7 @@ class RegistrySourceAdapterContract:
             )
         )
         self.assertEqual(results.count(PluginRegistrySourceRevisionConflict), 1)
-        self.assertEqual(
-            len(
-                self.session.events.list_events_by_type(
-                    event_types=(PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE,)
-                )
-            ),
-            1,
-        )
+        self.assertEqual(len(self.events_of_type(PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE)), 1)
         self.assertIn(
             self.records()[0], [item.record for item in results if not isinstance(item, type)]
         )
@@ -308,14 +296,7 @@ class RegistrySourceAdapterContract:
         )
         self.assertEqual(results.count(PluginRegistrySourceUniquenessConflict), 1)
         self.assertEqual(len(self.records()), 1)
-        self.assertEqual(
-            len(
-                self.session.events.list_events_by_type(
-                    event_types=(PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE,)
-                )
-            ),
-            1,
-        )
+        self.assertEqual(len(self.events_of_type(PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE)), 1)
 
     def test_concurrent_capacity_limit_is_checked_under_shared_writer_exclusion(self):
         for ordinal in range(99):
@@ -340,14 +321,7 @@ class RegistrySourceAdapterContract:
         )
         self.assertEqual(results.count(PluginRegistrySourceCapacityExceeded), 1)
         self.assertEqual(len(self.records()), 100)
-        self.assertEqual(
-            len(
-                self.session.events.list_events_by_type(
-                    event_types=(PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE,)
-                )
-            ),
-            100,
-        )
+        self.assertEqual(len(self.events_of_type(PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE)), 100)
 
     def test_same_snapshot_supports_repeated_reads(self):
         record = self.create()
@@ -361,8 +335,8 @@ class SQLiteRegistrySourceAdapters(RegistrySourceAdapterContract, unittest.TestC
     false = "0"
 
     def setUp(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        path = initialize_database(home)
+        home = sqlite_schema_home(self.enterContext(tempfile.TemporaryDirectory()), directory=".")
+        path = database_path(home)
         self.connection = self.enterContext(closing(connect_database(path)))
         self.make_session = SQLitePluginConfigurationSession
         self.peer = lambda: closing(connect_database(path))
