@@ -91,18 +91,28 @@ class ModelEmbeddingAuthorityScopeTests(unittest.TestCase):
             r"^sha256:[0-9a-f]{64}$",
         )
 
+        representation = repr(original.payload)
+        self.assertNotIn("authority-scope-prompt-must-never-persist", representation)
+        self.assertNotIn("authority-scope-vector-must-never-persist", representation)
+        self.assertNotIn("input", original.payload)
+        self.assertNotIn("vectors", original.payload)
+        self.assertEqual(set(original.payload["vector_space"]), {"schema_id", "digest"})
+
     def test_every_authorized_identity_changes_the_scope_digest(self) -> None:
         original = authority_scope()
+        local_process = authority_scope(
+            provider_class="local_runtime", data_egress_class="local_process"
+        )
+        local_network = authority_scope(
+            provider_class="local_runtime", data_egress_class="local_network"
+        )
         variants = (
             authority_scope(provider_id="ai.branespace.provider.other.embedding"),
             authority_scope(provider_plugin_id="ai.branespace.provider.other"),
-            authority_scope(provider_class="local_runtime", data_egress_class="local_process"),
+            local_process,
             authority_scope(model_id="fixture-embedding-2"),
             authority_scope(vector_space_digest="sha256:" + "2" * 64),
-            authority_scope(
-                provider_class="local_runtime",
-                data_egress_class="local_network",
-            ),
+            local_network,
             authority_scope(connection_type_id="ai.branespace.provider.fixture.connection.other"),
             authority_scope(connection_type_id=None),
         )
@@ -111,57 +121,31 @@ class ModelEmbeddingAuthorityScopeTests(unittest.TestCase):
             with self.subTest(payload=variant.payload):
                 self.assertNotEqual(variant.digest, original.digest)
 
-        self.assertNotEqual(
-            authority_scope(
-                provider_class="local_runtime",
-                data_egress_class="local_process",
-            ).digest,
-            authority_scope(
-                provider_class="local_runtime",
-                data_egress_class="local_network",
-            ).digest,
-        )
+        self.assertNotEqual(local_process.digest, local_network.digest)
 
-    def test_scope_rejects_unknown_missing_and_open_nested_fields(self) -> None:
+    def test_scope_rejects_malformed_payloads(self) -> None:
         valid = mutable_payload(authority_scope())
-        invalid_payloads = (
-            valid | {"unknown": True},
-            {key: value for key, value in valid.items() if key != "model"},
-            valid | {"provider": dict(valid["provider"]) | {"unknown": True}},
-            valid | {"model": dict(valid["model"]) | {"unknown": True}},
-            valid | {"vector_space": dict(valid["vector_space"]) | {"dimensions": 1024}},
-            valid | {"data_egress": dict(valid["data_egress"]) | {"unknown": True}},
-            valid | {"connection": dict(valid["connection"]) | {"unknown": True}},
-        )
-
-        for payload in invalid_payloads:
-            with (
-                self.subTest(payload=payload),
-                self.assertRaises(ModelEmbeddingAuthorityValidationError),
-            ):
-                ModelEmbeddingAuthorityScope.from_payload(payload)
-
-    def test_scope_rejects_invalid_schema_identity_digest_and_strings(self) -> None:
-        valid = mutable_payload(authority_scope())
-        invalid_payloads = (
-            valid | {"schema_version": 2},
-            valid
-            | {
-                "vector_space": dict(valid["vector_space"])
-                | {"schema_id": "model.infer.vector_space.v1"}
-            },
-            valid
-            | {"vector_space": dict(valid["vector_space"]) | {"digest": "sha256:" + "A" * 64}},
-            valid | {"provider": dict(valid["provider"]) | {"provider_id": " padded "}},
-            valid | {"model": {"model_id": " padded "}},
-            valid | {"connection": {"connection_type_id": " padded "}},
-        )
-
-        for payload in invalid_payloads:
-            with (
-                self.subTest(payload=payload),
-                self.assertRaises(ModelEmbeddingAuthorityValidationError),
-            ):
+        provider = dict(valid["provider"])
+        space = dict(valid["vector_space"])
+        invalid_payloads = {
+            "unknown field": valid | {"unknown": True},
+            "missing model": {key: value for key, value in valid.items() if key != "model"},
+            "open provider": valid | {"provider": provider | {"unknown": True}},
+            "open model": valid | {"model": dict(valid["model"]) | {"unknown": True}},
+            "open vector space": valid | {"vector_space": space | {"dimensions": 1024}},
+            "open egress": valid | {"data_egress": dict(valid["data_egress"]) | {"unknown": True}},
+            "open connection": valid
+            | {"connection": dict(valid["connection"]) | {"unknown": True}},
+            "version": valid | {"schema_version": 2},
+            "space schema": valid
+            | {"vector_space": space | {"schema_id": "model.infer.vector_space.v1"}},
+            "digest": valid | {"vector_space": space | {"digest": "sha256:" + "A" * 64}},
+            "padded provider": valid | {"provider": provider | {"provider_id": " padded "}},
+            "padded model": valid | {"model": {"model_id": " padded "}},
+            "padded connection": valid | {"connection": {"connection_type_id": " padded "}},
+        }
+        for case, payload in invalid_payloads.items():
+            with self.subTest(case=case), self.assertRaises(ModelEmbeddingAuthorityValidationError):
                 ModelEmbeddingAuthorityScope.from_payload(payload)
 
     def test_provider_and_egress_classification_is_fail_closed(self) -> None:
@@ -179,21 +163,6 @@ class ModelEmbeddingAuthorityScopeTests(unittest.TestCase):
                 self.assertRaises(ModelEmbeddingAuthorityValidationError),
             ):
                 authority_scope(**overrides)
-
-    def test_scope_contains_only_metadata_identity_not_vectors_or_content(self) -> None:
-        prompt = "authority-scope-prompt-must-never-persist"
-        vector = "authority-scope-vector-must-never-persist"
-        scope = authority_scope()
-        representation = repr(scope.payload)
-
-        self.assertNotIn(prompt, representation)
-        self.assertNotIn(vector, representation)
-        self.assertNotIn("input", scope.payload)
-        self.assertNotIn("vectors", scope.payload)
-        self.assertEqual(
-            set(scope.payload["vector_space"]),
-            {"schema_id", "digest"},
-        )
 
 
 if __name__ == "__main__":
