@@ -234,6 +234,10 @@ class ComputerResourceBindingDomainTests(unittest.TestCase):
             ):
                 _limits(**kwargs)
 
+    def _assert_request_rejected(self, request, limits, message: str) -> None:
+        with self.assertRaisesRegex(ComputerResourceBindingValidationError, message):
+            revalidate_computer_execution_request_against_limits(request, limits=limits)
+
     def test_request_limit_revalidation_copies_and_enforces_utf8_argument_budgets(
         self,
     ) -> None:
@@ -263,47 +267,18 @@ class ComputerResourceBindingDomainTests(unittest.TestCase):
         mutable_payload["arguments"][0] = "after"
         self.assertEqual(copied.arguments, ("before",))
 
-        cases = (
-            (
-                _request(arguments=["a", "b"]),
-                _limits(
-                    argument_count=1,
-                    argument_bytes=1,
-                    aggregate_argument_bytes=1,
-                ),
-                "argument count",
-            ),
-            (
-                _request(arguments=["é"]),
-                _limits(
-                    argument_count=1,
-                    argument_bytes=1,
-                    aggregate_argument_bytes=1,
-                ),
-                "per-argument byte",
-            ),
-            (
-                _request(arguments=["é", "a"]),
-                _limits(
-                    argument_count=2,
-                    argument_bytes=2,
-                    aggregate_argument_bytes=2,
-                ),
-                "aggregate argument byte",
-            ),
-        )
-        for candidate, limits, message in cases:
-            with (
-                self.subTest(message=message),
-                self.assertRaisesRegex(
-                    ComputerResourceBindingValidationError,
-                    message,
-                ),
-            ):
-                revalidate_computer_execution_request_against_limits(
-                    candidate,
-                    limits=limits,
+        for arguments, budget, message in (
+            (["a", "b"], 1, "argument count"),
+            (["é"], 1, "per-argument byte"),
+            (["é", "a"], 2, "aggregate argument byte"),
+        ):
+            with self.subTest(message=message):
+                limits = _limits(
+                    argument_count=budget,
+                    argument_bytes=budget,
+                    aggregate_argument_bytes=budget,
                 )
+                self._assert_request_rejected(_request(arguments=arguments), limits, message)
 
     def test_request_limit_revalidation_enforces_transport_and_full_windows_line(
         self,
@@ -322,53 +297,16 @@ class ComputerResourceBindingDomainTests(unittest.TestCase):
         self.assertEqual(windows_snapshot, windows_request)
         self.assertIsNot(windows_snapshot, windows_request)
 
-        with self.assertRaisesRegex(
-            ComputerResourceBindingValidationError,
-            "POSIX.*null command-line",
-        ):
-            revalidate_computer_execution_request_against_limits(
-                _request(),
-                limits=windows_limits,
-            )
-        with self.assertRaisesRegex(
-            ComputerResourceBindingValidationError,
-            "Windows.*command-line limit",
-        ):
-            revalidate_computer_execution_request_against_limits(
-                windows_request,
-                limits=posix_limits,
-            )
-
-        rendered_overflow = _request(
-            arguments=["a" * 8_191] * 4,
-            windows=True,
+        self._assert_request_rejected(_request(), windows_limits, "POSIX.*null command-line")
+        self._assert_request_rejected(windows_request, posix_limits, "Windows.*command-line limit")
+        rendered_overflow = _request(arguments=["a" * 8_191] * 4, windows=True)
+        self._assert_request_rejected(
+            rendered_overflow, windows_limits, "Windows command-line limit"
         )
-        with self.assertRaisesRegex(
-            ComputerResourceBindingValidationError,
-            "Windows command-line limit",
-        ):
-            revalidate_computer_execution_request_against_limits(
-                rendered_overflow,
-                limits=windows_limits,
-            )
 
     def test_request_limit_revalidation_reparses_both_values_exactly(self) -> None:
-        with self.assertRaisesRegex(
-            ComputerResourceBindingValidationError,
-            "request must be",
-        ):
-            revalidate_computer_execution_request_against_limits(
-                object(),
-                limits=_limits(),
-            )
-        with self.assertRaisesRegex(
-            ComputerResourceBindingValidationError,
-            "limits must be",
-        ):
-            revalidate_computer_execution_request_against_limits(
-                _request(),
-                limits=object(),
-            )
+        self._assert_request_rejected(object(), _limits(), "request must be")
+        self._assert_request_rejected(_request(), object(), "limits must be")
 
         request = _request()
         object.__setattr__(
@@ -381,14 +319,7 @@ class ComputerResourceBindingDomainTests(unittest.TestCase):
                 "cwd": "/tmp",
             },
         )
-        with self.assertRaisesRegex(
-            ComputerResourceBindingValidationError,
-            "request is invalid",
-        ):
-            revalidate_computer_execution_request_against_limits(
-                request,
-                limits=_limits(),
-            )
+        self._assert_request_rejected(request, _limits(), "request is invalid")
 
         limits = _limits()
         object.__setattr__(limits, "argument_count", 129)
