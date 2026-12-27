@@ -478,47 +478,45 @@ class RelevanceHostProjectionPlannerPublicationTests(unittest.TestCase):
             _relevance_provider_runtime_facets=provider_facets,
             _relevance_host_projection_planner_runtime_facets=planner_facets,
         )
-        failures = _publication_failures(context, result, provider_facets, planner_facets)
-        self.assertEqual(failures, {})
+        with self.subTest(case="exact publication"):
+            failures = _publication_failures(context, result, provider_facets, planner_facets)
+            self.assertEqual(failures, {})
 
-        escaped_load = loaded_result(_relevance_provider_runtime_facets=provider_facets)
-        failures = _publication_failures(context, escaped_load, provider_facets, planner_facets)
-        self.assertIn("load-result custody", failures[PLUGIN_ID])
+        with self.subTest(case="missing planner in load result"):
+            escaped_load = loaded_result(_relevance_provider_runtime_facets=provider_facets)
+            failures = _publication_failures(context, escaped_load, provider_facets, planner_facets)
+            self.assertIn("load-result custody", failures[PLUGIN_ID])
 
-        duplicated_facets = (planner_facets[0], planner_facets[0])
-        duplicated_result = replace(
-            result,
-            _relevance_host_projection_planner_runtime_facets=duplicated_facets,
-        )
-        failures = _publication_failures(
-            context, duplicated_result, provider_facets, duplicated_facets
-        )
-        self.assertIn("exactly cover", failures[PLUGIN_ID])
+        with self.subTest(case="duplicate route"):
+            duplicated_facets = (planner_facets[0], planner_facets[0])
+            duplicated_result = replace(
+                result,
+                _relevance_host_projection_planner_runtime_facets=duplicated_facets,
+            )
+            failures = _publication_failures(
+                context, duplicated_result, provider_facets, duplicated_facets
+            )
+            self.assertIn("exactly cover", failures[PLUGIN_ID])
 
-    def test_runtime_loading_result_preserves_exact_private_facet_identity(self) -> None:
-        context, _activated, _snapshot, provider_facets, planner_facets = planner_fixture()
-        result = loaded_result(
-            _relevance_provider_runtime_facets=provider_facets,
-            _relevance_host_projection_planner_runtime_facets=planner_facets,
-        )
-        registry = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=(ActivePluginDescriptor(PLUGIN_ID),),
-            providers=context.provider_descriptors,
-        )
-        registry.seal()
+        with self.subTest(case="private facet identity"):
+            registry = ActiveCapabilityRegistry.from_descriptors(
+                active_plugins=(ActivePluginDescriptor(PLUGIN_ID),),
+                providers=context.provider_descriptors,
+            )
+            registry.seal()
 
-        loading = PluginRuntimeLoadingResult(
-            plugin_results=(result,),
-            active_capabilities=registry,
-            provider_handlers=context.provider_handlers,
-            relevance_provider_runtime_facets=provider_facets,
-            relevance_host_projection_planner_runtime_facets=planner_facets,
-        )
+            loading = PluginRuntimeLoadingResult(
+                plugin_results=(result,),
+                active_capabilities=registry,
+                provider_handlers=context.provider_handlers,
+                relevance_provider_runtime_facets=provider_facets,
+                relevance_host_projection_planner_runtime_facets=planner_facets,
+            )
 
-        self.assertIs(
-            loading.relevance_host_projection_planner_runtime_facets[0],
-            result.relevance_host_projection_planner_runtime_facets[0],
-        )
+            self.assertIs(
+                loading.relevance_host_projection_planner_runtime_facets[0],
+                result.relevance_host_projection_planner_runtime_facets[0],
+            )
 
 
 def _publication_failures(context, result, provider_facets, planner_facets):
