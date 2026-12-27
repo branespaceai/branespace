@@ -138,15 +138,17 @@ def approval_payload(bindings=None, origin="local.http"):
     }
 
 
+def _local_approval_pair():
+    prepared = ToolOperationApproval(approval_payload())
+    approved = prepared.transition(
+        "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST
+    )
+    return prepared, approved
+
+
 class RunToolApprovalContractTests(unittest.TestCase):
     def test_replay_snapshots_the_incoming_event_only_once(self):
-        prepared = ToolOperationApproval(approval_payload())
-        approved = prepared.transition(
-            "approved",
-            expected_revision=1,
-            now=NOW,
-            presenter_decision_proof_digest=DIGEST,
-        )
+        prepared, approved = _local_approval_pair()
         consumed = approved.transition("consumed", expected_revision=2, now=NOW)
         for previous, incoming, instant, expected_snapshots in (
             (None, prepared, ISSUED, 2),
@@ -171,13 +173,7 @@ class RunToolApprovalContractTests(unittest.TestCase):
             self.assertEqual(len(calls), expected_snapshots)
 
     def test_replay_rejects_forged_metadata_and_changed_predecessors(self):
-        prepared = ToolOperationApproval(approval_payload())
-        approved = prepared.transition(
-            "approved",
-            expected_revision=1,
-            now=NOW,
-            presenter_decision_proof_digest=DIGEST,
-        )
+        prepared, approved = _local_approval_pair()
         fact = tool_approval_transition_fact(prepared, approved, transitioned_at=NOW)
         for mutation in (
             {"schema_version": True},
@@ -217,13 +213,7 @@ class RunToolApprovalContractTests(unittest.TestCase):
             replay_tool_approval_transition(approved, fact)
 
     def test_replay_keeps_substituted_approval_and_transition_validators(self):
-        prepared = ToolOperationApproval(approval_payload())
-        approved = prepared.transition(
-            "approved",
-            expected_revision=1,
-            now=NOW,
-            presenter_decision_proof_digest=DIGEST,
-        )
+        prepared, approved = _local_approval_pair()
         fact = tool_approval_transition_fact(prepared, approved, transitioned_at=NOW)
         for method in ("__post_init__", "transition", "require_successor"):
             with (
@@ -393,10 +383,7 @@ class RunToolApprovalContractTests(unittest.TestCase):
                 requirement.require_same_run(**(current | mutation))
 
     def test_approval_has_exact_revisioned_transitions_and_cannot_be_reused(self):
-        prepared = ToolOperationApproval(approval_payload())
-        approved = prepared.transition(
-            "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST
-        )
+        prepared, approved = _local_approval_pair()
         consumed = approved.transition("consumed", expected_revision=2, now=NOW)
         self.assertEqual((approved.payload["revision"], consumed.payload["revision"]), (2, 3))
         self.assertNotEqual(prepared.digest, approved.digest)
@@ -499,10 +486,7 @@ class RunToolApprovalContractTests(unittest.TestCase):
         )
 
     def test_transition_cannot_rebind_commitments_or_change_presenter(self):
-        prepared = ToolOperationApproval(approval_payload())
-        approved = prepared.transition(
-            "approved", expected_revision=1, now=NOW, presenter_decision_proof_digest=DIGEST
-        )
+        prepared, approved = _local_approval_pair()
         for field, substitute in (
             ("canonical_request_digest", OTHER_DIGEST),
             ("trusted_rendering_digest", OTHER_DIGEST),
