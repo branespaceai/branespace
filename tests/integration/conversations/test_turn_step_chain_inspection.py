@@ -49,20 +49,34 @@ class TurnStepChainInspectionTests(unittest.TestCase):
                 app_home,
                 terminal_state="completed",
             )
+
+            def inspect_chain():
+                return inspect_turn_step_chain(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+                    home=app_home,
+                    model_invocation_event_id=model_event.id,
+                    capability_invocation_trace_event_id=trace_event.id,
+                    capability_result_message_id=result_message.message_id,
+                    follow_up_model_invocation_event_id=follow_up_event.id,
+                )
+
+            with self.subTest("missing follow-up input"):
+                missing = inspect_chain()
+                self.assertEqual(missing.follow_up_input_relation_ids, ())
+                self.assertEqual(missing.follow_up_input_message_ids, ())
+                self.assertEqual(missing.follow_up_result_input_message_ids, ())
+                self.assertEqual(
+                    missing.follow_up_diagnostic,
+                    "capability result message not used as follow-up input",
+                )
+
             input_relation_id = create_model_input_relation(
                 app_home,
                 message_id=result_message.message_id,
                 terminal_event_id=follow_up_event.id,
             )
 
-            result = inspect_turn_step_chain(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                capability_result_message_id=result_message.message_id,
-                follow_up_model_invocation_event_id=follow_up_event.id,
-            )
+            result = inspect_chain()
 
         self.assertIsNone(result.database_error)
         self.assertTrue(result.model_invocation_event.found)
@@ -139,35 +153,6 @@ class TurnStepChainInspectionTests(unittest.TestCase):
         self.assertIn(
             duplicate_relation_id,
             getattr(result, "capability_result_message_relation_ids", ()),
-        )
-
-    def test_follow_up_missing_result_input_reports_diagnostic(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            model_event = append_model_invocation_event(app_home, terminal_state="completed")
-            trace_event = append_capability_trace_event(app_home)
-            record_causality(app_home, model_event.id, trace_event.id)
-            result_message = seed_result_message(app_home, trace_event.id)
-            follow_up_event = append_model_invocation_event(
-                app_home,
-                terminal_state="completed",
-            )
-
-            result = inspect_turn_step_chain(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                model_invocation_event_id=model_event.id,
-                capability_invocation_trace_event_id=trace_event.id,
-                capability_result_message_id=result_message.message_id,
-                follow_up_model_invocation_event_id=follow_up_event.id,
-            )
-
-        self.assertEqual(result.follow_up_input_relation_ids, ())
-        self.assertEqual(result.follow_up_input_message_ids, ())
-        self.assertEqual(result.follow_up_result_input_message_ids, ())
-        self.assertEqual(
-            result.follow_up_diagnostic,
-            "capability result message not used as follow-up input",
         )
 
     def test_missing_database_does_not_create_home(self) -> None:
