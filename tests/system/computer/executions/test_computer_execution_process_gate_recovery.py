@@ -27,6 +27,28 @@ from tests.support.computer.supervision.gates import (
 )
 
 
+def _http_waiter(gates: ComputerExecutionProcessGates, key: str):
+    started = threading.Event()
+    acquired = threading.Event()
+    outcomes: list[object] = []
+
+    def wait_for_release() -> None:
+        started.set()
+        try:
+            replacement = gates.acquire_http_idempotency(
+                scope=_scope(),
+                idempotency_key=key,
+            )
+            outcomes.append(replacement)
+            replacement.close()
+        except BaseException as error:
+            outcomes.append(error)
+        finally:
+            acquired.set()
+
+    return wait_for_release, started, acquired, outcomes
+
+
 class ComputerExecutionProcessGateTests(unittest.TestCase):
     def test_dead_physical_handoffs_are_swept_without_destructor_transfer(self) -> None:
         class InjectedAbort(BaseException):
@@ -225,23 +247,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
             scope=_scope(),
             idempotency_key="close-after-delete",
         )
-        started = threading.Event()
-        acquired = threading.Event()
-        outcomes: list[object] = []
-
-        def wait_for_release() -> None:
-            started.set()
-            try:
-                replacement = gates.acquire_http_idempotency(
-                    scope=_scope(),
-                    idempotency_key="close-after-delete",
-                )
-                outcomes.append(replacement)
-                replacement.close()
-            except BaseException as error:
-                outcomes.append(error)
-            finally:
-                acquired.set()
+        wait_for_release, started, acquired, outcomes = _http_waiter(gates, "close-after-delete")
 
         waiter = threading.Thread(target=wait_for_release, context=Context())
         waiter.start()
@@ -296,25 +302,9 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
                 scope=_scope(),
                 idempotency_key="heartbeat-orphan",
             )
-        started = threading.Event()
-        acquired = threading.Event()
-        outcomes: list[object] = []
+        wait_for_release, started, acquired, outcomes = _http_waiter(gates, "heartbeat-orphan")
 
-        def wait_for_orphan() -> None:
-            started.set()
-            try:
-                replacement = gates.acquire_http_idempotency(
-                    scope=_scope(),
-                    idempotency_key="heartbeat-orphan",
-                )
-                outcomes.append(replacement)
-                replacement.close()
-            except BaseException as error:
-                outcomes.append(error)
-            finally:
-                acquired.set()
-
-        waiter = threading.Thread(target=wait_for_orphan, context=Context())
+        waiter = threading.Thread(target=wait_for_release, context=Context())
         waiter.start()
         self.assertTrue(started.wait(_THREAD_TIMEOUT_SECONDS))
         self.assertFalse(acquired.wait(0.01))
@@ -355,29 +345,15 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
                 scope=_scope(),
                 idempotency_key="unrelated-sweep-orphan",
             )
-        started = threading.Event()
-        acquired = threading.Event()
-        outcomes: list[object] = []
-
-        def wait_for_orphan() -> None:
-            started.set()
-            try:
-                replacement = gates.acquire_http_idempotency(
-                    scope=_scope(),
-                    idempotency_key="unrelated-sweep-orphan",
-                )
-                outcomes.append(replacement)
-                replacement.close()
-            except BaseException as error:
-                outcomes.append(error)
-            finally:
-                acquired.set()
+        wait_for_release, started, acquired, outcomes = _http_waiter(
+            gates, "unrelated-sweep-orphan"
+        )
 
         with patch(
             "branespace.app.services.computer_executions.custody.gates._HTTP_GATE_RECHECK_SECONDS",
             10.0,
         ):
-            waiter = threading.Thread(target=wait_for_orphan, context=Context())
+            waiter = threading.Thread(target=wait_for_release, context=Context())
             waiter.start()
             self.assertTrue(started.wait(_THREAD_TIMEOUT_SECONDS))
             self.assertFalse(acquired.wait(0.05))
