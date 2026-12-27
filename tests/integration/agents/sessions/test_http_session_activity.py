@@ -6,7 +6,6 @@ import unittest
 import uuid
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -15,7 +14,6 @@ from httpx import ASGITransport, AsyncClient
 
 from branespace.app.runtime.storage.selection import (
     conversation_storage_scope,
-    initialize_selected_core,
 )
 from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
@@ -78,6 +76,7 @@ from tests.support.agents.runs.session_service import (
     _BlockingSuccessfulAgentRunCommand,
     managed_session_service,
 )
+from tests.support.substrate.home import initialized_home
 
 
 def _collect_stream(
@@ -789,14 +788,7 @@ class SessionStreamRequestDrainTests(unittest.TestCase):
 
 class CorpusRevisionFeedbackTests(unittest.TestCase):
     def setUp(self) -> None:
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
-        initialize_selected_core(self.home)
-        self.connection = connect_database(database_path(self.home))
-        self.addCleanup(self.connection.close)
-        self.events = SQLiteEventStore(self.connection)
-        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.command = FeedbackCommand(
             command_id=str(uuid.uuid4()),
             actor_id="local-user",
@@ -876,11 +868,14 @@ class CorpusRevisionFeedbackTests(unittest.TestCase):
 
     def test_projection_job_changes_cannot_be_hidden_by_later_feedback(self) -> None:
         previous = self.record_feedback()
-        with self.transactions.transaction():
-            job = SQLiteRuntimeStore(self.connection).create_job(
+        with (
+            closing(connect_database(database_path(self.home))) as connection,
+            SQLiteUnitOfWork(connection).transaction(),
+        ):
+            job = SQLiteRuntimeStore(connection).create_job(
                 job_type="relevance.projection.host_local.v1", payload={}
             )
-            self.events.append(
+            SQLiteEventStore(connection).append(
                 event_type="kernel.job.created",
                 actor_id=None,
                 source="kernel.runtime",
