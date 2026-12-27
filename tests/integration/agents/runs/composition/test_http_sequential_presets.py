@@ -7,7 +7,6 @@ import unittest
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Any
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -42,9 +41,6 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
-from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
-from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agents.sequential_presets.schemas import (
     SequentialAgentRunCompositionPresetDocumentRequest,
 )
@@ -56,7 +52,7 @@ from tests.integration.agents.runs.composition.sequential_revision_fixtures impo
 )
 from tests.support.http.agent_presets import COMPUTER_RESOURCE, document_body
 from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVerifier
-from tests.support.http.fakes import StaticStatusService
+from tests.support.http.presets import UnexpectedPresetEndpoint, invalid_requests, preset_app
 from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/agent-run-sequential-composition-presets"
@@ -436,19 +432,11 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         self.assertEqual(allowed.json()["preset"]["status"], "deleted")
 
     def test_authority_precedes_invalid_path_body_query_and_endpoint_work(self) -> None:
-        endpoint = _RecordingEndpoint()
+        endpoint = UnexpectedPresetEndpoint()
         app = route_app(endpoint=endpoint, verifier=_FakeAuthorityVerifier(False))
         denied = self.enterContext(closing(TestClient(app)))
 
-        invalid_write = denied.put(
-            f"{PATH}/private%24sentinel",
-            headers=AUTHORIZATION,
-            content="private-sentinel-not-json",
-        )
-        invalid_query = denied.get(
-            f"{PATH}?private-sentinel=raw",
-            headers=AUTHORIZATION,
-        )
+        invalid_write, invalid_query = invalid_requests(denied, PATH, AUTHORIZATION)
 
         for response in (invalid_write, invalid_query):
             self.assertEqual(response.status_code, 401, response.text)
@@ -548,28 +536,10 @@ def _seed_v4_without_tools(path, preset_id, revision, timestamp):
 
 
 def route_app(*, endpoint: object, verifier: object | None = None) -> object:
-    status = KernelStatus(
-        checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+    return preset_app(
+        verifier=verifier or _FakeAuthorityVerifier(True),
+        sequential_agent_run_composition_preset_endpoint=endpoint,
     )
-    return create_asgi_app(
-        services=HttpServices(
-            status_service=StaticStatusService(status),
-            local_http_command_authority_verifier=verifier or _FakeAuthorityVerifier(True),
-            sequential_agent_run_composition_preset_endpoint=endpoint,
-        )
-    )
-
-
-class _RecordingEndpoint:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
-
-    def __getattr__(self, name: str):
-        def record(**kwargs: Any) -> object:
-            self.calls.append((name, kwargs))
-            raise AssertionError("endpoint must not be reached")
-
-        return record
 
 
 if __name__ == "__main__":

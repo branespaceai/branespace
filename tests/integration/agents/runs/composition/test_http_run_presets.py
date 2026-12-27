@@ -26,14 +26,11 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
 )
-from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
-from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agents.agent_run_composition_presets.schemas import (
     AgentRunCompositionPresetDocumentRequest,
 )
 from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVerifier
-from tests.support.http.fakes import StaticStatusService
+from tests.support.http.presets import UnexpectedPresetEndpoint, invalid_requests, preset_app
 from tests.support.models.provider_options import (
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
@@ -277,17 +274,9 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
         return self.enterContext(closing(TestClient(app)))
 
     def test_authority_precedes_path_body_query_and_endpoint_work(self) -> None:
-        endpoint = _RecordingEndpoint()
+        endpoint = UnexpectedPresetEndpoint()
         denied = self._client(endpoint, verifier=_FakeAuthorityVerifier(False))
-        invalid_write = denied.put(
-            f"{PATH}/private%24sentinel",
-            headers=AUTHORIZATION,
-            content="private-sentinel-not-json",
-        )
-        invalid_query = denied.get(
-            f"{PATH}?private-sentinel=raw",
-            headers=AUTHORIZATION,
-        )
+        invalid_write, invalid_query = invalid_requests(denied, PATH, AUTHORIZATION)
 
         duplicate = self._client(endpoint).post(
             PATH,
@@ -305,7 +294,7 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
         self.assertEqual(endpoint.calls, [])
 
     def test_body_is_bounded_closed_and_rejects_idempotency_header(self) -> None:
-        endpoint = _RecordingEndpoint()
+        endpoint = UnexpectedPresetEndpoint()
         client = self._client(endpoint)
         extra = client.post(
             PATH,
@@ -363,28 +352,10 @@ def route_app(
     endpoint: object,
     verifier: object | None = None,
 ) -> object:
-    status = KernelStatus(
-        checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+    return preset_app(
+        verifier=verifier or _FakeAuthorityVerifier(True),
+        agent_run_composition_preset_endpoint=endpoint,
     )
-    return create_asgi_app(
-        services=HttpServices(
-            status_service=StaticStatusService(status),
-            local_http_command_authority_verifier=verifier or _FakeAuthorityVerifier(True),
-            agent_run_composition_preset_endpoint=endpoint,
-        )
-    )
-
-
-class _RecordingEndpoint:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
-
-    def __getattr__(self, name: str):
-        def record(**kwargs: Any) -> object:
-            self.calls.append((name, kwargs))
-            raise AssertionError("endpoint must not be reached")
-
-        return record
 
 
 if __name__ == "__main__":

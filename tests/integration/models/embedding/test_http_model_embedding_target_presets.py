@@ -19,14 +19,11 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
-from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.model_embedding_target_presets.schemas import (
     ModelEmbeddingTargetPresetDocumentRequest,
 )
 from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
-from tests.support.http.fakes import StaticStatusService
+from tests.support.http.presets import UnexpectedPresetEndpoint, invalid_requests, preset_app
 from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/model-embedding-target-presets"
@@ -126,21 +123,13 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
                 self.assertEqual(select.call_count, 1)
 
     def _recording_client(self, *, allowed=True):
-        endpoint = _RecordingEndpoint()
+        endpoint = UnexpectedPresetEndpoint()
         client = TestClient(route_app(endpoint, allowed=allowed))
         return endpoint, self.enterContext(closing(client))
 
     def test_authority_precedes_validation_and_idempotency_is_rejected(self) -> None:
         _, denied = self._recording_client(allowed=False)
-        response = denied.put(
-            f"{PATH}/private%24sentinel",
-            headers=AUTHORIZATION,
-            content="private-sentinel-not-json",
-        )
-        invalid_query = denied.get(
-            f"{PATH}?private-sentinel=raw",
-            headers=AUTHORIZATION,
-        )
+        response, invalid_query = invalid_requests(denied, PATH, AUTHORIZATION)
         self.assertEqual(response.status_code, 401, response.text)
         self.assertEqual(invalid_query.status_code, 401, invalid_query.text)
         self.assertNotIn("private-sentinel", response.text)
@@ -209,28 +198,10 @@ def document_body(*, display_name: str = "Organization embeddings") -> dict[str,
 
 
 def route_app(endpoint: object, *, allowed: bool = True) -> object:
-    status = KernelStatus(
-        checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+    return preset_app(
+        verifier=_AuthorityVerifier(allowed),
+        model_embedding_target_preset_endpoint=endpoint,
     )
-    return create_asgi_app(
-        services=HttpServices(
-            status_service=StaticStatusService(status),
-            local_http_command_authority_verifier=_AuthorityVerifier(allowed),
-            model_embedding_target_preset_endpoint=endpoint,
-        )
-    )
-
-
-class _RecordingEndpoint:
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, dict[str, Any]]] = []
-
-    def __getattr__(self, name: str):
-        def record(**kwargs: Any) -> object:
-            self.calls.append((name, kwargs))
-            raise AssertionError("endpoint must not be reached")
-
-        return record
 
 
 if __name__ == "__main__":
