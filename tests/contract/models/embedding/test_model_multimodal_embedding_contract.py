@@ -259,36 +259,25 @@ class ModelMultimodalEmbeddingContractTests(unittest.TestCase):
 
     def test_raster_rejects_content_media_dimension_and_shape_drift(self) -> None:
         large_width = MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS
-        invalid_blocks: list[dict[str, object]] = []
-
-        wrong_digest = raster_block()
-        wrong_digest["sha256"] = "sha256:" + "b" * 64
-        invalid_blocks.append(wrong_digest)
-        wrong_size = raster_block()
-        wrong_size["size_bytes"] = 1
-        invalid_blocks.append(wrong_size)
-        invalid_blocks.extend(
+        for case, block in (
+            ("digest", raster_block() | {"sha256": "sha256:" + "b" * 64}),
+            ("size", raster_block() | {"size_bytes": 1}),
+            ("unsupported media", raster_block(media_type="image/svg+xml")),
+            ("media type", raster_block(media_type=[])),
+            ("boolean width", raster_block(width_pixels=True)),
+            ("zero width", raster_block(width_pixels=0)),
+            ("area", raster_block(width_pixels=large_width, height_pixels=large_width)),
+            ("encoding", raster_block() | {"encoding": "base64"}),
+            ("extra field", raster_block() | {"extra": "forbidden"}),
             (
-                raster_block(media_type="image/svg+xml"),
-                raster_block(media_type=[]),
-                raster_block(width_pixels=True),
-                raster_block(width_pixels=0),
-                raster_block(width_pixels=large_width, height_pixels=large_width),
-                raster_block() | {"encoding": "base64"},
-                raster_block() | {"extra": "forbidden"},
-            )
-        )
-        malformed_base64 = raster_block()
-        malformed_base64["data_base64_chunks"] = ["%%%PRIVATE_SENTINEL%%%"]
-        invalid_blocks.append(malformed_base64)
-
-        for block in invalid_blocks:
-            with (
-                self.subTest(block=block),
-                self.assertRaises(ModelMultimodalEmbeddingContractValidationError) as raised,
-            ):
-                ModelMultimodalEmbeddingRequest.from_payload(request_payload(block))
-            self.assertNotIn("PRIVATE_SENTINEL", str(raised.exception))
+                "malformed base64",
+                raster_block() | {"data_base64_chunks": ["%%%PRIVATE_SENTINEL%%%"]},
+            ),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaises(ModelMultimodalEmbeddingContractValidationError) as raised:
+                    ModelMultimodalEmbeddingRequest.from_payload(request_payload(block))
+                self.assertNotIn("PRIVATE_SENTINEL", str(raised.exception))
 
     def test_chunk_order_is_canonical_and_request_count_is_bounded(self) -> None:
         content = b"a" * (MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNK_BYTES + 1)
