@@ -142,73 +142,34 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             self.assertEqual(events, ())
 
     def test_best_effort_provider_failure_terminal_event_sanitizes_raw_result_text(self) -> None:
-        with prepared_scoped_invocation() as (app_home, prepared):
-            context = model_invocation_context_from_prepared(prepared)
-            assert context is not None
-            result = result_for_context(
-                app_home=app_home,
-                context=context,
-                invocation_state="provider_failed",
-                invocation_reason="raw_provider_response",
-                provider_error_type="RawProviderError",
-                provider_error_reason="secret_token_123",
-                response_error=None,
-            )
-
-            record_terminal_event_best_effort(
-                runtime_snapshot=prepared.runtime_loading_result,
-                app_home=app_home,
-                context=context,
-                result=result,
-            )
-
-            events = read_events_by_type(
-                database_path(app_home),
-                event_types=(MODEL_INVOCATION_FAILED_EVENT_TYPE,),
-            )
-            self.assertEqual(len(events), 1)
-            payload = events[0].payload
-            self.assertEqual(payload["terminal_reason"], MODEL_PROVIDER_FAILED_REASON)
-            self.assertEqual(payload["provider_error_type"], MODEL_PROVIDER_ERROR_TYPE)
-            self.assertEqual(payload["provider_error_reason"], "provider_failed")
-            self.assertIsNone(payload["response_error"])
-            self.assertNotIn("raw_provider_response", str(payload))
-            self.assertNotIn("RawProviderError", str(payload))
-            self.assertNotIn("secret_token_123", str(payload))
+        payload = self._terminal_payload(
+            MODEL_INVOCATION_FAILED_EVENT_TYPE,
+            invocation_state="provider_failed",
+            invocation_reason="raw_provider_response",
+            provider_error_type="RawProviderError",
+            provider_error_reason="secret_token_123",
+        )
+        self.assertEqual(payload["terminal_reason"], MODEL_PROVIDER_FAILED_REASON)
+        self.assertEqual(payload["provider_error_type"], MODEL_PROVIDER_ERROR_TYPE)
+        self.assertEqual(payload["provider_error_reason"], "provider_failed")
+        self.assertIsNone(payload["response_error"])
+        self.assertNotIn("raw_provider_response", str(payload))
+        self.assertNotIn("RawProviderError", str(payload))
+        self.assertNotIn("secret_token_123", str(payload))
 
     def test_best_effort_response_invalid_terminal_event_sanitizes_raw_result_text(self) -> None:
-        with prepared_scoped_invocation() as (app_home, prepared):
-            context = model_invocation_context_from_prepared(prepared)
-            assert context is not None
-            result = result_for_context(
-                app_home=app_home,
-                context=context,
-                invocation_state="response_invalid",
-                invocation_reason="raw_provider_response",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error="contract_failed_secret_token_123",
-            )
-
-            record_terminal_event_best_effort(
-                runtime_snapshot=prepared.runtime_loading_result,
-                app_home=app_home,
-                context=context,
-                result=result,
-            )
-
-            events = read_events_by_type(
-                database_path(app_home),
-                event_types=(MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,),
-            )
-            self.assertEqual(len(events), 1)
-            payload = events[0].payload
-            self.assertEqual(payload["terminal_reason"], MODEL_RESPONSE_CONTRACT_INVALID_REASON)
-            self.assertIsNone(payload["provider_error_type"])
-            self.assertIsNone(payload["provider_error_reason"])
-            self.assertEqual(payload["response_error"], MODEL_RESPONSE_ERROR_TYPE)
-            self.assertNotIn("raw_provider_response", str(payload))
-            self.assertNotIn("contract_failed_secret_token_123", str(payload))
+        payload = self._terminal_payload(
+            MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
+            invocation_state="response_invalid",
+            invocation_reason="raw_provider_response",
+            response_error="contract_failed_secret_token_123",
+        )
+        self.assertEqual(payload["terminal_reason"], MODEL_RESPONSE_CONTRACT_INVALID_REASON)
+        self.assertIsNone(payload["provider_error_type"])
+        self.assertIsNone(payload["provider_error_reason"])
+        self.assertEqual(payload["response_error"], MODEL_RESPONSE_ERROR_TYPE)
+        self.assertNotIn("raw_provider_response", str(payload))
+        self.assertNotIn("contract_failed_secret_token_123", str(payload))
 
     def test_best_effort_generic_response_invalid_terminal_reasons_are_sanitized(
         self,
@@ -219,35 +180,57 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             "data must be JSON-compatible: unsupported value",
         )
         for reason in cases:
-            with self.subTest(reason=reason), prepared_scoped_invocation() as (app_home, prepared):
-                context = model_invocation_context_from_prepared(prepared)
-                assert context is not None
-                result = result_for_context(
-                    app_home=app_home,
-                    context=context,
+            with self.subTest(reason=reason):
+                payload = self._terminal_payload(
+                    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
                     invocation_state="response_invalid",
                     invocation_reason=reason,
-                    provider_error_type=None,
-                    provider_error_reason=None,
                     response_error=reason,
                 )
-
-                record_terminal_event_best_effort(
-                    runtime_snapshot=prepared.runtime_loading_result,
-                    app_home=app_home,
-                    context=context,
-                    result=result,
-                )
-
-                events = read_events_by_type(
-                    database_path(app_home),
-                    event_types=(MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,),
-                )
-                self.assertEqual(len(events), 1)
-                payload = events[0].payload
                 self.assertEqual(payload["terminal_reason"], MODEL_GENERIC_RESPONSE_INVALID_REASON)
                 self.assertEqual(payload["response_error"], MODEL_RESPONSE_ERROR_TYPE)
                 self.assertNotIn(reason, str(payload))
+
+    def _terminal_payload(
+        self,
+        event_type: str,
+        *,
+        invocation_state: str,
+        invocation_reason: str,
+        provider_error_type: str | None = None,
+        provider_error_reason: str | None = None,
+        response_error: str | None = None,
+    ):
+        with prepared_scoped_invocation() as (app_home, prepared):
+            context = model_invocation_context_from_prepared(prepared)
+            assert context is not None
+            result = CapabilityProviderInvocationResult(
+                app_home=app_home,
+                command_name=context.command_name,
+                command_origin=context.command_origin,
+                command_allowed=True,
+                command_reason="allowed",
+                caller_plugin_id=context.caller_plugin_id,
+                capability_name=context.capability_name,
+                requested_provider_id=context.selected_provider_id,
+                invocation_state=invocation_state,
+                invocation_reason=invocation_reason,
+                preparation=None,
+                request_envelope=None,
+                response_envelope=None,
+                provider_error_type=provider_error_type,
+                provider_error_reason=provider_error_reason,
+                response_error=response_error,
+            )
+            record_terminal_event_best_effort(
+                runtime_snapshot=prepared.runtime_loading_result,
+                app_home=app_home,
+                context=context,
+                result=result,
+            )
+            events = read_events_by_type(database_path(app_home), event_types=(event_type,))
+            self.assertEqual(len(events), 1)
+            return events[0].payload
 
 
 class ModelInferenceInvocationEventIntegrationTests(unittest.TestCase):
@@ -434,36 +417,6 @@ def invoke_scoped_model(app_home: Path, plugin_source_root: Path, text: str):
         payload=model_request(text),
         provider_id=SCOPED_MODEL_PROVIDER_ID,
         plugin_source_roots=(plugin_source_root,),
-    )
-
-
-def result_for_context(
-    *,
-    app_home: Path,
-    context,
-    invocation_state: str,
-    invocation_reason: str,
-    provider_error_type: str | None,
-    provider_error_reason: str | None,
-    response_error: str | None,
-) -> CapabilityProviderInvocationResult:
-    return CapabilityProviderInvocationResult(
-        app_home=app_home,
-        command_name=context.command_name,
-        command_origin=context.command_origin,
-        command_allowed=True,
-        command_reason="allowed",
-        caller_plugin_id=context.caller_plugin_id,
-        capability_name=context.capability_name,
-        requested_provider_id=context.selected_provider_id,
-        invocation_state=invocation_state,
-        invocation_reason=invocation_reason,
-        preparation=None,
-        request_envelope=None,
-        response_envelope=None,
-        provider_error_type=provider_error_type,
-        provider_error_reason=provider_error_reason,
-        response_error=response_error,
     )
 
 
