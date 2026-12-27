@@ -7,12 +7,11 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import UUID, uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     reserve_sequential_run_delegation_operation,
@@ -41,6 +40,7 @@ from tests.integration.agents.runs.sequential.computer import (
     test_operation_approval_sqlite_projection as records,
 )
 from tests.integration.substrate.restore.native import fixture
+from tests.support.substrate.home import initialized_home
 
 
 class _SelectedCeremonyAliases:
@@ -415,8 +415,7 @@ class SelectedApprovalContract:
 
 class SQLiteSelectedComputerApprovalTests(SelectedApprovalContract, unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.arrange()
 

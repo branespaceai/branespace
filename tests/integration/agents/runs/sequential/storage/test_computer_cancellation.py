@@ -13,7 +13,7 @@ from types import MethodType, SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     SequentialComputerCurrentnessProof,
 )
@@ -42,6 +42,7 @@ from tests.integration.substrate.restore.native import fixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.support.substrate.database import mutate_native_from_process
+from tests.support.substrate.home import initialized_home
 
 
 class SelectedComputerCancellationContract(SelectedComputerOperationFixture):
@@ -528,8 +529,7 @@ class SQLiteSelectedComputerCancellationTests(
     SelectedComputerCancellationContract, unittest.TestCase
 ):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.arrange_cancellation()
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     revoke_sequential_run_delegation,
@@ -35,6 +35,7 @@ from tests.integration.agents.runs.sequential.storage.computer_operation_fixture
     SelectedComputerOperationFixture,
 )
 from tests.integration.substrate.restore.native import fixture
+from tests.support.substrate.home import initialized_home
 
 
 class SelectedComputerOperationContract(SelectedComputerOperationFixture):
@@ -265,8 +266,7 @@ class SelectedComputerOperationContract(SelectedComputerOperationFixture):
 
 class SQLiteSelectedComputerOperationTests(SelectedComputerOperationContract, unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.arrange_operations()
 
