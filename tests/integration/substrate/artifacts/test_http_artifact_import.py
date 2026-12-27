@@ -210,6 +210,8 @@ class HttpArtifactImportTests(unittest.TestCase):
 
     def test_duplicate_metadata_unknown_fields_and_wrong_media_type_fail_closed(self) -> None:
         endpoint = _Endpoint(_projection())
+        client = self._client(endpoint)
+        self.addCleanup(client.close)
         duplicate_metadata = b'{"display_name":"a","display_name":"b"}'
         duplicate = len(duplicate_metadata).to_bytes(4, "big") + duplicate_metadata
         unknown = json.dumps(
@@ -217,17 +219,13 @@ class HttpArtifactImportTests(unittest.TestCase):
         ).encode()
 
         responses = (
-            self._client(endpoint).post(
-                PATH,
-                content=duplicate,
-                headers=_headers("artifact-key-2"),
-            ),
-            self._client(endpoint).post(
+            client.post(PATH, content=duplicate, headers=_headers("artifact-key-2")),
+            client.post(
                 PATH,
                 content=len(unknown).to_bytes(4, "big") + unknown,
                 headers=_headers("artifact-key-3"),
             ),
-            self._client(endpoint).post(
+            client.post(
                 PATH,
                 content=_envelope("a.txt", "text/plain", b"a"),
                 headers={
