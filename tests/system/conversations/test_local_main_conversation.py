@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.agents.conversations.messages.main_conversation as main_conversation_service
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.conversations import (
     CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
     ensure_local_main_conversation,
@@ -17,7 +16,6 @@ from branespace.app.services.agents.conversations import (
     read_local_main_conversation_older_window,
 )
 from branespace.app.services.agents.conversations.messages.commands import append_text_message
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
@@ -36,6 +34,7 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
@@ -59,16 +58,7 @@ class LocalMainConversationTests(unittest.TestCase):
 
             def ensure_main() -> None:
                 try:
-                    results.append(
-                        ensure_local_main_conversation(
-                            home=app_home,
-                            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                            storage_provider=SQLiteConversationStorageProvider(
-                                database_path(app_home)
-                            ),
-                        )
-                    )
+                    results.append(_ensure_main(app_home))
                 except Exception as exc:  # pragma: no cover - reported by assertion
                     errors.append(exc)
 
@@ -83,10 +73,7 @@ class LocalMainConversationTests(unittest.TestCase):
                 for thread in threads:
                     thread.join()
 
-            inspected = inspect_local_main_conversation(
-                home=app_home,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            inspected = _inspect_main(app_home)
 
         self.assertEqual(errors, [])
         self.assertEqual(len(results), 2)
@@ -100,18 +87,8 @@ class LocalMainConversationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
 
-            first = ensure_local_main_conversation(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            second = ensure_local_main_conversation(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            first = _ensure_main(app_home)
+            second = _ensure_main(app_home)
 
         self.assertEqual(first.state, "created")
         self.assertEqual(second.state, "found")
@@ -156,10 +133,7 @@ class LocalMainConversationTests(unittest.TestCase):
             create_manual_main_designation(app_home)
             create_manual_main_designation(app_home)
 
-            result = inspect_local_main_conversation(
-                home=app_home,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            result = _inspect_main(app_home)
 
         self.assertEqual(result.state, "ambiguous_main_conversation")
         self.assertIsNone(result.conversation_id)
@@ -181,16 +155,8 @@ class LocalMainConversationTests(unittest.TestCase):
                     )
                     create_main_designation_relation(registry, scope, message.id)
 
-            inspected = inspect_local_main_conversation(
-                home=app_home,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            ensured = ensure_local_main_conversation(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            inspected = _inspect_main(app_home)
+            ensured = _ensure_main(app_home)
 
         self.assertEqual(inspected.state, "designation_target_missing")
         self.assertIsNone(inspected.conversation_id)
@@ -231,16 +197,8 @@ class LocalMainConversationTests(unittest.TestCase):
                         actor_id=None,
                     )
 
-            inspected = inspect_local_main_conversation(
-                home=app_home,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            ensured = ensure_local_main_conversation(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            inspected = _inspect_main(app_home)
+            ensured = _ensure_main(app_home)
 
         self.assertEqual(inspected.state, "designation_invalid")
         self.assertIsNone(inspected.conversation_id)
@@ -294,16 +252,8 @@ class LocalMainConversationTests(unittest.TestCase):
                         actor_id=None,
                     )
 
-            inspected = inspect_local_main_conversation(
-                home=app_home,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            ensured = ensure_local_main_conversation(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            inspected = _inspect_main(app_home)
+            ensured = _ensure_main(app_home)
 
         self.assertEqual(inspected.state, "designation_invalid")
         self.assertIsNone(inspected.conversation_id)
@@ -317,36 +267,8 @@ class LocalMainConversationTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            main = ensure_local_main_conversation(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            assert main.conversation_id is not None
-            for message_number in range(5):
-                append_text_message(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    conversation_id=main.conversation_id,
-                    text=f"message {message_number}",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
-
-            latest = read_local_main_conversation_latest_window(
-                home=app_home,
-                limit=2,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            older = read_local_main_conversation_older_window(
-                home=app_home,
-                before_cursor=latest.oldest_cursor,
-                limit=2,
-                include_content=True,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            _seed_messages(app_home, count=5, prefix="message")
+            latest, older = _message_windows(app_home, limit=2, include_content=True)
             metadata_only = read_local_main_conversation_latest_window(
                 home=app_home,
                 limit=1,
@@ -375,36 +297,8 @@ class LocalMainConversationTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            main = ensure_local_main_conversation(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            assert main.conversation_id is not None
-            for message_number in range(150):
-                append_text_message(
-                    home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                    conversation_id=main.conversation_id,
-                    text=f"long message {message_number}",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                )
-
-            latest = read_local_main_conversation_latest_window(
-                home=app_home,
-                limit=5,
-                include_content=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
-            older = read_local_main_conversation_older_window(
-                home=app_home,
-                before_cursor=latest.oldest_cursor,
-                limit=5,
-                include_content=False,
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-            )
+            _seed_messages(app_home, count=150, prefix="long message")
+            latest, older = _message_windows(app_home, limit=5, include_content=False)
 
         self.assertEqual(latest.returned_count, 5)
         self.assertEqual(len(latest.messages), 5)
@@ -421,10 +315,51 @@ class LocalMainConversationTests(unittest.TestCase):
                 self.assertEqual(content_object.text_blocks, ())
 
 
-def initialized_home(tmpdir: str) -> Path:
-    app_home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
+def _ensure_main(home: Path):
+    return ensure_local_main_conversation(
+        home=home,
+        plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+    )
+
+
+def _inspect_main(home: Path):
+    return inspect_local_main_conversation(
+        home=home,
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+    )
+
+
+def _seed_messages(home: Path, *, count: int, prefix: str) -> None:
+    main = _ensure_main(home)
+    assert main.conversation_id is not None
+    for number in range(count):
+        append_text_message(
+            home=home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            conversation_id=main.conversation_id,
+            text=f"{prefix} {number}",
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+        )
+
+
+def _message_windows(home: Path, *, limit: int, include_content: bool):
+    latest = read_local_main_conversation_latest_window(
+        home=home,
+        limit=limit,
+        include_content=include_content,
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+    )
+    older = read_local_main_conversation_older_window(
+        home=home,
+        before_cursor=latest.oldest_cursor,
+        limit=limit,
+        include_content=include_content,
+        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+    )
+    return latest, older
 
 
 def brane_service(
