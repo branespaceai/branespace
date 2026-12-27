@@ -492,68 +492,62 @@ class CapabilityContractDigestTests(unittest.TestCase):
             capability_contract_digest(steward_plugin_id=owner, package=package)
 
     def test_component_and_package_digests_are_stable_literal_vectors(self) -> None:
+        steward = "ai.branespace.fixture.contracts"
         package = parse_capability_contract_packages([valid_package_value()])[0]
 
         semantic_digest = capability_semantic_profile_digest(
-            steward_plugin_id="ai.branespace.fixture.contracts",
+            steward_plugin_id=steward,
             capability_name=package.capability_name,
             profile=package.semantic_profile,
         )
         request_digest = capability_contract_schema_digest(
-            steward_plugin_id="ai.branespace.fixture.contracts",
+            steward_plugin_id=steward,
             capability_name=package.capability_name,
             schema_role=CapabilityContractSchemaRole.REQUEST,
             schema=package.request_schema,
         )
         response_digest = capability_contract_schema_digest(
-            steward_plugin_id="ai.branespace.fixture.contracts",
+            steward_plugin_id=steward,
             capability_name=package.capability_name,
             schema_role=CapabilityContractSchemaRole.RESPONSE,
             schema=package.response_schema,
         )
-        package_digest = capability_contract_digest(
-            steward_plugin_id="ai.branespace.fixture.contracts",
-            package=package,
-        )
+        package_digest = capability_contract_digest(steward_plugin_id=steward, package=package)
 
-        self.assertEqual(
-            semantic_digest,
-            "sha256:a9f77d9445b1a899d6f624960034d0d8bbcd92948d5b4f56c03882f7c5bfb97d",
-        )
-        self.assertEqual(
-            request_digest,
-            "sha256:d07ac7d67ace9d62d0e70b122308207df324a3bfb86cbbe3a2cd594a1226aeb0",
-        )
-        self.assertEqual(
-            response_digest,
-            "sha256:2eabad047ed5de2811a68858df703b432899ded13beeebc55f141528ba9967b4",
-        )
-        self.assertEqual(
-            package_digest,
-            "sha256:c669d8c3d2d00bbe50d365505bdf73c43157aacfaa74c19b6cc7884b90154ad5",
-        )
-        self.assertEqual(len({semantic_digest, request_digest, response_digest, package_digest}), 4)
-
-    def test_schema_semantic_and_package_changes_are_digest_visible(self) -> None:
-        original = parse_capability_contract_packages([valid_package_value()])[0]
-        changed_profile_value = valid_package_value()
-        changed_profile_value["semantic_profile"]["document"] = "Different semantics."
-        changed_profile = parse_capability_contract_packages([changed_profile_value])[0]
-        changed_schema_value = valid_package_value()
-        changed_schema_value["request_schema"]["schema"]["required"] = ["value"]
-        changed_schema_value["request_schema"]["schema"]["properties"] = {
-            "value": {"type": "string"}
-        }
-        changed_schema = parse_capability_contract_packages([changed_schema_value])[0]
-
-        digests = {
-            capability_contract_digest(
-                steward_plugin_id="ai.branespace.fixture.contracts", package=package
+        with self.subTest("literal vectors"):
+            self.assertEqual(
+                semantic_digest,
+                "sha256:a9f77d9445b1a899d6f624960034d0d8bbcd92948d5b4f56c03882f7c5bfb97d",
             )
-            for package in (original, changed_profile, changed_schema)
-        }
+            self.assertEqual(
+                request_digest,
+                "sha256:d07ac7d67ace9d62d0e70b122308207df324a3bfb86cbbe3a2cd594a1226aeb0",
+            )
+            self.assertEqual(
+                response_digest,
+                "sha256:2eabad047ed5de2811a68858df703b432899ded13beeebc55f141528ba9967b4",
+            )
+            self.assertEqual(
+                package_digest,
+                "sha256:c669d8c3d2d00bbe50d365505bdf73c43157aacfaa74c19b6cc7884b90154ad5",
+            )
+            self.assertEqual(
+                len({semantic_digest, request_digest, response_digest, package_digest}), 4
+            )
 
-        self.assertEqual(len(digests), 3)
+        with self.subTest("schema and semantic changes"):
+            changed_profile_value = valid_package_value()
+            changed_profile_value["semantic_profile"]["document"] = "Different semantics."
+            changed_schema_value = valid_package_value()
+            changed_schema_value["request_schema"]["schema"]["required"] = ["value"]
+            changed_schema_value["request_schema"]["schema"]["properties"] = {
+                "value": {"type": "string"}
+            }
+            digests = {package_digest}
+            for value in (changed_profile_value, changed_schema_value):
+                changed = parse_capability_contract_packages([value])[0]
+                digests.add(capability_contract_digest(steward_plugin_id=steward, package=changed))
+            self.assertEqual(len(digests), 3)
 
     def test_required_and_enum_order_do_not_change_schema_digest(self) -> None:
         first_value = valid_package_value(
