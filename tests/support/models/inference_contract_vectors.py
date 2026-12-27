@@ -141,13 +141,10 @@ def _remove_path(payload: Any, path: PayloadPath) -> Any:
 
 
 def _json_type_matrix(
-    *,
-    name: str,
     base: Any,
-    path: PayloadPath,
-    accepted_type: str,
-    accepted_value: Any,
+    *fields: tuple[str, PayloadPath, str, Any],
 ) -> tuple[DifferentialCase, ...]:
+    """Expand each (name, path, accepted type, accepted value) across all JSON types."""
     return tuple(
         DifferentialCase(
             name=f"{name}.type={type_name}",
@@ -158,6 +155,7 @@ def _json_type_matrix(
             ),
             accepted=type_name == accepted_type,
         )
+        for name, path, accepted_type, accepted_value in fields
         for type_name, sample in JSON_TYPE_SAMPLES
     )
 

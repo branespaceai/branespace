@@ -25,39 +25,12 @@ class ModelInferenceRequestContractTests(_ModelInferenceContractCase):
         cases = [
             *_root_json_type_matrix(name="request", accepted_object=full),
             *_json_type_matrix(
-                name="request.schema_version",
-                base=full,
-                path=("schema_version",),
-                accepted_type="integer",
-                accepted_value=1,
-            ),
-            *_json_type_matrix(
-                name="request.input",
-                base=full,
-                path=("input",),
-                accepted_type="array",
-                accepted_value=[_text_block()],
-            ),
-            *_json_type_matrix(
-                name="request.generation",
-                base=full,
-                path=("generation",),
-                accepted_type="object",
-                accepted_value={},
-            ),
-            *_json_type_matrix(
-                name="request.model",
-                base=full,
-                path=("model",),
-                accepted_type="object",
-                accepted_value={},
-            ),
-            *_json_type_matrix(
-                name="request.metadata",
-                base=full,
-                path=("metadata",),
-                accepted_type="object",
-                accepted_value={},
+                full,
+                ("request.schema_version", ("schema_version",), "integer", 1),
+                ("request.input", ("input",), "array", [_text_block()]),
+                ("request.generation", ("generation",), "object", {}),
+                ("request.model", ("model",), "object", {}),
+                ("request.metadata", ("metadata",), "object", {}),
             ),
             DifferentialCase("request.minimal", _request_payload(), True),
             DifferentialCase("request.full", full, True),
@@ -100,25 +73,10 @@ class ModelInferenceRequestContractTests(_ModelInferenceContractCase):
         base = _request_payload()
         cases = [
             *_json_type_matrix(
-                name="request.input.block",
-                base=base,
-                path=("input", 0),
-                accepted_type="object",
-                accepted_value=_text_block(),
-            ),
-            *_json_type_matrix(
-                name="request.input.block.type",
-                base=base,
-                path=("input", 0, "type"),
-                accepted_type="string",
-                accepted_value="text",
-            ),
-            *_json_type_matrix(
-                name="request.input.block.text",
-                base=base,
-                path=("input", 0, "text"),
-                accepted_type="string",
-                accepted_value="hello",
+                base,
+                ("request.input.block", ("input", 0), "object", _text_block()),
+                ("request.input.block.type", ("input", 0, "type"), "string", "text"),
+                ("request.input.block.text", ("input", 0, "text"), "string", "hello"),
             ),
             DifferentialCase("request.input.cardinality=0", {**base, "input": []}, False),
             DifferentialCase(
@@ -183,18 +141,19 @@ class ModelInferenceRequestContractTests(_ModelInferenceContractCase):
         base = _request_payload(full=True)
         cases = [
             *_json_type_matrix(
-                name="request.generation.max_output_tokens",
-                base=base,
-                path=("generation", "max_output_tokens"),
-                accepted_type="integer",
-                accepted_value=1,
-            ),
-            *_json_type_matrix(
-                name="request.model.requested_model_id",
-                base=base,
-                path=("model", "requested_model_id"),
-                accepted_type="string",
-                accepted_value="model.one",
+                base,
+                (
+                    "request.generation.max_output_tokens",
+                    ("generation", "max_output_tokens"),
+                    "integer",
+                    1,
+                ),
+                (
+                    "request.model.requested_model_id",
+                    ("model", "requested_model_id"),
+                    "string",
+                    "model.one",
+                ),
             ),
             DifferentialCase(
                 "request.generation.empty",

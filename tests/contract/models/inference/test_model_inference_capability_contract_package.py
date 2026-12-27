@@ -186,39 +186,12 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
         cases = [
             *_root_json_type_matrix(name="response", accepted_object=full),
             *_json_type_matrix(
-                name="response.schema_version",
-                base=full,
-                path=("schema_version",),
-                accepted_type="integer",
-                accepted_value=1,
-            ),
-            *_json_type_matrix(
-                name="response.output",
-                base=full,
-                path=("output",),
-                accepted_type="array",
-                accepted_value=[_text_block("done")],
-            ),
-            *_json_type_matrix(
-                name="response.stop_reason",
-                base=full,
-                path=("stop_reason",),
-                accepted_type="string",
-                accepted_value="complete",
-            ),
-            *_json_type_matrix(
-                name="response.usage",
-                base=full,
-                path=("usage",),
-                accepted_type="object",
-                accepted_value={},
-            ),
-            *_json_type_matrix(
-                name="response.provider_trace",
-                base=full,
-                path=("provider_trace",),
-                accepted_type="object",
-                accepted_value=_provider_trace(),
+                full,
+                ("response.schema_version", ("schema_version",), "integer", 1),
+                ("response.output", ("output",), "array", [_text_block("done")]),
+                ("response.stop_reason", ("stop_reason",), "string", "complete"),
+                ("response.usage", ("usage",), "object", {}),
+                ("response.provider_trace", ("provider_trace",), "object", _provider_trace()),
             ),
             DifferentialCase("response.minimal", _response_payload(), True),
             DifferentialCase("response.full", full, True),
@@ -257,25 +230,10 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
         base = _response_payload()
         cases = [
             *_json_type_matrix(
-                name="response.output.block",
-                base=base,
-                path=("output", 0),
-                accepted_type="object",
-                accepted_value=_text_block("done"),
-            ),
-            *_json_type_matrix(
-                name="response.output.block.type",
-                base=base,
-                path=("output", 0, "type"),
-                accepted_type="string",
-                accepted_value="text",
-            ),
-            *_json_type_matrix(
-                name="response.output.block.text",
-                base=base,
-                path=("output", 0, "text"),
-                accepted_type="string",
-                accepted_value="",
+                base,
+                ("response.output.block", ("output", 0), "object", _text_block("done")),
+                ("response.output.block.type", ("output", 0, "type"), "string", "text"),
+                ("response.output.block.text", ("output", 0, "text"), "string", ""),
             ),
             DifferentialCase("response.output.cardinality=0", {**base, "output": []}, False),
             DifferentialCase(
@@ -365,11 +323,13 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
         for field_name in _provider_trace():
             cases.extend(
                 _json_type_matrix(
-                    name=f"response.provider_trace.{field_name}",
-                    base=base,
-                    path=("provider_trace", field_name),
-                    accepted_type="string",
-                    accepted_value=f"valid.{field_name}",
+                    base,
+                    (
+                        f"response.provider_trace.{field_name}",
+                        ("provider_trace", field_name),
+                        "string",
+                        f"valid.{field_name}",
+                    ),
                 )
             )
             cases.append(
