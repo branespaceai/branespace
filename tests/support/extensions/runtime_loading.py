@@ -9,8 +9,6 @@ from json import dumps, loads
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -24,6 +22,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from tests.support.substrate.home import initialized_home
 
 if TYPE_CHECKING:
     from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
@@ -122,7 +121,6 @@ def single_activated_plugin_runtime(
 
     with tempfile.TemporaryDirectory() as tmpdir:
         root = Path(tmpdir)
-        app_home = ensure_home(root / ".branespace")
         plugin_root = root / "plugins"
         plugin_dir = plugin_root / "activated"
         write_runtime_module(plugin_dir, "activated_runtime", runtime_source)
@@ -134,12 +132,8 @@ def single_activated_plugin_runtime(
             requires=requires,
             risk_class=risk_class,
         )
-        initialize_selected_core(app_home)
-        with closing(connect_database(database_path(app_home))) as connection:
-            lifecycle = SQLitePluginLifecycleStore(connection)
-            events = SQLiteEventStore(connection)
-            install_enabled(lifecycle, manifest_path)
-            append_activation_success(events, manifest_path, load_manifest(manifest_path))
+        app_home = initialized_home(root)
+        activate_plugins(app_home, manifest_path)
 
         with load_plugin_runtime_providers(
             home=app_home,

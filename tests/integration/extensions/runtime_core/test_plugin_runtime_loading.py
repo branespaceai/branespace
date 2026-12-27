@@ -35,6 +35,7 @@ from tests.support.extensions.runtime_loading import (
     write_manifest,
     write_runtime_module,
 )
+from tests.support.substrate.home import initialized_home
 
 
 def _write_source_only_manifest(plugin_root: Path) -> None:
@@ -496,9 +497,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_skips_source_plugin_that_is_not_activated(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             write_runtime_module(
                 plugin_root / "source-only",
                 "source_only_runtime",
@@ -554,7 +554,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_skips_activated_plugin_without_python_entrypoint(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
             manifest_path = write_manifest(
                 plugin_root / "contract-only" / "plugin.json",
@@ -562,15 +561,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint=None,
                 provides=("model.chat.infer",),
             )
-            manifest = load_manifest(manifest_path)
-            initialize_selected_core(app_home)
-            with closing(connect_database(database_path(app_home))) as connection:
-                install_enabled(SQLitePluginLifecycleStore(connection), manifest_path)
-                append_activation_success(
-                    SQLiteEventStore(connection),
-                    manifest_path,
-                    manifest,
-                )
+            app_home = initialized_home(root)
+            activate_plugins(app_home, manifest_path)
 
             with load_plugin_runtime_providers(
                 home=app_home,
@@ -592,7 +584,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_imports_only_currently_activated_plugin_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
             activated_dir = plugin_root / "activated"
             write_runtime_module(
@@ -609,7 +600,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 activated_dir, "ai.branespace.fixture.activated", "activated_runtime:register"
             )
             _write_source_only_manifest(plugin_root)
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, activated_path)
 
             with load_plugin_runtime_providers(
@@ -645,7 +636,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         declaration_id = "ai.branespace.fixture.declaration"
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
             selected_dir = plugin_root / "selected"
             outside_dir = plugin_root / "outside"
@@ -676,7 +666,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 plugin_id="ai.branespace.fixture.unused",
                 entrypoint=None,
             )
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, selected_path, outside_path, declaration_path)
 
             with load_plugin_runtime_providers(
@@ -721,7 +711,6 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_inspect_plugin_runtime_loading_loads_and_reports_active_providers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
             plugin_dir = plugin_root / "activated"
             runtime_source = handlerless_provider_source(
@@ -736,7 +725,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 risk_class="medium",
             )
             _write_source_only_manifest(plugin_root)
-            initialize_selected_core(app_home)
+            app_home = initialized_home(root)
             activate_plugins(app_home, manifest_path)
 
             inspection = inspect_plugin_runtime_loading(
