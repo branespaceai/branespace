@@ -10,13 +10,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.cli.main import node
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell import development_supervisor as subject
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch, WebShellCoreReadyV2
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
 from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationStopped
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.support.substrate.home import initialized_home
 
 
 class DevelopmentSupervisorTests(unittest.TestCase):
@@ -312,8 +311,7 @@ class DevelopmentSupervisorTests(unittest.TestCase):
             self.browser = browser
             if isinstance(browser_result, Exception):
                 browser.side_effect = browser_result
-            home = ensure_home(Path(directory).resolve())
-            initialize_selected_core(home)
+            home = initialized_home(Path(directory).resolve())
             try:
                 self.assertEqual(
                     subject.run_development_server(
