@@ -42,12 +42,13 @@ from tests.support.connections.fixtures import (
     OPENAI_CONNECTION_TYPE_ID,
     PLUGIN_SOURCE_ROOTS,
     activate_openai_plugin,
+    active_openai_home,
     connection_record_projection,
     initialized_home,
     read_events,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
-from tests.support.http.local_server import create_server_app_with_local_secret
+from tests.support.http.local_server import LocalHttpTestCase, create_server_app_with_local_secret
 from tests.support.substrate.home import sqlite_storage_provider
 
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
@@ -209,33 +210,32 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
                 self.assert_no_field_named_secret_value(nested)
 
 
-class HttpConnectionRouteTests(unittest.TestCase):
-    def test_get_connections_smoke_lists_record_and_resolved_default(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
-            client = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                )
-            )
-            created = client.post(
-                "/api/v1/connections",
-                headers={**AUTHORIZATION, "Idempotency-Key": "connection-list-create"},
-                json=valid_connection_create_body(),
-            )
-            connection_id = created.json()["connection"]["connection_id"]
-            default = client.put(
-                "/api/v1/connection-defaults/global",
-                headers={**AUTHORIZATION, "Idempotency-Key": "connection-list-default"},
-                json={
-                    "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                    "connection_id": connection_id,
-                },
-            )
+class HttpConnectionRouteTests(LocalHttpTestCase):
+    def _active_client(self) -> tuple[Path, TestClient]:
+        home = self.enterContext(active_openai_home())
+        app = create_server_app_with_local_secret(
+            app_home=home, plugin_source_roots=PLUGIN_SOURCE_ROOTS
+        )
+        return home, self.client(app)
 
-            response = client.get("/api/v1/connections", headers=AUTHORIZATION)
+    def test_get_connections_smoke_lists_record_and_resolved_default(self) -> None:
+        _, client = self._active_client()
+        created = client.post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, "Idempotency-Key": "connection-list-create"},
+            json=valid_connection_create_body(),
+        )
+        connection_id = created.json()["connection"]["connection_id"]
+        default = client.put(
+            "/api/v1/connection-defaults/global",
+            headers={**AUTHORIZATION, "Idempotency-Key": "connection-list-default"},
+            json={
+                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+                "connection_id": connection_id,
+            },
+        )
+
+        response = client.get("/api/v1/connections", headers=AUTHORIZATION)
 
         self.assertEqual(created.status_code, 201)
         self.assertEqual(default.status_code, 200)
@@ -343,21 +343,13 @@ class HttpConnectionRouteTests(unittest.TestCase):
                 reader.list_connections()
 
     def test_post_connection_smoke_uses_real_server_app_service(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
-
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                )
-            ).post(
-                "/api/v1/connections",
-                headers={**AUTHORIZATION, "Idempotency-Key": "connection-smoke-1"},
-                json=valid_connection_create_body(),
-            )
-            events = read_events(app_home)
+        app_home, client = self._active_client()
+        response = client.post(
+            "/api/v1/connections",
+            headers={**AUTHORIZATION, "Idempotency-Key": "connection-smoke-1"},
+            json=valid_connection_create_body(),
+        )
+        events = read_events(app_home)
 
         self.assertEqual(response.status_code, 201)
         body = response.json()
