@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from typing import Any
 
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -34,6 +33,14 @@ def text_request_payload(text: str = "remember this") -> dict[str, object]:
         "schema_version": 1,
         "input": [{"type": "text", "text": text}],
     }
+
+
+def _assert_rejected(test: unittest.TestCase, dto_type: type, **cases: object) -> None:
+    for case, payload in cases.items():
+        with test.subTest(dto_type=dto_type.__name__, case=case):
+            with test.assertRaises(MemoryOperationContractValidationError) as raised:
+                dto_type.from_payload(payload)
+            test.assertNotIn("secret-token-123", str(raised.exception))
 
 
 class MemoryOperationIdentityTests(unittest.TestCase):
@@ -114,23 +121,18 @@ class MemoryTextRequestContractTests(unittest.TestCase):
                     dto_type({"schema_version": 1, "input": []})
 
     def test_observe_and_recall_enforce_input_and_text_bounds(self) -> None:
-        invalid_payloads = (
-            {"schema_version": 1, "input": []},
-            {
-                "schema_version": 1,
-                "input": [{"type": "text", "text": "x"} for _ in range(65)],
-            },
-            text_request_payload(""),
-            text_request_payload("x" * 32_769),
-        )
-
         for dto_type in (MemoryObserveRequest, MemoryRecallRequest):
-            for index, payload in enumerate(invalid_payloads):
-                with (
-                    self.subTest(dto_type=dto_type.__name__, case=index),
-                    self.assertRaises(MemoryOperationContractValidationError),
-                ):
-                    dto_type.from_payload(payload)
+            _assert_rejected(
+                self,
+                dto_type,
+                empty_input={"schema_version": 1, "input": []},
+                too_many={
+                    "schema_version": 1,
+                    "input": [{"type": "text", "text": "x"} for _ in range(65)],
+                },
+                empty_text=text_request_payload(""),
+                long_text=text_request_payload("x" * 32_769),
+            )
 
         boundary_payload = {
             "schema_version": 1,
@@ -155,54 +157,37 @@ class MemoryTextRequestContractTests(unittest.TestCase):
         self.assertEqual(len(MemoryRecallRequest.from_payload(payload).payload["input"]), 17)
 
     def test_observe_and_recall_reject_invalid_versions_types_and_surrogates(self) -> None:
-        invalid_payloads: tuple[Any, ...] = (
-            None,
-            [],
-            {},
-            {"schema_version": 2, "input": [{"type": "text", "text": "x"}]},
-            {"schema_version": True, "input": [{"type": "text", "text": "x"}]},
-            {"schema_version": 1, "input": "not-an-array"},
-            {"schema_version": 1, "input": ["not-an-object"]},
-            {"schema_version": 1, "input": [{"type": "image", "text": "x"}]},
-            {"schema_version": 1, "input": [{"type": "text", "text": 1}]},
-            text_request_payload("invalid\ud800text"),
-            {
-                "schema_version": 1,
-                "input": [{"type": "text", "text": "x", "extra": True}],
-            },
-        )
-
         for dto_type in (MemoryObserveRequest, MemoryRecallRequest):
-            for index, payload in enumerate(invalid_payloads):
-                with (
-                    self.subTest(dto_type=dto_type.__name__, case=index),
-                    self.assertRaises(MemoryOperationContractValidationError),
-                ):
-                    dto_type.from_payload(payload)
+            _assert_rejected(
+                self,
+                dto_type,
+                null=None,
+                array=[],
+                empty={},
+                version={**text_request_payload("x"), "schema_version": 2},
+                boolean_version={**text_request_payload("x"), "schema_version": True},
+                input_type={"schema_version": 1, "input": "not-an-array"},
+                block_type={"schema_version": 1, "input": ["not-an-object"]},
+                image={"schema_version": 1, "input": [{"type": "image", "text": "x"}]},
+                numeric_text={"schema_version": 1, "input": [{"type": "text", "text": 1}]},
+                surrogate=text_request_payload("invalid\ud800text"),
+                extra={
+                    "schema_version": 1,
+                    "input": [{"type": "text", "text": "x", "extra": True}],
+                },
+            )
 
     def test_mediation_context_is_not_admitted_to_memory_request_payloads(self) -> None:
-        mediation_fields = (
-            "authority_scope",
-            "binding",
-            "database",
-            "metadata",
-            "model",
-            "provider_id",
-        )
-
+        fields = ("authority_scope", "binding", "database", "metadata", "model", "provider_id")
         for dto_type in (MemoryObserveRequest, MemoryRecallRequest):
-            for field_name in mediation_fields:
-                payload = text_request_payload("secret-token-123")
-                payload[field_name] = "secret-token-123"
-                with (
-                    self.subTest(dto_type=dto_type.__name__, field_name=field_name),
-                    self.assertRaises(
-                        MemoryOperationContractValidationError,
-                    ) as raised,
-                ):
-                    dto_type.from_payload(payload)
-
-                self.assertNotIn("secret-token-123", str(raised.exception))
+            _assert_rejected(
+                self,
+                dto_type,
+                **{
+                    field: text_request_payload("secret-token-123") | {field: "secret-token-123"}
+                    for field in fields
+                },
+            )
 
 
 class MemoryObserveResponseContractTests(unittest.TestCase):
@@ -222,31 +207,22 @@ class MemoryObserveResponseContractTests(unittest.TestCase):
                 validated["disposition"] = "declined"
 
     def test_response_rejects_invalid_shape_without_echoing_content(self) -> None:
-        invalid_payloads: tuple[Any, ...] = (
-            None,
-            {},
-            {"schema_version": 2, "disposition": "retained"},
-            {"schema_version": True, "disposition": "retained"},
-            {"schema_version": 1},
-            {"schema_version": 1, "disposition": True},
-            {"schema_version": 1, "disposition": "secret-token-123"},
-            {
+        _assert_rejected(
+            self,
+            MemoryObserveResponse,
+            null=None,
+            empty={},
+            version={"schema_version": 2, "disposition": "retained"},
+            boolean_version={"schema_version": True, "disposition": "retained"},
+            missing={"schema_version": 1},
+            boolean_disposition={"schema_version": 1, "disposition": True},
+            disposition={"schema_version": 1, "disposition": "secret-token-123"},
+            memory_id={
                 "schema_version": 1,
                 "disposition": "retained",
                 "memory_id": "secret-token-123",
             },
         )
-
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(
-                    MemoryOperationContractValidationError,
-                ) as raised,
-            ):
-                MemoryObserveResponse.from_payload(payload)
-
-            self.assertNotIn("secret-token-123", str(raised.exception))
 
 
 class MemoryRecallResponseContractTests(unittest.TestCase):
@@ -280,20 +256,13 @@ class MemoryRecallResponseContractTests(unittest.TestCase):
             32,
         )
 
-        invalid_payloads = (
-            {
-                "schema_version": 1,
-                "items": [{"text": "x"} for _ in range(33)],
-            },
-            {"schema_version": 1, "items": [{"text": ""}]},
-            {"schema_version": 1, "items": [{"text": "x" * 8_193}]},
+        _assert_rejected(
+            self,
+            MemoryRecallResponse,
+            too_many={"schema_version": 1, "items": [{"text": "x"} for _ in range(33)]},
+            empty_text={"schema_version": 1, "items": [{"text": ""}]},
+            long_text={"schema_version": 1, "items": [{"text": "x" * 8_193}]},
         )
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(MemoryOperationContractValidationError),
-            ):
-                MemoryRecallResponse.from_payload(payload)
 
     def test_response_accepts_schema_valid_multibyte_aggregate(self) -> None:
         payload = {
@@ -306,36 +275,24 @@ class MemoryRecallResponseContractTests(unittest.TestCase):
         self.assertEqual(len(response.payload["items"]), 9)
 
     def test_response_rejects_invalid_shape_without_echoing_content(self) -> None:
-        invalid_payloads: tuple[Any, ...] = (
-            None,
-            {},
-            {"schema_version": 2, "items": []},
-            {"schema_version": True, "items": []},
-            {"schema_version": 1, "items": "not-an-array"},
-            {"schema_version": 1, "items": ["not-an-object"]},
-            {"schema_version": 1, "items": [{"text": 1}]},
-            {"schema_version": 1, "items": [{"text": "invalid\udffftext"}]},
-            {
-                "schema_version": 1,
-                "items": [{"text": "secret-token-123", "score": 1}],
-            },
-            {
+        _assert_rejected(
+            self,
+            MemoryRecallResponse,
+            null=None,
+            empty={},
+            version={"schema_version": 2, "items": []},
+            boolean_version={"schema_version": True, "items": []},
+            items_type={"schema_version": 1, "items": "not-an-array"},
+            item_type={"schema_version": 1, "items": ["not-an-object"]},
+            numeric_text={"schema_version": 1, "items": [{"text": 1}]},
+            surrogate={"schema_version": 1, "items": [{"text": "invalid\udffftext"}]},
+            score={"schema_version": 1, "items": [{"text": "secret-token-123", "score": 1}]},
+            private_id={
                 "schema_version": 1,
                 "items": [{"text": "safe"}],
                 "private_memory_id": "secret-token-123",
             },
         )
-
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(
-                    MemoryOperationContractValidationError,
-                ) as raised,
-            ):
-                MemoryRecallResponse.from_payload(payload)
-
-            self.assertNotIn("secret-token-123", str(raised.exception))
 
 
 class MemoryRevectorizeContractTests(unittest.TestCase):
@@ -354,27 +311,18 @@ class MemoryRevectorizeContractTests(unittest.TestCase):
             validated["schema_version"] = 2
 
     def test_request_rejects_versions_types_and_mediation_fields_content_blindly(self) -> None:
-        invalid_payloads: tuple[Any, ...] = (
-            None,
-            {},
-            {"schema_version": 2},
-            {"schema_version": True},
-            {"schema_version": "1"},
-            {"schema_version": 1, "model": "secret-token-123"},
-            {"schema_version": 1, "database": "secret-token-123"},
-            {"schema_version": 1, "provider_id": "secret-token-123"},
+        _assert_rejected(
+            self,
+            MemoryRevectorizeRequest,
+            null=None,
+            empty={},
+            version={"schema_version": 2},
+            boolean_version={"schema_version": True},
+            string_version={"schema_version": "1"},
+            model={"schema_version": 1, "model": "secret-token-123"},
+            database={"schema_version": 1, "database": "secret-token-123"},
+            provider_id={"schema_version": 1, "provider_id": "secret-token-123"},
         )
-
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(
-                    MemoryOperationContractValidationError,
-                ) as raised,
-            ):
-                MemoryRevectorizeRequest.from_payload(payload)
-
-            self.assertNotIn("secret-token-123", str(raised.exception))
 
     def test_response_accepts_exact_outcomes_and_is_immutable(self) -> None:
         for outcome in ("activated", "already_active"):
@@ -392,31 +340,22 @@ class MemoryRevectorizeContractTests(unittest.TestCase):
                 validated["outcome"] = "activated"
 
     def test_response_rejects_invalid_shape_without_echoing_content(self) -> None:
-        invalid_payloads: tuple[Any, ...] = (
-            None,
-            {},
-            {"schema_version": 2, "outcome": "activated"},
-            {"schema_version": True, "outcome": "activated"},
-            {"schema_version": 1},
-            {"schema_version": 1, "outcome": True},
-            {"schema_version": 1, "outcome": "secret-token-123"},
-            {
+        _assert_rejected(
+            self,
+            MemoryRevectorizeResponse,
+            null=None,
+            empty={},
+            version={"schema_version": 2, "outcome": "activated"},
+            boolean_version={"schema_version": True, "outcome": "activated"},
+            missing={"schema_version": 1},
+            boolean_outcome={"schema_version": 1, "outcome": True},
+            outcome={"schema_version": 1, "outcome": "secret-token-123"},
+            memory_count={
                 "schema_version": 1,
                 "outcome": "activated",
                 "memory_count": "secret-token-123",
             },
         )
-
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(
-                    MemoryOperationContractValidationError,
-                ) as raised,
-            ):
-                MemoryRevectorizeResponse.from_payload(payload)
-
-            self.assertNotIn("secret-token-123", str(raised.exception))
 
 
 if __name__ == "__main__":
