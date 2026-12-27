@@ -33,6 +33,7 @@ from branespace.app.services.memory.operation_coordination.plans import (
 )
 from branespace.app.services.memory.operation_databases.profile_database_facets import (
     _MEMORY_PROFILE_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON,
+    _MemoryProfileOperationDatabaseContext,
     _MemoryProfileOperationDatabaseFacetOperation,
     _MemoryProfileOperationDatabaseFacetUnavailable,
     _open_memory_profile_operation_database_facet,
@@ -64,6 +65,7 @@ from .memory_profile_operation_database_facet_support import (
     _retain_memory_item,
     _set_exact_authority,
     _single_facet_env,
+    _SingleFacetEnv,
 )
 
 
@@ -72,6 +74,23 @@ class MemoryProfileOperationDatabaseFacetTests(
     _MemoryProfileOperationDatabaseFacetRaceCases,
     unittest.TestCase,
 ):
+    def _assert_write(self, context: _MemoryProfileOperationDatabaseContext, text: str) -> None:
+        self.assertEqual(
+            context.with_transaction(lambda database: _retain_memory_item(database, text)),
+            1,
+        )
+
+    def _assert_items(self, env: _SingleFacetEnv, expected: tuple[str, ...]) -> None:
+        self.assertEqual(
+            _read_memory_items(env.joined, env.lane.participant.provider.provider_plugin_id),
+            expected,
+        )
+
+    def _assert_context_closed(self, context: _MemoryProfileOperationDatabaseContext) -> None:
+        _assert_profile_facet_unavailable(
+            self, lambda: context.with_transaction(lambda _database: None)
+        )
+
     def test_recall_profile_facet_uses_only_exact_custody_and_profile_database_seams(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             joined = _build_join_fixture(
@@ -154,10 +173,7 @@ class MemoryProfileOperationDatabaseFacetTests(
                     prepared_owner=owner,
                 )
                 custody = None
-                _assert_profile_facet_unavailable(
-                    self,
-                    lambda: retained_context.with_transaction(lambda _database: None),
-                )
+                self._assert_context_closed(retained_context)
             finally:
                 _release_and_stop(joined, owner=owner, other=other, custody=custody)
 
@@ -181,19 +197,11 @@ class MemoryProfileOperationDatabaseFacetTests(
                 ),
                 env.operation,
             ):
-                self.assertEqual(
-                    env.operation.provider_context.with_transaction(
-                        lambda database: _retain_memory_item(database, "post-task-7-drift")
-                    ),
-                    1,
-                )
+                self._assert_write(env.operation.provider_context, "post-task-7-drift")
 
             self.assertTrue(drift_injected)
             _assert_known_committed_write_snapshot(self, env.operation.snapshot)
-            self.assertEqual(
-                _read_memory_items(env.joined, env.lane.participant.provider.provider_plugin_id),
-                ("post-task-7-drift",),
-            )
+            self._assert_items(env, ("post-task-7-drift",))
 
     def test_capsule_revoke_after_task_7_freeze_preserves_known_commit_evidence(self) -> None:
         with _single_facet_env() as env:
@@ -205,12 +213,7 @@ class MemoryProfileOperationDatabaseFacetTests(
             close_thread: Thread | None = None
             try:
                 env.operation.__enter__()
-                self.assertEqual(
-                    env.operation.provider_context.with_transaction(
-                        lambda database: _retain_memory_item(database, "snapshot-wins-revoke-race")
-                    ),
-                    1,
-                )
+                self._assert_write(env.operation.provider_context, "snapshot-wins-revoke-race")
                 original_freeze = (
                     database_commands._MemoryProfileProviderDatabaseOperation.freeze_and_revoke
                 )
@@ -247,12 +250,7 @@ class MemoryProfileOperationDatabaseFacetTests(
                 self.assertEqual(len(close_results), 1)
                 for snapshot in (task_7_snapshots[0], close_results[0], env.operation.snapshot):
                     _assert_known_committed_write_snapshot(self, snapshot)
-                self.assertEqual(
-                    _read_memory_items(
-                        env.joined, env.lane.participant.provider.provider_plugin_id
-                    ),
-                    ("snapshot-wins-revoke-race",),
-                )
+                self._assert_items(env, ("snapshot-wins-revoke-race",))
             finally:
                 release.set()
                 if close_thread is not None:
@@ -262,12 +260,7 @@ class MemoryProfileOperationDatabaseFacetTests(
         with _single_facet_env() as env:
             env.operation.__enter__()
             retained_context = env.operation.provider_context
-            self.assertEqual(
-                retained_context.with_transaction(
-                    lambda database: _retain_memory_item(database, "revoke-before-facet-close")
-                ),
-                1,
-            )
+            self._assert_write(retained_context, "revoke-before-facet-close")
             env.owner._revoke()
             env.owner._revoke()
             returned_snapshot = env.operation.freeze_and_revoke()
@@ -276,14 +269,8 @@ class MemoryProfileOperationDatabaseFacetTests(
             self.assertIs(returned_snapshot, retained_snapshot)
             self.assertIs(env.operation.freeze_and_revoke(), retained_snapshot)
             _assert_known_committed_write_snapshot(self, returned_snapshot)
-            self.assertEqual(
-                _read_memory_items(env.joined, env.lane.participant.provider.provider_plugin_id),
-                ("revoke-before-facet-close",),
-            )
-            _assert_profile_facet_unavailable(
-                self,
-                lambda: retained_context.with_transaction(lambda _database: None),
-            )
+            self._assert_items(env, ("revoke-before-facet-close",))
+            self._assert_context_closed(retained_context)
 
     def test_concurrent_outer_facet_closes_share_one_terminal_snapshot(self) -> None:
         with _single_facet_env() as env:
@@ -297,12 +284,7 @@ class MemoryProfileOperationDatabaseFacetTests(
             second_thread: Thread | None = None
             try:
                 env.operation.__enter__()
-                self.assertEqual(
-                    env.operation.provider_context.with_transaction(
-                        lambda database: _retain_memory_item(database, "concurrent-outer-close")
-                    ),
-                    1,
-                )
+                self._assert_write(env.operation.provider_context, "concurrent-outer-close")
                 capsule_type = (
                     active_generation_custody._VolatileMemoryProfilePlanCoordinationCapsule
                 )
@@ -362,12 +344,7 @@ class MemoryProfileOperationDatabaseFacetTests(
                     str(env.joined.fixture.memory.app_home),
                 ):
                     self.assertNotIn(sensitive, repr(first_snapshot))
-                self.assertEqual(
-                    _read_memory_items(
-                        env.joined, env.lane.participant.provider.provider_plugin_id
-                    ),
-                    ("concurrent-outer-close",),
-                )
+                self._assert_items(env, ("concurrent-outer-close",))
             finally:
                 release_winning_close.set()
                 for thread in (first_thread, second_thread):
@@ -390,14 +367,7 @@ class MemoryProfileOperationDatabaseFacetTests(
             try:
                 env.operation.__enter__()
                 retained_context = env.operation.provider_context
-                self.assertEqual(
-                    retained_context.with_transaction(
-                        lambda database: _retain_memory_item(
-                            database, "recover-concurrent-close-snapshot"
-                        )
-                    ),
-                    1,
-                )
+                self._assert_write(retained_context, "recover-concurrent-close-snapshot")
                 original_freeze = (
                     database_commands._MemoryProfileProviderDatabaseOperation.freeze_and_revoke
                 )
@@ -440,10 +410,7 @@ class MemoryProfileOperationDatabaseFacetTests(
                     retry_thread.start()
                     self.assertTrue(retry_started.wait(timeout=10))
                     retry_finished_before_release = retry_finished.wait(timeout=0.25)
-                    _assert_profile_facet_unavailable(
-                        self,
-                        lambda: retained_context.with_transaction(lambda _database: None),
-                    )
+                    self._assert_context_closed(retained_context)
 
                     release_failing_close.set()
                     for thread in (failing_thread, retry_thread):
@@ -467,16 +434,8 @@ class MemoryProfileOperationDatabaseFacetTests(
                     str(env.joined.fixture.memory.app_home),
                 ):
                     self.assertNotIn(sensitive, repr(recovered_snapshot))
-                _assert_profile_facet_unavailable(
-                    self,
-                    lambda: retained_context.with_transaction(lambda _database: None),
-                )
-                self.assertEqual(
-                    _read_memory_items(
-                        env.joined, env.lane.participant.provider.provider_plugin_id
-                    ),
-                    ("recover-concurrent-close-snapshot",),
-                )
+                self._assert_context_closed(retained_context)
+                self._assert_items(env, ("recover-concurrent-close-snapshot",))
             finally:
                 release_failing_close.set()
                 for thread in (failing_thread, retry_thread):
@@ -575,18 +534,10 @@ class MemoryProfileOperationDatabaseFacetTests(
                     str(env.joined.fixture.memory.app_home),
                 ):
                     self.assertNotIn(sensitive, repr(snapshot))
-                self.assertEqual(
-                    _read_memory_items(
-                        env.joined, env.lane.participant.provider.provider_plugin_id
-                    ),
-                    (),
-                )
+                self._assert_items(env, ())
 
                 retained_context = shared["context"]
-                _assert_profile_facet_unavailable(
-                    self,
-                    lambda: retained_context.with_transaction(lambda _database: None),
-                )
+                self._assert_context_closed(retained_context)
                 _set_exact_authority(env.joined, env.lane.participant, active=False)
                 _set_exact_authority(env.joined, env.lane.participant, active=True)
                 revived_callback_called = False
@@ -642,10 +593,7 @@ class MemoryProfileOperationDatabaseFacetTests(
                 snapshot.sessions[0].outcome,  # type: ignore[union-attr]
                 MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
             )
-            self.assertEqual(
-                _read_memory_items(env.joined, env.lane.participant.provider.provider_plugin_id),
-                (),
-            )
+            self._assert_items(env, ())
 
     def test_task_7_base_exception_preserves_primary_and_rollback_evidence(self) -> None:
         with _single_facet_env() as env:
@@ -667,22 +615,14 @@ class MemoryProfileOperationDatabaseFacetTests(
                 snapshot.sessions[0].outcome,  # type: ignore[union-attr]
                 MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
             )
-            self.assertEqual(
-                _read_memory_items(env.joined, env.lane.participant.provider.provider_plugin_id),
-                (),
-            )
+            self._assert_items(env, ())
 
     def test_observe_grant_revocation_blocks_next_transaction_before_callback(self) -> None:
         with _single_facet_env() as env:
             callback_called = False
             with env.operation:
                 retained_context = env.operation.provider_context
-                self.assertEqual(
-                    retained_context.with_transaction(
-                        lambda database: _retain_memory_item(database, "profile-observe")
-                    ),
-                    1,
-                )
+                self._assert_write(retained_context, "profile-observe")
                 _set_exact_authority(env.joined, env.lane.participant, active=False)
 
                 def forbidden_callback(_database: Any) -> None:
@@ -713,14 +653,8 @@ class MemoryProfileOperationDatabaseFacetTests(
                     ),
                 ),
             )
-            self.assertEqual(
-                _read_memory_items(env.joined, env.lane.participant.provider.provider_plugin_id),
-                ("profile-observe",),
-            )
-            _assert_profile_facet_unavailable(
-                self,
-                lambda: retained_context.with_transaction(lambda _database: None),
-            )
+            self._assert_items(env, ("profile-observe",))
+            self._assert_context_closed(retained_context)
 
     def test_cross_lane_substitution_is_rejected_before_database_open(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -850,12 +784,7 @@ class MemoryProfileOperationDatabaseFacetTests(
                 env.prepared, corpus_binding=_corpus_binding(env.prepared)
             )
             winner.__enter__()
-            self.assertEqual(
-                winner.provider_context.with_transaction(
-                    lambda database: _retain_memory_item(database, "terminal-claim-winner")
-                ),
-                1,
-            )
+            self._assert_write(winner.provider_context, "terminal-claim-winner")
             env.owner._revoke()
 
             loser._entered = True
@@ -867,10 +796,7 @@ class MemoryProfileOperationDatabaseFacetTests(
 
             winner_snapshot = winner.freeze_and_revoke()
             _assert_known_committed_write_snapshot(self, winner_snapshot)
-            self.assertEqual(
-                _read_memory_items(env.joined, env.lane.participant.provider.provider_plugin_id),
-                ("terminal-claim-winner",),
-            )
+            self._assert_items(env, ("terminal-claim-winner",))
 
     def test_facet_close_publishes_frozen_evidence_while_capsule_revoke_pauses(self) -> None:
         with _single_facet_env() as env:
@@ -887,14 +813,7 @@ class MemoryProfileOperationDatabaseFacetTests(
             try:
                 env.operation.__enter__()
                 retained_context = env.operation.provider_context
-                self.assertEqual(
-                    retained_context.with_transaction(
-                        lambda database: _retain_memory_item(
-                            database, "facet-publishes-during-capsule-revoke"
-                        )
-                    ),
-                    1,
-                )
+                self._assert_write(retained_context, "facet-publishes-during-capsule-revoke")
                 database_operation_type = database_commands._MemoryProfileProviderDatabaseOperation
                 original_interrupt = database_operation_type.interrupt_and_revoke
                 capsule_type = (
@@ -973,16 +892,8 @@ class MemoryProfileOperationDatabaseFacetTests(
                 self.assertIs(returned_snapshot, retained_snapshot)
                 _assert_known_committed_write_snapshot(self, lower_snapshots[0])
                 _assert_known_committed_write_snapshot(self, returned_snapshot)
-                self.assertEqual(
-                    _read_memory_items(
-                        env.joined, env.lane.participant.provider.provider_plugin_id
-                    ),
-                    ("facet-publishes-during-capsule-revoke",),
-                )
-                _assert_profile_facet_unavailable(
-                    self,
-                    lambda: retained_context.with_transaction(lambda _database: None),
-                )
+                self._assert_items(env, ("facet-publishes-during-capsule-revoke",))
+                self._assert_context_closed(retained_context)
             finally:
                 release_capsule_publication.set()
                 for thread in (close_thread, owner_thread):
