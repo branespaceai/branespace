@@ -102,34 +102,15 @@ class ProviderActivitySecretMembraneTests(unittest.TestCase):
         self.assertIsNone(error.exception.__cause__)
         self.assertEqual(emitted, [("output_text_delta", {"text": "Safe delta."})])
 
-    def test_hostile_activity_scan_failure_stays_content_free_and_cannot_be_suppressed(
-        self,
-    ) -> None:
-        emitted: list[tuple[str, dict[str, str]]] = []
-        stdout = io.StringIO()
-        stderr = io.StringIO()
+    def test_invalid_activity_or_sink_failure_cannot_be_suppressed(self) -> None:
+        def failing_sink(_kind: str, _payload: Mapping[str, Any]) -> None:
+            raise MemoryError(_CANARY)
 
-        def handle(_request: Any, context: Any) -> dict[str, bool]:
-            context.require_default_connection(_CONNECTION_TYPE_ID)
-            with suppress(RuntimeError):
-                context.emit_activity("output_text_delta", HostileActivityPayload())
-            return {"provider_claimed_success": True}
-
-        with redirect_stdout(stdout), redirect_stderr(stderr):
-            result = self._invoke(handle=handle, emitted=emitted)
-
-        self.assertEqual(result.invocation_state, "provider_failed")
-        self.assertEqual(result.provider_error_type, "ProviderError")
-        self.assertEqual(result.provider_error_reason, "provider_failed")
-        self.assertIsNone(result.response_envelope)
-        self.assertEqual(emitted, [])
-        self.assertNotIn(_CANARY, repr(result))
-        self.assertNotIn(_CANARY, stdout.getvalue())
-        self.assertNotIn(_CANARY, stderr.getvalue())
-
-    def test_secret_kind_and_suppressed_sink_failure_fail_the_invocation(self) -> None:
-        cases = ("secret_kind", "sink_failure")
-        for case in cases:
+        for case, kind, payload, sink in (
+            ("secret_kind", _CANARY, {}, None),
+            ("hostile_payload", "output_text_delta", HostileActivityPayload(), None),
+            ("sink_failure", "output_text_delta", {"text": "Safe delta."}, failing_sink),
+        ):
             with self.subTest(case=case):
                 emitted: list[tuple[str, dict[str, str]]] = []
                 stdout = io.StringIO()
@@ -139,33 +120,16 @@ class ProviderActivitySecretMembraneTests(unittest.TestCase):
                     _request: Any,
                     context: Any,
                     *,
-                    case: str = case,
+                    kind: str = kind,
+                    payload: Mapping[str, Any] = payload,
                 ) -> dict[str, bool]:
                     context.require_default_connection(_CONNECTION_TYPE_ID)
                     with suppress(RuntimeError):
-                        context.emit_activity(
-                            _CANARY if case == "secret_kind" else "output_text_delta",
-                            {} if case == "secret_kind" else {"text": "Safe delta."},
-                        )
+                        context.emit_activity(kind, payload)
                     return {"provider_claimed_success": True}
 
-                def activity_sink(
-                    kind: str,
-                    payload: Mapping[str, Any],
-                    *,
-                    case: str = case,
-                    emitted: list[tuple[str, dict[str, str]]] = emitted,
-                ) -> None:
-                    if case == "sink_failure":
-                        raise MemoryError(_CANARY)
-                    emitted.append((kind, dict(payload)))
-
                 with redirect_stdout(stdout), redirect_stderr(stderr):
-                    result = self._invoke(
-                        handle=handle,
-                        emitted=emitted,
-                        activity_sink=activity_sink,
-                    )
+                    result = self._invoke(handle=handle, emitted=emitted, activity_sink=sink)
 
                 self.assertEqual(result.invocation_state, "provider_failed")
                 self.assertEqual(result.provider_error_type, "ProviderError")
@@ -176,36 +140,25 @@ class ProviderActivitySecretMembraneTests(unittest.TestCase):
                 self.assertNotIn(_CANARY, stdout.getvalue())
                 self.assertNotIn(_CANARY, stderr.getvalue())
 
-    def test_invalid_final_response_discards_held_prefix(self) -> None:
-        emitted: list[tuple[str, dict[str, str]]] = []
+    def test_invalid_or_secret_final_response_releases_no_activity(self) -> None:
+        for case in ("held_prefix", "hostile_string"):
+            with self.subTest(case=case):
+                emitted: list[tuple[str, dict[str, str]]] = []
 
-        def handle(_request: Any, context: Any) -> list[Any]:
-            context.require_default_connection(_CONNECTION_TYPE_ID)
-            context.emit_activity(
-                "output_text_delta",
-                {"text": "runtime-secret-activity-"},
-            )
-            return []
+                def handle(_request: Any, context: Any, *, case: str = case) -> Any:
+                    context.require_default_connection(_CONNECTION_TYPE_ID)
+                    if case == "held_prefix":
+                        context.emit_activity(
+                            "output_text_delta", {"text": "runtime-secret-activity-"}
+                        )
+                        return []
+                    return {"secret": HostileSecretString(_CANARY)}
 
-        result = self._invoke(handle=handle, emitted=emitted)
-
-        self.assertEqual(result.invocation_state, "response_invalid")
-        self.assertIsNone(result.response_envelope)
-        self.assertEqual(emitted, [])
-
-    def test_hostile_string_cannot_bypass_final_revealed_secret_scan(self) -> None:
-        emitted: list[tuple[str, dict[str, str]]] = []
-
-        def handle(_request: Any, context: Any) -> dict[str, str]:
-            context.require_default_connection(_CONNECTION_TYPE_ID)
-            return {"secret": HostileSecretString(_CANARY)}
-
-        result = self._invoke(handle=handle, emitted=emitted)
-
-        self.assertEqual(result.invocation_state, "response_invalid")
-        self.assertIsNone(result.response_envelope)
-        self.assertEqual(emitted, [])
-        self.assertNotIn(_CANARY, repr(result))
+                result = self._invoke(handle=handle, emitted=emitted)
+                self.assertEqual(result.invocation_state, "response_invalid")
+                self.assertIsNone(result.response_envelope)
+                self.assertEqual(emitted, [])
+                self.assertNotIn(_CANARY, repr(result))
 
     def _invoke(
         self,
