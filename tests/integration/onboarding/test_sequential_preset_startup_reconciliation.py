@@ -3,12 +3,11 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.agent_sessions import AgentSessionWorker
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
@@ -21,7 +20,6 @@ from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.onboarding.runtime_reconciliation import (
     reconcile_sequential_preset_computer_selections,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -46,6 +44,7 @@ from tests.integration.agents.runs.composition.test_http_sequential_presets impo
     _seed_default,
     _seed_preset,
 )
+from tests.support.substrate.home import initialized_home
 
 COMPUTER_RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000001"
 COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + "a" * 64)
@@ -56,59 +55,67 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 CORE_PLUGIN_SOURCE_ROOT = REPOSITORY_ROOT / "plugins"
 
 
+def _seed_legacy(connection, revision):
+    return _seed_preset(
+        connection,
+        preset_id=PRESET_ID,
+        document=SequentialAgentRunCompositionPresetDocumentV4(
+            display_name="local qwen3.8 27b mxfp8",
+            agent_provider_id=(
+                "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
+            ),
+            agent_provider_plugin_id="ai.branespace.core.agentic_engine",
+            model_provider_id="ai.branespace.provider.ollama.local",
+            model_provider_plugin_id="ai.branespace.provider.ollama",
+            model_id="qwen3.8:27b-mxfp8",
+            memory_mode="disabled",
+            memory_plugin_id=None,
+            memory_recall_provider_id=None,
+            memory_observe_provider_id=None,
+            memory_scope_id=None,
+            computer_resource_reference=COMPUTER_RESOURCE_REFERENCE,
+            image_generation_provider_id=None,
+            image_generation_provider_plugin_id=None,
+            image_generation_model_id=None,
+            web_search_provider_id=None,
+            web_search_provider_plugin_id=None,
+            web_search_model_id=None,
+        ),
+        revision=revision,
+        timestamp="2026-09-05T10:00:00.000Z",
+    )
+
+
+def _selection_runtime():
+    resolved_references: list[str] = []
+
+    def resolve_selection(*, resource_reference: str, **_kwargs: object):
+        resolved_references.append(resource_reference)
+        return COMPUTER_SELECTION_ID
+
+    runtime = SimpleNamespace(
+        computer_resources=SimpleNamespace(
+            resolve_current_selection_id_for_resource_reference=resolve_selection,
+        )
+    )
+    return runtime, resolved_references
+
+
 class SequentialPresetStartupReconciliationTests(unittest.TestCase):
     def test_live_v4_reference_migrates_default_once_and_second_run_is_idempotent(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(home)
+            home = initialized_home(tmpdir)
             with closing(connect_database(database_path(home))) as connection:
-                legacy = _seed_preset(
-                    connection,
-                    preset_id=PRESET_ID,
-                    document=SequentialAgentRunCompositionPresetDocumentV4(
-                        display_name="local qwen3.8 27b mxfp8",
-                        agent_provider_id=(
-                            "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
-                        ),
-                        agent_provider_plugin_id="ai.branespace.core.agentic_engine",
-                        model_provider_id="ai.branespace.provider.ollama.local",
-                        model_provider_plugin_id="ai.branespace.provider.ollama",
-                        model_id="qwen3.8:27b-mxfp8",
-                        memory_mode="disabled",
-                        memory_plugin_id=None,
-                        memory_recall_provider_id=None,
-                        memory_observe_provider_id=None,
-                        memory_scope_id=None,
-                        computer_resource_reference=COMPUTER_RESOURCE_REFERENCE,
-                        image_generation_provider_id=None,
-                        image_generation_provider_plugin_id=None,
-                        image_generation_model_id=None,
-                        web_search_provider_id=None,
-                        web_search_provider_plugin_id=None,
-                        web_search_model_id=None,
-                    ),
-                    revision="rev_" + "1" * 32,
-                    timestamp="2026-09-05T10:00:00.000Z",
-                )
+                legacy = _seed_legacy(connection, "rev_" + "1" * 32)
                 _seed_default(
                     connection,
                     preset_id=legacy.preset_id,
                     preset_revision=legacy.revision,
                     timestamp="2026-09-05T10:01:00.000Z",
                 )
-            resolved_references: list[str] = []
-
-            def resolve_selection(*, resource_reference: str, **_kwargs: object):
-                resolved_references.append(resource_reference)
-                return COMPUTER_SELECTION_ID
-
-            runtime = SimpleNamespace(
-                computer_resources=SimpleNamespace(
-                    resolve_current_selection_id_for_resource_reference=resolve_selection,
-                )
-            )
+            runtime, resolved_references = _selection_runtime()
 
             self.assertTrue(
                 reconcile_sequential_preset_computer_selections(
@@ -151,9 +158,8 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
         self.assertEqual(default_after_second_run, default_after_migration)
 
     def test_interrupted_v4_turn_is_migrated_before_worker_dispatch_resumes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(home)
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as owners:
+            home = initialized_home(tmpdir)
             base = create_agent_run_composition_preset(
                 home=home,
                 display_name="Companion profile",
@@ -167,39 +173,13 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
                 preset_id_factory=lambda: BASE_PRESET_ID,
             ).preset
             with closing(connect_database(database_path(home))) as connection:
-                legacy = _seed_preset(
-                    connection,
-                    preset_id=PRESET_ID,
-                    document=SequentialAgentRunCompositionPresetDocumentV4(
-                        display_name="local qwen3.8 27b mxfp8",
-                        agent_provider_id=(
-                            "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
-                        ),
-                        agent_provider_plugin_id="ai.branespace.core.agentic_engine",
-                        model_provider_id="ai.branespace.provider.ollama.local",
-                        model_provider_plugin_id="ai.branespace.provider.ollama",
-                        model_id="qwen3.8:27b-mxfp8",
-                        memory_mode="disabled",
-                        memory_plugin_id=None,
-                        memory_recall_provider_id=None,
-                        memory_observe_provider_id=None,
-                        memory_scope_id=None,
-                        computer_resource_reference=COMPUTER_RESOURCE_REFERENCE,
-                        image_generation_provider_id=None,
-                        image_generation_provider_plugin_id=None,
-                        image_generation_model_id=None,
-                        web_search_provider_id=None,
-                        web_search_provider_plugin_id=None,
-                        web_search_model_id=None,
-                    ),
-                    revision="rev_" + "3" * 32,
-                    timestamp="2026-09-05T10:00:00.000Z",
-                )
+                legacy = _seed_legacy(connection, "rev_" + "3" * 32)
 
             service = AgentSessionService(
                 app_home=home,
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
             )
+            owners.callback(service.close)
             session = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope="test:startup-reconciliation",
@@ -242,17 +222,7 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
             claimed = service.claim_next_turn(generation_id=new_worker_generation_id())
             self.assertIsNotNone(claimed)
 
-            resolved_references: list[str] = []
-
-            def resolve_selection(*, resource_reference: str, **_kwargs: object):
-                resolved_references.append(resource_reference)
-                return COMPUTER_SELECTION_ID
-
-            runtime = SimpleNamespace(
-                computer_resources=SimpleNamespace(
-                    resolve_current_selection_id_for_resource_reference=resolve_selection,
-                )
-            )
+            runtime, resolved_references = _selection_runtime()
             self.assertFalse(
                 reconcile_sequential_preset_computer_selections(
                     home=home,
