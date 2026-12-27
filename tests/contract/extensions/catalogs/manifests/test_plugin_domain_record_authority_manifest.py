@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST,
@@ -60,73 +61,54 @@ class PluginDomainRecordAuthorityManifestTests(unittest.TestCase):
         self.assertIsNone(manifest.domain_record_authority)
         self.assertNotIn("domain_record_authority", manifest_contract_payload(manifest))
 
+    @contextmanager
+    def _invalid(self, case: str, data: dict[str, object]):
+        with self.subTest(case=case):
+            yield data
+            with self.assertRaises(PluginManifestValidationError):
+                PluginManifest.from_source_mapping(data)
+
     def test_declaration_and_modes_are_closed_and_local_mode_is_the_default(self) -> None:
-        cases = (
-            (
-                "unknown declaration field",
-                lambda data: data["domain_record_authority"].update({"backend": "postgres"}),
-            ),
-            (
-                "external default",
-                lambda data: data["domain_record_authority"].update({"default_mode": "remote"}),
-            ),
-            (
-                "local provider fields",
-                lambda data: data["domain_record_authority"]["modes"][0].update(
-                    {"provider_id": "fixture.local", "connection_type_id": "fixture.database"}
-                ),
-            ),
-        )
-        for label, mutate in cases:
-            with self.subTest(label=label):
-                data = _manifest_data()
-                mutate(data)
-                with self.assertRaises(PluginManifestValidationError):
-                    PluginManifest.from_source_mapping(data)
+        with self._invalid("unknown declaration field", _manifest_data()) as data:
+            data["domain_record_authority"]["backend"] = "postgres"
+        with self._invalid("external default", _manifest_data()) as data:
+            data["domain_record_authority"]["default_mode"] = "remote"
+        with self._invalid("local provider fields", _manifest_data()) as data:
+            data["domain_record_authority"]["modes"][0].update(
+                provider_id="fixture.local", connection_type_id="fixture.database"
+            )
 
     def test_selector_is_required_closed_exact_enum_without_schema_default(self) -> None:
-        cases = (
-            lambda schema: schema.update({"required": []}),
-            lambda schema: schema["properties"]["storage_mode"].update(
-                {"enum": ["local", "remote", "other"]}
-            ),
-            lambda schema: schema["properties"]["storage_mode"].update({"default": "local"}),
-            lambda schema: schema.update({"additionalProperties": True}),
-        )
-        for mutate in cases:
-            data = _manifest_data()
-            mutate(data["settings_schema"])
-            with self.assertRaises(PluginManifestValidationError):
-                PluginManifest.from_source_mapping(data)
+        with self._invalid("optional selector", _manifest_data()) as data:
+            data["settings_schema"]["required"] = []
+        with self._invalid("unknown mode", _manifest_data()) as data:
+            data["settings_schema"]["properties"]["storage_mode"]["enum"] = [
+                "local",
+                "remote",
+                "other",
+            ]
+        with self._invalid("schema default", _manifest_data()) as data:
+            data["settings_schema"]["properties"]["storage_mode"]["default"] = "local"
+        with self._invalid("open schema", _manifest_data()) as data:
+            data["settings_schema"]["additionalProperties"] = True
 
     def test_external_mode_requires_records_runtime_and_matching_connection_role(self) -> None:
-        cases = (
-            lambda data: data.update({"domain_record_types": []}),
-            lambda data: data.update({"runtime_artifacts": []}),
-            lambda data: data.update({"connection_types": []}),
-            lambda data: data["connection_types"][0].update(
-                {"advertised_roles": ["domain.records.external_authority.v1"]}
-            ),
-        )
-        for mutate in cases:
-            data = _manifest_data()
-            mutate(data)
-            with self.assertRaises(PluginManifestValidationError):
-                PluginManifest.from_source_mapping(data)
+        for field in ("domain_record_types", "runtime_artifacts", "connection_types"):
+            with self._invalid(field, _manifest_data()) as data:
+                data[field] = []
+        with self._invalid("wrong connection role", _manifest_data()) as data:
+            data["connection_types"][0]["advertised_roles"] = [
+                "domain.records.external_authority.v1"
+            ]
 
     def test_external_provider_contract_identity_and_high_risk_are_exact(self) -> None:
-        cases = (
-            lambda provided: provided.update({"risk_class": "medium"}),
-            lambda provided: provided["contract_references"][0].update(
-                {"contract_digest": "sha256:" + "9" * 64}
-            ),
-            lambda provided: provided.update({"contract_references": []}),
-        )
-        for mutate in cases:
-            data = _manifest_data()
-            mutate(data["capabilities"]["provides"][0])
-            with self.assertRaises(PluginManifestValidationError):
-                PluginManifest.from_source_mapping(data)
+        with self._invalid("medium risk", _manifest_data()) as data:
+            data["capabilities"]["provides"][0]["risk_class"] = "medium"
+        with self._invalid("wrong digest", _manifest_data()) as data:
+            reference = data["capabilities"]["provides"][0]["contract_references"][0]
+            reference["contract_digest"] = "sha256:" + "9" * 64
+        with self._invalid("missing reference", _manifest_data()) as data:
+            data["capabilities"]["provides"][0]["contract_references"] = []
 
     def test_external_provider_ids_are_unique_across_modes(self) -> None:
         data = _manifest_data()
@@ -154,25 +136,19 @@ class PluginDomainRecordAuthorityManifestTests(unittest.TestCase):
         self.assertEqual(mode.provider_id, "fixture.records.local")
         self.assertIsNone(mode.connection_type_id)
 
-        cases = (
-            lambda candidate: candidate["capabilities"].update({"provides": []}),
-            lambda candidate: candidate["capabilities"]["provides"][0].update(
-                {"risk_class": "medium"}
-            ),
-            lambda candidate: candidate["capabilities"]["provides"][0]["contract_references"][
-                0
-            ].update({"contract_digest": "sha256:" + "f" * 64}),
-            lambda candidate: candidate["domain_record_authority"]["modes"][0].update(
-                {"provider_id": "ai.branespace.fixture.records"}
-            ),
-            lambda candidate: candidate.update({"runtime_artifacts": []}),
-        )
-        for mutate in cases:
-            with self.subTest(mutate=mutate):
-                candidate = _plugin_local_manifest_data()
-                mutate(candidate)
-                with self.assertRaises(PluginManifestValidationError):
-                    PluginManifest.from_source_mapping(candidate)
+        with self._invalid("missing capability", _plugin_local_manifest_data()) as data:
+            data["capabilities"]["provides"] = []
+        with self._invalid("medium risk", _plugin_local_manifest_data()) as data:
+            data["capabilities"]["provides"][0]["risk_class"] = "medium"
+        with self._invalid("wrong digest", _plugin_local_manifest_data()) as data:
+            reference = data["capabilities"]["provides"][0]["contract_references"][0]
+            reference["contract_digest"] = "sha256:" + "f" * 64
+        with self._invalid("wrong provider", _plugin_local_manifest_data()) as data:
+            data["domain_record_authority"]["modes"][0]["provider_id"] = (
+                "ai.branespace.fixture.records"
+            )
+        with self._invalid("missing runtime", _plugin_local_manifest_data()) as data:
+            data["runtime_artifacts"] = []
 
 
 def _manifest_data() -> dict[str, object]:
