@@ -90,14 +90,20 @@ def apply_proof(
     )
 
 
+def _registry(**options) -> InMemoryWebShellPresenterRegistry:
+    return InMemoryWebShellPresenterRegistry(
+        host_generation_id=HOST_GENERATION_ID,
+        shell_origin=SHELL_ORIGIN,
+        actor_id=ACTOR_ID,
+        authority_scope=AUTHORITY_SCOPE,
+        **options,
+    )
+
+
 class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
-        self.registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
+        self.registry = _registry(
             handoff_code=HANDOFF_CODE,
             monotonic_now=lambda: 1.0,
             utc_now=self.clock,
@@ -178,11 +184,7 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
         )
 
         vector_clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
-        vector_registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
+        vector_registry = _registry(
             handoff_code=HANDOFF_CODE,
             monotonic_now=lambda: 1.0,
             utc_now=vector_clock,
@@ -312,11 +314,7 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
     ) -> None:
         clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
         validator = Mock(return_value=True)
-        registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
+        registry = _registry(
             create_initial_handoff=False,
             utc_now=clock,
             binding_authority_validator=validator,
@@ -375,11 +373,7 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
             )
         )
         clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
-        registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
+        registry = _registry(
             handoff_code=HANDOFF_CODE,
             monotonic_now=lambda: 1.0,
             utc_now=clock,
@@ -491,11 +485,7 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
     def test_binding_read_outage_cannot_authorize_an_approval_or_extend_expiry(self) -> None:
         clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
         validator = Mock(return_value=True)
-        registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
+        registry = _registry(
             create_initial_handoff=False,
             utc_now=clock,
             random_bytes=lambda count: SESSION_KEY_BYTES[:count],
@@ -548,11 +538,7 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
                     raise RuntimeError("test reader timed out")
             return True
 
-        registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
+        registry = _registry(
             create_initial_handoff=False,
             binding_authority_validator=validator,
         )
@@ -615,11 +601,7 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
                     raise RuntimeError("test reader timed out")
             return True
 
-        registry = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
+        registry = _registry(
             create_initial_handoff=False,
             binding_authority_validator=validator,
             utc_now=clock,
