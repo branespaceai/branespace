@@ -48,6 +48,7 @@ from tests.support.agents.runs.session_service import (
     managed_session_service,
 )
 from tests.support.extensions.http_plugins import write_manifest
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_ID = "ai.branespace.fixture.provider"
 HTTP_ORIGIN = "local.http"
@@ -467,12 +468,6 @@ class PluginCommandAdmissionTests(unittest.TestCase):
             event_types(app_home),
             initialization_events + ("kernel.plugin.activation.succeeded",),
         )
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def install_lifecycle_record(
