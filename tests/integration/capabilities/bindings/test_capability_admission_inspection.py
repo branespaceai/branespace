@@ -54,6 +54,7 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
+    activate_diagnostic_providers,
     activate_probe,
     event_types,
     grant_and_revoke_permission_gate,
@@ -62,11 +63,9 @@ from tests.support.capabilities.admission import (
     high_risk_inputs,
     initialized_permission_gate_home,
     lifecycle_states,
-    many_provider_plugin_id,
     remove_canonical_grant_projection,
     write_broken_runtime_fixture,
     write_caller_fixture,
-    write_many_provider_fixtures,
     write_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
@@ -547,17 +546,10 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
             total_provider_count = EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT + 5
-            provider_ids = write_many_provider_fixtures(
-                plugin_source_root,
-                total_provider_count,
-            )
             write_caller_fixture(plugin_source_root)
-            for index in range(total_provider_count):
-                install_enable_activate_plugin(
-                    app_home,
-                    many_provider_plugin_id(index),
-                    plugin_source_root,
-                )
+            provider_ids = activate_diagnostic_providers(
+                app_home, plugin_source_root, total_provider_count
+            )
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
 
             result = _inspect(
@@ -570,6 +562,8 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             self.assertTrue(result.admission_available)
             self.assertEqual(result.admission_state, "not_routed")
             self.assertEqual(result.route_state, "ambiguous")
+            self.assertTrue(result.caller_active)
+            self.assertTrue(result.caller_declares_capability)
             self.assertEqual(result.provider_count, total_provider_count)
             self.assertEqual(len(result.providers), EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT)
             self.assertEqual(result.provider_omitted_count, 5)

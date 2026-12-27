@@ -27,11 +27,10 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
+    activate_diagnostic_providers,
     event_types,
     lifecycle_states,
-    many_provider_plugin_id,
     write_broken_runtime_fixture,
-    write_many_provider_fixtures,
     write_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_once, write_manifest
@@ -182,16 +181,9 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
             total_provider_count = EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT + 5
-            provider_ids = write_many_provider_fixtures(
-                plugin_source_root,
-                total_provider_count,
+            provider_ids = activate_diagnostic_providers(
+                app_home, plugin_source_root, total_provider_count
             )
-            for index in range(total_provider_count):
-                install_enable_activate_once(
-                    app_home,
-                    many_provider_plugin_id(index),
-                    plugin_source_root,
-                )
 
             result = inspect_capability_route(
                 home=app_home,

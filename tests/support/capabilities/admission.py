@@ -3,6 +3,12 @@ from __future__ import annotations
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -186,23 +192,26 @@ def plugin_lifecycle_rows(app_home: Path) -> tuple[dict[str, object], ...]:
     return tuple(dict(row) for row in rows)
 
 
-def write_many_provider_fixtures(source_root: Path, total_provider_count: int) -> tuple[str, ...]:
-    provider_ids = tuple(many_provider_id(index) for index in range(total_provider_count))
-    for index, provider_id in enumerate(provider_ids):
-        write_provider_fixture(
-            source_root,
-            many_provider_plugin_id(index),
-            provider_id,
-        )
+def activate_diagnostic_providers(home: Path, source: Path, count: int) -> tuple[str, ...]:
+    plugin_ids = tuple(f"ai.branespace.fixture.many_provider_{i:03d}" for i in range(count))
+    provider_ids = tuple(f"{plugin_id}.default" for plugin_id in plugin_ids)
+    for plugin_id, provider_id in zip(plugin_ids, provider_ids, strict=True):
+        write_provider_fixture(source, plugin_id, provider_id)
+
+    # Share only the storage selection. Each command still opens its own session.
+    with select_core_storage(home) as selected:
+        config = selected.plugin_configuration_storage()
+        runtime = selected.conversation_storage()
+        for plugin_id in plugin_ids:
+            args = dict(home=home, plugin_id=plugin_id, command_origin=LOCAL_CLI_COMMAND_ORIGIN)
+            install_plugin(**args, plugin_source_roots=(source,), storage_provider=config)
+            enable_plugin(**args, storage_provider=config)
+            result = activate_plugin(
+                **args, plugin_source_roots=(source,), storage_provider=runtime
+            )
+            if not result.activated:
+                raise AssertionError(f"{plugin_id}: {result.failure_code}")
     return provider_ids
-
-
-def many_provider_plugin_id(index: int) -> str:
-    return f"ai.branespace.fixture.many_provider_{index:03d}"
-
-
-def many_provider_id(index: int) -> str:
-    return f"ai.branespace.fixture.many_provider_{index:03d}.default"
 
 
 def write_provider_fixture(
