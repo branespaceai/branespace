@@ -39,11 +39,9 @@ from branespace.kernel.domain.memory.memory_operations import (
     MemoryProviderDatabaseMode,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
-from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.memory.providers.provider_database import (
     FixtureProvider,
     MemoryDatabaseFacetFixture,
-    _write_json,
 )
 
 _MEMORY_SCOPE_DIGEST = "sha256:" + ("c" * 64)
@@ -298,7 +296,21 @@ def _revectorization_route(suffix: str):
         tempfile.TemporaryDirectory() as tmpdir,
         MemoryDatabaseFacetFixture(Path(tmpdir)) as fixture,
     ):
-        provider = _add_revectorization_provider(fixture, suffix)
+        provider = fixture.install_provider(
+            FixtureProvider(
+                plugin_id=f"ai.branespace.fixture.memory_revectorization_{suffix}",
+                provider_id=f"fixture.memory_revectorization_{suffix}.revectorize",
+                plugin_dir=fixture.plugin_root / f"memory-revectorization-{suffix}",
+                marker_path=fixture.root / f"handler-revectorization-{suffix}-called",
+            ),
+            capability_name=MEMORY_REVECTORIZE_CAPABILITY_NAME,
+            contract={
+                "steward_plugin_id": MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
+                "contract_id": MEMORY_REVECTORIZE_CONTRACT_ID,
+                "contract_digest": MEMORY_REVECTORIZE_CONTRACT_DIGEST,
+            },
+            handler_error="database custody must not invoke the provider handler",
+        )
         yield fixture, fixture.mount(), provider
 
 
@@ -327,72 +339,6 @@ def _prepare_revectorization_pin(
         memory_scope_digest=_MEMORY_SCOPE_DIGEST,
         operation_nonce=_OPERATION_NONCE,
         read_purpose=purpose,
-    )
-
-
-def _add_revectorization_provider(
-    fixture: MemoryDatabaseFacetFixture,
-    suffix: str,
-) -> FixtureProvider:
-    plugin_id = f"ai.branespace.fixture.memory_revectorization_{suffix}"
-    provider_id = f"fixture.memory_revectorization_{suffix}.revectorize"
-    plugin_dir = fixture.plugin_root / f"memory-revectorization-{suffix}"
-    plugin_dir.mkdir()
-    marker_path = fixture.root / f"handler-revectorization-{suffix}-called"
-    (plugin_dir / "runtime.py").write_text(
-        f"""
-from pathlib import Path
-
-MARKER = Path({str(marker_path)!r})
-
-def handle(_request, _provider_context):
-    MARKER.write_text("called", encoding="utf-8")
-    raise AssertionError("database custody must not invoke the provider handler")
-
-def register(context):
-    context.provide_capability(
-        provider_id={provider_id!r},
-        capability_name={MEMORY_REVECTORIZE_CAPABILITY_NAME!r},
-        risk_class="high",
-        handler=handle,
-    )
-    context.declare_provider_contract(
-        provider_id={provider_id!r},
-        steward_plugin_id={MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID!r},
-        contract_id={MEMORY_REVECTORIZE_CONTRACT_ID!r},
-        contract_digest={MEMORY_REVECTORIZE_CONTRACT_DIGEST!r},
-    )
-""".strip(),
-        encoding="utf-8",
-    )
-    reference = {
-        "steward_plugin_id": MEMORY_REVECTORIZE_CONTRACT_STEWARD_PLUGIN_ID,
-        "contract_id": MEMORY_REVECTORIZE_CONTRACT_ID,
-        "contract_digest": MEMORY_REVECTORIZE_CONTRACT_DIGEST,
-    }
-    manifest = base_manifest_data(
-        plugin_id=plugin_id,
-        plugin_type="provider",
-        entrypoints={"python": "runtime:register"},
-        capabilities={
-            "provides": [
-                {
-                    "name": MEMORY_REVECTORIZE_CAPABILITY_NAME,
-                    "risk_class": "high",
-                    "contract_references": [reference],
-                }
-            ],
-            "requires": [],
-        },
-    )
-    manifest["runtime_artifacts"] = ["runtime.py"]
-    _write_json(plugin_dir / "plugin.json", manifest)
-    fixture._install_enable_activate(plugin_id)
-    return FixtureProvider(
-        plugin_id=plugin_id,
-        provider_id=provider_id,
-        plugin_dir=plugin_dir,
-        marker_path=marker_path,
     )
 
 

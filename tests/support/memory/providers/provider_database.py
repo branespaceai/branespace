@@ -44,6 +44,8 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
+from tests.support.plugins.lifecycle import runtime_manifest_data
+from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -81,29 +83,54 @@ class MemoryDatabaseFacetFixture:
         _write_json(steward_dir / "plugin.json", steward_manifest)
 
     def add_provider(self, suffix: str) -> FixtureProvider:
-        plugin_id = f"ai.branespace.fixture.memory_{suffix}"
-        provider_id = f"fixture.memory_{suffix}.observe"
-        plugin_dir = self.plugin_root / f"memory-{suffix}"
-        plugin_dir.mkdir()
-        marker_path = self.root / f"handler-{suffix}-called"
-        (plugin_dir / "runtime.py").write_text(
-            _runtime_source(
-                provider_id=provider_id,
-                marker_path=marker_path,
+        return self.install_provider(
+            FixtureProvider(
+                plugin_id=f"ai.branespace.fixture.memory_{suffix}",
+                provider_id=f"fixture.memory_{suffix}.observe",
+                plugin_dir=self.plugin_root / f"memory-{suffix}",
+                marker_path=self.root / f"handler-{suffix}-called",
             ),
+            capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
+            contract={
+                "steward_plugin_id": MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID,
+                "contract_id": MEMORY_OBSERVE_CONTRACT_ID,
+                "contract_digest": MEMORY_OBSERVE_CONTRACT_DIGEST,
+            },
+            handler_error="Task 7 must not invoke the provider handler",
+        )
+
+    def install_provider(
+        self,
+        provider: FixtureProvider,
+        *,
+        capability_name: str,
+        contract: dict[str, str],
+        handler_error: str,
+    ) -> FixtureProvider:
+        provider.plugin_dir.mkdir()
+        (provider.plugin_dir / "runtime.py").write_text(
+            _runtime_source(provider, capability_name, contract, handler_error),
             encoding="utf-8",
         )
-        _write_json(
-            plugin_dir / "plugin.json",
-            _provider_manifest(plugin_id=plugin_id),
+        manifest = runtime_manifest_data(
+            plugin_id=provider.plugin_id,
+            plugin_type="provider",
+            entrypoints={"python": "runtime:register"},
+            capabilities={
+                "provides": [
+                    {
+                        "name": capability_name,
+                        "risk_class": "high",
+                        "contract_references": [contract],
+                    }
+                ],
+                "requires": [],
+            },
+            runtime_artifacts=["runtime.py"],
         )
-        self._install_enable_activate(plugin_id)
-        return FixtureProvider(
-            plugin_id=plugin_id,
-            provider_id=provider_id,
-            plugin_dir=plugin_dir,
-            marker_path=marker_path,
-        )
+        _write_json(provider.plugin_dir / "plugin.json", manifest)
+        self._install_enable_activate(provider.plugin_id)
+        return provider
 
     def mount(self):
         mounted = load_and_mount_plugin_runtime(
@@ -175,40 +202,6 @@ def _provider_fixture(suffix: str):
 def _mounted_provider(suffix: str):
     with _provider_fixture(suffix) as (fixture, provider):
         yield fixture, fixture.mount(), provider
-
-
-def _provider_manifest(*, plugin_id: str) -> dict[str, Any]:
-    return {
-        "id": plugin_id,
-        "name": plugin_id,
-        "version": "0.1.0",
-        "type": "provider",
-        "entrypoints": {"python": "runtime:register"},
-        "capabilities": {
-            "provides": [
-                {
-                    "name": MEMORY_OBSERVE_CAPABILITY_NAME,
-                    "risk_class": "high",
-                    "contract_references": [
-                        {
-                            "steward_plugin_id": (MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID),
-                            "contract_id": MEMORY_OBSERVE_CONTRACT_ID,
-                            "contract_digest": MEMORY_OBSERVE_CONTRACT_DIGEST,
-                        }
-                    ],
-                }
-            ],
-            "requires": [],
-        },
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "runtime_artifacts": ["runtime.py"],
-        "settings_schema": {},
-    }
 
 
 def _drift_memory_contract_package(fixture: MemoryDatabaseFacetFixture) -> None:
@@ -356,37 +349,35 @@ def _profile_currentness(
     )
 
 
-def _runtime_source(*, provider_id: str, marker_path: Path) -> str:
+def _runtime_source(
+    provider: FixtureProvider,
+    capability_name: str,
+    contract: dict[str, str],
+    handler_error: str,
+) -> str:
     return f"""
 from pathlib import Path
 
-MARKER = Path({str(marker_path)!r})
+MARKER = Path({str(provider.marker_path)!r})
 
 def handle(_request, _provider_context):
     MARKER.write_text("called", encoding="utf-8")
-    raise AssertionError("Task 7 must not invoke the provider handler")
+    raise AssertionError({json.dumps(handler_error)})
 
 def register(context):
     context.provide_capability(
-        provider_id={provider_id!r},
-        capability_name={MEMORY_OBSERVE_CAPABILITY_NAME!r},
+        provider_id={provider.provider_id!r},
+        capability_name={capability_name!r},
         risk_class="high",
         handler=handle,
     )
     context.declare_provider_contract(
-        provider_id={provider_id!r},
-        steward_plugin_id={MEMORY_OBSERVE_CONTRACT_STEWARD_PLUGIN_ID!r},
-        contract_id={MEMORY_OBSERVE_CONTRACT_ID!r},
-        contract_digest={MEMORY_OBSERVE_CONTRACT_DIGEST!r},
+        provider_id={provider.provider_id!r},
+        steward_plugin_id={contract["steward_plugin_id"]!r},
+        contract_id={contract["contract_id"]!r},
+        contract_digest={contract["contract_digest"]!r},
     )
 """.strip()
-
-
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
 
 
 def selected_corpus_binding(
