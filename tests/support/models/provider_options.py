@@ -171,14 +171,9 @@ def _build_fixture(
             include_owned_connection=authority_connection_type_id == CONNECTION_TYPE_ID,
         ),
     )
-    if resolver_source is None:
-        resolver_source = _runtime_resolver_source(
-            resolver_body=resolver_body or _resolver_body(),
-            query_log_path=query_log_path,
-            scope_log_path=scope_log_path,
-            import_threading=import_threading,
-        )
-    elif not resolver_is_complete_source:
+    if resolver_source is None or not resolver_is_complete_source:
+        if resolver_source is None:
+            resolver_source = resolver_body or _resolver_body()
         resolver_source = _runtime_resolver_source(
             resolver_body=resolver_source,
             query_log_path=query_log_path,
@@ -238,6 +233,17 @@ def _build_fixture(
     )
 
 
+def _contract_reference(capability_name: str) -> dict[str, str]:
+    embedding = capability_name == MODEL_EMBED_CAPABILITY_NAME
+    return {
+        "steward_plugin_id": "ai.branespace.core.models",
+        "contract_id": "model.embed.v1" if embedding else "model.infer.v1",
+        "contract_digest": MODEL_EMBED_CONTRACT_DIGEST
+        if embedding
+        else MODEL_INFER_CONTRACT_DIGEST,
+    }
+
+
 def _provider_runtime_source(
     *,
     capability_name: str,
@@ -245,30 +251,11 @@ def _provider_runtime_source(
     provider_call_log_path: Path,
     resolver_source: str,
 ) -> str:
-    contract_digest = (
-        MODEL_EMBED_CONTRACT_DIGEST
+    contract = _contract_reference(capability_name)
+    authority_method = (
+        "declare_model_embedding_authority"
         if capability_name == MODEL_EMBED_CAPABILITY_NAME
-        else MODEL_INFER_CONTRACT_DIGEST
-    )
-    contract_id = (
-        "model.embed.v1" if capability_name == MODEL_EMBED_CAPABILITY_NAME else "model.infer.v1"
-    )
-    authority_declaration = (
-        "    context.declare_model_embedding_authority(\n"
-        f"        provider_id={PROVIDER_ID!r},\n"
-        "        provider_class='deterministic_test',\n"
-        "        data_egress_class='none',\n"
-        f"        connection_type_id={connection_type_id!r},\n"
-        "    )"
-        if capability_name == MODEL_EMBED_CAPABILITY_NAME
-        else (
-            "    context.declare_model_inference_authority(\n"
-            f"        provider_id={PROVIDER_ID!r},\n"
-            "        provider_class='deterministic_test',\n"
-            "        data_egress_class='none',\n"
-            f"        connection_type_id={connection_type_id!r},\n"
-            "    )"
-        )
+        else "declare_model_inference_authority"
     )
     return f"""from __future__ import annotations
 
@@ -316,11 +303,16 @@ def register(context):
     )
     context.declare_provider_contract(
         provider_id=PROVIDER_ID,
-        steward_plugin_id="ai.branespace.core.models",
-        contract_id={contract_id!r},
-        contract_digest={contract_digest!r},
+        steward_plugin_id="{contract["steward_plugin_id"]}",
+        contract_id={contract["contract_id"]!r},
+        contract_digest={contract["contract_digest"]!r},
     )
-{authority_declaration}
+    context.{authority_method}(
+        provider_id={PROVIDER_ID!r},
+        provider_class='deterministic_test',
+        data_egress_class='none',
+        connection_type_id={connection_type_id!r},
+    )
     context.declare_model_provider_options(
         provider_id=PROVIDER_ID,
         resolver=resolve_options,
@@ -381,14 +373,6 @@ def _provider_manifest(
     capability_name: str,
     include_owned_connection: bool,
 ) -> dict[str, Any]:
-    contract_id = (
-        "model.embed.v1" if capability_name == MODEL_EMBED_CAPABILITY_NAME else "model.infer.v1"
-    )
-    contract_digest = (
-        MODEL_EMBED_CONTRACT_DIGEST
-        if capability_name == MODEL_EMBED_CAPABILITY_NAME
-        else MODEL_INFER_CONTRACT_DIGEST
-    )
     manifest = _base_manifest(
         plugin_id=PROVIDER_PLUGIN_ID,
         plugin_type="model_provider",
@@ -398,13 +382,7 @@ def _provider_manifest(
                 {
                     "name": capability_name,
                     "risk_class": "high",
-                    "contract_references": [
-                        {
-                            "steward_plugin_id": "ai.branespace.core.models",
-                            "contract_id": contract_id,
-                            "contract_digest": contract_digest,
-                        }
-                    ],
+                    "contract_references": [_contract_reference(capability_name)],
                 }
             ],
             "requires": [],
@@ -419,14 +397,6 @@ def _provider_manifest(
 
 
 def _caller_manifest(capability_name: str) -> dict[str, Any]:
-    contract_id = (
-        "model.embed.v1" if capability_name == MODEL_EMBED_CAPABILITY_NAME else "model.infer.v1"
-    )
-    contract_digest = (
-        MODEL_EMBED_CONTRACT_DIGEST
-        if capability_name == MODEL_EMBED_CAPABILITY_NAME
-        else MODEL_INFER_CONTRACT_DIGEST
-    )
     return _base_manifest(
         plugin_id=CALLER_PLUGIN_ID,
         plugin_type="feature",
@@ -435,16 +405,7 @@ def _caller_manifest(capability_name: str) -> dict[str, Any]:
             "provides": [],
             "requires": [capability_name],
             "contract_requirements": [
-                {
-                    "name": capability_name,
-                    "accepts": [
-                        {
-                            "steward_plugin_id": "ai.branespace.core.models",
-                            "contract_id": contract_id,
-                            "contract_digest": contract_digest,
-                        }
-                    ],
-                }
+                {"name": capability_name, "accepts": [_contract_reference(capability_name)]}
             ],
         },
     )
