@@ -26,9 +26,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.kernel.domain.governance.http_command_authority import (
-    LocalHttpCommandAuthorityDecision,
-)
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
     StatusCheck,
@@ -51,7 +48,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.settings_sch
     PluginSettingsReplaceRequest,
     PluginSettingsResponse,
 )
-from tests.support.http.fakes import StaticStatusService
+from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 from tests.support.memory.providers.plugin import (
     MEMORY_SETTINGS_PLUGIN_ID,
     install_enable_activate,
@@ -122,14 +119,15 @@ class HttpPluginSettingsSchemaTests(unittest.TestCase):
 
 
 class HttpPluginSettingsRouteTests(unittest.TestCase):
+    def _client(self, service, *, verifier=...):
+        app = create_plugin_settings_route_app(service=service, verifier=verifier)
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        return client
+
     def test_bearer_authority_precedes_malformed_body_path_and_service_work(self) -> None:
         service = FakePluginSettingsService()
-        client = TestClient(
-            create_plugin_settings_route_app(
-                service=service,
-                verifier=FakeAuthorityVerifier(allowed=False),
-            )
-        )
+        client = self._client(service, verifier=FakeAuthorityVerifier(allowed=False))
 
         put = client.put(
             "/api/v1/plugin-settings/%20private-sentinel%20",
@@ -152,7 +150,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
     def test_successful_replace_read_and_list_share_the_semantic_snapshot(self) -> None:
         snapshot = plugin_settings_projection()
         service = FakePluginSettingsService(snapshot=snapshot)
-        client = TestClient(create_plugin_settings_route_app(service=service))
+        client = self._client(service)
 
         replaced = client.put(
             PATH,
@@ -186,11 +184,14 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
 
     def test_replace_needs_no_idempotency_header_and_does_not_forward_one(self) -> None:
         service = FakePluginSettingsService()
-        response = TestClient(create_plugin_settings_route_app(service=service)).put(
-            PATH,
-            headers={**AUTHORIZATION, "Idempotency-Key": "must-not-be-consumed"},
-            json={"expected_revision": "revision-1", "settings": SETTINGS},
-        )
+        verifier = FakeAuthorityVerifier()
+        with patch.object(verifier, "idempotency_key_collides_with_authority") as collision:
+            response = self._client(service, verifier=verifier).put(
+                PATH,
+                headers={**AUTHORIZATION, "Idempotency-Key": "must-not-be-consumed"},
+                json={"expected_revision": "revision-1", "settings": SETTINGS},
+            )
+        collision.assert_not_called()
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertNotIn("idempotency", repr(service.calls).lower())
@@ -210,7 +211,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
             new_callable=AsyncMock,
             side_effect=invoke,
         ) as run_in_threadpool:
-            response = TestClient(create_plugin_settings_route_app(service=service)).put(
+            response = self._client(service).put(
                 PATH,
                 headers=AUTHORIZATION,
                 json={"expected_revision": None, "settings": SETTINGS},
@@ -225,7 +226,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
 
     def test_strict_body_rejections_are_sanitized_and_no_store(self) -> None:
         service = FakePluginSettingsService()
-        client = TestClient(create_plugin_settings_route_app(service=service))
+        client = self._client(service)
 
         for body in (
             {"settings": SETTINGS},
@@ -242,7 +243,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
 
     def test_shared_request_validation_errors_remain_no_store(self) -> None:
         service = FakePluginSettingsService()
-        client = TestClient(create_plugin_settings_route_app(service=service))
+        client = self._client(service)
 
         malformed = client.put(
             PATH,
@@ -265,12 +266,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
 
     def test_list_limit_is_bounded_only_after_bearer_authority(self) -> None:
         service = FakePluginSettingsService()
-        unauthorized = TestClient(
-            create_plugin_settings_route_app(
-                service=service,
-                verifier=FakeAuthorityVerifier(allowed=False),
-            )
-        ).get(
+        unauthorized = self._client(service, verifier=FakeAuthorityVerifier(allowed=False)).get(
             "/api/v1/plugin-settings?limit=private-sentinel&limit=2",
             headers=AUTHORIZATION,
         )
@@ -279,7 +275,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
         self.assertNotIn("private-sentinel", unauthorized.text)
         self.assertEqual(service.calls, [])
 
-        client = TestClient(create_plugin_settings_route_app(service=service))
+        client = self._client(service)
         for query in ("limit=0", "limit=101", "limit=1.5", "limit=1&limit=2"):
             with self.subTest(query=query):
                 response = client.get(
@@ -299,7 +295,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
 
     def test_authenticated_malformed_plugin_id_is_a_validation_rejection(self) -> None:
         service = FakePluginSettingsService()
-        client = TestClient(create_plugin_settings_route_app(service=service))
+        client = self._client(service)
 
         for method in ("get", "put"):
             with self.subTest(method=method):
@@ -332,7 +328,7 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
         for operation, error, expected_status in cases:
             with self.subTest(operation=operation, error=type(error).__name__):
                 service = FakePluginSettingsService(errors={operation: error})
-                client = TestClient(create_plugin_settings_route_app(service=service))
+                client = self._client(service)
                 if operation == "get":
                     response = client.get(PATH, headers=AUTHORIZATION)
                 elif operation == "list":
@@ -348,10 +344,8 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
                 self.assertNotIn("private-sentinel", response.text)
 
     def test_missing_verifier_and_service_are_no_store_unavailable_rejections(self) -> None:
-        missing_verifier = TestClient(
-            create_plugin_settings_route_app(service=None, verifier=None)
-        ).get("/api/v1/plugin-settings")
-        missing_service = TestClient(create_plugin_settings_route_app(service=None)).get(
+        missing_verifier = self._client(None, verifier=None).get("/api/v1/plugin-settings")
+        missing_service = self._client(None).get(
             "/api/v1/plugin-settings",
             headers=AUTHORIZATION,
         )
@@ -556,32 +550,6 @@ def create_plugin_settings_route_app(
             plugin_settings_service=service,
         )
     )
-
-
-class FakeAuthorityVerifier:
-    def __init__(
-        self,
-        *,
-        allowed: bool = True,
-        authority_scope: str | None = "local-node:test",
-    ) -> None:
-        self._allowed = allowed
-        self._authority_scope = authority_scope
-
-    @property
-    def authority_scope(self) -> str:
-        return "local-node:test"
-
-    def verify(
-        self,
-        *,
-        authorization_header: str | None,
-    ) -> LocalHttpCommandAuthorityDecision:
-        return LocalHttpCommandAuthorityDecision(
-            allowed=self._allowed,
-            reason="allowed" if self._allowed else "invalid authority",
-            authority_scope=self._authority_scope,
-        )
 
 
 class FakePluginSettingsService:
