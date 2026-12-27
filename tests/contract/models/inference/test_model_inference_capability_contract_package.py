@@ -338,50 +338,26 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
 
     def test_response_stop_reason_usage_and_provider_trace_mutation_matrix(self) -> None:
         base = _response_payload(full=True)
-        cases = [
-            DifferentialCase(
-                f"response.stop_reason.{reason}",
-                _replace_path(base, ("stop_reason",), reason),
-                True,
+
+        def field_case(label, field, value, accepted):
+            return DifferentialCase(
+                f"response.{field}.{label}", _replace_path(base, (field,), value), accepted
             )
+
+        cases = [
+            field_case(reason, "stop_reason", reason, True)
             for reason in ("complete", "max_output_tokens", "provider_stopped")
         ]
         cases.extend(
             (
-                DifferentialCase(
-                    "response.stop_reason.empty",
-                    _replace_path(base, ("stop_reason",), ""),
-                    False,
-                ),
-                DifferentialCase(
-                    "response.stop_reason.unknown",
-                    _replace_path(base, ("stop_reason",), "tool_call"),
-                    False,
-                ),
-                DifferentialCase(
-                    "response.usage.empty",
-                    _replace_path(base, ("usage",), {}),
-                    True,
-                ),
-                DifferentialCase(
-                    "response.usage.extra",
-                    _replace_path(base, ("usage",), {"tokens": 1}),
-                    False,
-                ),
+                field_case("empty", "stop_reason", "", False),
+                field_case("unknown", "stop_reason", "tool_call", False),
+                field_case("empty", "usage", {}, True),
+                field_case("extra", "usage", {"tokens": 1}, False),
                 DifferentialCase("response.provider_trace.complete", base, True),
-                DifferentialCase(
-                    "response.provider_trace.empty",
-                    _replace_path(base, ("provider_trace",), {}),
-                    False,
-                ),
-                DifferentialCase(
-                    "response.provider_trace.extra",
-                    _replace_path(
-                        base,
-                        ("provider_trace",),
-                        {**_provider_trace(), "model_id": "model.one"},
-                    ),
-                    False,
+                field_case("empty", "provider_trace", {}, False),
+                field_case(
+                    "extra", "provider_trace", {**_provider_trace(), "model_id": "model.one"}, False
                 ),
             )
         )
@@ -541,94 +517,61 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
             ("response.output.type", ("output", 0, "type")),
             ("response.stop_reason", ("stop_reason",)),
         )
-        request_cases: list[DifferentialCase] = []
-        response_cases: list[DifferentialCase] = []
 
-        for code_point in VALID_UNICODE_SCALAR_BOUNDARIES:
-            scalar = chr(code_point)
-            code_label = f"U+{code_point:04X}"
-            request_cases.extend(
-                DifferentialCase(
-                    f"{label}.{code_label}",
-                    _replace_path(request_base, path, scalar),
-                    True,
-                )
-                for label, path in request_free_form_fields
-            )
-            request_cases.extend(
-                DifferentialCase(
-                    f"{label}.{code_label}",
-                    _replace_path(request_base, path, scalar),
-                    False,
-                )
-                for label, path in request_constant_fields
-            )
-            response_cases.extend(
-                DifferentialCase(
-                    f"{label}.{code_label}",
-                    _replace_path(response_base, path, scalar),
-                    True,
-                )
-                for label, path in response_free_form_fields
-            )
-            response_cases.extend(
-                DifferentialCase(
-                    f"{label}.{code_label}",
-                    _replace_path(response_base, path, scalar),
-                    False,
-                )
-                for label, path in response_constant_fields
-            )
+        def boundary_cases(base, free_form_fields, constant_fields):
+            for code_point in VALID_UNICODE_SCALAR_BOUNDARIES:
+                scalar = chr(code_point)
+                for label, path in free_form_fields:
+                    yield DifferentialCase(
+                        f"{label}.U+{code_point:04X}", _replace_path(base, path, scalar), True
+                    )
+                for label, path in constant_fields:
+                    yield DifferentialCase(
+                        f"{label}.U+{code_point:04X}", _replace_path(base, path, scalar), False
+                    )
 
-        for code_point in INVALID_SURROGATE_BOUNDARIES:
-            surrogate = "left" + chr(code_point) + "right"
-            code_label = f"U+{code_point:04X}"
-            request_cases.extend(
-                DifferentialCase(
-                    f"{label}.{code_label}",
-                    _replace_path(request_base, path, surrogate),
-                    False,
-                )
-                for label, path in (*request_free_form_fields, *request_constant_fields)
-            )
-            response_cases.extend(
-                DifferentialCase(
-                    f"{label}.{code_label}",
-                    _replace_path(response_base, path, surrogate),
-                    False,
-                )
-                for label, path in (*response_free_form_fields, *response_constant_fields)
-            )
+            for code_point in INVALID_SURROGATE_BOUNDARIES:
+                surrogate = "left" + chr(code_point) + "right"
+                for label, path in (*free_form_fields, *constant_fields):
+                    yield DifferentialCase(
+                        f"{label}.U+{code_point:04X}", _replace_path(base, path, surrogate), False
+                    )
 
         self._assert_differential_cases(
             schema=self.package.request_schema,
             validator=validate_model_infer_request_payload,
-            cases=request_cases,
+            cases=boundary_cases(request_base, request_free_form_fields, request_constant_fields),
         )
         self._assert_differential_cases(
             schema=self.package.response_schema,
             validator=validate_model_infer_response_payload,
-            cases=response_cases,
+            cases=boundary_cases(
+                response_base, response_free_form_fields, response_constant_fields
+            ),
         )
 
     def test_boolean_integer_and_large_integer_mutation_matrix(self) -> None:
         request_base = _request_payload(full=True)
         response_base = _response_payload(full=True)
-        request_cases = [
-            DifferentialCase(
-                f"request.schema_version.{name}",
-                _replace_path(request_base, ("schema_version",), value),
-                accepted,
-            )
-            for name, value, accepted in (
-                ("false", False, False),
-                ("true", True, False),
-                ("zero", 0, False),
-                ("one", 1, True),
-                ("two", 2, False),
-                ("large", 2**4096, False),
-            )
-        ]
+
+        def version_cases(prefix, base):
+            return [
+                DifferentialCase(
+                    f"{prefix}.schema_version.{name}",
+                    _replace_path(base, ("schema_version",), value),
+                    accepted,
+                )
+                for name, value, accepted in (
+                    ("false", False, False),
+                    ("true", True, False),
+                    ("zero", 0, False),
+                    ("one", 1, True),
+                    ("two", 2, False),
+                    ("large", 2**4096, False),
+                )
+            ]
+
+        request_cases = version_cases("request", request_base)
         request_cases.extend(
             DifferentialCase(
                 f"request.generation.max_output_tokens.{name}",
@@ -647,21 +590,6 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
                 ("large", 2**4096, True),
             )
         )
-        response_cases = [
-            DifferentialCase(
-                f"response.schema_version.{name}",
-                _replace_path(response_base, ("schema_version",), value),
-                accepted,
-            )
-            for name, value, accepted in (
-                ("false", False, False),
-                ("true", True, False),
-                ("zero", 0, False),
-                ("one", 1, True),
-                ("two", 2, False),
-                ("large", 2**4096, False),
-            )
-        ]
 
         self._assert_differential_cases(
             schema=self.package.request_schema,
@@ -671,7 +599,7 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
         self._assert_differential_cases(
             schema=self.package.response_schema,
             validator=validate_model_infer_response_payload,
-            cases=response_cases,
+            cases=version_cases("response", response_base),
         )
 
     def test_all_instance_budget_dimensions_are_orthogonal_at_exact_boundaries(self) -> None:
