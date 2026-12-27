@@ -138,10 +138,7 @@ class HttpDomainRecordTests(unittest.TestCase):
             "settings_revision": None,
             "scope_digest": "sha256:" + "e" * 64,
         }
-        common = {
-            "declaring_plugin_id": "ai.example.item",
-            "record_type_id": "example.item.v1",
-            "declaration_digest": "sha256:" + "a" * 64,
+        common = _item_identity() | {
             "record_id": endpoint.record_id,
             "expected_authority": expected,
         }
@@ -205,13 +202,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         response = TestClient(_route_app(endpoint)).post(
             "/api/v1/domain-records/create",
             headers=AUTHORIZATION | {"Idempotency-Key": action_id},
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "record_type_id": "example.item.v1",
-                "declaration_digest": "sha256:" + "a" * 64,
-                "action_id": action_id,
-                "document": {"title": "Private value"},
-            },
+            json=_create_body(action_id),
         )
 
         self.assertEqual(response.status_code, 201, response.text)
@@ -240,12 +231,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         response = TestClient(_route_app(endpoint)).post(
             "/api/v1/domain-records/query",
             headers=AUTHORIZATION,
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "record_type_id": "example.item.v1",
-                "declaration_digest": "sha256:" + "a" * 64,
-                "limit": 50,
-            },
+            json=_item_identity() | {"limit": 50},
         )
 
         self.assertEqual(response.status_code, 200, response.text)
@@ -258,12 +244,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         response = TestClient(_route_app(endpoint)).post(
             "/api/v1/domain-records/read",
             headers=AUTHORIZATION,
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "record_type_id": "example.item.v1",
-                "declaration_digest": "sha256:" + "a" * 64,
-                "record_id": endpoint.record_id,
-            },
+            json=_item_identity() | {"record_id": endpoint.record_id},
         )
 
         self.assertEqual(response.status_code, 200, response.text)
@@ -275,13 +256,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         response = TestClient(_route_app(endpoint)).post(
             "/api/v1/domain-records/create",
             headers=AUTHORIZATION | {"Idempotency-Key": str(uuid.uuid4())},
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "record_type_id": "example.item.v1",
-                "declaration_digest": "sha256:" + "a" * 64,
-                "action_id": str(uuid.uuid4()),
-                "document": {"title": "Private value"},
-            },
+            json=_create_body(str(uuid.uuid4())),
         )
 
         self.assertEqual(response.status_code, 422, response.text)
@@ -386,13 +361,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         response = TestClient(_route_app(endpoint)).post(
             "/api/v1/domain-records/create",
             headers=AUTHORIZATION | {"Idempotency-Key": action_id},
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "record_type_id": "example.item.v1",
-                "declaration_digest": "sha256:" + "a" * 64,
-                "action_id": action_id,
-                "document": {"title": "Private value"},
-            },
+            json=_create_body(action_id),
         )
 
         self.assertEqual(response.status_code, 503, response.text)
@@ -441,13 +410,7 @@ class HttpDomainRecordTests(unittest.TestCase):
         response = TestClient(_route_app(endpoint)).post(
             "/api/v1/domain-records/create",
             headers=AUTHORIZATION | {"Idempotency-Key": action_id},
-            json={
-                "declaring_plugin_id": "ai.example.item",
-                "record_type_id": "example.item.v1",
-                "declaration_digest": "sha256:" + "a" * 64,
-                "action_id": action_id,
-                "document": {"title": "Private value"},
-            },
+            json=_create_body(action_id),
         )
 
         self.assertEqual(response.status_code, 503, response.text)
@@ -463,6 +426,18 @@ class HttpDomainRecordTests(unittest.TestCase):
             },
         )
         self.assertNotIn("invalid-correlation", response.text)
+
+
+def _item_identity() -> dict[str, str]:
+    return {
+        "declaring_plugin_id": "ai.example.item",
+        "record_type_id": "example.item.v1",
+        "declaration_digest": "sha256:" + "a" * 64,
+    }
+
+
+def _create_body(action_id: str) -> dict[str, object]:
+    return {**_item_identity(), "action_id": action_id, "document": {"title": "Private value"}}
 
 
 def _route_app(endpoint: object, *, allowed: bool = True) -> object:
