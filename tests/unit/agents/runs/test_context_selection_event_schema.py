@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import unittest
 
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
@@ -75,25 +74,20 @@ class ContextSelectionEventSchemaTests(unittest.TestCase):
         self.assertEqual(payload["selected_turns"], [])
         self.assertFalse(payload["truncated"])
 
-    def test_accepts_retired_artifact_profiles_for_historical_event_readback(self) -> None:
+    def test_preserves_closed_selection_for_retired_artifact_and_function_tool_profiles(
+        self,
+    ) -> None:
         for profile in (
             AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
             AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_CONTEXTUAL_EXECUTION_PROFILE,
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         ):
             with self.subTest(profile=profile):
                 value = valid_context_selection_payload()
                 value["execution_profile"] = profile
-
-                payload = context_selection_event_payload(value)
-
-                self.assertEqual(payload["execution_profile"], profile)
-
-    def test_function_tool_profiles_preserve_the_exact_closed_selection_contract(self):
-        for profile in (FUNCTION_TOOLS_PROFILE, CONTEXTUAL_FUNCTION_TOOLS_PROFILE):
-            with self.subTest(profile=profile):
-                value = valid_context_selection_payload()
-                value["execution_profile"] = profile
                 result = context_selection_event_payload(value)
+                self.assertEqual(result["execution_profile"], profile)
                 self.assertEqual(result["schema_id"], AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID)
                 self.assertEqual(
                     result["selection_contract_digest"], CONVERSATION_HISTORY_SELECTION_DIGEST
@@ -104,23 +98,18 @@ class ContextSelectionEventSchemaTests(unittest.TestCase):
                     context_selection_event_payload(value)
 
     def test_rejects_unknown_or_content_bearing_fields_at_every_level(self) -> None:
-        invalid_values = []
-        top_prompt = valid_context_selection_payload()
-        top_prompt["prompt"] = "private conversation text"
-        invalid_values.append(top_prompt)
-        top_secret = valid_context_selection_payload()
-        top_secret["agent_provider_id"] = "sk-private-marker"
-        invalid_values.append(top_secret)
-        pair_text = valid_context_selection_payload()
-        pair_text["selected_turns"][0]["text"] = "private conversation text"
-        invalid_values.append(pair_text)
-        pair_secret = valid_context_selection_payload()
-        pair_secret["selected_turns"][0]["api_key"] = "sk-private-marker"
-        invalid_values.append(pair_secret)
-
-        for value in invalid_values:
-            with self.subTest(value=value), self.assertRaises(AgentSessionTurnValidationError):
-                context_selection_event_payload(value)
+        for level, field, content in (
+            ("event", "prompt", "private conversation text"),
+            ("event", "agent_provider_id", "sk-private-marker"),
+            ("turn", "text", "private conversation text"),
+            ("turn", "api_key", "sk-private-marker"),
+        ):
+            with self.subTest(level=level, field=field):
+                value = valid_context_selection_payload()
+                target = value if level == "event" else value["selected_turns"][0]
+                target[field] = content
+                with self.assertRaises(AgentSessionTurnValidationError):
+                    context_selection_event_payload(value)
 
     def test_rejects_wrong_schema_literals_and_exact_json_types(self) -> None:
         mutations = (
@@ -139,32 +128,20 @@ class ContextSelectionEventSchemaTests(unittest.TestCase):
                     context_selection_event_payload(value)
 
     def test_rejects_noncontiguous_duplicate_or_out_of_order_pair_metadata(self) -> None:
-        invalid_values = []
-        position_gap = valid_context_selection_payload(pair_count=2)
-        position_gap["selected_turns"][1]["position"] = 3
-        invalid_values.append(position_gap)
-        duplicate_turn = valid_context_selection_payload(pair_count=2)
-        duplicate_turn["selected_turns"][1]["turn_id"] = duplicate_turn["selected_turns"][0][
-            "turn_id"
-        ]
-        invalid_values.append(duplicate_turn)
-        duplicate_message = valid_context_selection_payload(pair_count=2)
-        duplicate_message["selected_turns"][1]["submitted_message_id"] = duplicate_message[
-            "selected_turns"
-        ][0]["output_message_id"]
-        invalid_values.append(duplicate_message)
-        out_of_order = valid_context_selection_payload(pair_count=2)
-        out_of_order["selected_turns"][1]["accepted_event_sequence"] = 1
-        invalid_values.append(out_of_order)
-        at_watermark = valid_context_selection_payload()
-        at_watermark["selected_turns"][0]["accepted_event_sequence"] = at_watermark[
-            "candidate_watermark"
-        ]
-        invalid_values.append(at_watermark)
-
-        for value in invalid_values:
-            with self.subTest(value=value), self.assertRaises(AgentSessionTurnValidationError):
-                context_selection_event_payload(value)
+        single = valid_context_selection_payload()
+        first = single["selected_turns"][0]
+        for case, count, field, replacement in (
+            ("position gap", 2, "position", 3),
+            ("duplicate turn", 2, "turn_id", first["turn_id"]),
+            ("duplicate message", 2, "submitted_message_id", first["output_message_id"]),
+            ("out of order", 2, "accepted_event_sequence", 1),
+            ("at watermark", 1, "accepted_event_sequence", single["candidate_watermark"]),
+        ):
+            with self.subTest(case=case):
+                value = valid_context_selection_payload(pair_count=count)
+                value["selected_turns"][-1][field] = replacement
+                with self.assertRaises(AgentSessionTurnValidationError):
+                    context_selection_event_payload(value)
 
     def test_complete_coverage_has_no_turn_character_or_object_budget(self):
         value = valid_context_selection_payload(pair_count=205)
@@ -230,19 +207,17 @@ def valid_context_selection_payload(*, pair_count: int = 1) -> dict[str, object]
                 "turn_text_characters": 40,
             }
         )
-    return copy.deepcopy(
-        {
-            "turn_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
-            "conversation_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
-            "execution_profile": AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
-            "agent_provider_id": "ai.example.agent.default",
-            "agent_provider_plugin_id": "ai.example.agent",
-            "candidate_watermark": pair_count + 10,
-            "selection_contract_digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
-            "truncated": False,
-            "selected_turns": pairs,
-        }
-    )
+    return {
+        "turn_id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        "conversation_id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        "execution_profile": AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
+        "agent_provider_id": "ai.example.agent.default",
+        "agent_provider_plugin_id": "ai.example.agent",
+        "candidate_watermark": pair_count + 10,
+        "selection_contract_digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
+        "truncated": False,
+        "selected_turns": pairs,
+    }
 
 
 if __name__ == "__main__":
