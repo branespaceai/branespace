@@ -143,24 +143,31 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         self.assertNotIn("Stop this process", output.getvalue())
         activation.assert_not_called()
 
-    def test_only_planned_exit_replaces_core_with_same_listener_lifetime_and_no_new_pairing(self):
-        first = Mock()
-        first.process.poll.return_value = 75
-        second = Mock()
-        second.process.poll.return_value = 0
-        calls, cleanup, output = self.run_generations([first, second])
-        self.assertEqual(len(calls), 2)
-        initial, replacement = (call.kwargs for call in calls)
-        self.assertIs(initial["listener"], replacement["listener"])
-        self.assertEqual(initial["supervisor_lifetime_id"], replacement["supervisor_lifetime_id"])
-        self.assertTrue(initial["issue_initial_pairing"])
-        self.assertFalse(replacement["issue_initial_pairing"])
-        self.assertFalse(initial["listener_already_active"])
-        self.assertTrue(replacement["listener_already_active"])
-        self.assertTrue(initial["development_mode"])
-        self.assertEqual(output.count("Trusted Web Shell launch URL:"), 1)
-        self.assertIn("/?session=fixture#branespace_handoff=", output)
-        self.assertEqual(cleanup[:2], [[first], [second]])
+    def test_restarts_pair_once_but_only_operator_restart_renews_lifetime(self):
+        for restart, exit_code, compare_lifetime in (
+            ("planned", 75, self.assertEqual),
+            ("operator", 76, self.assertNotEqual),
+        ):
+            with self.subTest(restart=restart, exit_code=exit_code):
+                first, second = Mock(), Mock()
+                first.process.poll.return_value = exit_code
+                second.process.poll.return_value = 0
+                calls, cleanup, output = self.run_generations([first, second])
+                self.assertEqual(len(calls), 2)
+                initial, replacement = (call.kwargs for call in calls)
+                self.assertIs(initial["listener"], replacement["listener"])
+                self.assertEqual(initial["installation_id"], replacement["installation_id"])
+                compare_lifetime(
+                    initial["supervisor_lifetime_id"], replacement["supervisor_lifetime_id"]
+                )
+                self.assertTrue(initial["issue_initial_pairing"])
+                self.assertFalse(replacement["issue_initial_pairing"])
+                self.assertFalse(initial["listener_already_active"])
+                self.assertTrue(replacement["listener_already_active"])
+                self.assertTrue(initial["development_mode"])
+                self.assertEqual(output.count("Trusted Web Shell launch URL:"), 1)
+                self.assertIn("/?session=fixture#branespace_handoff=", output)
+                self.assertEqual(cleanup[:2], [[first], [second]])
 
     def test_unexpected_exit_does_not_restart(self):
         child = Mock()
@@ -194,21 +201,6 @@ class DevelopmentSupervisorTests(unittest.TestCase):
                 self.assertIn("Trusted Web Shell launch URL:", output)
                 self.assertIn("browser could not be opened", self.errors.getvalue())
                 self.assertNotIn("sensitive-launch-detail", self.errors.getvalue())
-
-    def test_operator_restart_replaces_lifetime_without_listener_or_pairing_change(self):
-        first, second = Mock(), Mock()
-        first.process.poll.return_value = 76
-        second.process.poll.return_value = 0
-        calls, cleanup, output = self.run_generations([first, second])
-        initial, replacement = (call.kwargs for call in calls)
-        self.assertNotEqual(
-            initial["supervisor_lifetime_id"], replacement["supervisor_lifetime_id"]
-        )
-        self.assertIs(initial["listener"], replacement["listener"])
-        self.assertEqual(initial["installation_id"], replacement["installation_id"])
-        self.assertFalse(replacement["issue_initial_pairing"])
-        self.assertEqual(output.count("Trusted Web Shell launch URL:"), 1)
-        self.assertEqual(cleanup[:2], [[first], [second]])
 
     def test_stop_during_readiness_cleans_up_and_does_not_report_startup_failure(self):
         child = Mock()
