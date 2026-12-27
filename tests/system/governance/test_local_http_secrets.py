@@ -47,7 +47,7 @@ from tests.support.connections.fixtures import (
     LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
     PLUGIN_SOURCE_ROOTS,
-    activate_openai_plugin,
+    active_openai_home,
     connection_rows,
     initialized_home,
     read_events,
@@ -116,9 +116,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
     def test_duplicate_onboarding_with_different_secret_value_does_not_call_vault_again(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
             kwargs = onboard_kwargs(app_home, vault=vault, display_name="OpenAI")
 
@@ -141,9 +139,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
 
     def test_onboarding_conflicts_when_non_secret_shape_changes(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
             first = onboard_connection_from_local_http(
@@ -310,9 +306,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
     def test_onboarding_secret_bearing_settings_are_rejected_before_idempotency(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
             with self.assertRaisesRegex(
@@ -336,9 +330,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
     def test_onboarding_invalid_explicit_secret_ref_is_rejected_before_idempotency(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
             with self.assertRaisesRegex(ConnectionCommandError, "secret ref must use"):
@@ -359,9 +351,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
     def test_onboarding_invalid_secret_value_requirement_is_rejected_before_idempotency(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
             with self.assertRaisesRegex(

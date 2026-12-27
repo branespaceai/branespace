@@ -39,7 +39,7 @@ from tests.support.connections.fixtures import (
     LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
     PLUGIN_SOURCE_ROOTS,
-    activate_openai_plugin,
+    active_openai_home,
     connection_rows,
     initialized_home,
     read_events,
@@ -49,10 +49,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 class LocalHttpConnectionCommandTests(unittest.TestCase):
     def test_create_connection_reserves_idempotency_and_records_local_http_origin(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-
+        with active_openai_home() as app_home:
             result = create_connection_from_local_http(
                 storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
@@ -80,9 +77,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
         self.assertEqual(rows[0]["command_name"], CONNECTION_CREATE_COMMAND)
 
     def test_duplicate_create_does_not_create_second_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             kwargs = create_kwargs(app_home, display_name="OpenAI from HTTP")
 
             first = create_connection_from_local_http(**kwargs)
@@ -99,10 +94,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
         self.assertEqual(len(created_events), 1)
 
     def test_same_key_different_non_secret_shape_conflicts_without_second_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-
+        with active_openai_home() as app_home:
             first = create_connection_from_local_http(
                 **create_kwargs(app_home, display_name="OpenAI personal")
             )
@@ -122,10 +114,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
     def test_secret_bearing_settings_are_rejected_before_idempotency_reservation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-
+        with active_openai_home() as app_home:
             with self.assertRaisesRegex(
                 ConnectionCommandError,
                 "settings must be a non-secret JSON object",
@@ -148,10 +137,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
     def test_raw_secret_refs_are_rejected_before_idempotency_reservation(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-
+        with active_openai_home() as app_home:
             with self.assertRaisesRegex(
                 ConnectionCommandError,
                 "secret ref must use",
@@ -174,9 +160,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
     def test_update_disable_delete_and_default_commands_complete_with_local_http_origins(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             created = create_connection_from_local_http(
                 **create_kwargs(app_home, idempotency_key="create-1", display_name="OpenAI")
             )
@@ -301,10 +285,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
 
     def test_stale_completion_propagates_without_claiming_connection_success(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-
+        with active_openai_home() as app_home:
             with (
                 patch(
                     "branespace.app.services.governance.local_access.http_connections.commands."
