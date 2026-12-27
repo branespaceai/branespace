@@ -133,23 +133,25 @@ class BranespaceCliTests(LocalCliTestCase):
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
             base_args = _authority_args("grant", app_home, plugin_source_root)
 
-            first_code, first_stdout, first_stderr = self.run_cli(base_args)
-            second_code, second_stdout, second_stderr = self.run_cli(base_args)
-
-            self.assertEqual(first_code, 0, first_stdout + first_stderr)
-            self.assertEqual(first_stderr, "")
-            self.assertEqual(first_stdout.splitlines()[0], "Model authority grant: active")
-            self.assertIn("already_granted: no", first_stdout)
-            self.assertIn("reactivated: no", first_stdout)
-            self.assertNotIn("grant_found:", first_stdout)
-            self.assertNotIn("already_revoked:", first_stdout)
-            self.assertEqual(second_code, 0, second_stdout + second_stderr)
-            self.assertEqual(second_stderr, "")
-            self.assertEqual(second_stdout.splitlines()[0], "Model authority grant: active")
-            self.assertIn("already_granted: yes", second_stdout)
-            self.assertIn("reactivated: no", second_stdout)
-            self.assertNotIn("grant_found:", second_stdout)
-            self.assertNotIn("already_revoked:", second_stdout)
+            for already_granted in ("no", "yes"):
+                with self.subTest(already_granted=already_granted):
+                    stdout = self.assert_cli_success(base_args)
+                    self.assertIn(f"already_granted: {already_granted}", stdout)
+                    self.assertIn("reactivated: no", stdout)
+                    self.assertEqual(stdout.splitlines()[0], "Model authority grant: active")
+                    self.assertIn(
+                        "authority_scope_schema_id: model.infer.authority_scope.v1",
+                        stdout,
+                    )
+                    self.assertRegex(stdout, r"(?m)^authority_scope_digest: sha256:[0-9a-f]{64}$")
+                    self.assertNotIn("authority_scope:", stdout)
+                    self.assertNotIn("secret", stdout.lower())
+                    self.assertNotIn("connection_id", stdout)
+                    self.assertNotIn("prompt", stdout.lower())
+                    self.assertNotIn("output_text", stdout)
+                    self.assertNotIn("{", stdout)
+                    self.assertNotIn("grant_found:", stdout)
+                    self.assertNotIn("already_revoked:", stdout)
 
     def test_model_inference_authority_revoke_blocks_future_invocation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -228,29 +230,6 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertNotIn("authority_scope:", stderr)
             self.assertNotIn("secret", stderr.lower())
             self.assertNotIn("connection_id", stderr)
-
-    def test_model_inference_authority_output_omits_raw_scope_and_secret_wording(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-
-            stdout = self.assert_cli_success(_authority_args("grant", app_home, plugin_source_root))
-
-            self.assertEqual(stdout.splitlines()[0], "Model authority grant: active")
-            self.assertIn(
-                "authority_scope_schema_id: model.infer.authority_scope.v1",
-                stdout,
-            )
-            self.assertRegex(stdout, r"(?m)^authority_scope_digest: sha256:[0-9a-f]{64}$")
-            self.assertNotIn("authority_scope:", stdout)
-            self.assertNotIn("secret", stdout.lower())
-            self.assertNotIn("connection_id", stdout)
-            self.assertNotIn("prompt", stdout.lower())
-            self.assertNotIn("output_text", stdout)
-            self.assertNotIn("{", stdout)
-            self.assertNotIn("grant_found:", stdout)
-            self.assertNotIn("already_revoked:", stdout)
 
     def test_model_inference_authority_parser_errors_do_not_echo_forbidden_values(
         self,
