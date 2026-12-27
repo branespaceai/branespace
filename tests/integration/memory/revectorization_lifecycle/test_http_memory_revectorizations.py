@@ -281,20 +281,19 @@ class HttpMemoryRevectorizationTests(unittest.TestCase):
         def start():
             return client.post(PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=_start_body())
 
-        endpoint.fail = True
-        response = start()
+        def assert_unavailable(response):
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertNotIn("private", response.text.lower())
 
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.headers["cache-control"], "no-store")
+        endpoint.fail = True
+        assert_unavailable(start())
         self.assertEqual(endpoint.calls[0][0], "start")
 
         endpoint.fail = False
         object.__setattr__(endpoint.start_projection, "result_state", "PRIVATE_UNKNOWN")
         object.__setattr__(endpoint.start_projection, "result_reason", "PRIVATE_REASON")
-        invalid_projection = start()
-        self.assertEqual(invalid_projection.status_code, 503)
-        self.assertEqual(invalid_projection.headers["cache-control"], "no-store")
-        self.assertNotIn("PRIVATE", invalid_projection.text)
+        assert_unavailable(start())
 
         endpoint.start_projection = _start_projection(
             result_state="unavailable",
@@ -322,10 +321,8 @@ class HttpMemoryRevectorizationTests(unittest.TestCase):
             f"{PATH}/{JOB_ID}",
             headers=AUTHORIZATION,
         )
-        for private_response in (private_start, private_cancel, private_status):
-            self.assertEqual(private_response.status_code, 503)
-            self.assertEqual(private_response.headers["cache-control"], "no-store")
-            self.assertNotIn("PRIVATE", private_response.text)
+        for response in (private_start, private_cancel, private_status):
+            assert_unavailable(response)
         self.assertEqual(
             [name for name, _ in endpoint.calls], ["start", "start", "start", "cancel", "status"]
         )
