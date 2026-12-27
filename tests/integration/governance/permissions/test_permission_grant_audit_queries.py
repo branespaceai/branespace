@@ -117,6 +117,41 @@ class PermissionGrantAuditPayloadTests(unittest.TestCase):
         self.assertNotIn("secret-never-print", str(raised.exception))
 
 
+def _grant_both(app_home):
+    grant_permission(**command_args(app_home))
+    grant_permission(
+        **command_args(app_home, caller_plugin_id="core.mail", capability_name="network.send")
+    )
+
+
+def _append_grant(events, **extra):
+    return events.append(
+        event_type=PERMISSION_GRANTED_EVENT_TYPE,
+        actor_id="grant-user",
+        source=PERMISSION_EVENT_SOURCE,
+        payload={
+            "caller_plugin_id": "core.chat",
+            "capability_name": "filesystem.write",
+            "risk_class": "high",
+            **extra,
+        },
+    )
+
+
+def _append_invalid_revocation(events):
+    return events.append(
+        event_type=PERMISSION_REVOKED_EVENT_TYPE,
+        actor_id="revoke-user",
+        source=PERMISSION_EVENT_SOURCE,
+        payload={
+            "caller_plugin_id": "core.chat",
+            "capability_name": "filesystem.write",
+            "risk_class": "high",
+            "note": "never-print-this",
+        },
+    )
+
+
 class PermissionGrantAuditQueryTests(unittest.TestCase):
     def test_lists_grant_revoke_and_regrant_history_in_ledger_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -154,12 +189,7 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
     def test_audit_query_filters_valid_entries_by_caller_and_capability(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(**command_args(app_home))
-            grant_permission(
-                **command_args(
-                    app_home, caller_plugin_id="core.mail", capability_name="network.send"
-                )
-            )
+            _grant_both(app_home)
 
             result = list_permission_grant_audit_entries(
                 home=app_home,
@@ -176,12 +206,7 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
     def test_audit_query_applies_limit_after_valid_entry_filters(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            grant_permission(**command_args(app_home))
-            grant_permission(
-                **command_args(
-                    app_home, caller_plugin_id="core.mail", capability_name="network.send"
-                )
-            )
+            _grant_both(app_home)
 
             result = list_permission_grant_audit_entries(
                 home=app_home,
@@ -203,27 +228,8 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
                 event_store = SQLiteEventStore(connection)
-                event_store.append(
-                    event_type=PERMISSION_GRANTED_EVENT_TYPE,
-                    actor_id="grant-user",
-                    source=PERMISSION_EVENT_SOURCE,
-                    payload={
-                        "caller_plugin_id": "core.chat",
-                        "capability_name": "filesystem.write",
-                        "risk_class": "high",
-                    },
-                )
-                event_store.append(
-                    event_type=PERMISSION_REVOKED_EVENT_TYPE,
-                    actor_id="revoke-user",
-                    source=PERMISSION_EVENT_SOURCE,
-                    payload={
-                        "caller_plugin_id": "core.chat",
-                        "capability_name": "filesystem.write",
-                        "risk_class": "high",
-                        "note": "never-print-this",
-                    },
-                )
+                _append_grant(event_store)
+                _append_invalid_revocation(event_store)
 
             result = list_permission_grant_audit_entries(
                 home=app_home,
@@ -277,16 +283,7 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
                 events = SQLiteEventStore(connection)
                 with SQLiteUnitOfWork(connection).transaction():
                     for _ in range(10_001):
-                        events.append(
-                            event_type=PERMISSION_GRANTED_EVENT_TYPE,
-                            actor_id="grant-user",
-                            source=PERMISSION_EVENT_SOURCE,
-                            payload={
-                                "caller_plugin_id": "core.chat",
-                                "capability_name": "filesystem.write",
-                                "risk_class": "high",
-                            },
-                        )
+                        _append_grant(events)
             with patch(
                 "branespace.app.services.governance.permissions.audit_queries.monotonic",
                 return_value=0.0,
@@ -306,28 +303,9 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
                 events = SQLiteEventStore(connection)
-                first = events.append(
-                    event_type=PERMISSION_GRANTED_EVENT_TYPE,
-                    actor_id="grant-user",
-                    source=PERMISSION_EVENT_SOURCE,
-                    payload={
-                        "caller_plugin_id": "core.chat",
-                        "capability_name": "filesystem.write",
-                        "risk_class": "high",
-                    },
-                )
+                first = _append_grant(events)
                 for extra in ({"unexpected": "diagnostic"}, {}):
-                    events.append(
-                        event_type=PERMISSION_GRANTED_EVENT_TYPE,
-                        actor_id="grant-user",
-                        source=PERMISSION_EVENT_SOURCE,
-                        payload={
-                            "caller_plugin_id": "core.chat",
-                            "capability_name": "filesystem.write",
-                            "risk_class": "high",
-                            **extra,
-                        },
-                    )
+                    _append_grant(events, **extra)
             with patch(
                 "branespace.app.services.governance.permissions.audit_queries.monotonic",
                 side_effect=(0.0, 0.0, 5.0),
@@ -349,27 +327,8 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
-                valid = SQLiteEventStore(connection).append(
-                    event_type=PERMISSION_GRANTED_EVENT_TYPE,
-                    actor_id="grant-user",
-                    source=PERMISSION_EVENT_SOURCE,
-                    payload={
-                        "caller_plugin_id": "core.chat",
-                        "capability_name": "filesystem.write",
-                        "risk_class": "high",
-                    },
-                )
-                invalid = SQLiteEventStore(connection).append(
-                    event_type=PERMISSION_REVOKED_EVENT_TYPE,
-                    actor_id="revoke-user",
-                    source=PERMISSION_EVENT_SOURCE,
-                    payload={
-                        "caller_plugin_id": "core.chat",
-                        "capability_name": "filesystem.write",
-                        "risk_class": "high",
-                        "note": "never-print-this",
-                    },
-                )
+                valid = _append_grant(SQLiteEventStore(connection))
+                invalid = _append_invalid_revocation(SQLiteEventStore(connection))
 
             result = list_permission_grant_audit_entries(home=app_home)
 
