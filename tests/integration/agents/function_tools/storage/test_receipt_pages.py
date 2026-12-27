@@ -381,9 +381,27 @@ class SelectedReceiptPageContract(SelectedHostFixture):
             self.assertEqual(
                 client.get(route.replace(self.turn.conversation_id, str(uuid4()))).status_code, 404
             )
+        with self.subTest("CLI pagination and privacy"):
+            self._assert_cli_receipt_pages(cursor)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             self.assertEqual(storage.events.list_events(), before)
         self.assertEqual(len(self.source.requests()), 2)
+
+    def _assert_cli_receipt_pages(self, cursor):
+        command = ("agent-sessions", "tool-receipts", self.turn.conversation_id, self.turn.turn_id)
+        code, stdout, stderr = selected_cli(self, *command, "--page-limit", "1")
+        self.assertEqual((code, stderr), (0, ""), stdout)
+        page = json.loads(stdout)
+        self.assertEqual(page["known_attempt_count"], 1)
+        self.assertEqual(page["run_classification"], "completed")
+        self.assertNotIn("approved-document", stdout)
+        self.assertNotIn(FINAL["assistant_text"], stdout)
+        self.assertEqual(page["items"][0]["sequence"], cursor)
+        code, stdout, stderr = selected_cli(self, *command, "--after-sequence", str(cursor))
+        self.assertEqual((code, stderr), (0, ""))
+        page = json.loads(stdout)
+        self.assertEqual(page["items"], [])
+        self.assertEqual(page["known_attempt_count"], 1)
 
     def test_pending_initial_consent_has_a_known_empty_page_without_a_run(self):
         self.prepare_owner()
@@ -393,27 +411,6 @@ class SelectedReceiptPageContract(SelectedHostFixture):
         self.assertEqual(page["items"], ())
         self.assertEqual(page["known_attempt_count"], 0)
         self.assertEqual(self.source.requests(), [])
-
-    def test_cli_receipts_read_selected_turn_and_preserve_cursor_and_privacy(self):
-        self.completed_tool_run()
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            before = storage.events.list_events()
-        command = ("agent-sessions", "tool-receipts", self.turn.conversation_id, self.turn.turn_id)
-        code, stdout, stderr = selected_cli(self, *command, "--page-limit", "1")
-        self.assertEqual((code, stderr), (0, ""), stdout)
-        page = json.loads(stdout)
-        self.assertEqual(page["known_attempt_count"], 1)
-        self.assertEqual(page["run_classification"], "completed")
-        self.assertNotIn("approved-document", stdout)
-        self.assertNotIn(FINAL["assistant_text"], stdout)
-        cursor = page["items"][0]["sequence"]
-        code, stdout, stderr = selected_cli(self, *command, "--after-sequence", str(cursor))
-        self.assertEqual((code, stderr), (0, ""))
-        self.assertEqual(json.loads(stdout)["items"], [])
-        self.assertEqual(json.loads(stdout)["known_attempt_count"], 1)
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            self.assertEqual(storage.events.list_events(), before)
-        self.assertEqual(len(self.source.requests()), 2)
 
     def test_foreign_history_withholds_both_pages(self):
         result = self.completed_tool_run()
