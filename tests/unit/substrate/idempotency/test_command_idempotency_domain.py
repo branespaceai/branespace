@@ -138,27 +138,6 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
         with self.assertRaises(CommandIdempotencyValidationError):
             command_idempotency_request_digest(scope=scope, payload={"bad": math.nan})
 
-    def test_none_profile_namespace_preserves_the_existing_canonical_digest(self) -> None:
-        digest = command_idempotency_request_digest(
-            scope=command_scope(profile_namespace=None),
-            payload={"value": 1},
-        )
-
-        self.assertEqual(
-            digest,
-            "sha256:f194bc8c1ff11f533bbdd62c683f94d1e2b8b9bbcc1f8eb7b468918ac1befb5d",
-        )
-
-    def test_profile_namespace_participates_in_the_canonical_digest(self) -> None:
-        payload = {"value": 1}
-        legacy = command_idempotency_request_digest(scope=command_scope(), payload=payload)
-        memory_aware = command_idempotency_request_digest(
-            scope=command_scope(profile_namespace="agent.run.single_move.memory_aware.v1"),
-            payload=payload,
-        )
-
-        self.assertNotEqual(memory_aware, legacy)
-
     def test_digest_validation_accepts_only_lowercase_sha256_hex(self) -> None:
         valid_digest = command_idempotency_request_digest(
             scope=command_scope(),
@@ -180,21 +159,27 @@ class CommandIdempotencyDomainTests(unittest.TestCase):
 
     def test_request_digest_changes_when_payload_or_scope_changes(self) -> None:
         scope = command_scope()
-        baseline = command_idempotency_request_digest(
-            scope=scope,
-            payload={"value": 1},
-        )
-        changed_payload = command_idempotency_request_digest(
-            scope=scope,
-            payload={"value": 2},
-        )
-        changed_scope = command_idempotency_request_digest(
-            scope=command_scope(authority_scope="app_home:/tmp/branespace-other"),
-            payload={"value": 1},
+        baseline = command_idempotency_request_digest(scope=scope, payload={"value": 1})
+        self.assertEqual(
+            baseline,
+            "sha256:f194bc8c1ff11f533bbdd62c683f94d1e2b8b9bbcc1f8eb7b468918ac1befb5d",
         )
 
-        self.assertNotEqual(baseline, changed_payload)
-        self.assertNotEqual(baseline, changed_scope)
+        changes = (
+            ("payload", scope, 2),
+            ("authority", command_scope(authority_scope="app_home:/tmp/branespace-other"), 1),
+            (
+                "profile",
+                command_scope(profile_namespace="agent.run.single_move.memory_aware.v1"),
+                1,
+            ),
+        )
+        for field, changed_scope, value in changes:
+            with self.subTest(field=field):
+                changed = command_idempotency_request_digest(
+                    scope=changed_scope, payload={"value": value}
+                )
+                self.assertNotEqual(baseline, changed)
 
     def test_record_requires_scope_value(self) -> None:
         digest = command_idempotency_request_digest(
