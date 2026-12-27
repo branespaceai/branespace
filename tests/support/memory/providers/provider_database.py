@@ -10,7 +10,6 @@ from typing import Any
 
 import branespace.app.services.memory.operation_coordination.plans.currentness as plans_currentness_1
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as plans_runtime_evidence_2
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -45,6 +44,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
+from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_PLUGIN_ROOT = PROJECT_ROOT / "plugins"
@@ -65,9 +65,11 @@ class MemoryDatabaseFacetFixture:
         self.root = root
         self.storage_provider = storage_provider
         self._mounted = ExitStack()
-        self.app_home = ensure_home(root / ".branespace")
-        if storage_provider is None:
-            initialize_selected_core(self.app_home)
+        self.app_home = (
+            initialized_home(root)
+            if storage_provider is None
+            else ensure_home(root / ".branespace")
+        )
         self.plugin_root = root / "plugins"
         self.plugin_root.mkdir()
         self.source_roots = (self.plugin_root,)
@@ -145,26 +147,15 @@ class MemoryDatabaseFacetFixture:
         )
 
     def _install_enable_activate(self, plugin_id: str) -> None:
-        install_plugin(
-            home=self.app_home,
-            storage_provider=self.storage_provider,
-            plugin_id=plugin_id,
-            plugin_source_roots=self.source_roots,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        enable_plugin(
+        arguments = dict(
             home=self.app_home,
             storage_provider=self.storage_provider,
             plugin_id=plugin_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-        result = activate_plugin(
-            home=self.app_home,
-            storage_provider=self.storage_provider,
-            plugin_id=plugin_id,
-            plugin_source_roots=self.source_roots,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
+        install_plugin(**arguments, plugin_source_roots=self.source_roots)
+        enable_plugin(**arguments)
+        result = activate_plugin(**arguments, plugin_source_roots=self.source_roots)
         if not result.activated:
             raise AssertionError(result.failure_detail)
         if any((self.app_home / "data" / "plugins").rglob("*.sqlite3")):
