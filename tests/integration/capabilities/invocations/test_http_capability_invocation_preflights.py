@@ -45,6 +45,7 @@ from tests.support.capabilities.admission import (
     handlerless_home,
     initialized_permission_gate_home,
     raising_handler_home,
+    single_probe_home,
     write_caller_fixture,
     write_provider_fixture,
 )
@@ -424,8 +425,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(LocalHttpTestCase):
         self.assertTrue(body["handler_ready"])
 
     def test_preflight_endpoint_does_not_record_runtime_observations(self) -> None:
-        app_home = initialized_home(self.new_root())
-        install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
+        app_home = single_probe_home(self.new_root(), RUNTIME_PROBE_PLUGIN_ID)
         app = create_server_app(
             app_home=app_home,
             plugin_source_roots=(PLUGIN_SOURCE_ROOT,),

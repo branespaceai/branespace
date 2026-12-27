@@ -49,12 +49,11 @@ from tests.support.capabilities.admission import (
     event_types,
     grant_and_revoke_permission_gate,
     high_risk_inputs,
+    initialized_permission_gate_home,
     lifecycle_states,
+    single_probe_home,
 )
-from tests.support.plugins.lifecycle import (
-    initialized_home,
-    install_enable_activate_plugin,
-)
+from tests.support.plugins.lifecycle import initialized_home
 
 NO_PROVIDER_REASON = "capability has no registered provider."
 UNKNOWN_CALLER_REASON = "caller plugin is not registered."
@@ -142,8 +141,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_provider_active_but_caller_inactive_denies_with_provider_descriptor(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            app_home = single_probe_home(Path(tmpdir), PROVIDER_PLUGIN_ID)
 
             result = inspect_probe(app_home)
 
@@ -203,8 +201,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_active_caller_without_declared_requirement_denies(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
+            app_home = single_probe_home(Path(tmpdir), PROVIDER_PLUGIN_ID)
 
             result = inspect_probe(app_home, caller_plugin_id=PROVIDER_PLUGIN_ID)
 
@@ -247,9 +244,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_permission_gate_probe_denies_after_revoked_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            app_home = initialized_permission_gate_home(tmpdir)
             grant_and_revoke_permission_gate(app_home)
 
             result = inspect_permission_decision(
@@ -365,8 +360,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
     def test_inspection_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
+            app_home = single_probe_home(Path(tmpdir), RUNTIME_PROBE_PLUGIN_ID)
 
             inspect_probe(app_home)
 

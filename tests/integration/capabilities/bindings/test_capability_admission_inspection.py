@@ -64,6 +64,7 @@ from tests.support.capabilities.admission import (
     initialized_permission_gate_home,
     lifecycle_states,
     remove_canonical_grant_projection,
+    single_probe_home,
     write_caller_fixture,
     write_provider_fixture,
 )
@@ -565,8 +566,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_admission_inspection_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
+            app_home = single_probe_home(Path(tmpdir), RUNTIME_PROBE_PLUGIN_ID)
 
             _inspect(app_home)
 

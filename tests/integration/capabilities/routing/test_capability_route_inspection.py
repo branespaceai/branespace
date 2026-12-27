@@ -30,6 +30,7 @@ from tests.support.capabilities.admission import (
     broken_runtime_home,
     event_types,
     lifecycle_states,
+    single_probe_home,
     write_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_once, write_manifest
@@ -133,8 +134,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
 
     def test_provider_probe_active_returns_selected_route(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_once(app_home, PROVIDER_PLUGIN_ID)
+            app_home = single_probe_home(Path(tmpdir), PROVIDER_PLUGIN_ID)
             before_events = event_types(app_home)
             before_lifecycle = lifecycle_states(app_home)
 
@@ -369,8 +369,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
 
     def test_route_inspection_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_once(app_home, RUNTIME_PROBE_PLUGIN_ID)
+            app_home = single_probe_home(Path(tmpdir), RUNTIME_PROBE_PLUGIN_ID)
 
             _inspect_probe(app_home)
 

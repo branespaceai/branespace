@@ -68,6 +68,12 @@ RAISING_HANDLER_CAPABILITY_NAME = "fixture.raising.observe"
 RAISING_HANDLER_PROVIDER_ID = "ai.branespace.fixture.raising_handler_provider.default"
 
 
+def single_probe_home(root: Path, plugin_id: str) -> Path:
+    home = initialized_home(root)
+    activate_capability_fixtures(home, PLUGIN_SOURCE_ROOT, (plugin_id,))
+    return home
+
+
 def activate_probe(app_home: Path) -> Path:
     activate_capability_fixtures(
         app_home, PLUGIN_SOURCE_ROOT, (PROVIDER_PLUGIN_ID, CALLER_PLUGIN_ID)

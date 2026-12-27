@@ -52,8 +52,8 @@ from tests.support.capabilities.admission import (
     lifecycle_states,
     raising_handler_home,
     remove_canonical_grant_projection,
+    single_probe_home,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 
 
@@ -516,8 +516,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
 
     def test_preflight_does_not_trigger_runtime_observations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
+            app_home = single_probe_home(Path(tmpdir), RUNTIME_PROBE_PLUGIN_ID)
 
             _inspect(app_home)
 
