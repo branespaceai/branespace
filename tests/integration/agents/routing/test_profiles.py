@@ -5,13 +5,11 @@ import json
 import unittest
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.routing_profiles.authority import (
     require_routing_profile_authority,
     routing_profile_grant_requests,
@@ -60,29 +58,25 @@ from branespace.kernel.services.composition_presets.agent_run import (
     AgentRunCompositionPresetService,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.support.substrate.home import initialized_home
 
 TIME = "2026-10-01T12:00:00.000Z"
 
 
 class RoutingProfilesTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.home = Path(self.temporary.name).resolve()
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.database = database_path(self.home)
         self.provider = SQLiteConversationStorageProvider(self.database)
         self.current = True
         # This suite isolates detached CRUD/review receipts. Mounted compaction
         # authority and model custody are exercised in test_invocation.
-        from unittest.mock import patch
-
-        compaction = patch(
-            "branespace.app.services.agents.routing_profiles.reviews.compaction_grants",
-            return_value=((), "fixture-policy"),
+        self.enterContext(
+            patch(
+                "branespace.app.services.agents.routing_profiles.reviews.compaction_grants",
+                return_value=((), "fixture-policy"),
+            )
         )
-        compaction.start()
-        self.addCleanup(compaction.stop)
         scope = ModelInferenceAuthorityScope.from_parts(
             provider_id="fixture.model",
             provider_plugin_id="fixture.model.plugin",
@@ -111,12 +105,12 @@ class RoutingProfilesTests(unittest.TestCase):
                 authority_scope=scope,
             ),
         )
-        self.patch = patch(
-            "branespace.app.services.agents.routing_profiles.service.inspect_router_binding",
-            side_effect=lambda *args, **kwargs: self.binding,
+        self.enterContext(
+            patch(
+                "branespace.app.services.agents.routing_profiles.service.inspect_router_binding",
+                side_effect=lambda *args, **kwargs: self.binding,
+            )
         )
-        self.patch.start()
-        self.addCleanup(self.patch.stop)
         self.profiles = RoutingProfiles(home=self.home, storage_provider=self.provider)
         self.target = self.create_target()
         self.candidate = RoutingProfileCandidate(
@@ -290,8 +284,6 @@ class RoutingProfilesTests(unittest.TestCase):
                 store.get(record.profile_id)
 
     def test_destination_authority_is_bound_to_the_saved_profile_revision(self):
-        from unittest.mock import patch
-
         from branespace.app.services.agents.routing.target_authority import (
             require_routed_destination_authority,
         )
