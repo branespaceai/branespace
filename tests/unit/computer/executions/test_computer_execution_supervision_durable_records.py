@@ -49,6 +49,21 @@ TERMINAL_EVENT_ID = "00000000-0000-4000-8000-000000000007"
 OTHER_ID = "00000000-0000-4000-8000-000000000008"
 
 
+def _operation(
+    challenge: ComputerSupervisedChallenge,
+    authority: ComputerSupervisedAuthority,
+    *,
+    http_digest: str | None,
+) -> ComputerExecutionOperationRecord:
+    return create_intent_computer_execution_operation(
+        challenge=challenge,
+        authority=authority,
+        intent_event_id=INTENT_EVENT_ID,
+        http_idempotency_request_digest=http_digest,
+        recorded_at=ISSUED_AT,
+    )
+
+
 class DurableRecordTests(unittest.TestCase):
     def test_authority_digest_uses_exact_self_excluding_envelope(self) -> None:
         challenge, authority = _consumed()
@@ -76,13 +91,7 @@ class DurableRecordTests(unittest.TestCase):
                 http_idempotency_request_digest=None,
                 recorded_at="2026-07-22T11:59:59Z",
             )
-        operation = create_intent_computer_execution_operation(
-            challenge=challenge,
-            authority=authority,
-            intent_event_id=INTENT_EVENT_ID,
-            http_idempotency_request_digest=None,
-            recorded_at=ISSUED_AT,
-        )
+        operation = _operation(challenge, authority, http_digest=None)
         quarantine = computer_resource_quarantine_for_operation(operation)
         self.assertEqual(quarantine.operation_id, operation.operation_id)
         self.assertEqual(quarantine.intent_event_id, operation.intent_event_id)
@@ -106,13 +115,7 @@ class DurableRecordTests(unittest.TestCase):
         http_plan = _plan(command_origin="local.http", authority_scope="bearer:principal")
         challenge, authority = _consumed(plan=http_plan)
         with self.assertRaises(ComputerExecutionSupervisionValidationError):
-            create_intent_computer_execution_operation(
-                challenge=challenge,
-                authority=authority,
-                intent_event_id=INTENT_EVENT_ID,
-                http_idempotency_request_digest=None,
-                recorded_at=ISSUED_AT,
-            )
+            _operation(challenge, authority, http_digest=None)
         expected_http_digest = computer_execution_http_idempotency_request_digest(
             binding_digest=challenge.binding_digest,
             challenge_id=challenge.challenge_id,
@@ -120,25 +123,13 @@ class DurableRecordTests(unittest.TestCase):
             request_schema_id=challenge.request_schema_id,
             authority_scope=challenge.authority_scope,
         )
-        operation = create_intent_computer_execution_operation(
-            challenge=challenge,
-            authority=authority,
-            intent_event_id=INTENT_EVENT_ID,
-            http_idempotency_request_digest=expected_http_digest,
-            recorded_at=ISSUED_AT,
-        )
+        operation = _operation(challenge, authority, http_digest=expected_http_digest)
         self.assertEqual(operation.http_idempotency_request_digest, expected_http_digest)
         with self.assertRaises(ComputerExecutionSupervisionValidationError):
             replace(operation, http_idempotency_request_digest=DIGEST_2)
         cli_challenge, cli_authority = _consumed()
         with self.assertRaises(ComputerExecutionSupervisionValidationError):
-            create_intent_computer_execution_operation(
-                challenge=cli_challenge,
-                authority=cli_authority,
-                intent_event_id=INTENT_EVENT_ID,
-                http_idempotency_request_digest=DIGEST_2,
-                recorded_at=ISSUED_AT,
-            )
+            _operation(cli_challenge, cli_authority, http_digest=DIGEST_2)
 
     def test_durable_records_cannot_hold_sensitive_or_content_fields(self) -> None:
         forbidden = {
@@ -162,13 +153,7 @@ class DurableRecordTests(unittest.TestCase):
             with self.subTest(record_type=record_type.__name__):
                 self.assertTrue(forbidden.isdisjoint(field.name for field in fields(record_type)))
         challenge, authority = _consumed()
-        operation = create_intent_computer_execution_operation(
-            challenge=challenge,
-            authority=authority,
-            intent_event_id=INTENT_EVENT_ID,
-            http_idempotency_request_digest=None,
-            recorded_at=ISSUED_AT,
-        )
+        operation = _operation(challenge, authority, http_digest=None)
         serialized_keys = (
             set(challenge.to_payload())
             | set(authority.to_payload())
@@ -187,13 +172,7 @@ class DurableRecordTests(unittest.TestCase):
 
     def test_durable_record_parsers_are_closed_and_revalidate_exactly(self) -> None:
         challenge, authority = _consumed()
-        operation = create_intent_computer_execution_operation(
-            challenge=challenge,
-            authority=authority,
-            intent_event_id=INTENT_EVENT_ID,
-            http_idempotency_request_digest=None,
-            recorded_at=ISSUED_AT,
-        )
+        operation = _operation(challenge, authority, http_digest=None)
         quarantine = computer_resource_quarantine_for_operation(operation)
         self.assertEqual(parse_computer_supervised_challenge(challenge.to_payload()), challenge)
         self.assertEqual(parse_computer_supervised_authority(authority.to_payload()), authority)
