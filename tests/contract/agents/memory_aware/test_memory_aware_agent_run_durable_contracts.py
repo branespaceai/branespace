@@ -45,47 +45,14 @@ from tests.support.agents.runs.bindings import _profile
 
 class MemoryAwareAgentRunDurableContractTests(unittest.TestCase):
     def test_builders_emit_exact_initiator_capable_content_free_shapes(self) -> None:
-        binding, authority = _profile(recall_required=(True, False), observe_count=1)
         plugin_initiator = AgentRunInitiator.for_plugin("ai.example.caller")
         local_initiator = AgentRunInitiator.for_local_operator(
             command_origin=AGENT_RUN_LOCAL_HTTP_COMMAND_ORIGIN
         )
-        job = agent_run_memory_aware_job_metadata_payload(
-            agent_run_invocation_id="invocation-1",
-            initiator=plugin_initiator,
-            binding=binding,
-            authority_scope=authority,
-        )
-        move = agent_run_memory_aware_move_metadata_payload(
-            agent_run_invocation_id="invocation-1",
-            binding=binding,
-            authority_scope=authority,
-        )
-        selection = _selection_payload(binding, authority)
-        intent = agent_run_memory_aware_model_inference_intent_payload(
-            agent_run_invocation_id="invocation-1",
-            child_model_invocation_id="child-1",
-            job_id="job-1",
-            run_id="run-1",
-            move_id="move-1",
-            memory_selection_event_id="selection-event-1",
-            initiator=local_initiator,
-            binding=binding,
-            authority_scope=authority,
-        )
-        failure = agent_run_memory_aware_failure_closure_payload(
-            agent_run_invocation_id="invocation-1",
-            job_id="job-1",
-            run_id="run-1",
-            move_id="move-1",
-            initiator=local_initiator,
-            binding=binding,
-            authority_scope=authority,
-            failure_reason_code="bound_model_failed",
-            memory_selection_recorded=True,
-            model_intent_recorded=True,
+        job, move, selection, intent, failure = _durable_payloads(
+            job_initiator=plugin_initiator,
+            model_initiator=local_initiator,
             model_relation_recorded=True,
-            outer_trace_recorded=True,
         )
 
         cases = (
@@ -250,61 +217,18 @@ class MemoryAwareAgentRunDurableContractTests(unittest.TestCase):
                 )
 
     def test_parsers_are_closed_and_failure_lineage_is_coherent(self) -> None:
-        binding, authority = _profile(recall_required=(True, False), observe_count=1)
         initiator = AgentRunInitiator.for_plugin("ai.example.caller")
+        job, move, selection, intent, failure = _durable_payloads(
+            job_initiator=initiator,
+            model_initiator=initiator,
+            model_relation_recorded=False,
+        )
         payloads_and_parsers = (
-            (
-                agent_run_memory_aware_job_metadata_payload(
-                    agent_run_invocation_id="invocation-1",
-                    initiator=initiator,
-                    binding=binding,
-                    authority_scope=authority,
-                ),
-                parse_agent_run_memory_aware_job_metadata_payload,
-            ),
-            (
-                agent_run_memory_aware_move_metadata_payload(
-                    agent_run_invocation_id="invocation-1",
-                    binding=binding,
-                    authority_scope=authority,
-                ),
-                parse_agent_run_memory_aware_move_metadata_payload,
-            ),
-            (
-                _selection_payload(binding, authority),
-                parse_agent_run_memory_selection_recorded_payload,
-            ),
-            (
-                agent_run_memory_aware_model_inference_intent_payload(
-                    agent_run_invocation_id="invocation-1",
-                    child_model_invocation_id="child-1",
-                    job_id="job-1",
-                    run_id="run-1",
-                    move_id="move-1",
-                    memory_selection_event_id="selection-event-1",
-                    initiator=initiator,
-                    binding=binding,
-                    authority_scope=authority,
-                ),
-                parse_agent_run_memory_aware_model_inference_intent_payload,
-            ),
-            (
-                agent_run_memory_aware_failure_closure_payload(
-                    agent_run_invocation_id="invocation-1",
-                    job_id="job-1",
-                    run_id="run-1",
-                    move_id="move-1",
-                    initiator=initiator,
-                    binding=binding,
-                    authority_scope=authority,
-                    failure_reason_code="bound_model_failed",
-                    memory_selection_recorded=True,
-                    model_intent_recorded=True,
-                    model_relation_recorded=False,
-                    outer_trace_recorded=True,
-                ),
-                parse_agent_run_memory_aware_failure_closure_payload,
-            ),
+            (job, parse_agent_run_memory_aware_job_metadata_payload),
+            (move, parse_agent_run_memory_aware_move_metadata_payload),
+            (selection, parse_agent_run_memory_selection_recorded_payload),
+            (intent, parse_agent_run_memory_aware_model_inference_intent_payload),
+            (failure, parse_agent_run_memory_aware_failure_closure_payload),
         )
         for payload, parser in payloads_and_parsers:
             self.assertEqual(parser(payload), payload)
@@ -319,33 +243,27 @@ class MemoryAwareAgentRunDurableContractTests(unittest.TestCase):
                 ):
                     parser(_mutable(payload) | mutation)
 
-        intent = _mutable(payloads_and_parsers[3][0])
-        intent["memory_selection_event_id"] = ""
+        invalid_intent = _mutable(intent)
+        invalid_intent["memory_selection_event_id"] = ""
         with self.assertRaises(AgentRunMemoryAwareContractValidationError):
-            parse_agent_run_memory_aware_model_inference_intent_payload(intent)
+            parse_agent_run_memory_aware_model_inference_intent_payload(invalid_intent)
 
-        raw_secret = _mutable(payloads_and_parsers[2][0])
+        raw_secret = _mutable(selection)
         raw_secret["job_id"] = "sk-secretvalue123"
         with self.assertRaises(AgentRunMemoryAwareContractValidationError):
             parse_agent_run_memory_selection_recorded_payload(raw_secret)
 
         for payload, parser in (
-            (payloads_and_parsers[1][0], parse_agent_run_memory_aware_move_metadata_payload),
-            (
-                payloads_and_parsers[3][0],
-                parse_agent_run_memory_aware_model_inference_intent_payload,
-            ),
-            (
-                payloads_and_parsers[4][0],
-                parse_agent_run_memory_aware_failure_closure_payload,
-            ),
+            (move, parse_agent_run_memory_aware_move_metadata_payload),
+            (intent, parse_agent_run_memory_aware_model_inference_intent_payload),
+            (failure, parse_agent_run_memory_aware_failure_closure_payload),
         ):
             shared_plugin = _mutable(payload)
             shared_plugin["model_provider_plugin_id"] = shared_plugin["agent_provider_plugin_id"]
             with self.assertRaises(AgentRunMemoryAwareContractValidationError):
                 parser(shared_plugin)
 
-        failure = _mutable(payloads_and_parsers[4][0])
+        raw_failure = _mutable(failure)
         for mutation in (
             {"failure_reason_code": "unknown"},
             {"memory_selection_recorded": False, "model_intent_recorded": True},
@@ -357,7 +275,7 @@ class MemoryAwareAgentRunDurableContractTests(unittest.TestCase):
             },
         ):
             with self.assertRaises(AgentRunMemoryAwareContractValidationError):
-                parse_agent_run_memory_aware_failure_closure_payload(failure | mutation)
+                parse_agent_run_memory_aware_failure_closure_payload(raw_failure | mutation)
 
     def test_builders_reject_mismatched_scope_and_precedence_is_deterministic(self) -> None:
         binding, _authority = _profile(recall_required=(True,))
@@ -381,6 +299,53 @@ class MemoryAwareAgentRunDurableContractTests(unittest.TestCase):
                 *AGENT_RUN_FAILURE_REASON_PRECEDENCE,
             ),
         )
+
+
+def _durable_payloads(
+    *,
+    job_initiator: AgentRunInitiator,
+    model_initiator: AgentRunInitiator,
+    model_relation_recorded: bool,
+) -> tuple[Mapping[str, Any], ...]:
+    binding, authority = _profile(recall_required=(True, False), observe_count=1)
+    job = agent_run_memory_aware_job_metadata_payload(
+        agent_run_invocation_id="invocation-1",
+        initiator=job_initiator,
+        binding=binding,
+        authority_scope=authority,
+    )
+    move = agent_run_memory_aware_move_metadata_payload(
+        agent_run_invocation_id="invocation-1",
+        binding=binding,
+        authority_scope=authority,
+    )
+    selection = _selection_payload(binding, authority)
+    intent = agent_run_memory_aware_model_inference_intent_payload(
+        agent_run_invocation_id="invocation-1",
+        child_model_invocation_id="child-1",
+        job_id="job-1",
+        run_id="run-1",
+        move_id="move-1",
+        memory_selection_event_id="selection-event-1",
+        initiator=model_initiator,
+        binding=binding,
+        authority_scope=authority,
+    )
+    failure = agent_run_memory_aware_failure_closure_payload(
+        agent_run_invocation_id="invocation-1",
+        job_id="job-1",
+        run_id="run-1",
+        move_id="move-1",
+        initiator=model_initiator,
+        binding=binding,
+        authority_scope=authority,
+        failure_reason_code="bound_model_failed",
+        memory_selection_recorded=True,
+        model_intent_recorded=True,
+        model_relation_recorded=model_relation_recorded,
+        outer_trace_recorded=True,
+    )
+    return job, move, selection, intent, failure
 
 
 def _selection_payload(
