@@ -100,6 +100,16 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             now="2026-09-04T10:00:02.000Z",
         )
 
+    def _finish_in_flight(self, operation, state, *, failure_code=None, now="later", **options):
+        return self._store.terminalize(
+            operation_id=operation.operation_id,
+            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
+            terminal_state=state,
+            failure_code=failure_code,
+            now=now,
+            **options,
+        )
+
     def test_availability_revision_requires_same_store_and_current_writer_transaction(self):
         revision = self._store.capture_availability_revision()
         with self.assertRaises(RelevanceQueryOperationConflict):
@@ -138,10 +148,9 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
         focus = _uuid()
         prepared = self._create(focus_session_id=focus)
         self._dispatch(prepared)
-        rejected = self._store.terminalize(
-            operation_id=prepared.operation_id,
-            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-            terminal_state=RelevanceQueryOperationState.RESPONSE_REJECTED,
+        rejected = self._finish_in_flight(
+            prepared,
+            RelevanceQueryOperationState.RESPONSE_REJECTED,
             failure_code="relevance.response_invalid",
             now="2026-09-04T10:00:03.000Z",
         )
@@ -178,12 +187,8 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
                 provider_plugin_id="example.replacement_provider",
             )
         self.assertEqual(self._store.get(dispatched.operation_id), dispatched)
-        succeeded = self._store.terminalize(
-            operation_id=prepared.operation_id,
-            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-            terminal_state=RelevanceQueryOperationState.SUCCEEDED,
-            failure_code=None,
-            now="completed",
+        succeeded = self._finish_in_flight(
+            prepared, RelevanceQueryOperationState.SUCCEEDED, now="completed"
         )
         self.assertEqual(succeeded.provider_plugin_id, provider)
         replacement = self._create(provider_plugin_id="example.replacement_provider")
@@ -320,23 +325,19 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             self._create(route="e", kind=RelevanceQueryOperationKind.READINESS)
         )
         with self.assertRaises(RelevanceQueryOperationConflict):
-            self._store.terminalize(
-                operation_id=readiness.operation_id,
-                expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-                terminal_state=RelevanceQueryOperationState.RESPONSE_REJECTED,
+            self._finish_in_flight(
+                readiness,
+                RelevanceQueryOperationState.RESPONSE_REJECTED,
                 failure_code="relevance.response_invalid",
-                now="later",
             )
         self.assertEqual(self._store.get(readiness.operation_id), readiness)
 
     def test_unknown_cannot_be_reclassified_as_known_rejection_or_success(self) -> None:
         dispatched = self._dispatch(self._create())
-        unknown = self._store.terminalize(
-            operation_id=dispatched.operation_id,
-            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-            terminal_state=RelevanceQueryOperationState.OUTCOME_UNKNOWN,
+        unknown = self._finish_in_flight(
+            dispatched,
+            RelevanceQueryOperationState.OUTCOME_UNKNOWN,
             failure_code="relevance.response_lost",
-            now="later",
         )
         for terminal in (
             RelevanceQueryOperationState.RESPONSE_REJECTED,
@@ -383,13 +384,7 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
         )
         self.assertEqual(self._store.get(succeeded.operation_id), succeeded)
         unavailable = self._dispatch(self._create())
-        completed = self._store.terminalize(
-            operation_id=unavailable.operation_id,
-            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-            terminal_state=RelevanceQueryOperationState.SUCCEEDED,
-            failure_code=None,
-            now="later",
-        )
+        completed = self._finish_in_flight(unavailable, RelevanceQueryOperationState.SUCCEEDED)
         self.assertFalse(completed.availability_proven)
         with self.assertRaises(RelevanceQueryOperationConflict):
             self._store.terminalize(
@@ -406,34 +401,22 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
                 replace(prepared, availability_proven=proof)
         query = self._dispatch(prepared)
         with self.assertRaises(RelevanceQueryOperationValidationError):
-            self._store.terminalize(
-                operation_id=query.operation_id,
-                expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-                terminal_state=RelevanceQueryOperationState.RESPONSE_REJECTED,
+            self._finish_in_flight(
+                query,
+                RelevanceQueryOperationState.RESPONSE_REJECTED,
                 failure_code="relevance.response_invalid",
                 availability_proven=True,
-                now="later",
             )
         with self.assertRaises(RelevanceQueryOperationValidationError):
-            self._store.terminalize(
-                operation_id=query.operation_id,
-                expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-                terminal_state=RelevanceQueryOperationState.SUCCEEDED,
-                failure_code=None,
-                availability_proven=1,
-                now="later",
+            self._finish_in_flight(
+                query, RelevanceQueryOperationState.SUCCEEDED, availability_proven=1
             )
         readiness = self._dispatch(
             self._create(route="e", kind=RelevanceQueryOperationKind.READINESS)
         )
         with self.assertRaises(RelevanceQueryOperationConflict):
-            self._store.terminalize(
-                operation_id=readiness.operation_id,
-                expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-                terminal_state=RelevanceQueryOperationState.SUCCEEDED,
-                failure_code=None,
-                availability_proven=True,
-                now="later",
+            self._finish_in_flight(
+                readiness, RelevanceQueryOperationState.SUCCEEDED, availability_proven=True
             )
         self.assertEqual(self._store.get(query.operation_id), query)
         self.assertEqual(self._store.get(readiness.operation_id), readiness)
@@ -488,12 +471,8 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             now="2026-09-04T10:00:02.000Z",
         )
         self.assertIs(in_flight.state, RelevanceQueryOperationState.IN_FLIGHT)
-        succeeded = self._store.terminalize(
-            operation_id=prepared.operation_id,
-            expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-            terminal_state=RelevanceQueryOperationState.SUCCEEDED,
-            failure_code=None,
-            now="2026-09-04T10:00:03.000Z",
+        succeeded = self._finish_in_flight(
+            prepared, RelevanceQueryOperationState.SUCCEEDED, now="2026-09-04T10:00:03.000Z"
         )
         self.assertIs(succeeded.state, RelevanceQueryOperationState.SUCCEEDED)
         with self.assertRaises(RelevanceQueryOperationConflict):
