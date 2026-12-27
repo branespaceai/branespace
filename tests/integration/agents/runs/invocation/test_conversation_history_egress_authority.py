@@ -57,6 +57,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.plugins.lifecycle import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
@@ -65,7 +66,6 @@ from tests.support.plugins.lifecycle import (
     MODEL_PROVIDER_ID,
     grant_model_authority,
     initialized_home,
-    install_enable_activate_plugin,
     write_manifest,
 )
 
@@ -361,7 +361,7 @@ def _history_fixture(log_name: str):
         sources, call_log = root / "plugins", root / log_name
         _write_history_fixture_plugins(sources, call_log=call_log)
         home = initialized_home(root)
-        _activate_history_fixture(home, sources)
+        activate_capability_fixtures(home, sources, (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID))
         yield home, sources, call_log
 
 
@@ -487,11 +487,6 @@ def _assert_model_provider_uncalled(
     case.assertFalse(
         any(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events)
     )
-
-
-def _activate_history_fixture(app_home: Path, source_root: Path) -> None:
-    for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
 
 
 def _write_history_fixture_plugins(source_root: Path, *, call_log: Path) -> None:

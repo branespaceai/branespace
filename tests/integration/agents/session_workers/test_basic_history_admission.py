@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
-from pathlib import Path
 
 from branespace.app.server.features.agents.agent_runs.composition import AppAgentRunCommand
 from branespace.app.server.features.agents.agent_sessions import AgentSessionWorker
@@ -44,9 +42,8 @@ from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contract
 )
 from tests.integration.agents.runs.invocation.test_conversation_history_egress_authority import (
     HISTORY_PROFILE,
-    _activate_history_fixture,
     _grant_history_pair,
-    _write_history_fixture_plugins,
+    _history_fixture,
 )
 from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, CORE_PLUGIN_SOURCE_ROOT
 from tests.support.plugins.lifecycle import (
@@ -56,7 +53,6 @@ from tests.support.plugins.lifecycle import (
     MODEL_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     grant_model_authority,
-    initialized_home,
 )
 
 
@@ -64,20 +60,17 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
     def test_missing_history_grant_fails_before_run_and_exact_grant_allows_fresh_turn(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            source_root = root / "plugins"
-            call_log = root / "model-calls.log"
-            _write_history_fixture_plugins(source_root, call_log=call_log)
-            app_home = initialized_home(root)
-            _activate_history_fixture(app_home, source_root)
+        with (
+            _history_fixture("model-calls.log") as (app_home, source_root, call_log),
+            ExitStack() as cleanup,
+        ):
             grant_model_authority(app_home, source_root)
             source_roots = (source_root,)
             runtime = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=source_roots,
             )
-            self.addCleanup(runtime.close)
+            cleanup.callback(runtime.close)
             authority = inspect_agent_run_model_authority(
                 storage_provider=runtime._publication_metadata.storage_provider,
                 home=app_home,
@@ -119,6 +112,7 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
                 app_home=app_home,
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
             )
+            cleanup.callback(service.close)
             session = service.create_session(
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 authority_scope=AUTHORITY_SCOPE,
