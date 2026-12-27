@@ -6,17 +6,14 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from pathlib import Path
 from threading import Barrier
 from typing import Any
 from unittest.mock import patch
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     PluginSettingsReadError,
@@ -47,6 +44,7 @@ from branespace.kernel.services.extensions.plugin_settings.service import (
     PluginSettingsService,
 )
 from branespace.kernel.services.substrate.settings.service import SettingsService
+from tests.support.substrate.home import sqlite_schema_home
 
 PLUGIN_A = "ai.branespace.fixture.settings_a"
 PLUGIN_B = "ai.branespace.fixture.settings_b"
@@ -81,17 +79,8 @@ class PluginSettingsServiceTests(unittest.TestCase):
         with self.initialized_database() as (app_home, connection):
             service = self.service(connection)
             submitted = self.settings(mode="local", labels=["one", "two"])
-            document = validate_plugin_settings_document(
-                settings=submitted,
-                schema=SETTINGS_SCHEMA,
-            )
-
-            snapshot = service.replace(
-                schema_artifact=self.artifact(PLUGIN_A),
-                document=document,
-                expected_revision=None,
-                actor_id="trusted-cli",
-                current_schema_artifact=lambda: self.artifact(PLUGIN_A),
+            snapshot = self.replace_settings(
+                service, submitted, expected_revision=None, actor_id="trusted-cli"
             )
 
             events = SQLiteEventStore(connection).list_events()
@@ -284,15 +273,8 @@ class PluginSettingsServiceTests(unittest.TestCase):
         with self.initialized_database() as (app_home, connection):
             service = self.service(connection)
             snapshots = {
-                plugin_id: service.replace(
-                    schema_artifact=self.artifact(plugin_id),
-                    document=validate_plugin_settings_document(
-                        settings=self.settings(mode=mode),
-                        schema=SETTINGS_SCHEMA,
-                    ),
-                    expected_revision=None,
-                    actor_id="system",
-                    current_schema_artifact=lambda plugin_id=plugin_id: self.artifact(plugin_id),
+                plugin_id: self.replace_settings(
+                    service, self.settings(mode=mode), expected_revision=None, plugin_id=plugin_id
                 )
                 for plugin_id, mode in ((PLUGIN_B, "cloud"), (PLUGIN_A, "local"))
             }
@@ -409,13 +391,15 @@ class PluginSettingsServiceTests(unittest.TestCase):
             settings["labels"] = labels
         return settings
 
-    def replace_settings(self, service, settings, *, expected_revision):
+    def replace_settings(
+        self, service, settings, *, expected_revision, plugin_id=PLUGIN_A, actor_id="system"
+    ):
         return service.replace(
-            schema_artifact=self.artifact(PLUGIN_A),
+            schema_artifact=self.artifact(plugin_id),
             document=validate_plugin_settings_document(settings=settings, schema=SETTINGS_SCHEMA),
             expected_revision=expected_revision,
-            actor_id="system",
-            current_schema_artifact=lambda: self.artifact(PLUGIN_A),
+            actor_id=actor_id,
+            current_schema_artifact=lambda: self.artifact(plugin_id),
         )
 
     def service(self, connection, store=None) -> PluginSettingsService:
@@ -428,8 +412,7 @@ class PluginSettingsServiceTests(unittest.TestCase):
     @contextmanager
     def initialized_database(self):
         with tempfile.TemporaryDirectory() as root:
-            app_home = ensure_home(Path(root) / ".branespace")
-            initialize_database(app_home)
+            app_home = sqlite_schema_home(root)
             with closing(connect_database(database_path(app_home))) as connection:
                 yield app_home, connection
 
