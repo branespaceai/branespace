@@ -82,7 +82,7 @@ def empty_page():
 
 
 class FunctionToolHttpInspectionTests(unittest.TestCase):
-    def setUp(self):
+    def _setup_mock_endpoint(self):
         self.endpoint = Mock()
         self.endpoint.turn_receipts.return_value = empty_page()
         self.endpoint.inspect_run.return_value = None
@@ -91,6 +91,7 @@ class FunctionToolHttpInspectionTests(unittest.TestCase):
         self.addCleanup(self.client.close)
 
     def test_empty_missing_and_unavailable_have_distinct_no_store_results(self):
+        self._setup_mock_endpoint()
         response = self.client.get(TURN_PATH + "?after_sequence=9&page_limit=1")
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), empty_page())
@@ -114,6 +115,7 @@ class FunctionToolHttpInspectionTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_authority_and_closed_queries_precede_reader(self):
+        self._setup_mock_endpoint()
         for path in (RUN_PATH, TURN_PATH):
             for query in (
                 "page_limit=0",
@@ -149,6 +151,7 @@ class FunctionToolHttpInspectionTests(unittest.TestCase):
         self.endpoint.turn_receipts.assert_not_called()
 
     def test_native_activity_is_a_closed_bounded_read_only_summary(self):
+        self._setup_mock_endpoint()
         activity = {"kind": "web_search", "succeeded": 1, "unsuccessful": 0, "unresolved": 0}
         page = empty_page() | {
             "state": "completed",
@@ -192,6 +195,7 @@ class FunctionToolHttpInspectionTests(unittest.TestCase):
                 self.assertNotIn("private", response.text)
 
     def test_malformed_mismatched_and_failing_results_do_not_publish_partial_metadata(self):
+        self._setup_mock_endpoint()
         for value in (
             empty_page() | {"turn_id": str(uuid4())},
             empty_page() | {"raw_result": "private fixture"},
