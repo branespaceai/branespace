@@ -284,6 +284,8 @@ class HttpActivitySnapshotTests(unittest.TestCase):
         self.assertIn(f"id: activity.{TURN_ID}.1\n", response.text)
 
     def test_invalid_or_repeated_opt_in_rejects_before_endpoint_read(self) -> None:
+        endpoint = _StreamEndpoint()
+        client = self.enterContext(TestClient(route_app(endpoint)))
         for values in (
             [""],
             ["true"],
@@ -297,29 +299,27 @@ class HttpActivitySnapshotTests(unittest.TestCase):
             ["output_text_snapshot" + "x" * 65_536],
         ):
             with self.subTest(lengths=[len(value) for value in values]):
-                endpoint = _StreamEndpoint()
-                with TestClient(route_app(endpoint)) as client:
-                    response = client.get(
-                        f"{PATH}/{SESSION_ID}/stream",
-                        headers=[
-                            *AUTHORIZATION.items(),
-                            *((FEATURE_HEADER, value) for value in values),
-                        ],
-                    )
+                response = client.get(
+                    f"{PATH}/{SESSION_ID}/stream",
+                    headers=[
+                        *AUTHORIZATION.items(),
+                        *((FEATURE_HEADER, value) for value in values),
+                    ],
+                )
                 self.assertEqual(response.status_code, 422, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(endpoint.get_calls, 0)
                 self.assertEqual(endpoint.cursors, [])
 
     def test_feature_header_preserves_the_existing_closed_query_contract(self) -> None:
+        endpoint = _StreamEndpoint()
+        client = self.enterContext(TestClient(route_app(endpoint)))
         for query in ("output_text_snapshot=true", "unsupported=true", "limit=1&limit=2"):
             with self.subTest(query=query):
-                endpoint = _StreamEndpoint()
-                with TestClient(route_app(endpoint)) as client:
-                    response = client.get(
-                        f"{PATH}/{SESSION_ID}/stream?{query}",
-                        headers={**AUTHORIZATION, FEATURE_HEADER: "output_text_snapshot"},
-                    )
+                response = client.get(
+                    f"{PATH}/{SESSION_ID}/stream?{query}",
+                    headers={**AUTHORIZATION, FEATURE_HEADER: "output_text_snapshot"},
+                )
                 self.assertEqual(response.status_code, 422, response.text)
                 self.assertEqual(endpoint.get_calls, 0)
                 self.assertEqual(endpoint.cursors, [])
