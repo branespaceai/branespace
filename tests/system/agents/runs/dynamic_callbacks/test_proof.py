@@ -443,8 +443,7 @@ class DynamicAgentOperationPreparationTests(DynamicAgentCallbackProofAssertions,
 
     def test_missing_duplicate_or_mismatched_runtime_evidence_denies(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
             runtime = fixture.runtime_snapshot
             selected_sidecar = next(
                 sidecar
@@ -552,8 +551,7 @@ class DynamicAgentOperationPreparationTests(DynamicAgentCallbackProofAssertions,
     def test_missing_conflicting_or_stale_selected_source_denies(self) -> None:
         for mutation in ("missing", "conflicting", "stale_contract"):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as tmpdir:
-                fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-                grant_dynamic_agent_operation_authorities(fixture)
+                fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
                 manifest_path = fixture.model_provider_manifest_path
                 original_text = manifest_path.read_text(encoding="utf-8")
                 if mutation == "missing":
@@ -581,8 +579,7 @@ class DynamicAgentOperationPreparationTests(DynamicAgentCallbackProofAssertions,
 
     def test_sealed_preparation_survives_source_mutation_but_fresh_prep_detects_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
             prepared = prepare_fixture_operation(fixture)
             original_manifest_digest = prepared.provider_activation.manifest_digest
 
@@ -607,8 +604,7 @@ class DynamicAgentOperationPreparationTests(DynamicAgentCallbackProofAssertions,
 
     def test_sealed_contract_and_runtime_member_drift_is_denied(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = build_dynamic_agent_preparation_fixture(Path(tmpdir))
-            grant_dynamic_agent_operation_authorities(fixture)
+            fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
             prepared = prepare_fixture_operation(fixture)
             variants = (
                 replace(
