@@ -662,6 +662,16 @@ class RuntimeArtifactActivationServiceTests(unittest.TestCase):
         self.assertEqual(retry_events[0].event_type, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
 
 
+def _activate(app_home: Path, source_root: Path):
+    return activate_plugin(
+        home=app_home,
+        plugin_id=PLUGIN_ID,
+        plugin_source_roots=(source_root,),
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        actor_id="test-user",
+    )
+
+
 class RuntimeArtifactActivationCommandTests(unittest.TestCase):
     def test_activation_command_stages_exact_declared_bytes_and_events_contain_no_bytes(
         self,
@@ -683,13 +693,7 @@ class RuntimeArtifactActivationCommandTests(unittest.TestCase):
             )
             install_enable(app_home, source_root)
 
-            result = activate_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="test-user",
-            )
+            result = _activate(app_home, source_root)
 
             self.assertTrue(result.activated)
             self.assertIsNotNone(result.runtime_artifact_revision)
@@ -748,31 +752,13 @@ class RuntimeArtifactActivationCommandTests(unittest.TestCase):
                 declared_paths=("runtime.py",),
             )
             install_enable(app_home, source_root)
-            initial = activate_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="test-user",
-            )
+            initial = _activate(app_home, source_root)
             self.assertTrue(initial.activated)
 
             runtime_path = source_root / "runtime-artifacts" / "runtime.py"
             runtime_path.write_bytes(b"VALUE = 'release-b'\n")
-            first_retry = activate_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="test-user",
-            )
-            second_retry = activate_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="test-user",
-            )
+            first_retry = _activate(app_home, source_root)
+            second_retry = _activate(app_home, source_root)
 
             self.assertFalse(first_retry.activated)
             self.assertFalse(second_retry.activated)
@@ -809,13 +795,7 @@ class RuntimeArtifactActivationCommandTests(unittest.TestCase):
                 declared_paths=("runtime.py",),
             )
             install_enable(app_home, source_root)
-            result = activate_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="test-user",
-            )
+            result = _activate(app_home, source_root)
             expected_revision = required_revision(result.runtime_artifact_revision)
 
             with closing(connect_database(database_path(app_home))) as fresh_connection:
@@ -847,13 +827,7 @@ class RuntimeArtifactActivationCommandTests(unittest.TestCase):
                 declared_paths=("runtime.py",),
             )
             install_enable(app_home, old_source_root)
-            old_activation = activate_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(old_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="test-user",
-            )
+            old_activation = _activate(app_home, old_source_root)
             old_revision = required_revision(old_activation.runtime_artifact_revision)
 
             write_plugin_release(
@@ -877,13 +851,7 @@ class RuntimeArtifactActivationCommandTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 actor_id="test-user",
             )
-            new_activation = activate_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(new_source_root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="test-user",
-            )
+            new_activation = _activate(app_home, new_source_root)
             new_revision = required_revision(new_activation.runtime_artifact_revision)
 
             self.assertTrue(new_activation.activated)
