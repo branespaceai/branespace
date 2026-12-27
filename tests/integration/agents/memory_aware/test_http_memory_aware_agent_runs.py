@@ -364,32 +364,20 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
 
     def test_reasons_are_allowlisted_and_private_provider_reasons_are_not_echoed(self) -> None:
         post = self._projection_sender()
-        safe_projection = replace(
-            _projection(result_state="failed"),
-            result_reason="memory_recall_failed",
-            invocation_reason="memory_recall_failed",
-        )
-        safe = post(safe_projection)
 
-        private_projection = replace(
-            _projection(result_state="failed"),
-            result_reason="PRIVATE_PROVIDER_RESULT_REASON",
-            invocation_reason="PRIVATE_PROVIDER_RESULT_REASON",
-        )
-        private = post(private_projection)
+        def failed(reason: str) -> Response:
+            projection = _projection(result_state="failed")
+            return post(replace(projection, result_reason=reason, invocation_reason=reason))
 
-        unavailable_projection = replace(
-            _projection(result_state="unavailable"),
-            result_reason="PRIVATE_IDEMPOTENCY_REASON",
+        safe = failed("memory_recall_failed")
+        private = failed("PRIVATE_PROVIDER_RESULT_REASON")
+        unavailable = post(
+            replace(
+                _projection(result_state="unavailable"),
+                result_reason="PRIVATE_IDEMPOTENCY_REASON",
+            )
         )
-        unavailable = post(unavailable_projection)
-
-        confused_projection = replace(
-            _projection(result_state="failed"),
-            result_reason="agent run completed.",
-            invocation_reason="agent run completed.",
-        )
-        confused = post(confused_projection)
+        confused = failed("agent run completed.")
 
         self.assertEqual(safe.json()["result_reason"], "memory_recall_failed")
         self.assertEqual(safe.json()["invocation_reason"], "memory_recall_failed")
@@ -638,15 +626,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         post = self._projection_sender()
         for projection in malformed:
             with self.subTest(projection=repr(projection)[:80]):
-                response = post(projection)
-
-                self.assertEqual(response.status_code, 503, response.text)
-                self.assert_no_store(response)
-                self.assertEqual(
-                    response.json()["detail"],
-                    "Memory-aware agent run endpoint is unavailable.",
-                )
-                self.assertNotIn("PRIVATE", response.text)
+                self._assert_sanitized_failure(post(projection))
 
     def test_command_exceptions_are_sanitized_and_no_store(self) -> None:
         for failure in (
@@ -655,15 +635,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         ):
             with self.subTest(failure=type(failure).__name__):
                 command = _Command(_projection(), failure=failure)
-                response = self._invoke(command)
-
-                self.assertEqual(response.status_code, 503, response.text)
-                self.assert_no_store(response)
-                self.assertEqual(
-                    response.json()["detail"],
-                    "Memory-aware agent run endpoint is unavailable.",
-                )
-                self.assertNotIn("PRIVATE", response.text)
+                self._assert_sanitized_failure(self._invoke(command))
                 self.assertEqual(len(command.calls), 1)
 
     def test_framework_redirect_and_method_errors_are_no_store(self) -> None:
@@ -719,6 +691,15 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         self.assertEqual(invocation_response.status_code, 200, invocation_response.text)
         self.assert_no_store(invocation_response)
         self.assertEqual(status_response.status_code, 200, status_response.text)
+
+    def _assert_sanitized_failure(self, response: Response) -> None:
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assert_no_store(response)
+        self.assertEqual(
+            response.json()["detail"],
+            "Memory-aware agent run endpoint is unavailable.",
+        )
+        self.assertNotIn("PRIVATE", response.text)
 
     def assert_no_store(self, response: Response) -> None:
         self.assertEqual(response.headers["cache-control"], "no-store")
