@@ -258,20 +258,20 @@ def write_caller_fixture(
     plugin_id: str = HIGH_CALLER_PLUGIN_ID,
     capability_name: str = HIGH_CAPABILITY_NAME,
 ) -> Path:
-    module_name = plugin_id.rsplit(".", 1)[-1]
-    plugin_dir = source_root / module_name
+    plugin_dir = source_root / plugin_id.rsplit(".", 1)[-1]
     plugin_dir.mkdir(parents=True)
+    return write_inert_caller(plugin_dir, plugin_id, capability_name)
+
+
+def write_inert_caller(plugin_dir: Path, plugin_id: str, capability_name: str) -> Path:
     _write_manifest(
         plugin_dir,
         plugin_id=plugin_id,
-        entrypoint=f"{module_name}:register",
+        entrypoint=f"{plugin_dir.name}:register",
         provides=[],
         requires=[capability_name],
     )
-    (plugin_dir / f"{module_name}.py").write_text(
-        INERT_CALLER_SOURCE,
-        encoding="utf-8",
-    )
+    (plugin_dir / f"{plugin_dir.name}.py").write_text(INERT_CALLER_SOURCE, encoding="utf-8")
     return plugin_dir / "plugin.json"
 
 

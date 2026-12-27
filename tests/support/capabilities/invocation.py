@@ -11,10 +11,10 @@ from branespace.kernel.domain.substrate.secrets import SecretValue
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
-    INERT_CALLER_SOURCE,
     PLUGIN_SOURCE_ROOT,
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
+    write_inert_caller,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
 from tests.support.substrate.home import (
@@ -176,11 +176,8 @@ def write_capturing_provider_fixture(source_root: Path, *, risk_class: str = "lo
 
 
 def write_capturing_caller_fixture(source_root: Path) -> Path:
-    return write_caller_fixture_for_capability(
-        source_root,
-        plugin_dir_name="capturing_caller",
-        plugin_id=CAPTURING_CALLER_PLUGIN_ID,
-        capability_name=CAPTURING_CAPABILITY_NAME,
+    return write_inert_caller(
+        source_root / "capturing_caller", CAPTURING_CALLER_PLUGIN_ID, CAPTURING_CAPABILITY_NAME
     )
 
 
@@ -310,15 +307,6 @@ def write_context_aware_provider_fixture(
     )
 
 
-def write_context_aware_caller_fixture(source_root: Path) -> Path:
-    return write_caller_fixture_for_capability(
-        source_root,
-        plugin_dir_name="context_caller",
-        plugin_id=CONTEXT_CALLER_PLUGIN_ID,
-        capability_name=CONTEXT_CAPABILITY_NAME,
-    )
-
-
 def create_context_default_connection(app_home: Path, plugin_source_root: Path) -> None:
     from branespace.app.services.governance.connections import (
         create_connection,
@@ -348,7 +336,7 @@ def context_invocation_inputs(root: Path, **provider_options):
     home = initialized_home(root)
     source = root / "plugins"
     write_context_aware_provider_fixture(source, **provider_options)
-    write_context_aware_caller_fixture(source)
+    write_inert_caller(source / "context_caller", CONTEXT_CALLER_PLUGIN_ID, CONTEXT_CAPABILITY_NAME)
     install_enable_activate_plugin(home, CONTEXT_PROVIDER_PLUGIN_ID, source)
     install_enable_activate_plugin(home, CONTEXT_CALLER_PLUGIN_ID, source)
     create_context_default_connection(home, source)
@@ -471,12 +459,7 @@ def failing_invocation_home(root: Path, *, failure_outcome: str = "exception") -
     home = initialized_home(root)
     source = root / "plugins"
     write_failing_provider_fixture(source, failure_outcome=failure_outcome)
-    write_caller_fixture_for_capability(
-        source,
-        plugin_dir_name="failing_caller",
-        plugin_id=FAILING_CALLER_PLUGIN_ID,
-        capability_name=FAILING_CAPABILITY_NAME,
-    )
+    write_inert_caller(source / "failing_caller", FAILING_CALLER_PLUGIN_ID, FAILING_CAPABILITY_NAME)
     install_enable_activate_plugin(home, FAILING_PROVIDER_PLUGIN_ID, source)
     install_enable_activate_plugin(home, FAILING_CALLER_PLUGIN_ID, source)
     return home, source
@@ -503,11 +486,10 @@ def write_invalid_return_provider_fixture(
 
 
 def write_invalid_return_caller_fixture(source_root: Path) -> Path:
-    return write_caller_fixture_for_capability(
-        source_root,
-        plugin_dir_name="invalid_return_caller",
-        plugin_id=INVALID_RETURN_CALLER_PLUGIN_ID,
-        capability_name=INVALID_RETURN_CAPABILITY_NAME,
+    return write_inert_caller(
+        source_root / "invalid_return_caller",
+        INVALID_RETURN_CALLER_PLUGIN_ID,
+        INVALID_RETURN_CAPABILITY_NAME,
     )
 
 
@@ -547,35 +529,11 @@ def hostile_return_invocation_home(root: Path) -> tuple[Path, Path]:
     home = initialized_home(root)
     source = root / "plugins"
     write_hostile_return_provider_fixture(source)
-    write_caller_fixture_for_capability(
-        source,
-        plugin_dir_name="hostile_return_caller",
-        plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
-        capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
+    write_inert_caller(
+        source / "hostile_return_caller",
+        HOSTILE_RETURN_CALLER_PLUGIN_ID,
+        HOSTILE_RETURN_CAPABILITY_NAME,
     )
     install_enable_activate_plugin(home, HOSTILE_RETURN_PROVIDER_PLUGIN_ID, source)
     install_enable_activate_plugin(home, HOSTILE_RETURN_CALLER_PLUGIN_ID, source)
     return home, source
-
-
-def write_caller_fixture_for_capability(
-    source_root: Path,
-    *,
-    plugin_dir_name: str,
-    plugin_id: str,
-    capability_name: str,
-) -> Path:
-    plugin_dir = source_root / plugin_dir_name
-    module_name = plugin_dir_name
-    write_manifest(
-        plugin_dir,
-        plugin_id=plugin_id,
-        entrypoint=f"{module_name}:register",
-        provides=[],
-        requires=[capability_name],
-    )
-    (plugin_dir / f"{module_name}.py").write_text(
-        INERT_CALLER_SOURCE,
-        encoding="utf-8",
-    )
-    return plugin_dir / "plugin.json"

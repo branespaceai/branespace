@@ -52,6 +52,7 @@ from tests.support.capabilities.admission import (
     activate_probe,
     event_types,
     initialized_permission_gate_home,
+    write_inert_caller,
 )
 from tests.support.capabilities.invocation import (
     InvocationRecordingVault,
@@ -61,7 +62,6 @@ from tests.support.capabilities.invocation import (
     hostile_return_invocation_home,
     hostile_return_invocation_inputs,
     probe_invocation_inputs,
-    write_caller_fixture_for_capability,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
 from tests.support.substrate.home import (
@@ -427,11 +427,10 @@ class CapabilityInvocationTraceCommandTests(unittest.TestCase):
                 provides=[{"name": broken_capability_name, "risk_class": "low"}],
                 requires=[],
             )
-            write_caller_fixture_for_capability(
-                plugin_source_root,
-                plugin_dir_name="broken_runtime_caller",
-                plugin_id=broken_caller_plugin_id,
-                capability_name=broken_capability_name,
+            write_inert_caller(
+                plugin_source_root / "broken_runtime_caller",
+                broken_caller_plugin_id,
+                broken_capability_name,
             )
             install_enable_activate_plugin(app_home, broken_provider_plugin_id, plugin_source_root)
             install_enable_activate_plugin(app_home, broken_caller_plugin_id, plugin_source_root)
