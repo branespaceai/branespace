@@ -8,14 +8,13 @@ from importlib import import_module
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.models.context.journal import _journal_transaction
 from branespace.app.services.models.context.preparation import (
     NativeRequestBudget,
     prepare_context_request,
 )
 from branespace.app.services.models.context.readback import read_generation
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.common.agent_custody.context_journal import begin, publication_graph
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError, ModelContextFacts
 from branespace.kernel.domain.model_context.compaction import (
@@ -34,6 +33,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 from tests.support.models import context_begin
+from tests.support.substrate.home import initialized_home
 
 from . import test_journal as journal_fixture
 
@@ -505,8 +505,7 @@ class ContextPromptDomainTests(unittest.TestCase):
         return ToolSourceContract.command(self, **changes)
 
     def prepare_provider(self):
-        home = ensure_home(Path(self.enterContext(tempfile.TemporaryDirectory())) / "home")
-        initialize_selected_core(home)
+        home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = select_core_storage(home)
         self.addCleanup(selected.close)
         self.provider = selected.conversation_storage()
