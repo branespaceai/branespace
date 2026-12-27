@@ -37,6 +37,14 @@ SECOND_DOWNSTREAM_PROVIDER_ID = "ai.branespace.fixture.second_model.default"
 class ModelInferenceDownstreamBindingTests(unittest.TestCase):
     def test_ready_declared_provider_binding_plan_yields_immutable_context(self) -> None:
         plan = ready_declared_provider_binding_plan()
+        self.assertEqual(plan.state, "ready")
+        self.assertEqual(plan.reason, "model inference downstream binding plan is ready.")
+        self.assertTrue(plan.downstream_required)
+        self.assertEqual(plan.primary.binding_state, "selected")
+        self.assertEqual(plan.primary.selected_provider_id, COMPOSITE_PROVIDER_ID)
+        self.assertEqual(plan.downstream.binding_state, "selected")
+        self.assertTrue(plan.downstream.required)
+        self.assertEqual(plan.downstream.selected_provider_id, DOWNSTREAM_PROVIDER_ID)
 
         context = model_inference_provider_binding_context_from_plan(plan)
 
@@ -106,22 +114,18 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
             (MODEL_INFER_PRIMARY_PROVIDER_ROLE,),
         )
 
-    def test_blocked_provider_binding_plan_yields_no_context(self) -> None:
-        plan = _implicit_downstream_plan()
+    def test_ready_plan_rejects_invalid_primary_binding(self) -> None:
+        for changes in (
+            {"role": MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE},
+            {"selected_capability_name": "model.embed"},
+            {"selected_risk_class": "unsupported"},
+        ):
+            with self.subTest(**changes):
+                plan = ready_declared_provider_binding_plan()
+                malformed = replace(plan, primary=replace(plan.primary, **changes))
 
-        self.assertIsNone(model_inference_provider_binding_context_from_plan(plan))
-
-    def test_malformed_ready_provider_binding_context_rejects_wrong_primary_role(
-        self,
-    ) -> None:
-        plan = ready_declared_provider_binding_plan()
-        malformed = replace(
-            plan,
-            primary=replace(plan.primary, role=MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE),
-        )
-
-        with self.assertRaises(ValueError):
-            model_inference_provider_binding_context_from_plan(malformed)
+                with self.assertRaises(ValueError):
+                    model_inference_provider_binding_context_from_plan(malformed)
 
     def test_malformed_ready_provider_binding_context_rejects_wrong_downstream_role(
         self,
@@ -130,30 +134,6 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
         malformed = replace(
             plan,
             downstream=replace(plan.downstream, role=MODEL_INFER_PRIMARY_PROVIDER_ROLE),
-        )
-
-        with self.assertRaises(ValueError):
-            model_inference_provider_binding_context_from_plan(malformed)
-
-    def test_malformed_ready_provider_binding_context_rejects_wrong_capability(
-        self,
-    ) -> None:
-        plan = ready_declared_provider_binding_plan()
-        malformed = replace(
-            plan,
-            primary=replace(plan.primary, selected_capability_name="model.embed"),
-        )
-
-        with self.assertRaises(ValueError):
-            model_inference_provider_binding_context_from_plan(malformed)
-
-    def test_malformed_ready_provider_binding_context_rejects_unknown_risk_class(
-        self,
-    ) -> None:
-        plan = ready_declared_provider_binding_plan()
-        malformed = replace(
-            plan,
-            primary=replace(plan.primary, selected_risk_class="unsupported"),
         )
 
         with self.assertRaises(ValueError):
@@ -218,22 +198,15 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
             ),
         )
 
-    def test_declared_downstream_requirement_binds_explicit_downstream_provider(self) -> None:
-        plan = ready_declared_provider_binding_plan()
-
-        self.assertEqual(plan.state, "ready")
-        self.assertEqual(plan.reason, "model inference downstream binding plan is ready.")
-        self.assertTrue(plan.downstream_required)
-        self.assertEqual(plan.primary.binding_state, "selected")
-        self.assertEqual(plan.primary.selected_provider_id, COMPOSITE_PROVIDER_ID)
-        self.assertEqual(plan.downstream.binding_state, "selected")
-        self.assertTrue(plan.downstream.required)
-        self.assertEqual(plan.downstream.selected_provider_id, DOWNSTREAM_PROVIDER_ID)
-
     def test_declared_downstream_requirement_keeps_implicit_downstream_ambiguous(
         self,
     ) -> None:
-        plan = _implicit_downstream_plan()
+        plan = plan_model_inference_provider_bindings(
+            active_capabilities=_model_registry(second_downstream=True),
+            primary_provider_id=COMPOSITE_PROVIDER_ID,
+            downstream_provider_id=None,
+            downstream_requirements=(runtime_downstream_requirement(),),
+        )
 
         self.assertEqual(plan.state, "blocked")
         self.assertTrue(plan.downstream_required)
@@ -248,6 +221,8 @@ class ModelInferenceDownstreamBindingTests(unittest.TestCase):
                 SECOND_DOWNSTREAM_PROVIDER_ID,
             ),
         )
+
+        self.assertIsNone(model_inference_provider_binding_context_from_plan(plan))
 
     def test_undeclared_downstream_binding_is_rejected_without_selecting_provider(
         self,
@@ -417,15 +392,6 @@ def _model_registry(*, second_downstream: bool = False) -> ActiveCapabilityRegis
     if second_downstream:
         providers += ((SECOND_DOWNSTREAM_PLUGIN_ID, SECOND_DOWNSTREAM_PROVIDER_ID),)
     return registry_with_model_providers(providers)
-
-
-def _implicit_downstream_plan():
-    return plan_model_inference_provider_bindings(
-        active_capabilities=_model_registry(second_downstream=True),
-        primary_provider_id=COMPOSITE_PROVIDER_ID,
-        downstream_provider_id=None,
-        downstream_requirements=(runtime_downstream_requirement(),),
-    )
 
 
 def ready_declared_provider_binding_plan():
