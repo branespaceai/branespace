@@ -139,78 +139,61 @@ class ConversationHistoryAuthorityTests(unittest.TestCase):
                 binding,
             )
 
-    def test_pre_cutover_grant_cannot_authorize_complete_context(self):
-        model, binding = exact_parts(
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-        )
-        current = _history_scope(binding.payload["execution_profile"], model, binding)
-        payload = to_json_compatible(current.payload)
-        payload["history_disclosure"] = {
-            "class": "completed_conversation_text_and_selected_artifacts"
-        }
-        payload["selection_contract"] = {
-            "schema_id": "conversation.turn.context_selection.v1",
-            "digest": "sha256:" + "1" * 64,
-        }
-        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_payload(payload)
-        payload["selection_contract"] = to_json_compatible(current.payload["selection_contract"])
-        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_payload(payload)
-
     def test_unknown_fields_and_selection_contract_drift_are_rejected(self) -> None:
-        model_scope, binding = exact_parts(
-            AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-        )
-        scope = _history_scope(binding.payload["execution_profile"], model_scope, binding)
-        with_unknown = to_json_compatible(scope.payload)
-        with_unknown["ambient_context"] = True
-        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_payload(with_unknown)
-
-        drifted = to_json_compatible(scope.payload)
-        drifted["selection_contract"]["digest"] = "sha256:" + ("f" * 64)
-        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_payload(drifted)
-
-        drifted_artifact_policy = to_json_compatible(scope.payload)
-        drifted_artifact_policy["artifact_selection_contract"]["digest"] = "sha256:" + ("d" * 64)
-        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_payload(drifted_artifact_policy)
-
-        legacy_generated_only_scope = to_json_compatible(scope.payload)
-        legacy_generated_only_scope.pop("artifact_selection_contract")
-        legacy_generated_only_scope["schema_version"] = 1
-        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_payload(legacy_generated_only_scope)
-
-        legacy_text_only_scope = to_json_compatible(scope.payload)
-        legacy_text_only_scope["history_disclosure"]["class"] = "completed_conversation_text"
-        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_payload(legacy_text_only_scope)
-
-    def test_binding_or_nested_model_scope_mismatch_is_rejected(self) -> None:
         profile = AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
-        model_scope, binding = exact_parts(profile)
-        different_model_scope = _model_scope("different-model")
+        model, binding = exact_parts(profile)
+        scope = _history_scope(profile, model, binding)
+
+        def reject(case, payload):
+            with (
+                self.subTest(case=case),
+                self.assertRaises(ConversationHistoryEgressAuthorityValidationError),
+            ):
+                ConversationHistoryEgressAuthorityScope.from_payload(payload)
+
+        for legacy_selection in (True, False):
+            payload = to_json_compatible(scope.payload)
+            payload["history_disclosure"] = {
+                "class": "completed_conversation_text_and_selected_artifacts"
+            }
+            if legacy_selection:
+                payload["selection_contract"] = {
+                    "schema_id": "conversation.turn.context_selection.v1",
+                    "digest": "sha256:" + "1" * 64,
+                }
+            reject("legacy grant" if legacy_selection else "legacy disclosure", payload)
+
+        for field, digit in (
+            ("selection_contract", "f"),
+            ("artifact_selection_contract", "d"),
+            ("model_authority_scope", "e"),
+        ):
+            payload = to_json_compatible(scope.payload)
+            payload[field]["digest"] = "sha256:" + digit * 64
+            reject(field, payload)
+
+        unknown = to_json_compatible(scope.payload)
+        unknown["ambient_context"] = True
+        reject("ambient context", unknown)
+
+        generated_only = to_json_compatible(scope.payload)
+        generated_only.pop("artifact_selection_contract")
+        generated_only["schema_version"] = 1
+        reject("version 1 without artifact policy", generated_only)
+
+        text_only = to_json_compatible(scope.payload)
+        text_only["history_disclosure"]["class"] = "completed_conversation_text"
+        reject("text only", text_only)
+
         with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            _history_scope(profile, different_model_scope, binding)
-
-        scope = _history_scope(profile, model_scope, binding)
-        drifted = to_json_compatible(scope.payload)
-        drifted["model_authority_scope"]["digest"] = "sha256:" + ("e" * 64)
-        with self.assertRaises(ConversationHistoryEgressAuthorityValidationError):
-            ConversationHistoryEgressAuthorityScope.from_payload(drifted)
-
-    def test_v2_authority_selection_is_canonical(self) -> None:
-        selection = exact_sequential_selection()
-
-        rebuilt = SequentialAgentRunAuthoritySelection(selection.payload)
-
-        self.assertEqual(rebuilt.digest, selection.digest)
+            _history_scope(profile, _model_scope("different-model"), binding)
 
     def test_v2_authority_selection_rejects_profile_model_and_native_role_drift(self) -> None:
         selection = exact_sequential_selection()
+
+        with self.subTest(case="canonical round trip"):
+            rebuilt = SequentialAgentRunAuthoritySelection(selection.payload)
+            self.assertEqual(rebuilt.digest, selection.digest)
 
         unsupported = to_json_compatible(selection.payload)
         unsupported["execution_profile"] = (
