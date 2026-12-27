@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import unittest
+from contextlib import closing
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -136,14 +137,28 @@ class HttpRelevanceFederationTests(unittest.TestCase):
             self.assertEqual(details[key], value)
         self.assertIsNone(details.get("metric"))
 
+    def _projection_queries(self, initial: RelevanceFederationEndpointProjection):
+        endpoint = _Endpoint(initial)
+        app = _route_app(endpoint)
+
+        def post(projection: RelevanceFederationEndpointProjection):
+            endpoint._projection = projection
+            endpoint.calls.clear()
+            with closing(TestClient(app)) as client:
+                response = client.post(
+                    PATH,
+                    headers=AUTHORIZATION,
+                    json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
+                )
+            self.assertEqual(len(endpoint.calls), 1)
+            return response
+
+        return post
+
     def test_failed_routes_are_exactly_resolved_or_coordinate_free_discovery(self) -> None:
         projection = _projection(discovery_failure=True)
-        client = TestClient(_route_app(_Endpoint(projection)))
-        response = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
-        )
+        query = self._projection_queries(projection)
+        response = query(projection)
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["state"], "partial")
@@ -168,13 +183,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
                 "failure_code": "relevance.provider_unavailable",
             }
         )
-        resolved_response = TestClient(
-            _route_app(_Endpoint(RelevanceFederationEndpointProjection(payload=resolved)))
-        ).post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
-        )
+        resolved_response = query(RelevanceFederationEndpointProjection(payload=resolved))
         self.assertEqual(resolved_response.status_code, 200, resolved_response.text)
 
         for invalid in (
@@ -214,13 +223,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
                     payload["routes"]["participating"][0]["authority_id"] = "example.other/local"
                 else:
                     payload["state"] = "complete"
-                rejected = TestClient(
-                    _route_app(_Endpoint(RelevanceFederationEndpointProjection(payload=payload)))
-                ).post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
-                )
+                rejected = query(RelevanceFederationEndpointProjection(payload=payload))
                 self.assertEqual(rejected.status_code, 503, rejected.text)
 
     def test_surface_rejects_impossible_participating_route_facts(self) -> None:
@@ -245,17 +248,13 @@ class HttpRelevanceFederationTests(unittest.TestCase):
             ),
             ("unavailable complete coverage", {"state": "unavailable"}),
         )
+        projection = _projection()
+        query = self._projection_queries(projection)
         for case, mutation in cases:
             with self.subTest(case=case):
-                payload = copy.deepcopy(to_json_compatible(_projection().payload))
+                payload = copy.deepcopy(to_json_compatible(projection.payload))
                 payload["routes"]["participating"][0].update(mutation)
-                response = TestClient(
-                    _route_app(_Endpoint(RelevanceFederationEndpointProjection(payload=payload)))
-                ).post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
-                )
+                response = query(RelevanceFederationEndpointProjection(payload=payload))
                 self.assertEqual(response.status_code, 503, response.text)
 
     def test_local_http_authority_precedes_body_parsing(self) -> None:
