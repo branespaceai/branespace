@@ -47,7 +47,7 @@ class _HttpModelProviderSurfaceTestCase(unittest.TestCase):
         status = KernelStatus(
             checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
         )
-        return TestClient(
+        client = TestClient(
             create_asgi_app(
                 services=HttpServices(
                     status_service=StaticStatusService(status),
@@ -56,6 +56,8 @@ class _HttpModelProviderSurfaceTestCase(unittest.TestCase):
                 )
             )
         )
+        self.addCleanup(client.close)
+        return client
 
 
 class HttpModelProviderOptionsTests(_HttpModelProviderSurfaceTestCase):
@@ -64,23 +66,19 @@ class HttpModelProviderOptionsTests(_HttpModelProviderSurfaceTestCase):
 
     def test_authority_precedes_reader_provider_and_query_validation(self) -> None:
         reader = _OptionsReader(_ready_options_projection())
-        response = self._client(reader).get(
-            f"{OPTIONS_PATH}/%20PRIVATE_PADDED_PROVIDER%20?max_options=PRIVATE_INVALID&max_options=2"
-        )
-        self.assertEqual(response.status_code, 401)
-        self.assert_no_store(response)
-        self.assertNotIn("PRIVATE", response.text)
-        self.assertEqual(reader.calls, [])
-
-    def test_duplicate_authorization_headers_are_rejected_before_reader(self) -> None:
-        reader = _OptionsReader(_ready_options_projection())
-        response = self._client(reader).get(
-            f"{OPTIONS_PATH}/{OPTIONS_PROVIDER_ID}",
-            headers=[("Authorization", "Bearer test"), ("Authorization", "Bearer second")],
-        )
-        self.assertEqual(response.status_code, 401)
-        self.assert_no_store(response)
-        self.assertEqual(reader.calls, [])
+        client = self._client(reader)
+        invalid = f"{OPTIONS_PATH}/%20PRIVATE_PADDED_PROVIDER%20?max_options=PRIVATE_INVALID&max_options=2"
+        duplicate = [("Authorization", "Bearer test"), ("Authorization", "Bearer second")]
+        for case, url, headers in (
+            ("missing authorization", invalid, None),
+            ("duplicate authorization", f"{OPTIONS_PATH}/{OPTIONS_PROVIDER_ID}", duplicate),
+        ):
+            with self.subTest(case):
+                response = client.get(url, headers=headers)
+                self.assertEqual(response.status_code, 401)
+                self.assert_no_store(response)
+                self.assertNotIn("PRIVATE", response.text)
+                self.assertEqual(reader.calls, [])
 
     def test_ready_result_forwards_exact_selector_and_serializes_frozen_json(self) -> None:
         vector_space = freeze_json_like(
@@ -192,29 +190,29 @@ class HttpModelProviderOptionsTests(_HttpModelProviderSurfaceTestCase):
         malformed = _ready_options_projection()
         object.__setattr__(malformed, "state", "PRIVATE_STATE")
         object.__setattr__(malformed, "reason", "PRIVATE_REASON")
-        response = self._client(_OptionsReader(malformed)).get(
-            f"{OPTIONS_PATH}/{OPTIONS_PROVIDER_ID}", headers=AUTHORIZATION
-        )
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assert_no_store(response)
-        self.assertNotIn("PRIVATE", response.text)
-
-        for mismatched in (
-            replace(
-                _ready_options_projection(),
-                requested_provider_id="ai.branespace.provider.substituted.embedding",
-            ),
-            replace(
-                _ready_options_projection(),
-                provider_id="ai.branespace.provider.substituted.embedding",
-            ),
+        base = _ready_options_projection()
+        reader = _OptionsReader(base)
+        client = self._client(reader)
+        other = "ai.branespace.provider.substituted.embedding"
+        expected = {
+            "provider_id": OPTIONS_PROVIDER_ID,
+            "max_options": MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+        }
+        for projection in (
+            malformed,
+            replace(base, requested_provider_id=other),
+            replace(base, provider_id=other),
         ):
-            with self.subTest(mismatched=mismatched):
-                mismatch_response = self._client(_OptionsReader(mismatched)).get(
+            with self.subTest(projection=projection):
+                reader.projection = projection
+                reader.calls.clear()
+                response = client.get(
                     f"{OPTIONS_PATH}/{OPTIONS_PROVIDER_ID}", headers=AUTHORIZATION
                 )
-                self.assertEqual(mismatch_response.status_code, 503)
-                self.assert_no_store(mismatch_response)
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assert_no_store(response)
+                self.assertNotIn("PRIVATE", response.text)
+                self.assertEqual(reader.calls, [expected])
 
     def test_framework_redirect_and_method_errors_are_no_store(self) -> None:
         reader = _OptionsReader(_ready_options_projection())
@@ -233,10 +231,9 @@ class HttpModelProviderOptionsTests(_HttpModelProviderSurfaceTestCase):
 
     def test_authority_and_padded_provider_errors_are_no_store(self) -> None:
         reader = _OptionsReader(_ready_options_projection())
-        denied = self._client(reader).get(f"{OPTIONS_PATH}/{OPTIONS_PROVIDER_ID}")
-        padded = self._client(reader).get(
-            f"{OPTIONS_PATH}/%20{OPTIONS_PROVIDER_ID}%20", headers=AUTHORIZATION
-        )
+        client = self._client(reader)
+        denied = client.get(f"{OPTIONS_PATH}/{OPTIONS_PROVIDER_ID}")
+        padded = client.get(f"{OPTIONS_PATH}/%20{OPTIONS_PROVIDER_ID}%20", headers=AUTHORIZATION)
         self.assertEqual(denied.status_code, 401)
         self.assertEqual(padded.status_code, 422)
         self.assert_no_store(denied)
@@ -347,19 +344,26 @@ class HttpModelProviderAccountCatalogTests(_HttpModelProviderSurfaceTestCase):
 
     def test_mismatched_or_oversized_projection_fails_closed(self) -> None:
         base = _ready_catalog_projection()
+        reader = _CatalogReader(base)
+        client = self._client(reader)
         for projection in (
             replace(base, requested_provider_id="ai.branespace.substituted"),
             replace(base, provider_id="ai.branespace.substituted"),
             replace(base, models=base.models * 2),
         ):
             with self.subTest(projection=projection):
-                response = self._client(_CatalogReader(projection)).post(
+                reader.projection = projection
+                reader.calls.clear()
+                response = client.post(
                     f"{CATALOG_PATH}/{CATALOG_PROVIDER_ID}/query",
                     json={"max_models": 3},
                     headers=AUTHORIZATION,
                 )
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assert_no_store(response)
+                self.assertEqual(
+                    reader.calls, [{"provider_id": CATALOG_PROVIDER_ID, "max_models": 3}]
+                )
 
 
 class _Verifier:
