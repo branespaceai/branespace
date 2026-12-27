@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
@@ -38,16 +37,12 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
 )
+from tests.support.agents.runs.invocation_fixtures import direct_plugins
 from tests.support.plugins.lifecycle import (
-    AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
     MODEL_ID,
-    MODEL_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     grant_model_authority,
-    initialized_home,
-    install_enable_activate_plugin,
-    write_fixture_plugins,
 )
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -62,12 +57,7 @@ def fixed_clock() -> datetime:
 
 @contextmanager
 def _http_fixture(*, behavior: str = "success", grant_model: bool = True):
-    with tempfile.TemporaryDirectory() as tmpdir:
-        root = Path(tmpdir)
-        source_root = root / "plugins"
-        write_fixture_plugins(source_root, behavior=behavior)
-        app_home = initialized_home(root)
-        activate_direct_plugins(app_home, source_root)
+    with direct_plugins(behavior=behavior) as (app_home, source_root):
         if grant_model:
             grant_model_authority(app_home, source_root)
         yield app_home, source_root
@@ -380,11 +370,6 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             self.assertEqual(duplicate.result_state, "duplicate_in_progress")
             self.assertIsNone(duplicate.response_payload)
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
-
-
-def activate_direct_plugins(app_home: Path, source_root: Path) -> None:
-    for plugin_id in (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
 
 
 def invoke_fixture(

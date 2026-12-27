@@ -30,8 +30,8 @@ def invocation_home(behavior: str = "success"):
 
 
 @contextmanager
-def direct_plugins():
-    with invocation_home() as (home, source_root):
+def direct_plugins(*, behavior: str = "success"):
+    with invocation_home(behavior) as (home, source_root):
         activate_capability_fixtures(home, source_root, (MODEL_PLUGIN_ID, AGENT_PLUGIN_ID))
         yield home, source_root
 
