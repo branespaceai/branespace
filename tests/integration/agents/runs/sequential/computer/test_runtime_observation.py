@@ -67,6 +67,19 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class SequentialComputerRuntimeObservationTests(unittest.TestCase):
+    def _assert_reload(self, harness, original_result):
+        with patch.object(
+            computer_module,
+            "load_plugin_runtime_providers",
+            wraps=load_plugin_runtime_providers,
+        ) as loaded:
+            self.assertIs(_inspect(harness), original_result)
+        loaded.assert_called_once_with(
+            home=harness.home,
+            plugin_source_roots=(harness.root,),
+            storage_provider=harness.resource._storage_provider,
+        )
+
     def test_preparation_reads_runtime_and_quarantine_before_resolving_resource(self):
         with _computer_harness() as harness:
             provider = harness.resource._storage_provider
@@ -171,17 +184,7 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
             before = _events(harness)
             original_result = _inspect_with_original_loader(harness)
             self.assertIs(original_result, SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
-            with patch.object(
-                computer_module,
-                "load_plugin_runtime_providers",
-                wraps=load_plugin_runtime_providers,
-            ) as loaded:
-                self.assertIs(_inspect(harness), original_result)
-            loaded.assert_called_once_with(
-                home=harness.home,
-                plugin_source_roots=(harness.root,),
-                storage_provider=harness.resource._storage_provider,
-            )
+            self._assert_reload(harness, original_result)
             self.assertEqual(_events(harness), before)
             self.assertFalse(harness.computer_calls.exists())
 
@@ -241,12 +244,13 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
             recovered = load_plugin_runtime_providers(
                 home=harness.home, plugin_source_roots=(harness.root,)
             )
-            self.assertTrue(
-                any(
-                    item.plugin_id == COMPUTER_PLUGIN_ID and item.state == "loaded"
-                    for item in recovered.plugin_results
+            with closing(recovered):
+                self.assertTrue(
+                    any(
+                        item.plugin_id == COMPUTER_PLUGIN_ID and item.state == "loaded"
+                        for item in recovered.plugin_results
+                    )
                 )
-            )
             self.assertIsNone(
                 capture_runtime_failure(
                     COMPUTER_PLUGIN_ID, storage_provider=harness.resource._storage_provider
@@ -282,17 +286,7 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
                 {event.payload["observation"]["plugin_id"] for event in observations},
                 {COMPUTER_PLUGIN_ID, "ai.fixture.computer_collision"},
             )
-            with patch.object(
-                computer_module,
-                "load_plugin_runtime_providers",
-                wraps=load_plugin_runtime_providers,
-            ) as loaded:
-                self.assertIs(_inspect(harness), original_result)
-            loaded.assert_called_once_with(
-                home=harness.home,
-                plugin_source_roots=(harness.root,),
-                storage_provider=harness.resource._storage_provider,
-            )
+            self._assert_reload(harness, original_result)
             # Re-observing the same rejected release is idempotent. Loading
             # diagnostics are required by ADR-167, not a computer effect.
             self.assertEqual(_events(harness), reported)
@@ -385,15 +379,16 @@ def _install_collision_plugin(home, root):
 def _computer_harness():
     with tempfile.TemporaryDirectory(prefix="sequential-computer-observation-") as temporary:
         base, _ = _build_dependency_fixture(Path(temporary).resolve())
-        dependency = _retention_dependency(base)
-        child = _PresealedModelInferenceChild(
-            caller_activation=dependency.caller_activation,
-            provider=dependency.provider,
-            provider_activation=dependency.provider_activation,
-            provider_contract=dependency.provider_contract,
-            authority_scope=dependency.authority_scope,
-            binding_context=dependency.binding_context,
-        )
+        with closing(base.runtime):
+            dependency = _retention_dependency(base)
+            child = _PresealedModelInferenceChild(
+                caller_activation=dependency.caller_activation,
+                provider=dependency.provider,
+                provider_activation=dependency.provider_activation,
+                provider_contract=dependency.provider_contract,
+                authority_scope=dependency.authority_scope,
+                binding_context=dependency.binding_context,
+            )
         shutil.copytree(
             REPOSITORY_ROOT / "plugins" / "core.computer_resources",
             base.source_root / "core_computer_resources",
