@@ -39,91 +39,65 @@ BOUND_CONNECTION_TYPE_ID = "ai.example.bound_connection_plugin.primary.v1"
 OTHER_CONNECTION_TYPE_ID = "ai.example.bound_connection_plugin.other.v1"
 
 
+def handler_reference(handler, *, capability_name=CAPABILITY_NAME):
+    return ProviderHandlerReference(
+        provider_id=PROVIDER_ID,
+        provider_plugin_id=PROVIDER_PLUGIN_ID,
+        capability_name=capability_name,
+        handler=handler,
+    )
+
+
 class BoundProviderConnectionContextTests(unittest.TestCase):
-    def test_default_context_remains_unrestricted(self) -> None:
-        resolved = SimpleNamespace(connection_type_id=OTHER_CONNECTION_TYPE_ID)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            context = ProviderInvocationContext(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                vault=FailOnAccessVault(),
-                bound_connection_type_id=BOUND_CONNECTION_TYPE_ID,
-            )
-            with patch.object(
-                connection_queries,
-                "_resolve_default_connection",
-                return_value=resolved,
-            ) as resolve:
-                connection = context.require_default_connection(OTHER_CONNECTION_TYPE_ID)
+    def context(self, tmpdir, vault, binding, **options):
+        return ProviderInvocationContext(
+            app_home=Path(tmpdir),
+            plugin_source_roots=(),
+            selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
+            vault=vault,
+            bound_connection_type_id=binding,
+            **options,
+        )
 
-        self.assertIs(connection, resolved)
-        self.assertEqual(resolve.call_args.kwargs["connection_type_id"], OTHER_CONNECTION_TYPE_ID)
-
-    def test_enforced_context_allows_only_the_exact_bound_type(self) -> None:
-        resolved = SimpleNamespace(connection_type_id=BOUND_CONNECTION_TYPE_ID)
+    def assert_resolves(self, requested, **options):
+        resolved = SimpleNamespace(connection_type_id=requested)
         with tempfile.TemporaryDirectory() as tmpdir:
-            context = ProviderInvocationContext(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                vault=FailOnAccessVault(),
-                enforce_bound_connection_type=True,
-                bound_connection_type_id=BOUND_CONNECTION_TYPE_ID,
-            )
+            context = self.context(tmpdir, FailOnAccessVault(), BOUND_CONNECTION_TYPE_ID, **options)
             with patch.object(
-                connection_queries,
-                "_resolve_default_connection",
-                return_value=resolved,
+                connection_queries, "_resolve_default_connection", return_value=resolved
             ) as resolve:
-                connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+                connection = context.require_default_connection(requested)
 
         self.assertIs(connection, resolved)
         resolve.assert_called_once()
+        self.assertEqual(resolve.call_args.kwargs["connection_type_id"], requested)
+
+    def test_default_context_remains_unrestricted(self) -> None:
+        self.assert_resolves(OTHER_CONNECTION_TYPE_ID)
+
+    def test_enforced_context_allows_only_the_exact_bound_type(self) -> None:
+        self.assert_resolves(BOUND_CONNECTION_TYPE_ID, enforce_bound_connection_type=True)
+
+    def assert_denied_before_resolution(self, binding, requested):
+        vault = FailOnAccessVault()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            context = self.context(tmpdir, vault, binding, enforce_bound_connection_type=True)
+            with (
+                patch.object(connection_queries, "_resolve_default_connection") as resolve,
+                self.assertRaises(RuntimeConnectionResolutionError) as error,
+            ):
+                context.require_default_connection(requested)
+
+        self.assertEqual(str(error.exception), "connection unavailable")
+        self.assertIsNone(error.exception.__cause__)
+        resolve.assert_not_called()
+        self.assertEqual(vault.accesses, [])
 
     def test_enforced_context_denies_a_different_type_before_resolution(self) -> None:
-        vault = FailOnAccessVault()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            context = ProviderInvocationContext(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                vault=vault,
-                enforce_bound_connection_type=True,
-                bound_connection_type_id=BOUND_CONNECTION_TYPE_ID,
-            )
-            with (
-                patch.object(connection_queries, "_resolve_default_connection") as resolve,
-                self.assertRaises(RuntimeConnectionResolutionError) as error,
-            ):
-                context.require_default_connection(OTHER_CONNECTION_TYPE_ID)
-
-        self.assertEqual(str(error.exception), "connection unavailable")
-        self.assertIsNone(error.exception.__cause__)
-        resolve.assert_not_called()
-        self.assertEqual(vault.accesses, [])
+        self.assert_denied_before_resolution(BOUND_CONNECTION_TYPE_ID, OTHER_CONNECTION_TYPE_ID)
 
     def test_enforced_none_binding_denies_all_connection_access(self) -> None:
-        vault = FailOnAccessVault()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            context = ProviderInvocationContext(
-                app_home=Path(tmpdir),
-                plugin_source_roots=(),
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                vault=vault,
-                enforce_bound_connection_type=True,
-                bound_connection_type_id=None,
-            )
-            with (
-                patch.object(connection_queries, "_resolve_default_connection") as resolve,
-                self.assertRaises(RuntimeConnectionResolutionError) as error,
-            ):
-                context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
-
-        self.assertEqual(str(error.exception), "connection unavailable")
-        self.assertIsNone(error.exception.__cause__)
-        resolve.assert_not_called()
-        self.assertEqual(vault.accesses, [])
+        self.assert_denied_before_resolution(None, BOUND_CONNECTION_TYPE_ID)
 
     def test_provider_handler_host_propagates_exact_connection_constraint(self) -> None:
         vault = FailOnAccessVault()
@@ -138,12 +112,7 @@ class BoundProviderConnectionContextTests(unittest.TestCase):
                 result = invoke_provider_handler(
                     preparation=preparation,
                     request_envelope=request,
-                    handler_ref=ProviderHandlerReference(
-                        provider_id=PROVIDER_ID,
-                        provider_plugin_id=PROVIDER_PLUGIN_ID,
-                        capability_name=CAPABILITY_NAME,
-                        handler=handle,
-                    ),
+                    handler_ref=handler_reference(handle),
                     plugin_source_roots=(),
                     vault=vault,
                     enforce_bound_connection_type=True,
@@ -174,12 +143,7 @@ class BoundProviderConnectionContextTests(unittest.TestCase):
                 result = invoke_provider_handler(
                     preparation=preparation,
                     request_envelope=request,
-                    handler_ref=ProviderHandlerReference(
-                        provider_id=PROVIDER_ID,
-                        provider_plugin_id=PROVIDER_PLUGIN_ID,
-                        capability_name=CAPABILITY_NAME,
-                        handler=handle,
-                    ),
+                    handler_ref=handler_reference(handle),
                     plugin_source_roots=(),
                     vault=FailOnAccessVault(),
                     enforce_bound_connection_type=True,
@@ -235,12 +199,7 @@ class CapturedConnectionValidationTests(unittest.TestCase):
             result = _invoke_provider_handler_membrane(
                 preparation=preparation,
                 request_envelope=request,
-                handler_ref=ProviderHandlerReference(
-                    provider_id=PROVIDER_ID,
-                    provider_plugin_id=PROVIDER_PLUGIN_ID,
-                    capability_name="model.infer",
-                    handler=handle,
-                ),
+                handler_ref=handler_reference(handle, capability_name="model.infer"),
                 plugin_source_roots=(),
                 vault=SimpleNamespace(read_secret=read_secret),
                 operation_authority_guard=guard,
@@ -273,7 +232,6 @@ class CapturedConnectionValidationTests(unittest.TestCase):
                 validator = connection_queries._ConnectionValidationAuthority(guard, lambda _: None)
                 vault = SimpleNamespace(read_secret=lambda _: SecretValue("synthetic-secret"))
                 context = self.context(validator, vault, guard if same_guard else outer)
-                self.addCleanup(context._invalidate_operation_scope)
                 connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
                 self.assertEqual(connection.require_secret("api_key").reveal(), "synthetic-secret")
                 self.assertEqual(len(checks), 3)  # connection, before vault, after vault
@@ -294,7 +252,6 @@ class CapturedConnectionValidationTests(unittest.TestCase):
 
         validator = connection_queries._ConnectionValidationAuthority(guard, lambda _: None)
         context = self.context(validator, SimpleNamespace(read_secret=read), guard)
-        self.addCleanup(context._invalidate_operation_scope)
         connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
         with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^connection unavailable$"):
             connection.require_secret("api_key")
@@ -336,7 +293,7 @@ class CapturedConnectionValidationTests(unittest.TestCase):
         )
 
     def context(self, validator, vault, guard=lambda: True):
-        return ProviderInvocationContext(
+        context = ProviderInvocationContext(
             storage_provider=MagicMock(),
             app_home=Path("/synthetic-unused"),
             plugin_source_roots=(),
@@ -345,6 +302,8 @@ class CapturedConnectionValidationTests(unittest.TestCase):
             operation_authority_guard=guard,
             connection_record_validator=validator,
         )
+        self.addCleanup(context._invalidate_operation_scope)
+        return context
 
     def test_membrane_rejects_captured_other_account_after_default_changes_back(self):
         approved = self.record()
@@ -385,12 +344,7 @@ class CapturedConnectionValidationTests(unittest.TestCase):
             result = _invoke_provider_handler_membrane(
                 preparation=preparation,
                 request_envelope=request,
-                handler_ref=ProviderHandlerReference(
-                    provider_id=PROVIDER_ID,
-                    provider_plugin_id=PROVIDER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    handler=handle,
-                ),
+                handler_ref=handler_reference(handle),
                 plugin_source_roots=(),
                 vault=vault,
                 operation_authority_guard=lambda: current[0] == approved,
@@ -413,7 +367,6 @@ class CapturedConnectionValidationTests(unittest.TestCase):
                 raise ValueError
 
         context = self.context(exact_record, vault)
-        self.addCleanup(context._invalidate_operation_scope)
         with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^connection unavailable$"):
             context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
         self.assertEqual(vault.accesses, [])
@@ -471,7 +424,6 @@ class CapturedConnectionValidationTests(unittest.TestCase):
                 raise ValueError("private validation failure")
 
         context = self.context(exact_record, vault)
-        self.addCleanup(context._invalidate_operation_scope)
         connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
         allowed[0] = False
         with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^connection unavailable$"):
@@ -498,7 +450,6 @@ class CapturedConnectionValidationTests(unittest.TestCase):
         context = self.context(
             lambda record: checks.append(record), SimpleNamespace(read_secret=read)
         )
-        self.addCleanup(context._invalidate_operation_scope)
         connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
         self.assertEqual(connection.require_secret("api_key").reveal(), "synthetic-secret")
         self.assertEqual(checks, [approved, approved, approved])
@@ -506,7 +457,6 @@ class CapturedConnectionValidationTests(unittest.TestCase):
         for result in (False, True, 1):
             with self.subTest(result=result):
                 context = self.context(lambda _record, result=result: result, FailOnAccessVault())
-                self.addCleanup(context._invalidate_operation_scope)
                 with self.assertRaises(RuntimeConnectionResolutionError):
                     context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
 
@@ -525,7 +475,6 @@ class CapturedConnectionValidationTests(unittest.TestCase):
             return SecretValue("synthetic-secret")
 
         context = self.context(validate, SimpleNamespace(read_secret=read))
-        self.addCleanup(context._invalidate_operation_scope)
         connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
         with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^connection unavailable$"):
             connection.require_secret("api_key")
