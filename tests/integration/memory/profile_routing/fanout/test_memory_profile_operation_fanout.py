@@ -283,7 +283,6 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
         with _profile_fixture(
             recall_count=0, observe_count=1, no_persistence_observe=True
         ) as joined:
-            recall = observe = None
             outer_calls = 0
 
             def outer() -> None:
@@ -291,10 +290,7 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 outer_calls += 1
 
             forbidden = AssertionError("no-persistence lane reached a semantic facet")
-            try:
-                recall, observe = _prepare_joined(joined)
-                recall._revoke()
-                recall = None
+            with _prepared_observe(joined) as observe:
                 with (
                     _forbid_generic_memory_seams(),
                     patch.object(
@@ -357,19 +353,13 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     _PROMPT_SENTINEL.encode(),
                     database_path(joined.fixture.memory.app_home).read_bytes(),
                 )
-            finally:
-                _revoke_no_raise(recall, observe)
 
     def test_observe_unknown_is_sticky_while_the_next_observer_runs(self) -> None:
         with _profile_fixture(
             recall_count=0, observe_count=2, observe_behaviors={2: "commit_then_raise"}
         ) as joined:
-            recall = observe = None
-            try:
-                _grant_plan_authorities(joined)
-                recall, observe = _prepare_joined(joined)
-                recall._revoke()
-                recall = None
+            _grant_plan_authorities(joined)
+            with _prepared_observe(joined) as observe:
                 with _forbid_generic_memory_seams():
                     result = _invoke_observe(joined, observe, lambda: None)
 
@@ -391,8 +381,6 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     profile_fixtures._total_memory_provider_calls(joined.fixture),
                     2,
                 )
-            finally:
-                _revoke_no_raise(recall, observe)
 
     def test_no_persistence_observe_cannot_write_to_a_foreign_core_home(self) -> None:
         with (
@@ -401,12 +389,8 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 Path(tmpdir) / "owner", recall_count=0, observe_count=1, no_persistence_observe=True
             ) as joined,
         ):
-            recall = observe = None
-            try:
-                foreign_home = initialized_home(Path(tmpdir) / "foreign")
-                recall, observe = _prepare_joined(joined)
-                recall._revoke()
-                recall = None
+            foreign_home = initialized_home(Path(tmpdir) / "foreign")
+            with _prepared_observe(joined) as observe:
                 with _forbid_generic_memory_seams():
                     result = _invoke_memory_observe_profile_plan(
                         app_home=foreign_home,
@@ -432,8 +416,6 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     profile_fixtures._total_memory_provider_calls(joined.fixture),
                     0,
                 )
-            finally:
-                _revoke_no_raise(recall, observe)
 
     def test_recall_required_and_optional_failure_policy_is_preserved(self) -> None:
         cases = (
@@ -447,18 +429,14 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     recall_count=2, observe_count=0, recall_behaviors=behaviors
                 ) as joined,
             ):
-                recall = observe = None
-                try:
-                    for participant in joined.recall_admitted.plan.participants:
-                        _seed_corpus_item(
-                            joined,
-                            participant.provider.provider_plugin_id,
-                            _marker(_provider_number(participant.provider.provider_plugin_id)),
-                        )
-                        _grant_exact_authority(joined, participant)
-                    recall, observe = _prepare_joined(joined)
-                    observe._revoke()
-                    observe = None
+                for participant in joined.recall_admitted.plan.participants:
+                    _seed_corpus_item(
+                        joined,
+                        participant.provider.provider_plugin_id,
+                        _marker(_provider_number(participant.provider.provider_plugin_id)),
+                    )
+                    _grant_exact_authority(joined, participant)
+                with _prepared_recall(joined) as recall:
                     with _forbid_generic_memory_seams():
                         result = _invoke_recall(joined, recall, lambda: None)
 
@@ -475,12 +453,9 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     else:
                         self.assertEqual(result.items, ())
                         self.assertFalse(joined.fixture.memory.call_logs[1].exists())
-                finally:
-                    _revoke_no_raise(recall, observe)
 
     def test_stale_optional_observer_does_not_poison_later_healthy_observer(self) -> None:
         with _profile_fixture(recall_count=0, observe_count=2) as joined:
-            recall = observe = None
             outer_calls = 0
 
             def disable_optional_provider() -> None:
@@ -493,11 +468,8 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     )
 
-            try:
-                _grant_plan_authorities(joined)
-                recall, observe = _prepare_joined(joined)
-                recall._revoke()
-                recall = None
+            _grant_plan_authorities(joined)
+            with _prepared_observe(joined) as observe:
                 with _forbid_generic_memory_seams():
                     result = _invoke_observe(joined, observe, disable_optional_provider)
 
@@ -521,24 +493,18 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     ),
                     (),
                 )
-            finally:
-                _revoke_no_raise(recall, observe)
 
     def test_profile_owner_loss_stops_recall_and_discards_prior_items(self) -> None:
         with _profile_fixture(recall_count=2, observe_count=0) as joined:
-            recall = observe = None
-            try:
-                for participant in joined.recall_admitted.plan.participants:
-                    number = _provider_number(participant.provider.provider_plugin_id)
-                    _seed_corpus_item(
-                        joined,
-                        participant.provider.provider_plugin_id,
-                        _marker(number),
-                    )
-                    _grant_exact_authority(joined, participant)
-                recall, observe = _prepare_joined(joined)
-                observe._revoke()
-                observe = None
+            for participant in joined.recall_admitted.plan.participants:
+                number = _provider_number(participant.provider.provider_plugin_id)
+                _seed_corpus_item(
+                    joined,
+                    participant.provider.provider_plugin_id,
+                    _marker(number),
+                )
+                _grant_exact_authority(joined, participant)
+            with _prepared_recall(joined) as recall:
                 invoke = fanout_execution._invoke_memory_recall_profile_participant
 
                 def invoke_then_revoke_owner(**arguments: object):
@@ -568,18 +534,12 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     profile_fixtures._total_memory_provider_calls(joined.fixture),
                     1,
                 )
-            finally:
-                _revoke_no_raise(recall, observe)
 
     def test_outer_denial_marks_every_recall_lane_unattempted(self) -> None:
         with _profile_fixture(recall_count=2, observe_count=0) as joined:
-            recall = observe = None
-            try:
-                for participant in joined.recall_admitted.plan.participants:
-                    _grant_exact_authority(joined, participant)
-                recall, observe = _prepare_joined(joined)
-                observe._revoke()
-                observe = None
+            for participant in joined.recall_admitted.plan.participants:
+                _grant_exact_authority(joined, participant)
+            with _prepared_recall(joined) as recall:
                 with _forbid_generic_memory_seams():
                     result = _invoke_recall(joined, recall, lambda: "authority_denied")
 
@@ -594,26 +554,20 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     profile_fixtures._total_memory_provider_calls(joined.fixture),
                     0,
                 )
-            finally:
-                _revoke_no_raise(recall, observe)
 
     def test_recall_revocation_after_provider_read_blocks_final_reveal(self) -> None:
         with _profile_fixture(
             recall_count=1, observe_count=0, recall_behaviors={1: "signal_after_read"}
         ) as joined:
-            recall = observe = None
             signal_path = joined.fixture.memory.call_logs[0].with_name("reveal.signal")
-            try:
-                participant = joined.recall_admitted.plan.participants[0]
-                _seed_corpus_item(
-                    joined,
-                    participant.provider.provider_plugin_id,
-                    _marker(1),
-                )
-                _grant_exact_authority(joined, participant)
-                recall, observe = _prepare_joined(joined)
-                observe._revoke()
-                observe = None
+            participant = joined.recall_admitted.plan.participants[0]
+            _seed_corpus_item(
+                joined,
+                participant.provider.provider_plugin_id,
+                _marker(1),
+            )
+            _grant_exact_authority(joined, participant)
+            with _prepared_recall(joined) as recall:
                 with _forbid_generic_memory_seams():
                     result = _invoke_recall(
                         joined, recall, lambda: "authority_denied" if signal_path.exists() else None
@@ -634,22 +588,16 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     MEMORY_RECALL_REVEAL_DENIED_REASON,
                 )
                 _assert_closed_metadata_only_events(self, events)
-            finally:
-                _revoke_no_raise(recall, observe)
 
     def test_primary_base_exception_survives_release_failure(self) -> None:
         with _profile_fixture(recall_count=1, observe_count=0) as joined:
-            recall = observe = None
             primary = _PrimaryFatal()
             cleanup = _CleanupFatal()
-            try:
-                _grant_exact_authority(
-                    joined,
-                    joined.recall_admitted.plan.participants[0],
-                )
-                recall, observe = _prepare_joined(joined)
-                observe._revoke()
-                observe = None
+            _grant_exact_authority(
+                joined,
+                joined.recall_admitted.plan.participants[0],
+            )
+            with _prepared_recall(joined) as recall:
                 with (
                     _forbid_generic_memory_seams(),
                     patch.object(
@@ -673,14 +621,11 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     profile_fixtures._total_memory_provider_calls(joined.fixture),
                     0,
                 )
-            finally:
-                _revoke_no_raise(recall, observe)
 
     def test_observe_release_failure_cannot_downgrade_unknown_outcome(self) -> None:
         with _profile_fixture(
             recall_count=0, observe_count=1, observe_behaviors={2: "commit_then_raise"}
         ) as joined:
-            recall = observe = None
             release = _MemoryObserveProfileLaneExecutionCustody._release_after_invocation
             fail_after_release = Mock(side_effect=RuntimeError("release failure"))
 
@@ -691,14 +636,11 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 release(custody, **arguments)  # type: ignore[arg-type]
                 fail_after_release()
 
-            try:
-                _grant_exact_authority(
-                    joined,
-                    joined.observe_admitted.plan.participants[0],
-                )
-                recall, observe = _prepare_joined(joined)
-                recall._revoke()
-                recall = None
+            _grant_exact_authority(
+                joined,
+                joined.observe_admitted.plan.participants[0],
+            )
+            with _prepared_observe(joined) as observe:
                 with (
                     _forbid_generic_memory_seams(),
                     patch.object(
@@ -720,8 +662,28 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                     ),
                     (_marker(2),),
                 )
-            finally:
-                _revoke_no_raise(recall, observe)
+
+
+@contextmanager
+def _prepared_recall(joined):
+    recall, observe = _prepare_joined(joined)
+    try:
+        observe._revoke()
+        observe = None
+        yield recall
+    finally:
+        _revoke_no_raise(recall, observe)
+
+
+@contextmanager
+def _prepared_observe(joined):
+    recall, observe = _prepare_joined(joined)
+    try:
+        recall._revoke()
+        recall = None
+        yield observe
+    finally:
+        _revoke_no_raise(recall, observe)
 
 
 def _invoke_recall(joined, owner, revalidate_outer_flow):
