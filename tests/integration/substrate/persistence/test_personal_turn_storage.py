@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
@@ -39,6 +39,7 @@ from branespace.kernel.ports.agents.conversation_storage import ConversationStor
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.substrate.restore.native import fixture as restore_fixture
+from tests.support.substrate.home import initialized_home
 
 STAMP = "2026-10-06T12:00:00.000Z"
 LATER = "2026-10-06T12:00:01.000Z"
@@ -858,8 +859,7 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
     placeholder = "?"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize()
 
