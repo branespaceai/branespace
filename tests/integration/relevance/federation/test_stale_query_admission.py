@@ -82,11 +82,6 @@ def _resolve_local_route(record_source, mounted):
 
 
 class _QueryAdmissionFixture(unittest.TestCase):
-    setUpClass = classmethod(message_fixture.MessageRelevanceWorkflowTests.setUpClass.__func__)
-    tearDownClass = classmethod(
-        message_fixture.MessageRelevanceWorkflowTests.tearDownClass.__func__
-    )
-    event = message_fixture.MessageRelevanceWorkflowTests.event
     message = message_fixture.MessageRelevanceWorkflowTests.message
 
     def setUp(self):

@@ -118,11 +118,6 @@ ATTENTION_REASON = "relevance.indexing_needs_attention"
 
 class IndexingAttentionHttpTests(unittest.TestCase):
     # Reuse only the disposable database/message fixture, not its test methods.
-    setUpClass = classmethod(message_fixture.MessageRelevanceWorkflowTests.setUpClass.__func__)
-    tearDownClass = classmethod(
-        message_fixture.MessageRelevanceWorkflowTests.tearDownClass.__func__
-    )
-    event = message_fixture.MessageRelevanceWorkflowTests.event
     message = message_fixture.MessageRelevanceWorkflowTests.message
 
     def setUp(self):
