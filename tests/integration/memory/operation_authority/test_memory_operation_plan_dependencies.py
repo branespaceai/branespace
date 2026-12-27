@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from functools import partial
 
 from branespace.app.services.extensions.runtime import (
     ModelProviderOptionsResolverReference,
@@ -36,23 +37,6 @@ from tests.support.models.embedding_provider import (
 
 
 class MemoryOperationPlanDependencyTests(unittest.TestCase):
-    def test_current_embedding_and_retention_children_prepare_and_revalidate_without_handlers(
-        self,
-    ) -> None:
-        with _dependency_fixture() as (fixture, model_call_log):
-            observe_selection, recall_selection = _dependent_selections(fixture)
-
-            observe = _prepare_observe_participant(fixture, observe_selection)
-            recall = _prepare_recall_participant(fixture, recall_selection)
-
-            self.assertEqual(_revalidate_observe(fixture, observe), observe)
-            self.assertEqual(_revalidate_recall(fixture, recall), recall)
-            self.assertIsNotNone(observe.selection.dependency.retention_inference)
-            self.assertIsNotNone(observe.selection.dependency.document_embedding)
-            self.assertIsNotNone(recall.selection.dependency.query_embedding)
-            self.assertEqual(_model_call_count(model_call_log), 0)
-            self.assertEqual(_total_calls(fixture), 0)
-
     def test_child_runtime_authority_options_and_contract_drift_fail_closed(self) -> None:
         with _dependency_fixture() as (fixture, model_call_log):
             observe_selection, recall_selection = _dependent_selections(fixture)
@@ -134,15 +118,22 @@ class MemoryOperationPlanDependencyTests(unittest.TestCase):
             ):
                 with self.subTest(drift=label):
                     drifted_fixture = replace(fixture, runtime=runtime)
-                    _assert_unavailable(
-                        self,
-                        lambda drifted_fixture=drifted_fixture, prepared=prepared, revalidate=revalidate: (
-                            revalidate(drifted_fixture, prepared)
-                        ),
-                    )
+                    _assert_unavailable(self, partial(revalidate, drifted_fixture, prepared))
 
-            self.assertEqual(_model_call_count(model_call_log), 0)
-            self.assertEqual(_total_calls(fixture), 0)
+            with self.subTest("rejected drift leaves handlers idle"):
+                self.assertEqual(_model_call_count(model_call_log), 0)
+                self.assertEqual(_total_calls(fixture), 0)
+
+            with self.subTest(
+                "current embedding and retention children revalidate without handlers"
+            ):
+                self.assertEqual(_revalidate_observe(fixture, observe), observe)
+                self.assertEqual(_revalidate_recall(fixture, recall), recall)
+                self.assertIsNotNone(observe.selection.dependency.retention_inference)
+                self.assertIsNotNone(observe.selection.dependency.document_embedding)
+                self.assertIsNotNone(recall.selection.dependency.query_embedding)
+                self.assertEqual(_model_call_count(model_call_log), 0)
+                self.assertEqual(_total_calls(fixture), 0)
 
 
 def _drifted_embedding_options(query, context):
