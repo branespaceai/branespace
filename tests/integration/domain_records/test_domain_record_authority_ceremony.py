@@ -7,7 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
@@ -19,7 +18,6 @@ from branespace.app.services.extensions.management.settings import (
     PluginSettingsSnapshotResult,
     PreparedPluginSettingsReplacement,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -62,7 +60,7 @@ from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
 from tests.integration.domain_records.external_authority_fixtures import _declaration
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _PLUGIN_ID = "example.records"
 _VERSION = "1.2.3"
@@ -89,18 +87,13 @@ _SETTINGS_SCHEMA = {
 
 class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary_directory = tempfile.TemporaryDirectory()
-        self.home = ensure_home(Path(self._temporary_directory.name) / ".branespace")
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.artifact = PluginSettingsSchemaArtifact(
             plugin_id=_PLUGIN_ID,
             plugin_version=_VERSION,
             manifest_digest=_MANIFEST_DIGEST,
             schema=_SETTINGS_SCHEMA,
         )
-
-    def tearDown(self) -> None:
-        self._temporary_directory.cleanup()
 
     def test_external_switch_rolls_back_selector_when_grant_fails(self) -> None:
         initial = self._seed_settings("local")
@@ -137,18 +130,13 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
         self._grant(scope)
         ceremony = self._ceremony()
 
-        ceremony._commit_external_selection(
-            plugin_id=_PLUGIN_ID,
-            mode_id="remote.a",
-            snapshot=current,
-            prepared=None,
-        )
-        ceremony._commit_external_selection(
-            plugin_id=_PLUGIN_ID,
-            mode_id="remote.a",
-            snapshot=current,
-            prepared=None,
-        )
+        for _ in range(2):
+            ceremony._commit_external_selection(
+                plugin_id=_PLUGIN_ID,
+                mode_id="remote.a",
+                snapshot=current,
+                prepared=None,
+            )
 
         active = tuple(
             grant
