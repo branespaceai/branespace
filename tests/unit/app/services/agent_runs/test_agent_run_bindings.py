@@ -59,9 +59,6 @@ from tests.support.agents.runs.bindings import (
     SECOND_AGENT_PLUGIN_ID,
     SECOND_MODEL_PLUGIN_ID,
     SECOND_MODEL_PROVIDER_ID,
-    agent_handler,
-    model_authority_descriptor,
-    model_handler,
     prepare_from_snapshot,
     prepared_binding,
     provider_handler_reference,
@@ -286,119 +283,80 @@ class AgentRunBindingRejectionTests(unittest.TestCase):
 
     def test_missing_ambiguous_and_stale_selected_artifacts_fail_closed(self) -> None:
         base = runtime_snapshot()
-        agent_ref = provider_handler_reference(AGENT_PROVIDER_ID, AGENT_PLUGIN_ID, agent_handler)
-        model_ref = provider_handler_reference(MODEL_PROVIDER_ID, MODEL_PLUGIN_ID, model_handler)
-        requirement = AgentRunModelRequirementDescriptor(
-            provider_id=AGENT_PROVIDER_ID,
-            provider_plugin_id=AGENT_PLUGIN_ID,
-        )
-        authority = model_authority_descriptor()
-        manifests = base.activated_manifest_digests
+        agent, model = base.provider_handlers
+        (requirement,) = base.agent_run_model_requirements
+        (authority,) = base.model_inference_authorities
+        manifest, model_manifest = base.activated_manifest_digests
+        stale = "ai.example.stale"
+        stale_agent = replace(agent, provider_plugin_id=stale)
+        stale_model = replace(model, provider_plugin_id=stale)
+        stale_requirement = replace(requirement, provider_plugin_id=stale)
+        stale_authority = replace(authority, provider_plugin_id=stale)
         malformed_manifest = object.__new__(ActivatedPluginManifestDigest)
         object.__setattr__(malformed_manifest, "plugin_id", AGENT_PLUGIN_ID)
         object.__setattr__(malformed_manifest, "manifest_digest", "not-a-digest")
         object.__setattr__(malformed_manifest, "runtime_artifact_revision", None)
 
+        agent_count = "agent provider must have exactly one"
+        model_count = "model provider must have exactly one"
         cases = (
-            (replace(base, provider_handlers=(model_ref,)), "agent provider must have exactly one"),
+            ("missing agent", {"provider_handlers": (model,)}, agent_count),
+            ("duplicate agent", {"provider_handlers": (agent, agent, model)}, agent_count),
             (
-                replace(base, provider_handlers=(agent_ref, agent_ref, model_ref)),
-                "agent provider must have exactly one",
-            ),
-            (
-                replace(
-                    base,
-                    provider_handlers=(
-                        provider_handler_reference(
-                            AGENT_PROVIDER_ID,
-                            "ai.example.stale",
-                            agent_handler,
-                        ),
-                        model_ref,
-                    ),
-                ),
+                "stale agent",
+                {"provider_handlers": (stale_agent, model)},
                 "agent provider handler does not match",
             ),
-            (replace(base, agent_run_model_requirements=()), "runtime requirement"),
+            ("missing requirement", {"agent_run_model_requirements": ()}, "runtime requirement"),
             (
-                replace(base, agent_run_model_requirements=(requirement, requirement)),
+                "duplicate requirement",
+                {"agent_run_model_requirements": (requirement, requirement)},
                 "runtime requirement",
             ),
             (
-                replace(
-                    base,
-                    agent_run_model_requirements=(
-                        AgentRunModelRequirementDescriptor(
-                            provider_id=AGENT_PROVIDER_ID,
-                            provider_plugin_id="ai.example.stale",
-                        ),
-                    ),
-                ),
+                "stale requirement",
+                {"agent_run_model_requirements": (stale_requirement,)},
                 "runtime requirement is stale",
             ),
-            (replace(base, provider_handlers=(agent_ref,)), "model provider must have exactly one"),
+            ("missing model", {"provider_handlers": (agent,)}, model_count),
+            ("duplicate model", {"provider_handlers": (agent, model, model)}, model_count),
             (
-                replace(base, provider_handlers=(agent_ref, model_ref, model_ref)),
-                "model provider must have exactly one",
-            ),
-            (
-                replace(
-                    base,
-                    provider_handlers=(
-                        agent_ref,
-                        provider_handler_reference(
-                            MODEL_PROVIDER_ID,
-                            "ai.example.stale",
-                            model_handler,
-                        ),
-                    ),
-                ),
+                "stale model",
+                {"provider_handlers": (agent, stale_model)},
                 "model provider handler does not match",
             ),
-            (replace(base, model_inference_authorities=()), "model inference authority"),
+            ("missing authority", {"model_inference_authorities": ()}, "model inference authority"),
             (
-                replace(base, model_inference_authorities=(authority, authority)),
+                "duplicate authority",
+                {"model_inference_authorities": (authority, authority)},
                 "model inference authority",
             ),
             (
-                replace(
-                    base,
-                    model_inference_authorities=(
-                        model_authority_descriptor(plugin_id="ai.example.stale"),
-                    ),
-                ),
+                "stale authority",
+                {"model_inference_authorities": (stale_authority,)},
                 "authority does not match",
             ),
             (
-                replace(
-                    base,
-                    activated_manifest_digests=tuple(
-                        manifest for manifest in manifests if manifest.plugin_id != AGENT_PLUGIN_ID
-                    ),
-                ),
+                "missing manifest",
+                {"activated_manifest_digests": (model_manifest,)},
                 "activated manifest digest",
             ),
             (
-                replace(
-                    base,
-                    activated_manifest_digests=(manifests[0], manifests[0], manifests[1]),
-                ),
+                "duplicate manifest",
+                {"activated_manifest_digests": (manifest, manifest, model_manifest)},
                 "activated manifest digest",
             ),
             (
-                replace(
-                    base,
-                    activated_manifest_digests=(
-                        malformed_manifest,
-                        manifests[1],
-                    ),
-                ),
+                "malformed manifest",
+                {"activated_manifest_digests": (malformed_manifest, model_manifest)},
                 "canonical sha256 digest",
             ),
         )
-        for snapshot, reason in cases:
-            with self.subTest(reason=reason), self.assertRaisesRegex(AgentRunBindingError, reason):
-                prepare_from_snapshot(snapshot)
+        for case, overrides, reason in cases:
+            with self.subTest(case=case):
+                snapshot = replace(base, **overrides)
+                with self.assertRaisesRegex(AgentRunBindingError, reason):
+                    prepare_from_snapshot(snapshot)
 
     def test_missing_or_ambiguous_provider_identity_fails_closed(self) -> None:
         with self.assertRaisesRegex(AgentRunBindingError, "agent provider is not active"):
