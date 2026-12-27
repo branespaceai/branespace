@@ -111,6 +111,18 @@ def worker_fixture(**policy):
     return context, exchange, layout, call
 
 
+def _base_model_request(operation: str):
+    return _AgentRunSequentialWorkerOperationRequest(
+        operation,
+        2,
+        {
+            "layout": [{"kind": "base", "handle_ordinal": 0}],
+            "generation": {},
+            "transcript_ordinal": None,
+        },
+    )
+
+
 class FunctionToolWorkerContextTests(unittest.TestCase):
     def model(self, context, layout, transcript=None):
         return context.invoke_bound_tool_model_inference(
@@ -228,15 +240,7 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
             state = _AgentRunSequentialWorkerOperationState()
             state.base_count = 1
             _admit_operation_request(
-                _AgentRunSequentialWorkerOperationRequest(
-                    "tool_model_inference",
-                    2,
-                    {
-                        "layout": [{"kind": "base", "handle_ordinal": 0}],
-                        "generation": {},
-                        "transcript_ordinal": None,
-                    },
-                ),
+                _base_model_request("tool_model_inference"),
                 semantic_input=SimpleNamespace(
                     provider_context={
                         "execution_profile": FUNCTION_TOOLS_PROFILE,
@@ -256,15 +260,7 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
             "execution_profile": FUNCTION_TOOLS_PROFILE,
             "tool_definitions": [item.definition.payload for item in context.tool_definitions],
         }
-        request = _AgentRunSequentialWorkerOperationRequest(
-            "tool_model_inference",
-            2,
-            {
-                "layout": [{"kind": "base", "handle_ordinal": 0}],
-                "generation": {},
-                "transcript_ordinal": None,
-            },
-        )
+        request = _base_model_request("tool_model_inference")
         for supplied, error in (({}, KeyError), ({"maximum_model_rounds": None}, ValueError)):
             with self.subTest(supplied=supplied), self.assertRaises(error):
                 state = _AgentRunSequentialWorkerOperationState()
@@ -280,9 +276,9 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
         state = FunctionToolProtocolState(
             [item.definition.payload for item in context.tool_definitions], maximum_model_rounds=42
         )
-        transcript = None
-        for ordinal in range(1, 33):
-            rejected = model_response(
+
+        def rejection(ordinal: int):
+            return model_response(
                 response_kind="rejected",
                 proposal_ordinal=ordinal,
                 observation=observation(str(uuid4()))
@@ -293,22 +289,16 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
                     "diagnostic_code": "tool_unavailable",
                 },
             )
+
+        transcript = None
+        for ordinal in range(1, 33):
+            rejected = rejection(ordinal)
             exchange.responses["tool_model_inference"] = rejected
             response = self.model(context, layout, transcript)
             state.admit("tool_model_inference", exchange.calls[-1][1])
             state.observe("tool_model_inference", rejected)
             transcript = response.transcript
-        too_many = model_response(
-            response_kind="rejected",
-            proposal_ordinal=33,
-            observation=observation(str(uuid4()))
-            | {
-                "failure_kind": "rejected",
-                "stage": "proposal",
-                "recovery": "tool_disabled_for_run",
-                "diagnostic_code": "tool_unavailable",
-            },
-        )
+        too_many = rejection(33)
         exchange.responses["tool_model_inference"] = too_many
         with self.assertRaises(RuntimeError):
             self.model(context, layout, transcript)
@@ -393,15 +383,7 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
                 "maximum_model_rounds": 42,
             }
         )
-        request = _AgentRunSequentialWorkerOperationRequest(
-            "tool_model_composed_inference",
-            2,
-            {
-                "layout": [{"kind": "base", "handle_ordinal": 0}],
-                "generation": {},
-                "transcript_ordinal": None,
-            },
-        )
+        request = _base_model_request("tool_model_composed_inference")
         _admit_operation_request(request, semantic_input=semantic, state=state)
         order = []
 
@@ -457,15 +439,7 @@ class FunctionToolWorkerContextTests(unittest.TestCase):
         self.assertEqual(sent, [result])
 
     def test_composed_error_frames_keep_exact_v2_operation_role(self):
-        request = _AgentRunSequentialWorkerOperationRequest(
-            "tool_model_composed_inference",
-            2,
-            {
-                "layout": [{"kind": "base", "handle_ordinal": 0}],
-                "generation": {},
-                "transcript_ordinal": None,
-            },
-        )
+        request = _base_model_request("tool_model_composed_inference")
         failure = _dispatch_host_operation(SimpleNamespace(), request)
         self.assertEqual(failure.state, "failed")
         expected = {
