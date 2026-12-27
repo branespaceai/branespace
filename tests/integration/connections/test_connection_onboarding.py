@@ -475,10 +475,10 @@ class ConnectionOnboardingTests(unittest.TestCase):
         self.assertEqual([event.event_type for event in events], [CONNECTION_CREATED_EVENT_TYPE])
 
     def test_explicit_read_only_ref_with_value_rejects_before_mutation(self) -> None:
-        cases = ("env:OPENAI_API_KEY", "dotenv:OPENAI_API_KEY")
-        for explicit_ref in cases:
-            with self.subTest(explicit_ref=explicit_ref), active_openai_home() as app_home:
-                before_sequence = last_event_sequence(app_home)
+        app_home = self.enterContext(active_openai_home())
+        before_sequence = last_event_sequence(app_home)
+        for explicit_ref in ("env:OPENAI_API_KEY", "dotenv:OPENAI_API_KEY"):
+            with self.subTest(explicit_ref=explicit_ref):
                 vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
                 with self.assertRaises(SecretCommandError) as context:
@@ -498,27 +498,20 @@ class ConnectionOnboardingTests(unittest.TestCase):
     def test_missing_required_secret_and_unknown_requirement_reject_before_mutation(
         self,
     ) -> None:
+        app_home = self.enterContext(active_openai_home())
+        before_sequence = last_event_sequence(app_home)
         cases = (
-            "missing_required",
-            "unknown_value_requirement",
-            "unknown_explicit_ref_requirement",
+            ({}, {}, "missing required secret"),
+            ({"api_key": RAW_SECRET, "extra": "extra-secret"}, {}, "unknown secret requirement"),
+            (
+                {},
+                {"api_key": "os:openai.personal", "extra": "os:extra"},
+                "unknown secret requirement",
+            ),
         )
-        for case in cases:
-            with self.subTest(case=case), active_openai_home() as app_home:
-                before_sequence = last_event_sequence(app_home)
+        for secret_values, explicit_secret_refs, expected_message in cases:
+            with self.subTest(values=tuple(secret_values), refs=tuple(explicit_secret_refs)):
                 vault = RecordingSecretVault()
-                secret_values = {}
-                explicit_secret_refs = {}
-                expected_message = "missing required secret"
-                if case == "unknown_value_requirement":
-                    secret_values = {"api_key": RAW_SECRET, "extra": "extra-secret"}
-                    expected_message = "unknown secret requirement"
-                elif case == "unknown_explicit_ref_requirement":
-                    explicit_secret_refs = {
-                        "api_key": "os:openai.personal",
-                        "extra": "os:extra",
-                    }
-                    expected_message = "unknown secret requirement"
 
                 with self.assertRaisesRegex(ConnectionCommandError, expected_message):
                     _onboard_local(
