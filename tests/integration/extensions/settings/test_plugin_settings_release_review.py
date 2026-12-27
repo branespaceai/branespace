@@ -8,12 +8,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.domain_records.authority_ceremony import (
     DomainRecordAuthorityCeremony,
     DomainRecordAuthorityCeremonyUnavailable,
 )
-from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsReleaseReviewError,
     PluginSettingsRevisionConflictError,
@@ -45,7 +43,7 @@ from tests.contract.extensions.catalogs.manifests.test_tool_result_views import 
 )
 from tests.support.capabilities.capability_contract_fixture import valid_package_value
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class PluginSettingsReleaseReviewTests(unittest.TestCase):
@@ -53,8 +51,7 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name).resolve()
-        self.home = root / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(root)
         self.sources = root / "plugins"
         self.plugin = self.sources / "records"
         self.plugin.mkdir(parents=True)
@@ -95,14 +92,9 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
 
     def _activate(self):
         (self.plugin / "plugin.json").write_text(json.dumps(self.manifest))
-        install_enable_activate_plugin(self.home, self.manifest["id"], self.sources)
-        result = activate_plugin(
-            home=self.home,
-            plugin_source_roots=(self.sources,),
-            plugin_id=self.manifest["id"],
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        install_enable_activate_plugin(
+            self.home, self.manifest["id"], self.sources, require_activated=True
         )
-        self.assertTrue(result.activated, result)
 
     def _save(self, values, revision, *, reviewed=False):
         return replace_plugin_settings(
