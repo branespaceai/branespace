@@ -4,6 +4,7 @@ import base64
 import copy
 import threading
 import unittest
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from branespace.app.services.governance.local_access.web_shell_presenter import (
@@ -95,6 +96,7 @@ def registry(
     *,
     monotonic: MonotonicClock | None = None,
     utc: UtcClock | None = None,
+    new_uuid: Callable[[], str] = lambda: SESSION_ID,
 ) -> InMemoryWebShellPresenterRegistry:
     return InMemoryWebShellPresenterRegistry(
         host_generation_id=HOST_GENERATION_ID,
@@ -105,7 +107,22 @@ def registry(
         monotonic_now=monotonic or MonotonicClock(10.0),
         utc_now=utc or UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC)),
         random_bytes=lambda count: b"k" * count,
-        new_uuid=lambda: SESSION_ID,
+        new_uuid=new_uuid,
+    )
+
+
+def _redeem(
+    presenter: InMemoryWebShellPresenterRegistry,
+    bootstrap: WebShellPresenterBootstrap | None = None,
+) -> WebShellPresenterSession:
+    if bootstrap is None:
+        bootstrap = WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE)
+    return presenter.redeem(
+        bootstrap=bootstrap,
+        shell_origin=SHELL_ORIGIN,
+        actor_id=ACTOR_ID,
+        authority_scope=AUTHORITY_SCOPE,
+        host_generation_id=HOST_GENERATION_ID,
     )
 
 
@@ -197,13 +214,7 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
         presenter = registry()
         bootstrap = WebShellPresenterBootstrap.from_payload(bootstrap_payload())
 
-        session = presenter.redeem(
-            bootstrap=bootstrap,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
+        session = _redeem(presenter, bootstrap)
         binding = presenter.resolve_session(
             presenter_session_id=session.presenter_session_id,
             shell_origin=SHELL_ORIGIN,
@@ -225,37 +236,15 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
         self.assertFalse(hasattr(presenter, "recover_session"))
         self.assertFalse(hasattr(presenter, "resolve_sole_active_session"))
         with self.assertRaises(WebShellPresenterUnavailableError):
-            presenter.redeem(
-                bootstrap=bootstrap,
-                shell_origin=SHELL_ORIGIN,
-                actor_id=ACTOR_ID,
-                authority_scope=AUTHORITY_SCOPE,
-                host_generation_id=HOST_GENERATION_ID,
-            )
+            _redeem(presenter, bootstrap)
         with self.assertRaises(WebShellPresenterUnavailableError):
             _ = presenter.handoff_code
 
     def test_exact_active_session_or_authenticated_successor_requires_runway(self) -> None:
         utc = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
         session_ids = iter((SESSION_ID, SUCCESSOR_SESSION_ID))
-        presenter = InMemoryWebShellPresenterRegistry(
-            host_generation_id=HOST_GENERATION_ID,
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            handoff_code=HANDOFF_CODE,
-            monotonic_now=MonotonicClock(10.0),
-            utc_now=utc,
-            random_bytes=lambda count: b"k" * count,
-            new_uuid=lambda: next(session_ids),
-        )
-        original = presenter.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
+        presenter = registry(utc=utc, new_uuid=lambda: next(session_ids))
+        original = _redeem(presenter)
 
         exact = presenter.resolve_active_successor(
             presenter_session_id=original.presenter_session_id,
@@ -383,13 +372,7 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
                     host_generation_id=generation,
                 )
 
-        redeemed = presenter.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
+        redeemed = _redeem(presenter)
         self.assertEqual(redeemed.presenter_session_id, SESSION_ID)
 
     def test_handoff_and_session_expire_at_exact_boundaries(self) -> None:
@@ -398,23 +381,11 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
         expired_handoff = registry(monotonic=monotonic, utc=utc)
         monotonic.value = 310.0
         with self.assertRaises(WebShellPresenterUnavailableError):
-            expired_handoff.redeem(
-                bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
-                shell_origin=SHELL_ORIGIN,
-                actor_id=ACTOR_ID,
-                authority_scope=AUTHORITY_SCOPE,
-                host_generation_id=HOST_GENERATION_ID,
-            )
+            _redeem(expired_handoff)
 
         monotonic.value = 10.0
         presenter = registry(monotonic=monotonic, utc=utc)
-        session = presenter.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
+        session = _redeem(presenter)
         utc.value = datetime(2026, 8, 2, 18, 0, 0, tzinfo=UTC)
         self.assertIsNone(
             presenter.resolve_session(
@@ -428,13 +399,7 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
 
     def test_close_invalidates_generation_and_registry_cannot_be_copied(self) -> None:
         presenter = registry()
-        session = presenter.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
-            shell_origin=SHELL_ORIGIN,
-            actor_id=ACTOR_ID,
-            authority_scope=AUTHORITY_SCOPE,
-            host_generation_id=HOST_GENERATION_ID,
-        )
+        session = _redeem(presenter)
         presenter.close()
         presenter.close()
 
@@ -461,13 +426,7 @@ class WebShellPresenterRegistryTests(unittest.TestCase):
         def redeem() -> None:
             ready.wait(timeout=2)
             try:
-                presenter.redeem(
-                    bootstrap=WebShellPresenterBootstrap(handoff_code=HANDOFF_CODE),
-                    shell_origin=SHELL_ORIGIN,
-                    actor_id=ACTOR_ID,
-                    authority_scope=AUTHORITY_SCOPE,
-                    host_generation_id=HOST_GENERATION_ID,
-                )
+                _redeem(presenter)
                 outcome = "redeemed"
             except WebShellPresenterUnavailableError:
                 outcome = "rejected"
