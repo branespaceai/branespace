@@ -5,9 +5,8 @@ import tempfile
 import time
 import unittest
 from dataclasses import replace
-from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime.loading.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
     ActivatedPluginManifestDigest,
@@ -24,7 +23,7 @@ from branespace.app.services.governance.notifications.publication import (
 from branespace.app.services.governance.notifications.storage import notification_session
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.substrate.notifications import NotificationEvidence
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 PLUGIN_ID = "ai.branespace.fixture.notices"
 RELEASE = ActivatedPluginManifestDigest(
@@ -37,10 +36,7 @@ NOTICE = {"source_key": "ready", "title": "Ready", "body": "The plugin is ready.
 
 class NotificationPublicationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.path = database_path(self.home)
 
