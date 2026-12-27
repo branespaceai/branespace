@@ -4,13 +4,10 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
-from pathlib import Path
 
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -24,14 +21,13 @@ from branespace.kernel.domain.substrate.branes import (
 )
 from branespace.kernel.ports.substrate.relations import RelationProjection
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.substrate.home import sqlite_schema_home
 
 
 @contextmanager
 def _temporary_database():
     with tempfile.TemporaryDirectory() as tmpdir:
-        home = ensure_home(Path(tmpdir) / ".branespace")
-        initialize_database(home)
-        yield database_path(home)
+        yield database_path(sqlite_schema_home(tmpdir))
 
 
 def _derived_participants(source_id: str, derived_id: str):

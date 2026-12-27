@@ -9,7 +9,6 @@ from unittest.mock import patch
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import (
     BraneReadError,
@@ -22,12 +21,13 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.substrate.home import sqlite_schema_home
 
 
 class BraneSQLiteReadTests(unittest.TestCase):
     def test_read_brane_returns_one_brane_by_id(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+            app_home = sqlite_schema_home(tmpdir)
             first, second = create_branes(app_home)
 
             found = read_brane(database_path(app_home), first.id)
@@ -39,7 +39,7 @@ class BraneSQLiteReadTests(unittest.TestCase):
 
     def test_read_branes_by_type_filters_and_orders_by_created_at_then_id(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+            app_home = sqlite_schema_home(tmpdir)
             later, ignored, earlier_b, earlier_a = create_ordered_branes(app_home)
 
             conversations = read_branes_by_type(
@@ -53,7 +53,7 @@ class BraneSQLiteReadTests(unittest.TestCase):
 
     def test_read_branes_by_type_respects_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+            app_home = sqlite_schema_home(tmpdir)
             later, _ignored, earlier_b, earlier_a = create_ordered_branes(app_home)
 
             conversations = read_branes_by_type(
@@ -67,7 +67,7 @@ class BraneSQLiteReadTests(unittest.TestCase):
 
     def test_brane_read_helpers_translate_invalid_materialized_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
+            app_home = sqlite_schema_home(tmpdir)
             invalid_brane_id = "\tinvalid-brane"
             with closing(connect_database(database_path(app_home))) as connection:
                 source_event = SQLiteEventStore(connection).append(
@@ -102,13 +102,6 @@ class BraneSQLiteReadTests(unittest.TestCase):
                     ),
                 ):
                     read()
-
-
-def initialized_home(tmpdir: str) -> Path:
-    app_home = Path(tmpdir) / ".branespace"
-    app_home.mkdir()
-    initialize_database(app_home)
-    return app_home
 
 
 def create_branes(app_home: Path):
