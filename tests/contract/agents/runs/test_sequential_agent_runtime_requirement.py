@@ -74,32 +74,29 @@ class SequentialAgentRuntimeRequirementTests(unittest.TestCase):
             [item["platform_family"] for item in payload["accepted_computer_contracts"]],
             ["posix", "windows"],
         )
+
+        with self.subTest(case="independent normative envelope"):
+            envelope = {
+                "canonical_json_protocol": "branespace.canonical_json.v1",
+                "digest_protocol": AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_DIGEST_PROTOCOL,
+                "runtime_requirement": payload,
+            }
+            canonical = json.dumps(
+                envelope,
+                ensure_ascii=False,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+
+            self.assertEqual(
+                "sha256:" + hashlib.sha256(canonical).hexdigest(),
+                EXPECTED_REQUIREMENT_DIGEST,
+            )
+
         self.assertEqual(requirement.digest, EXPECTED_REQUIREMENT_DIGEST)
         self.assertEqual(
             agent_run_sequential_runtime_requirement_digest(payload),
-            EXPECTED_REQUIREMENT_DIGEST,
-        )
-
-    def test_digest_is_independently_reproduced_from_the_normative_envelope(self) -> None:
-        requirement = AgentRunSequentialRuntimeRequirementDescriptor(
-            provider_id=PROVIDER_ID,
-            provider_plugin_id=PLUGIN_ID,
-        )
-        envelope = {
-            "canonical_json_protocol": "branespace.canonical_json.v1",
-            "digest_protocol": AGENT_RUN_SEQUENTIAL_RUNTIME_REQUIREMENT_DIGEST_PROTOCOL,
-            "runtime_requirement": to_json_compatible(requirement.payload),
-        }
-        canonical = json.dumps(
-            envelope,
-            ensure_ascii=False,
-            allow_nan=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-
-        self.assertEqual(
-            "sha256:" + hashlib.sha256(canonical).hexdigest(),
             EXPECTED_REQUIREMENT_DIGEST,
         )
 
