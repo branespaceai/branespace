@@ -146,6 +146,7 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
             with self.subTest(label=label), closing(TestClient(app)) as client:
                 command.projection = malformed
                 command.redemptions.clear()
+                command.origin_checks.clear()
                 response = client.post(
                     "/api/v1/shell/presenter-sessions",
                     headers={
@@ -157,6 +158,7 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
 
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(command.origin_checks, [SHELL_ORIGIN])
                 self.assertEqual(len(command.redemptions), 1)
                 self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
                 self.assertNotIn(PRESENTER_SESSION_KEY, response.text)
