@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.app.services.operational_failures.commands import service_for_session
@@ -45,6 +45,7 @@ from tests.integration.substrate.operational.test_http_operational import (
     _client,
 )
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 
 class SelectedQueryContract:
@@ -490,8 +491,7 @@ class SelectedQueryContract:
 
 class SQLiteSelectedQueryTests(SelectedQueryContract, unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
 
 
