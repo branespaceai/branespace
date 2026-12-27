@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 from branespace.app.services.agents.runs.sequential.execution.coordinator.model import (
     _model_fact_ledger,
@@ -592,6 +593,12 @@ def _completed_effect(value: Any) -> SequentialMoveEffect[Any]:
 
 
 class SequentialAgentMoveLifecycleTests(unittest.TestCase):
+    def _cancel(self, harness: _Harness) -> None:
+        harness.session.current = False
+        revoke = threading.Thread(target=harness.owner.revoke_for_cancellation)
+        revoke.start()
+        revoke.join()
+
     def test_tool_snapshot_role_cannot_enter_legacy_move_execution(self) -> None:
         with _temporary_harness() as harness:
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
@@ -644,24 +651,13 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 _temporary_harness(memory_allowed=memory_allowed) as harness,
             ):
                 if memory_allowed:
-                    harness.session.current = False
-                    revoke = threading.Thread(target=harness.owner.revoke_for_cancellation)
-                    revoke.start()
-                    revoke.join()
-                effect_calls = 0
-
-                def effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
-                    nonlocal effect_calls
-                    effect_calls += 1
-                    return _completed_effect(None)
+                    self._cancel(harness)
+                effect = Mock(side_effect=lambda **_: _completed_effect(None))
 
                 with self.assertRaises(SequentialMoveLifecycleUnavailable):
                     harness.invoke_memory(effect)
-                self.assertEqual(effect_calls, 0)
-                self.assertEqual(
-                    harness.runtime_store.list_moves_for_run(harness.run_id),
-                    (),
-                )
+                effect.assert_not_called()
+                self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
 
     def test_known_provider_failure_forms_one_failed_tail_and_never_retries(self) -> None:
         with _temporary_harness() as harness:
@@ -694,21 +690,13 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
         with _temporary_harness() as harness:
             baseline_events = len(SQLiteEventStore(harness.connection).list_events())
             harness.facts.fail_intent_body = True
-            effect_calls = 0
-
-            def effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
-                nonlocal effect_calls
-                effect_calls += 1
-                return _completed_effect(None)
+            effect = Mock(side_effect=lambda **_: _completed_effect(None))
 
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
                 harness.invoke_model(effect)
 
-            self.assertEqual(effect_calls, 0)
-            self.assertEqual(
-                harness.runtime_store.list_moves_for_run(harness.run_id),
-                (),
-            )
+            effect.assert_not_called()
+            self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
             self.assertEqual(
                 len(SQLiteEventStore(harness.connection).list_events()), baseline_events
             )
@@ -721,18 +709,13 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                 move_type=SequentialMoveRole.MODEL_INFERENCE.move_type,
                 payload=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
             )
-            effect_calls = 0
-
-            def effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
-                nonlocal effect_calls
-                effect_calls += 1
-                return _completed_effect("must not run")
+            effect = Mock(side_effect=lambda **_: _completed_effect("must not run"))
 
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
                 harness.invoke_model(effect)
             moves = harness.runtime_store.list_moves_for_run(harness.run_id)
 
-            self.assertEqual(effect_calls, 0)
+            effect.assert_not_called()
             self.assertEqual([move.sequence for move in moves], [1, 2])
             self.assertEqual(moves[-1], hidden)
             self.assertIs(moves[-1].state, MoveState.PENDING)
@@ -742,12 +725,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             harness.facts.bind_admission_revision = None  # This caller supplies fixed metadata.
             stale_metadata = _move_metadata(SequentialMoveRole.MODEL_INFERENCE)
             stale_metadata["delegation_revision_at_admission"] = 2
-            effect_calls = 0
-
-            def effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
-                nonlocal effect_calls
-                effect_calls += 1
-                return _completed_effect("must not run")
+            effect = Mock(side_effect=lambda **_: _completed_effect("must not run"))
 
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
                 harness.owner.invoke_model_move(
@@ -756,7 +734,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
                     execute_effect=effect,
                 )
 
-            self.assertEqual(effect_calls, 0)
+            effect.assert_not_called()
             self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
 
     def test_effect_or_t2_uncertainty_is_poisoned_and_never_retried(self) -> None:
@@ -800,10 +778,7 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             def cancel_during_effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
                 nonlocal effect_calls
                 effect_calls += 1
-                harness.session.current = False
-                revoke = threading.Thread(target=harness.owner.revoke_for_cancellation)
-                revoke.start()
-                revoke.join()
+                self._cancel(harness)
                 return _completed_effect("transient result")
 
             with self.assertRaises(SequentialMoveLifecycleUnavailable):
