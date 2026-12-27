@@ -119,13 +119,7 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
                 self.assertNotIn("spoofed.capability", response.text)
                 self.assertNotIn("must-not-echo", response.text)
 
-    def test_promptability_endpoint_reports_promptable_before_grant(self) -> None:
-        app_home = initialized_permission_gate_home(self.new_root())
-
-        response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
+    def _assert_promptable_before_grant(self, app_home: Path, body: dict) -> None:
         self.assertEqual(body["app_home"], str(app_home))
         self.assertEqual(body["source_surface"], "local_http")
         self.assertEqual(body["diagnostic_source"], "local_http_capability_invocation_preflight")
@@ -157,14 +151,7 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
         self.assertIsNone(body["database_error"])
         self.assertIsNone(body["grant_read_error"])
 
-    def test_promptability_endpoint_reports_not_promptable_after_grant(self) -> None:
-        app_home = initialized_permission_gate_home(self.new_root())
-        grant_permission_gate(app_home)
-
-        response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
+    def _assert_not_promptable_after_grant(self, body: dict) -> None:
         self.assertEqual(body["promptability"], "not_promptable")
         self.assertEqual(body["promptability_reason"], "permission already admitted")
         self.assertEqual(body["effective_grant_state"], "active")
@@ -277,13 +264,7 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
             {"detail": "Permission promptability service was not configured."},
         )
 
-    def test_promptability_endpoint_ignores_spoofed_subject_and_source_query_parameters(
-        self,
-    ) -> None:
-        app_home = initialized_permission_gate_home(self.new_root())
-        client = self._client(app_home)
-
-        baseline = client.get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
+    def _assert_ignores_spoofed_query(self, client: TestClient, baseline: dict) -> None:
         spoofed = client.get(
             PROMPTABILITY_PATH,
             headers=AUTHORIZATION,
@@ -302,9 +283,8 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
             },
         )
 
-        self.assertEqual(baseline.status_code, 200)
         self.assertEqual(spoofed.status_code, 200)
-        self.assertEqual(spoofed.json(), baseline.json())
+        self.assertEqual(spoofed.json(), baseline)
         response_text = spoofed.text
         self.assertNotIn("spoofed.caller", response_text)
         self.assertNotIn("spoofed.capability", response_text)
@@ -318,36 +298,40 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
         self.assertNotIn("ignored-idempotency-key", response_text)
 
     def test_promptability_endpoint_does_not_mutate_or_invoke_provider(self) -> None:
+        def snapshot(home: Path):
+            return (
+                event_types(home),
+                event_ids(home),
+                command_idempotency_rows(home),
+                capability_invocation_trace_events(home),
+                permission_grant_rows(home),
+                plugin_lifecycle_rows(home),
+            )
+
         for grant_active in (False, True):
             with self.subTest(grant_active=grant_active):
                 app_home = initialized_permission_gate_home(self.new_root())
                 if grant_active:
                     grant_permission_gate(app_home)
-                before_event_types = event_types(app_home)
-                before_event_ids = event_ids(app_home)
-                before_idempotency_rows = command_idempotency_rows(app_home)
-                before_trace_events = capability_invocation_trace_events(app_home)
-                before_grant_rows = permission_grant_rows(app_home)
-                before_lifecycle_rows = plugin_lifecycle_rows(app_home)
-
-                response = self._client(app_home).get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
-                body = response.json()
+                before = snapshot(app_home)
+                client = self._client(app_home)
+                response = client.get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
 
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(
-                    body["promptability"],
-                    "not_promptable" if grant_active else "promptable",
-                )
-                self.assertEqual(event_types(app_home), before_event_types)
-                self.assertEqual(event_ids(app_home), before_event_ids)
-                self.assertEqual(command_idempotency_rows(app_home), before_idempotency_rows)
-                self.assertEqual(capability_invocation_trace_events(app_home), before_trace_events)
-                self.assertEqual(permission_grant_rows(app_home), before_grant_rows)
-                self.assertEqual(plugin_lifecycle_rows(app_home), before_lifecycle_rows)
+                body = response.json()
+                self.assertEqual(snapshot(app_home), before)
                 assert_no_permission_prompt_events(self, event_types(app_home))
                 self.assertNotIn('"permission_gate": "granted"', repr(body))
                 self.assertNotIn('"permission_gate":"granted"', repr(body))
                 self.assertNotIn("'permission_gate': 'granted'", repr(body))
+                if grant_active:
+                    self._assert_not_promptable_after_grant(body)
+                else:
+                    with self.subTest(query="before grant"):
+                        self._assert_promptable_before_grant(app_home, body)
+                    with self.subTest(query="spoofed subject and source"):
+                        self._assert_ignores_spoofed_query(client, body)
+                        self.assertEqual(snapshot(app_home), before)
 
 
 def event_ids(app_home: Path) -> tuple[str, ...]:
