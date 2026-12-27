@@ -442,7 +442,26 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
             self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(endpoint.calls, [])
 
+    def _projection_reader(self):
+        endpoint = _AuthorizationEndpoint(RelevanceAuthorizationListProjection(routes=()))
+        app = _route_app(endpoint)
+
+        def inspect(projection: RelevanceAuthorizationListProjection):
+            endpoint._projection = projection
+            endpoint.calls.clear()
+            with closing(TestClient(app)) as client:
+                response = client.get(
+                    AUTHORIZATIONS_PATH,
+                    headers=AUTHORIZATION,
+                    params={"focus_session_id": FOCUS_SESSION_ID},
+                )
+            self.assertEqual([operation for operation, _ in endpoint.calls], ["inspect"])
+            return response
+
+        return inspect
+
     def test_closed_inactive_and_unavailable_route_states_remain_presentable(self) -> None:
+        inspect = self._projection_reader()
         absent_facts = {
             "authority_id": None,
             "authority_mode_id": None,
@@ -483,11 +502,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
                 projection = RelevanceAuthorizationListProjection(
                     routes=(RelevanceAuthorizationRouteProjection(**values),)
                 )
-                response = TestClient(_route_app(_AuthorizationEndpoint(projection))).get(
-                    AUTHORIZATIONS_PATH,
-                    headers=AUTHORIZATION,
-                    params={"focus_session_id": FOCUS_SESSION_ID},
-                )
+                response = inspect(projection)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
 
@@ -681,6 +696,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
         self.assertNotIn("private-sentinel", unexpected.text)
 
     def test_invalid_or_oversized_authorization_projection_fails_closed(self) -> None:
+        inspect = self._projection_reader()
         for invalid_values in (
             {
                 **_authorization_route_values(),
@@ -711,26 +727,14 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
                 invalid = RelevanceAuthorizationListProjection(
                     routes=(RelevanceAuthorizationRouteProjection(**invalid_values),)
                 )
-                invalid_response = TestClient(_route_app(_AuthorizationEndpoint(invalid))).get(
-                    AUTHORIZATIONS_PATH,
-                    headers=AUTHORIZATION,
-                    params={"focus_session_id": FOCUS_SESSION_ID},
-                )
+                invalid_response = inspect(invalid)
                 self.assertEqual(invalid_response.status_code, 503, invalid_response.text)
                 self.assertEqual(invalid_response.headers["cache-control"], "no-store")
                 self.assertNotIn("private-sentinel", invalid_response.text)
 
         duplicate_route = RelevanceAuthorizationRouteProjection(**_authorization_route_values())
-        duplicate_response = TestClient(
-            _route_app(
-                _AuthorizationEndpoint(
-                    RelevanceAuthorizationListProjection(routes=(duplicate_route, duplicate_route))
-                )
-            )
-        ).get(
-            AUTHORIZATIONS_PATH,
-            headers=AUTHORIZATION,
-            params={"focus_session_id": FOCUS_SESSION_ID},
+        duplicate_response = inspect(
+            RelevanceAuthorizationListProjection(routes=(duplicate_route, duplicate_route))
         )
         self.assertEqual(duplicate_response.status_code, 503, duplicate_response.text)
         self.assertEqual(duplicate_response.headers["cache-control"], "no-store")
@@ -740,13 +744,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
             "MAX_RELEVANCE_FEDERATION_HTTP_RESPONSE_BYTES",
             1,
         ):
-            oversized_response = TestClient(
-                _route_app(_AuthorizationEndpoint(_authorization_projection()))
-            ).get(
-                AUTHORIZATIONS_PATH,
-                headers=AUTHORIZATION,
-                params={"focus_session_id": FOCUS_SESSION_ID},
-            )
+            oversized_response = inspect(_authorization_projection())
         self.assertEqual(oversized_response.status_code, 503, oversized_response.text)
         self.assertEqual(oversized_response.headers["cache-control"], "no-store")
 
