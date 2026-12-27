@@ -9,7 +9,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,
 )
@@ -45,7 +44,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.relevance.maintenance._fixtures import NOW, metadata
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 
 
@@ -70,8 +69,7 @@ class _AuthorizationOnlyService(RelevanceHostProjectionMaintenanceService):
 class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
-        self.home = Path(self.temporary_directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.temporary_directory.name)
         self.scope = _scope()
 
     def tearDown(self) -> None:

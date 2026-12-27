@@ -9,7 +9,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.custody import (
     RelevanceHostProjectionJobCustody,
 )
@@ -61,7 +60,7 @@ from tests.integration.relevance.maintenance._fixtures import (
 from tests.integration.relevance.maintenance._fixtures import (
     metadata as _metadata,
 )
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class _MaintenanceHarness(
@@ -291,8 +290,7 @@ class _ReconciliationHarness(_MaintenanceHarness):
 class HostProjectionMaintenanceServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
-        self.home = Path(self.temporary_directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.temporary_directory.name)
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()

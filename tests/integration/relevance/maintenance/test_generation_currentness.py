@@ -10,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjection,
     PreparedRelevanceHostProjectionRecovery,
@@ -70,7 +69,7 @@ from tests.integration.relevance.maintenance.test_service import (
 )
 from tests.integration.relevance.performance.meter import SQLiteMeter
 from tests.integration.relevance.storage.test_message_vectors import vector_space
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tests.unit.app.services.relevance._route_fixtures import mounted_runtime
 
 
@@ -135,8 +134,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         try:
-            self.home = Path(self.temporary_directory.name)
-            initialize_selected_core(self.home)
+            self.home = initialized_home(self.temporary_directory.name)
             self.storage = RelevanceProjectionStorage(
                 self.home,
                 storage_provider=sqlite_storage_provider(self.home),
