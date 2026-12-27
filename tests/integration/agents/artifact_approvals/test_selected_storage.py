@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.tools.artifact_approvals.owner import (
     ComputerArtifactApprovalCancelled,
     ComputerArtifactApprovalObservationUnavailable,
@@ -37,6 +37,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.agents.artifact_approvals import approval_contract as existing
 from tests.integration.substrate.restore.native import fixture as restore_fixture
+from tests.support.substrate.home import initialized_home
 
 
 class SelectedApprovalContract:
@@ -463,8 +464,7 @@ class SQLiteSelectedArtifactApprovalTests(
         self.assertFalse(self.owner._acknowledged)
 
     def initialize_runtime(self):
-        self.home = (Path(self.enterContext(tempfile.TemporaryDirectory())) / "home").resolve()
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.configure_writer()
 
