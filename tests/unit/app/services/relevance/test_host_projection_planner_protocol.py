@@ -140,7 +140,7 @@ def _select_request(
 
 def _ranking_request(
     *,
-    phase: RelevanceHostProjectionPlannerPhase,
+    phase: RelevanceHostProjectionPlannerPhase = RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
     target: RelevanceHostProjectionEmbeddingTarget | None = None,
     vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace | None = None,
     generation: int = 7,
@@ -189,10 +189,7 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
         )
 
     def test_index_facts_are_bound_to_request_digest_but_not_model_selection_identity(self):
-        request = _ranking_request(
-            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-            source_item_upper_bound=1,
-        )
+        request = _ranking_request(source_item_upper_bound=1)
         capability = self.capability()
         described = replace(request, storage_index_capabilities=(capability,))
         self.assertNotEqual(request.digest, described.digest)
@@ -206,10 +203,7 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
             reply.validate_for(request)
 
     def test_index_facts_reject_bad_types_duplicates_excess_and_wrong_space(self):
-        request = _ranking_request(
-            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-            source_item_upper_bound=1,
-        )
+        request = _ranking_request(source_item_upper_bound=1)
         cap = self.capability()
         for invalid in (
             [cap],
@@ -354,10 +348,7 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
     def test_ordinary_requests_omit_retained_evidence_and_keep_existing_digest(self) -> None:
         requests = (
             _select_request(_target()),
-            _ranking_request(
-                phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-                source_item_upper_bound=0,
-            ),
+            _ranking_request(source_item_upper_bound=0),
         )
         for request in requests:
             with self.subTest(phase=request.phase):
@@ -452,11 +443,7 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
                 self.subTest(invalid=invalid),
                 self.assertRaises(RelevanceHostProjectionPlannerValidationError),
             ):
-                _ranking_request(
-                    phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-                    source_item_upper_bound=1,
-                    retained_vector_space_digest=invalid,
-                )
+                _ranking_request(source_item_upper_bound=1, retained_vector_space_digest=invalid)
         with self.assertRaisesRegex(
             RelevanceHostProjectionPlannerValidationError, "invalid phase fields"
         ):
@@ -464,9 +451,7 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
                 _select_request(_target()),
                 retained_vector_space_digest=_vector_space(_target()).digest,
             )
-        original = _ranking_request(
-            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING, source_item_upper_bound=1
-        )
+        original = _ranking_request(source_item_upper_bound=1)
         retained = replace(original, retained_vector_space_digest=original.vector_space.digest)
         self.assertNotEqual(original.digest, retained.digest)
         self.assertEqual(original.planning_key_digest, retained.planning_key_digest)
@@ -527,10 +512,7 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
         target = _target()
         vector_space = _vector_space(target)
         request = _ranking_request(
-            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-            target=target,
-            vector_space=vector_space,
-            source_item_upper_bound=4_096,
+            target=target, vector_space=vector_space, source_item_upper_bound=4_096
         )
         descriptor = _descriptor(vector_space)
 
@@ -656,16 +638,12 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
 
         _select_request(target, generation=MAX_RELEVANCE_HOST_PROJECTION_REVISION)
         _ranking_request(
-            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
             target=target,
             vector_space=vector_space,
             source_item_upper_bound=MAX_RELEVANCE_HOST_PROJECTION_SOURCE_ITEMS,
         )
         _ranking_request(
-            phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-            target=target,
-            vector_space=vector_space,
-            source_item_upper_bound=1_000_001,
+            target=target, vector_space=vector_space, source_item_upper_bound=1_000_001
         )
         for generation in (True, 0, MAX_RELEVANCE_HOST_PROJECTION_REVISION + 1):
             with (
@@ -685,10 +663,7 @@ class RelevanceHostProjectionPlannerProtocolTests(unittest.TestCase):
                 ),
             ):
                 _ranking_request(
-                    phase=RelevanceHostProjectionPlannerPhase.DESCRIBE_RANKING,
-                    target=target,
-                    vector_space=vector_space,
-                    source_item_upper_bound=upper_bound,
+                    target=target, vector_space=vector_space, source_item_upper_bound=upper_bound
                 )
 
     def test_payload_schema_version_refuses_boolean(self) -> None:
