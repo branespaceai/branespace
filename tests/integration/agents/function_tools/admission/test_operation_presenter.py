@@ -242,6 +242,12 @@ class ToolOperationPresenterTests(unittest.TestCase):
         self.assertEqual(self.apply().payload["state"], "approved")
 
 
+def _unverified_parent():
+    return patch.object(
+        InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
+    )
+
+
 class JobToolOperationPresenterTests(unittest.TestCase):
     proof = ToolOperationPresenterTests.proof
     cas = ToolOperationPresenterTests.cas
@@ -250,10 +256,18 @@ class JobToolOperationPresenterTests(unittest.TestCase):
     def setUp(self):
         ToolOperationPresenterTests.setUp(self, tool_session=True)
 
-    def test_public_descriptor_derives_only_the_exact_live_child_key(self):
-        descriptor = self.registry.describe_tool_operation_session(
+    def _describe_child(self):
+        return self.registry.describe_tool_operation_session(
             job_id=self.job_id, presenter_session_id=self.session.presenter_session_id
         )
+
+    def _issue_child(self, job_id, **rotation):
+        return self.registry.issue_tool_operation_session(
+            parent=self.parent, job_id=job_id, expires_at=DEADLINE, **rotation
+        )
+
+    def test_public_descriptor_derives_only_the_exact_live_child_key(self):
+        descriptor = self._describe_child()
         self.assertNotIn("presenter_session_key", descriptor)
         self.assertEqual(descriptor["job_id"], self.job_id)
         self.assertEqual(
@@ -293,11 +307,7 @@ class JobToolOperationPresenterTests(unittest.TestCase):
         self.registry.retire_tool_operation_session(
             job_id=self.job_id, presenter_session_id=self.session.presenter_session_id
         )
-        self.assertIsNone(
-            self.registry.describe_tool_operation_session(
-                job_id=self.job_id, presenter_session_id=self.session.presenter_session_id
-            )
-        )
+        self.assertIsNone(self._describe_child())
         with self.assertRaises(WebShellPresenterProofRejectedError):
             self.apply(valid, callback=callback)
         callback.assert_not_called()
@@ -341,18 +351,12 @@ class JobToolOperationPresenterTests(unittest.TestCase):
 
     def test_unverified_parent_denies_proof_without_destroying_child_or_consuming_nonce(self):
         binding, proof, callback = self.resolve(), self.proof(), Mock()
-        with patch.object(
-            InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
-        ):
+        with _unverified_parent():
             self.assertIsNone(self.resolve())
             with self.assertRaises(WebShellPresenterProofRejectedError):
                 self.apply(proof, callback=callback)
             callback.assert_not_called()
-            self.assertIsNone(
-                self.registry.describe_tool_operation_session(
-                    job_id=self.job_id, presenter_session_id=self.session.presenter_session_id
-                )
-            )
+            self.assertIsNone(self._describe_child())
         self.assertEqual(self.resolve(), binding)
         self.assertEqual(self.apply(proof).payload["state"], "approved")
         with self.assertRaises(WebShellPresenterProofRejectedError):
@@ -360,9 +364,7 @@ class JobToolOperationPresenterTests(unittest.TestCase):
         callback.assert_not_called()
 
     def test_expiry_during_unverified_parent_cannot_be_reversed_after_recovery(self):
-        with patch.object(
-            InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
-        ):
+        with _unverified_parent():
             self.now = datetime.fromisoformat(DEADLINE)
             self.assertIsNone(self.resolve())
         self.now = datetime.fromisoformat(NOW)
@@ -372,9 +374,7 @@ class JobToolOperationPresenterTests(unittest.TestCase):
 
     def test_review_distinguishes_unverified_authority_from_retired_session(self):
         selector = dict(job_id=self.job_id, presenter_session_id=self.session.presenter_session_id)
-        with patch.object(
-            InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
-        ):
+        with _unverified_parent():
             self.assertIsNone(self.registry.resolve_tool_operation_session(**selector))
             with self.assertRaises(WebShellPresenterVerificationUnavailableError):
                 self.registry.resolve_tool_operation_session(**selector, for_review=True)
@@ -386,9 +386,7 @@ class JobToolOperationPresenterTests(unittest.TestCase):
         self.assertIsNone(self.registry.resolve_tool_operation_session(**selector, for_review=True))
 
     def test_unverified_read_still_detects_later_monotonic_clock_rollback(self):
-        with patch.object(
-            InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
-        ):
+        with _unverified_parent():
             self.monotonic += 30
             self.assertIsNone(self.resolve())
         self.monotonic -= 10
@@ -426,25 +424,13 @@ class JobToolOperationPresenterTests(unittest.TestCase):
             self.session.presenter_session_id
         ].key
         sibling_job = str(uuid4())
-        sibling = self.registry.issue_tool_operation_session(
-            parent=self.parent,
-            job_id=sibling_job,
-            expires_at=DEADLINE,
-        )
+        sibling = self._issue_child(sibling_job)
         for expected in (None, str(uuid4())):
             with self.assertRaises(WebShellPresenterUnavailableError):
-                self.registry.issue_tool_operation_session(
-                    parent=self.parent,
-                    job_id=self.job_id,
-                    expires_at=DEADLINE,
-                    expected_presenter_session_id=expected,
-                )
+                self._issue_child(self.job_id, expected_presenter_session_id=expected)
         self.assertIsNotNone(self.resolve())
-        replacement = self.registry.issue_tool_operation_session(
-            parent=self.parent,
-            job_id=self.job_id,
-            expires_at=DEADLINE,
-            expected_presenter_session_id=self.session.presenter_session_id,
+        replacement = self._issue_child(
+            self.job_id, expected_presenter_session_id=self.session.presenter_session_id
         )
         self.assertEqual(retained_key, bytearray())
         self.assertIsNone(self.resolve())
@@ -464,11 +450,7 @@ class JobToolOperationPresenterTests(unittest.TestCase):
         )
         self.assertIsNone(self.resolve())
         with self.assertRaises(WebShellPresenterUnavailableError):
-            self.registry.issue_tool_operation_session(
-                parent=self.parent,
-                job_id=self.job_id,
-                expires_at=DEADLINE,
-            )
+            self._issue_child(self.job_id)
         with self.assertRaises(WebShellPresenterProofRejectedError):
             self.apply()
 
@@ -510,11 +492,7 @@ class JobToolOperationPresenterTests(unittest.TestCase):
             "MAX_ISSUED_TOOL_OPERATION_PRESENTER_SESSIONS",
         ):
             with patch(prefix + constant, 1), self.assertRaises(WebShellPresenterUnavailableError):
-                self.registry.issue_tool_operation_session(
-                    parent=self.parent,
-                    job_id=str(uuid4()),
-                    expires_at=DEADLINE,
-                )
+                self._issue_child(str(uuid4()))
         with patch(prefix + "MAX_TOOL_OPERATION_PRESENTER_DECISIONS", 0):
             callback = Mock()
             with self.assertRaises(WebShellPresenterProofRejectedError):
