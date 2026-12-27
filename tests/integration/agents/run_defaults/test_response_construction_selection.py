@@ -1,17 +1,14 @@
 """Response-construction preferences have separate canonical custody and no authority."""
 
 import json
-import shutil
 import unittest
 from contextlib import closing, contextmanager
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.response_construction_selection import (
     AppResponseConstructionSelectionEndpoint,
 )
@@ -33,28 +30,15 @@ from branespace.kernel.ports.substrate.transactions import TransactionCommitOutc
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/response-construction-selection"
 HEADERS = {"Authorization": "Bearer disposable-authority"}
 
 
 class ResponseConstructionSelectionHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.template = TemporaryDirectory()
-        cls.template_home = Path(cls.template.name)
-        initialize_selected_core(cls.template_home)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.template.cleanup()
-
     def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
-        database_path(self.home).parent.mkdir()
-        shutil.copyfile(database_path(self.template_home), database_path(self.home))
+        self.home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.provider = SQLiteConversationStorageProvider(database_path(self.home))
         with closing(connect_readonly_database(database_path(self.home))) as db:
             self.initial_events = tuple(
