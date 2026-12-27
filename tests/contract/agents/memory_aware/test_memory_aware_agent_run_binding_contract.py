@@ -317,60 +317,76 @@ class MemoryAwareAgentRunGoldenDigestTests(unittest.TestCase):
 
 
 class MemoryAwareAgentRunBindingValidationTests(unittest.TestCase):
-    def test_closed_top_provider_and_memory_entry_shapes_reject_drift(self) -> None:
-        valid = _payload(_binding(recall_count=1))
-        candidates = (
-            valid | {"unknown": True},
-            {key: value for key, value in valid.items() if key != "runtime_requirement_digest"},
-            valid
-            | {
-                "agent_provider": dict(valid["agent_provider"])
-                | {"agent_run_contract_digest": _digest("forbidden-sidecar")}
-            },
-            valid | {"model_provider": dict(valid["model_provider"]) | {"contract_sidecar": {}}},
-            _mutate_memory_entry(valid, "memory_recall_providers", 0, unknown=True),
-        )
+    def _assert_invalid_binding(self, case: str, candidate: dict[str, Any]) -> None:
+        with (
+            self.subTest(case=case),
+            self.assertRaises(AgentRunMemoryAwareContractValidationError),
+        ):
+            AgentRunMemoryAwareBinding.from_payload(candidate)
 
-        for candidate in candidates:
-            with (
-                self.subTest(candidate=candidate),
-                self.assertRaises(AgentRunMemoryAwareContractValidationError),
-            ):
-                AgentRunMemoryAwareBinding.from_payload(candidate)
+    def test_closed_top_provider_and_memory_entry_shapes_reject_drift(self) -> None:
+        binding = _binding(recall_count=1)
+        self._assert_invalid_binding("unknown field", _payload(binding) | {"unknown": True})
+        missing = _payload(binding)
+        del missing["runtime_requirement_digest"]
+        self._assert_invalid_binding("missing runtime requirement", missing)
+
+        for provider, field, value in (
+            ("agent_provider", "agent_run_contract_digest", _digest("forbidden-sidecar")),
+            ("model_provider", "contract_sidecar", {}),
+            ("agent_provider", "runtime_artifact_revision", None),
+            ("model_provider", "runtime_artifact_revision", "sha256:" + ("A" * 64)),
+        ):
+            candidate = _payload(binding)
+            candidate[provider][field] = value
+            self._assert_invalid_binding(f"{provider}.{field}", candidate)
+
+        for field, value in (
+            ("unknown", True),
+            ("binding_digest", _digest("wrong-memory-binding")),
+            ("authority_scope_digest", _digest("wrong-memory-scope")),
+        ):
+            candidate = _payload(binding)
+            candidate["memory_recall_providers"][0][field] = value
+            self._assert_invalid_binding(f"memory entry {field}", candidate)
+
+        candidate = _payload(binding)
+        memory_provider = candidate["memory_recall_providers"][0]["binding"]["provider"]
+        memory_provider["runtime_artifact_revision"] = None
+        self._assert_invalid_binding("missing memory artifact", candidate)
+        for field, value in (
+            ("runtime_requirement_digest", "sha256:" + ("A" * 64)),
+            ("model_authority_scope_digest", _digest("wrong-model-scope")),
+        ):
+            self._assert_invalid_binding(field, _payload(binding) | {field: value})
 
     def test_exact_scalar_types_and_bounded_identities_are_enforced(self) -> None:
-        valid = _payload(_binding())
+        binding = _binding()
         cyclic: list[Any] = []
         cyclic.append(cyclic)
-        candidates = (
-            _DictSubclass(valid),
-            valid | {"schema_version": True},
-            valid | {"selected_model_id": _StringSubclass(_MODEL_ID)},
-            valid | {"selected_model_id": "m" * 256},
-            valid | {"memory_recall_providers": ()},
-            valid | {"memory_recall_providers": _ListSubclass()},
-            valid | {"memory_recall_providers": cyclic},
-            valid | {"agent_provider": _DictSubclass(valid["agent_provider"])},
-            valid
-            | {"agent_provider": dict(valid["agent_provider"]) | {"provider_id": "Agent.Provider"}},
-            valid
-            | {
-                "agent_provider": dict(valid["agent_provider"])
-                | {"provider_id": "a." + ("b" * 254)}
-            },
-            valid
-            | {
-                "model_provider": dict(valid["model_provider"])
-                | {"provider_plugin_id": _StringSubclass(_MODEL_PLUGIN_ID)}
-            },
-        )
+        self._assert_invalid_binding("dict subclass", _DictSubclass(_payload(binding)))
+        for case, field, value in (
+            ("boolean version", "schema_version", True),
+            ("model id subclass", "selected_model_id", _StringSubclass(_MODEL_ID)),
+            ("long model id", "selected_model_id", "m" * 256),
+            ("terminal scope mismatch", "selected_model_id", "fixture:other-model"),
+            ("recall tuple", "memory_recall_providers", ()),
+            ("recall list subclass", "memory_recall_providers", _ListSubclass()),
+            ("recall cycle", "memory_recall_providers", cyclic),
+        ):
+            self._assert_invalid_binding(case, _payload(binding) | {field: value})
 
-        for candidate in candidates:
-            with (
-                self.subTest(candidate=candidate),
-                self.assertRaises(AgentRunMemoryAwareContractValidationError),
-            ):
-                AgentRunMemoryAwareBinding.from_payload(candidate)
+        candidate = _payload(binding)
+        candidate["agent_provider"] = _DictSubclass(candidate["agent_provider"])
+        self._assert_invalid_binding("agent dict subclass", candidate)
+        for case, provider_id in (("uppercase", "Agent.Provider"), ("long", "a." + ("b" * 254))):
+            candidate = _payload(binding)
+            candidate["agent_provider"]["provider_id"] = provider_id
+            self._assert_invalid_binding(f"{case} agent id", candidate)
+
+        candidate = _payload(binding)
+        candidate["model_provider"]["provider_plugin_id"] = _StringSubclass(_MODEL_PLUGIN_ID)
+        self._assert_invalid_binding("model plugin id subclass", candidate)
 
     def test_from_parts_requires_exact_typed_tuples_and_rejects_65(self) -> None:
         recall = _recall_binding(ordinal=0)
@@ -550,53 +566,6 @@ class MemoryAwareAgentRunBindingValidationTests(unittest.TestCase):
             with self.assertRaises(AgentRunMemoryAwareContractValidationError):
                 _binding(recall_bindings=(wrong_caller,))
 
-    def test_every_runtime_artifact_is_required_and_canonical(self) -> None:
-        valid = _payload(_binding(recall_count=1))
-        missing_agent = valid | {
-            "agent_provider": dict(valid["agent_provider"]) | {"runtime_artifact_revision": None}
-        }
-        invalid_model = valid | {
-            "model_provider": dict(valid["model_provider"])
-            | {"runtime_artifact_revision": "sha256:" + ("A" * 64)}
-        }
-        invalid_memory = _payload(_binding(recall_count=1))
-        nested = dict(invalid_memory["memory_recall_providers"][0]["binding"])
-        nested["provider"] = dict(nested["provider"]) | {"runtime_artifact_revision": None}
-        invalid_memory["memory_recall_providers"][0]["binding"] = nested
-
-        for candidate in (missing_agent, invalid_model, invalid_memory):
-            with (
-                self.subTest(candidate=candidate),
-                self.assertRaises(AgentRunMemoryAwareContractValidationError),
-            ):
-                AgentRunMemoryAwareBinding.from_payload(candidate)
-
-    def test_all_stored_digests_are_canonical_and_recomputed_where_derivable(self) -> None:
-        valid = _payload(_binding(recall_count=1))
-        invalid = (
-            valid | {"runtime_requirement_digest": "sha256:" + ("A" * 64)},
-            valid | {"model_authority_scope_digest": _digest("wrong-model-scope")},
-            _mutate_memory_entry(
-                valid,
-                "memory_recall_providers",
-                0,
-                binding_digest=_digest("wrong-memory-binding"),
-            ),
-            _mutate_memory_entry(
-                valid,
-                "memory_recall_providers",
-                0,
-                authority_scope_digest=_digest("wrong-memory-scope"),
-            ),
-        )
-
-        for candidate in invalid:
-            with (
-                self.subTest(candidate=candidate),
-                self.assertRaises(AgentRunMemoryAwareContractValidationError),
-            ):
-                AgentRunMemoryAwareBinding.from_payload(candidate)
-
     def test_final_model_must_be_terminal_and_owned_by_a_different_plugin(self) -> None:
         composite_scope = _model_scope(
             provider_class=PROVIDER_CLASS_COMPOSITE_MODEL,
@@ -611,13 +580,6 @@ class MemoryAwareAgentRunBindingValidationTests(unittest.TestCase):
             _binding(model_authority_scope=composite_scope)
         with self.assertRaises(AgentRunMemoryAwareContractValidationError):
             _binding(model_authority_scope=same_plugin_scope)
-
-    def test_model_scope_digest_must_cover_exact_terminal_metadata(self) -> None:
-        valid = _payload(_binding())
-        valid["selected_model_id"] = "fixture:other-model"
-
-        with self.assertRaises(AgentRunMemoryAwareContractValidationError):
-            AgentRunMemoryAwareBinding.from_payload(valid)
 
 
 class MemoryAwareAgentRunAuthorityScopeTests(unittest.TestCase):
