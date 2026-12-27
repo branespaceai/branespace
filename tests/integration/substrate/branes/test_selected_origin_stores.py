@@ -6,13 +6,12 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.managed_identity import (
     LOCAL_NODE_PREPARED,
@@ -38,6 +37,7 @@ from branespace.kernel.services.branes.local_nodes import LocalNodeBindingRegist
 from branespace.kernel.services.branes.managed_contexts import ManagedContextRegistry
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.substrate.restore.native import fixture
+from tests.support.substrate.home import initialized_home
 
 
 def identifier():
@@ -499,8 +499,7 @@ class SQLiteOriginStoreTests(OriginStoreContract, unittest.TestCase):
     placeholder = "?"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize_origin()
 

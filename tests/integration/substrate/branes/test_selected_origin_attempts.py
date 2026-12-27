@@ -4,10 +4,9 @@ import hashlib
 import tempfile
 import unittest
 from dataclasses import replace
-from pathlib import Path
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.kernel.domain.agents.runs.managed_execution import (
     ORIGIN_CUSTODY_CHANGED,
     ORIGIN_CUSTODY_PREPARED,
@@ -36,6 +35,7 @@ from branespace.kernel.services.agent_runs.origin_custody import OriginAttemptCu
 from tests.integration.agents.runs.lifecycle import test_origin_custody as custody_fixture
 from tests.integration.substrate.branes import test_selected_origin_stores as origin_fixture
 from tests.integration.substrate.restore.native import fixture
+from tests.support.substrate.home import initialized_home
 
 identifier = origin_fixture.identifier
 
@@ -457,8 +457,7 @@ class SQLiteOriginAttemptTests(OriginAttemptContract, unittest.TestCase):
     placeholder = "?"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize_attempt()
 
