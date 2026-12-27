@@ -131,44 +131,27 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         )
         deps.replace_preset.assert_not_called()
 
-    def test_missing_memory_settings_block_without_mutation(self) -> None:
-        with _managed_reconciliation_dependencies(
-            currentness=SimpleNamespace(state="missing", snapshot=None)
-        ) as deps:
-            self.assertEqual(self._reconcile(deps), "blocked")
-        deps.replace_settings.assert_not_called()
-        deps.replace_preset.assert_not_called()
-
-    def test_custom_memory_settings_block_without_mutation(self) -> None:
+    def test_unusable_memory_settings_block_without_mutation(self) -> None:
         custom_settings = {
             **_memory_settings(),
             "embedding_target": {"provider_id": "example.embedding", "model_id": "custom-model"},
         }
-        with _managed_reconciliation_dependencies(
-            currentness=SimpleNamespace(
-                state="stale", snapshot=_memory_snapshot(settings=custom_settings)
-            )
-        ) as deps:
-            self.assertEqual(self._reconcile(deps), "blocked")
-        deps.replace_settings.assert_not_called()
-        deps.replace_preset.assert_not_called()
-
-    def test_memory_schema_failure_blocks_without_mutation(self) -> None:
-        with _managed_reconciliation_dependencies(
-            currentness=None,
-            inspect_side_effect=PluginSettingsContractResolutionError("unavailable"),
-        ) as deps:
-            self.assertEqual(self._reconcile(deps), "blocked")
-        deps.replace_settings.assert_not_called()
-        deps.replace_preset.assert_not_called()
-
-    def test_memory_settings_query_failure_blocks_without_mutation(self) -> None:
-        with _managed_reconciliation_dependencies(
-            currentness=None, inspect_side_effect=PluginSettingsQueryError("unavailable")
-        ) as deps:
-            self.assertEqual(self._reconcile(deps), "blocked")
-        deps.replace_settings.assert_not_called()
-        deps.replace_preset.assert_not_called()
+        custom = SimpleNamespace(state="stale", snapshot=_memory_snapshot(settings=custom_settings))
+        for case, currentness, error in (
+            ("missing", SimpleNamespace(state="missing", snapshot=None), None),
+            ("custom", custom, None),
+            ("schema", None, PluginSettingsContractResolutionError("unavailable")),
+            ("query", None, PluginSettingsQueryError("unavailable")),
+        ):
+            with (
+                self.subTest(case=case),
+                _managed_reconciliation_dependencies(
+                    currentness=currentness, inspect_side_effect=error
+                ) as deps,
+            ):
+                self.assertEqual(self._reconcile(deps), "blocked")
+                deps.replace_settings.assert_not_called()
+                deps.replace_preset.assert_not_called()
 
     def test_memory_settings_cas_failure_blocks_preset_mutation(self) -> None:
         with _managed_reconciliation_dependencies(
@@ -192,8 +175,9 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         deps.replace_settings.assert_not_called()
         deps.replace_preset.assert_not_called()
 
-    def test_historical_managed_v2_and_v3_defaults_are_not_silently_upgraded(self) -> None:
+    def test_historical_managed_defaults_are_not_silently_upgraded(self) -> None:
         for family in (
+            "agent.run.composition_preset.sequential_trusted_host.v1",
             "agent.run.composition_preset.sequential_trusted_host.v2",
             "agent.run.composition_preset.sequential_trusted_host.v3",
         ):
@@ -206,16 +190,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 self.assertEqual(self._reconcile(deps), "blocked")
                 deps.resolve_tools.assert_not_called()
                 deps.replace_family.assert_not_called()
-
-    def test_matching_managed_v1_default_is_blocked_without_mutation(self) -> None:
-        current = _sequential(
-            computer_resource_reference=_uuid("2"),
-            family="agent.run.composition_preset.sequential_trusted_host.v1",
-        )
-        with _managed_reconciliation_dependencies(sequential=current) as deps:
-            self.assertEqual(self._reconcile(deps), "blocked")
-        deps.replace_family.assert_not_called()
-        deps.replace_preset.assert_not_called()
+                deps.replace_preset.assert_not_called()
 
     def test_newly_ready_tool_is_added_to_managed_default(self) -> None:
         current = _sequential(computer_resource_reference=_uuid("2"))
