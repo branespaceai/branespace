@@ -191,33 +191,18 @@ class SequentialHttpIdempotencyDomainTests(unittest.TestCase):
             ):
                 SequentialHttpCancelIdempotencyInput(payload)
 
-    def test_exact_start_digest_vector(self) -> None:
-        value = SequentialHttpStartIdempotencyInput(start_payload())
-
-        self.assertEqual(
-            sequential_http_start_request_digest(value),
-            "sha256:c27b763a37b3eb9323df41aa8942d930527bd494c2fe555df5f0cebae44d7593",
-        )
-        self.assertEqual(
-            SEQUENTIAL_HTTP_START_REQUEST_DIGEST_PROTOCOL,
-            "agent.run.http_start_request_digest.sequential.v1",
-        )
-
-    def test_exact_construction_start_digest_vector(self) -> None:
-        value = SequentialHttpConstructionStartIdempotencyInput(construction_start_payload())
-
-        self.assertEqual(
-            sequential_http_construction_start_request_digest(value),
-            "sha256:048316e0b47ad413d75be40120d65b05b58101a6875f93a017842514dd1ce790",
-        )
-        self.assertEqual(
-            SEQUENTIAL_HTTP_CONSTRUCTION_START_REQUEST_DIGEST_PROTOCOL,
-            "agent.run.http_start_request_digest.sequential.v2",
-        )
-
     def test_construction_start_digest_binds_construction_display_and_sink(self) -> None:
         value = SequentialHttpConstructionStartIdempotencyInput(construction_start_payload())
         baseline = sequential_http_construction_start_request_digest(value)
+        with self.subTest(vector="construction_start"):
+            self.assertEqual(
+                baseline,
+                "sha256:048316e0b47ad413d75be40120d65b05b58101a6875f93a017842514dd1ce790",
+            )
+            self.assertEqual(
+                SEQUENTIAL_HTTP_CONSTRUCTION_START_REQUEST_DIGEST_PROTOCOL,
+                "agent.run.http_start_request_digest.sequential.v2",
+            )
 
         for payload in (
             construction_start_payload(response_construction_display_digest="sha256:" + "4" * 64),
@@ -235,23 +220,29 @@ class SequentialHttpIdempotencyDomainTests(unittest.TestCase):
                 SequentialHttpStartIdempotencyInput(start_payload())
             )
 
-    def test_exact_cancel_digest_vector(self) -> None:
-        value = SequentialHttpCancelIdempotencyInput(cancel_payload())
-
-        self.assertEqual(
-            sequential_http_cancel_request_digest(value),
-            "sha256:6a7cfc75814dedd25f326cab0dc19c08759d7d8d5ff4cc486fef46b04655eedf",
-        )
-        self.assertEqual(
-            SEQUENTIAL_HTTP_CANCEL_REQUEST_DIGEST_PROTOCOL,
-            "agent.run.http_cancel_request_digest.sequential.v1",
-        )
-
     def test_digest_domains_and_every_content_free_identity_are_binding(self) -> None:
         start = SequentialHttpStartIdempotencyInput(start_payload())
         cancel = SequentialHttpCancelIdempotencyInput(cancel_payload())
         baseline_start = sequential_http_start_request_digest(start)
         baseline_cancel = sequential_http_cancel_request_digest(cancel)
+        with self.subTest(vector="start"):
+            self.assertEqual(
+                baseline_start,
+                "sha256:c27b763a37b3eb9323df41aa8942d930527bd494c2fe555df5f0cebae44d7593",
+            )
+            self.assertEqual(
+                SEQUENTIAL_HTTP_START_REQUEST_DIGEST_PROTOCOL,
+                "agent.run.http_start_request_digest.sequential.v1",
+            )
+        with self.subTest(vector="cancel"):
+            self.assertEqual(
+                baseline_cancel,
+                "sha256:6a7cfc75814dedd25f326cab0dc19c08759d7d8d5ff4cc486fef46b04655eedf",
+            )
+            self.assertEqual(
+                SEQUENTIAL_HTTP_CANCEL_REQUEST_DIGEST_PROTOCOL,
+                "agent.run.http_cancel_request_digest.sequential.v1",
+            )
 
         start_changes = (
             start_payload(authority_scope=AUTHORITY_SCOPE + "-other"),
