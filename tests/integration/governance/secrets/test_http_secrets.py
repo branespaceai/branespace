@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -123,6 +124,22 @@ class HttpSecretOnboardingSmokeTests(unittest.TestCase):
             [event.payload["origin"] for event in events],
             [LOCAL_HTTP_EVENT_ORIGIN] * 3,
         )
+
+
+@contextmanager
+def _default_client(vault: RecordingSecretVault, *, mounted_runtime=None):
+    with tempfile.TemporaryDirectory() as tmpdir:
+        app_home = initialized_home(tmpdir)
+        activate_openai_plugin(app_home)
+        command = AppSecretCommand(
+            storage_provider=sqlite_storage_provider(app_home),
+            app_home=app_home,
+            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+            mounted_runtime=mounted_runtime,
+            vault=vault,
+        )
+        with closing(TestClient(create_secret_route_app(command=command))) as client:
+            yield client
 
 
 def _default_status(client: TestClient):
@@ -420,17 +437,8 @@ class HttpSecretRouteTests(unittest.TestCase):
     ) -> None:
         initial_secret = "initial-private-sentinel"
         replacement_secret = "replacement-private-sentinel"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-            vault = ToggleUnavailableSecretVault()
-            command = AppSecretCommand(
-                storage_provider=sqlite_storage_provider(app_home),
-                app_home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                vault=vault,
-            )
-            client = self._client(command=command)
+        vault = ToggleUnavailableSecretVault()
+        with _default_client(vault) as client:
             created = _configure_default(
                 client, idempotency_key="unavailable-initial-1", value=initial_secret
             )
@@ -517,18 +525,8 @@ class HttpSecretRouteTests(unittest.TestCase):
 
     def test_real_default_credential_composition_uses_the_injected_vault(self) -> None:
         raw_secret = "real-composition-private-sentinel"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-            vault = RecordingSecretVault()
-            command = AppSecretCommand(
-                storage_provider=sqlite_storage_provider(app_home),
-                app_home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                vault=vault,
-            )
-            client = self._client(command=command)
-
+        vault = RecordingSecretVault()
+        with _default_client(vault) as client:
             configured = _configure_default(
                 client, idempotency_key="real-default-credential-1", value=raw_secret
             )
@@ -571,13 +569,16 @@ class HttpSecretRouteTests(unittest.TestCase):
                     mounted_runtime=mounted_runtime,  # type: ignore[arg-type]
                     vault=vault,
                 )
-                with patch(
-                    "branespace.app.server.features.governance.secrets.composition."
-                    "reconcile_standard_sequential_preset_resource_state",
-                    return_value=reconciliation_state,
-                ) as reconcile:
+                with (
+                    patch(
+                        "branespace.app.server.features.governance.secrets.composition."
+                        "reconcile_standard_sequential_preset_resource_state",
+                        return_value=reconciliation_state,
+                    ) as reconcile,
+                    closing(TestClient(create_secret_route_app(command=command))) as client,
+                ):
                     response = _configure_default(
-                        self._client(command=command),
+                        client,
                         idempotency_key=f"managed-profile-{reconciliation_state}",
                         value=(f"managed-profile-private-{reconciliation_state}"),
                     )
@@ -603,26 +604,19 @@ class HttpSecretRouteTests(unittest.TestCase):
     ) -> None:
         raw_secret = "reconcile-failure-private-sentinel"
         private_failure = "private managed-profile failure detail"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            activate_openai_plugin(app_home)
-            command = AppSecretCommand(
-                storage_provider=sqlite_storage_provider(app_home),
-                app_home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                mounted_runtime=object(),  # type: ignore[arg-type]
-                vault=RecordingSecretVault(),
-            )
-            with patch(
+        with (
+            _default_client(RecordingSecretVault(), mounted_runtime=object()) as client,
+            patch(
                 "branespace.app.server.features.governance.secrets.composition."
                 "reconcile_standard_sequential_preset_resource_state",
                 side_effect=RuntimeError(private_failure),
-            ):
-                response = _configure_default(
-                    self._client(command=command),
-                    idempotency_key="managed-profile-failure-1",
-                    value=raw_secret,
-                )
+            ),
+        ):
+            response = _configure_default(
+                client,
+                idempotency_key="managed-profile-failure-1",
+                value=raw_secret,
+            )
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["result_state"], "completed")
@@ -642,15 +636,15 @@ class HttpSecretRouteTests(unittest.TestCase):
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             )
-
-            response = self._client(command=command).post(
-                "/api/v1/secrets/store",
-                headers={**AUTHORIZATION, **IDEMPOTENCY},
-                json={
-                    "secret_ref": "sk-live-not-for-output",
-                    "secret_value": "raw-secret-sentinel",
-                },
-            )
+            with closing(TestClient(create_secret_route_app(command=command))) as client:
+                response = client.post(
+                    "/api/v1/secrets/store",
+                    headers={**AUTHORIZATION, **IDEMPOTENCY},
+                    json={
+                        "secret_ref": "sk-live-not-for-output",
+                        "secret_value": "raw-secret-sentinel",
+                    },
+                )
 
         self.assertEqual(response.status_code, 422)
         self.assertNotIn("raw-secret-sentinel", response.text)
