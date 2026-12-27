@@ -28,11 +28,12 @@ from branespace.kernel.ports.extensions.configuration import PluginConfiguration
 from tests.integration.extensions.registry_sources import (
     test_plugin_registry_source_services as fixtures,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class RegistrySourceGuardTests(unittest.TestCase):
     def setUp(self):
-        self.home = fixtures._initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.selected = self.enterContext(select_core_storage(self.home))
         self.provider = self.selected.plugin_configuration_storage()
 

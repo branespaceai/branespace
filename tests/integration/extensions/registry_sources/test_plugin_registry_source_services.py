@@ -8,7 +8,6 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.registry import (
     RegistryHttpResponse,
     RegistryReadTransport,
@@ -31,7 +30,6 @@ from branespace.app.services.extensions.registry_sources import (
     recommend_plugin_registry_source,
     replace_plugin_registry_source,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -43,6 +41,7 @@ from branespace.data_layer.sqlite.extensions.plugin_registry_sources import (
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from tests.support.substrate.home import initialized_home
 
 OFFICIAL_ORIGIN = "https://registry.branespace.ai"
 CUSTOM_ORIGIN = "https://registry.company.lan"
@@ -56,7 +55,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             with patch(
                 "branespace.app.runtime.plugins.registry_http.UrllibRegistryReadTransport.get"
             ) as registry_read:
@@ -94,7 +93,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             ),
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             for source_id, origin, registry_id, priority in configurations:
                 discovery = _discovery(origin=origin, registry_id=registry_id)
                 probe = _probe_source(_FakeTransport([_json_response(discovery)]), base_url=origin)
@@ -131,7 +130,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             ]
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             probe = _probe_source(transport)
             created = _create_source(
                 home,
@@ -196,7 +195,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
     ) -> None:
         transport = _FakeTransport([_json_response(_discovery())])
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             with self.assertRaises(PluginRegistrySourceCommandConflict):
                 _create_source(home, transport, expected_identity_digest=UNCONFIRMED_DIGEST)
             listed = list_plugin_registry_sources(home=home)
@@ -220,7 +219,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             ("expected_identity_digest", "0" * 64),
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             for field_name, invalid_value in cases:
                 with self.subTest(field_name=field_name, invalid_value=invalid_value):
                     transport = _FakeTransport([_json_response(_discovery())])
@@ -248,7 +247,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             ("http://registry.company.lan", False),
         )
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             for base_url, allow_insecure_http in cases:
                 with self.subTest(
                     base_url=base_url,
@@ -291,7 +290,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             }
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             probe = _probe_source(_FakeTransport([_json_response(initial)]))
             _create_source(
                 home,
@@ -311,7 +310,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
     def test_malformed_catalog_input_is_rejected_before_identity_reprobe(self) -> None:
         discovery = _discovery()
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             probe = _probe_source(_FakeTransport([_json_response(discovery)]))
             _create_source(
                 home,
@@ -339,68 +338,36 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
     def test_host_curated_kind_and_insecure_acknowledgement_cannot_be_spoofed(
         self,
     ) -> None:
+        home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         cases = (
-            (
-                "official",
-                CUSTOM_ORIGIN,
-                "com.company.registry",
-                False,
-            ),
-            (
-                "custom",
-                OFFICIAL_ORIGIN,
-                OFFICIAL_PLUGIN_REGISTRY_ID,
-                False,
-            ),
-            (
-                "custom",
-                OFFICIAL_ORIGIN,
-                "com.company.registry.spoofed-official-base",
-                False,
-            ),
-            (
-                "custom",
-                CUSTOM_ORIGIN,
-                OFFICIAL_PLUGIN_REGISTRY_ID,
-                False,
-            ),
+            ("official", CUSTOM_ORIGIN, "com.company.registry"),
+            ("custom", OFFICIAL_ORIGIN, OFFICIAL_PLUGIN_REGISTRY_ID),
+            ("custom", OFFICIAL_ORIGIN, "com.company.registry.spoofed-official-base"),
+            ("custom", CUSTOM_ORIGIN, OFFICIAL_PLUGIN_REGISTRY_ID),
         )
-        for kind, origin, registry_id, allow_insecure in cases:
-            with self.subTest(kind=kind, origin=origin, allow_insecure=allow_insecure):
-                transport = _FakeTransport(
-                    [_json_response(_discovery(origin=origin, registry_id=registry_id))]
-                )
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    home = _initialized_home(tmpdir)
-                    probe = _probe_source(
-                        _FakeTransport(
-                            [_json_response(_discovery(origin=origin, registry_id=registry_id))]
-                        ),
+        for kind, origin, registry_id in cases:
+            with self.subTest(kind=kind, origin=origin, registry_id=registry_id):
+                discovery = _discovery(origin=origin, registry_id=registry_id)
+                probe = _probe_source(_FakeTransport([_json_response(discovery)]), base_url=origin)
+                with self.assertRaises(PluginRegistrySourceCommandError):
+                    _create_source(
+                        home,
+                        _FakeTransport([_json_response(discovery)]),
+                        kind=kind,
                         base_url=origin,
-                        allow_insecure_http=allow_insecure,
+                        display_name="Spoofed presentation",
+                        expected_registry_id=probe.registry_id,
+                        expected_identity_digest=probe.identity_digest,
                     )
-                    with self.assertRaises(PluginRegistrySourceCommandError):
-                        _create_source(
-                            home,
-                            transport,
-                            kind=kind,
-                            base_url=origin,
-                            display_name="Spoofed presentation",
-                            allow_insecure_http=allow_insecure,
-                            expected_registry_id=probe.registry_id,
-                            expected_identity_digest=probe.identity_digest,
-                        )
-                    self.assertEqual(
-                        list_plugin_registry_sources(home=home).sources,
-                        (),
-                    )
+                self.assertEqual(list_plugin_registry_sources(home=home).sources, ())
+                self.assertEqual(_source_events(home), ())
 
     def test_create_rejects_a_discovery_without_anonymous_read_access(self) -> None:
         discovery = _discovery(origin=CUSTOM_ORIGIN, registry_id="com.company.registry")
         discovery["anonymousAccess"] = False
         probe = _probe_source(_FakeTransport([_json_response(discovery)]), base_url=CUSTOM_ORIGIN)
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             with self.assertRaisesRegex(
                 PluginRegistrySourceCommandError,
                 "anonymous",
@@ -433,7 +400,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             self.assertRaises(PluginRegistrySourceCommandUnavailable) as raised,
             tempfile.TemporaryDirectory() as tmpdir,
         ):
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             _create_source(home, failed, expected_identity_digest=UNCONFIRMED_DIGEST)
         self.assertNotIsInstance(raised.exception, PluginRegistrySourceCommandOutcomeUnknown)
         self.assertNotIn(private_sentinel, str(raised.exception))
@@ -443,7 +410,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
     ) -> None:
         transport = _FakeTransport([_json_response(_discovery())])
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             probe = _probe_source(_FakeTransport([_json_response(_discovery())]))
             with (
                 patch(
@@ -462,7 +429,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
 
     def test_missing_mutations_and_projection_failures_keep_distinct_taxonomy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = _initialized_home(tmpdir)
+            home = initialized_home(tmpdir)
             for operation in (
                 lambda: replace_plugin_registry_source(
                     home=home,
@@ -686,12 +653,6 @@ def _catalog_page() -> dict[str, object]:
         "total": 1,
         "totalPages": 1,
     }
-
-
-def _initialized_home(tmpdir: str) -> Path:
-    home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_selected_core(home)
-    return home
 
 
 if __name__ == "__main__":

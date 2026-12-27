@@ -27,11 +27,12 @@ from tests.integration.extensions.registry_sources import (
 from tests.integration.extensions.registry_sources.test_registry_source_guards import (
     _lost_commit_ack,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class RegistryStorageLifetimeTests(unittest.TestCase):
     def setUp(self):
-        self.home = fixtures._initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.probe = probe_plugin_registry_source(
             base_url=fixtures.OFFICIAL_ORIGIN,
             allow_insecure_http=False,
