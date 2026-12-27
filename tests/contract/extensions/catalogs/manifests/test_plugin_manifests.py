@@ -35,6 +35,11 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.migrations, ("migrations/0001_core_chat.sql",))
         self.assertEqual(manifest.settings_schema, {"type": "object"})
 
+        with self.assertRaises(TypeError):
+            manifest.entrypoints["python"] = "changed.module:Plugin"
+        with self.assertRaises(TypeError):
+            manifest.settings_schema["type"] = "array"
+
     def test_source_manifest_validation_allows_empty_entrypoints(self) -> None:
         data = valid_manifest_data()
         data["id"] = "ai.branespace.core.settings"
@@ -142,14 +147,6 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.type, "feature")
         self.assertEqual(manifest.capabilities.provides[0].name, "conversation.create")
 
-    def test_manifest_mapping_fields_are_immutable(self) -> None:
-        manifest = PluginManifest.from_mapping(valid_manifest_data())
-
-        with self.assertRaises(TypeError):
-            manifest.entrypoints["python"] = "changed.module:Plugin"
-        with self.assertRaises(TypeError):
-            manifest.settings_schema["type"] = "array"
-
     def test_manifest_requires_all_milestone_zero_fields(self) -> None:
         required_fields = (
             "id",
@@ -178,11 +175,15 @@ class PluginManifestTests(unittest.TestCase):
                 PluginManifest.from_mapping(data)
 
     def test_manifest_rejects_unknown_top_level_fields(self) -> None:
-        data = valid_manifest_data()
-        data["depends_on"] = ["core.memory"]
-
-        with self.assertRaises(PluginManifestValidationError):
-            PluginManifest.from_mapping(data)
+        for field, value in (("depends_on", ["core.memory"]), ("permissions", ["model.infer"])):
+            with self.subTest(field=field):
+                data = valid_manifest_data()
+                data[field] = value
+                with self.assertRaisesRegex(
+                    PluginManifestValidationError,
+                    rf"^plugin manifest contains unknown fields: {field}\.$",
+                ):
+                    PluginManifest.from_mapping(data)
 
     def test_source_manifest_rejects_extension_contracts_until_separately_designed(
         self,
@@ -197,13 +198,6 @@ class PluginManifestTests(unittest.TestCase):
             ),
         ):
             PluginManifest.from_source_mapping(data)
-
-    def test_manifest_rejects_top_level_permissions_field(self) -> None:
-        data = valid_manifest_data()
-        data["permissions"] = ["model.infer"]
-
-        with self.assertRaises(PluginManifestValidationError):
-            PluginManifest.from_mapping(data)
 
     def test_manifest_rejects_capabilities_that_are_not_contract_sections(self) -> None:
         data = valid_manifest_data()
@@ -366,15 +360,25 @@ class PluginManifestTests(unittest.TestCase):
         self.assertEqual(manifest.entrypoints["python"], "core_chat.plugin:Plugin")
 
     def test_app_loader_preserves_invalid_json_error(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manifest_path = Path(tmpdir) / "plugin.json"
-            manifest_path.write_text("{", encoding="utf-8")
-
-            with self.assertRaisesRegex(
-                PluginManifestValidationError,
-                r"^plugin manifest must be valid JSON\.$",
-            ):
-                load_plugin_manifest(manifest_path)
+        duplicate_id = json.dumps(valid_manifest_data()).replace(
+            '"id": "core.chat"',
+            '"id": "ai.branespace.shadow", "id": "core.chat"',
+            1,
+        )
+        for case, manifest_json in (
+            ("truncated", "{"),
+            ("oversized integer", '{"n":' + ("9" * 5_000) + "}"),
+            ("excessive nesting", '{"nested":' * 200 + "null" + "}" * 200),
+            ("duplicate id", duplicate_id),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as tmpdir:
+                manifest_path = Path(tmpdir) / "plugin.json"
+                manifest_path.write_text(manifest_json, encoding="utf-8")
+                with self.assertRaisesRegex(
+                    PluginManifestValidationError,
+                    r"^plugin manifest must be valid JSON\.$",
+                ):
+                    load_plugin_manifest(manifest_path)
 
     def test_content_memoization_never_reuses_stale_bytes_phase_or_file_admission(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -413,42 +417,6 @@ class PluginManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 PluginManifestValidationError,
                 r"^plugin manifest must be a JSON object\.$",
-            ):
-                load_plugin_manifest(manifest_path)
-
-    def test_app_loader_contains_oversized_integer_and_excessive_nesting(self) -> None:
-        invalid_manifests = (
-            '{"n":' + ("9" * 5_000) + "}",
-            '{"nested":' * 200 + "null" + "}" * 200,
-        )
-
-        for manifest_json in invalid_manifests:
-            with self.subTest(length=len(manifest_json)), tempfile.TemporaryDirectory() as tmpdir:
-                manifest_path = Path(tmpdir) / "plugin.json"
-                manifest_path.write_text(manifest_json, encoding="utf-8")
-
-                with self.assertRaisesRegex(
-                    PluginManifestValidationError,
-                    r"^plugin manifest must be valid JSON\.$",
-                ):
-                    load_plugin_manifest(manifest_path)
-
-    def test_app_loader_rejects_duplicate_manifest_members(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            manifest_path = Path(tmpdir) / "plugin.json"
-            manifest_json = json.dumps(valid_manifest_data()).replace(
-                '"id": "core.chat"',
-                '"id": "ai.branespace.shadow", "id": "core.chat"',
-                1,
-            )
-            manifest_path.write_text(
-                manifest_json,
-                encoding="utf-8",
-            )
-
-            with self.assertRaisesRegex(
-                PluginManifestValidationError,
-                r"^plugin manifest must be valid JSON\.$",
             ):
                 load_plugin_manifest(manifest_path)
 
