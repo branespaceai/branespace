@@ -96,61 +96,38 @@ class CapabilityContractDeclarationCountLimitTests(unittest.TestCase):
         self.assertEqual(SIGNED_64_MIN, -(2**63))
         self.assertEqual(SIGNED_64_MAX, 2**63 - 1)
 
+    def assert_count_limit(self, parse, accepted, rejected, **options) -> None:
+        self.assertEqual(len(parse(accepted, **options)), 32)
+        with self.assertRaisesRegex(
+            CapabilityContractDeclarationValidationError, "must not contain more than 32 items"
+        ):
+            parse(rejected, **options)
+
     def test_package_count_accepts_32_and_rejects_33(self) -> None:
         accepted = [package_value(index) for index in range(32)]
         rejected = [package_value(index) for index in range(33)]
-
-        self.assertEqual(len(parse_capability_contract_packages(accepted)), 32)
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
-            "must not contain more than 32 items",
-        ):
-            parse_capability_contract_packages(rejected)
+        self.assert_count_limit(parse_capability_contract_packages, accepted, rejected)
 
     def test_requirement_count_accepts_32_and_rejects_33(self) -> None:
         accepted = [requirement_value(index, reference_count=1) for index in range(32)]
         rejected = [requirement_value(index, reference_count=1) for index in range(33)]
         required_names = tuple(item["name"] for item in rejected)
-
-        self.assertEqual(
-            len(
-                parse_required_capability_contract_requirements(
-                    accepted,
-                    required_capability_names=required_names,
-                )
-            ),
-            32,
+        self.assert_count_limit(
+            parse_required_capability_contract_requirements,
+            accepted,
+            rejected,
+            required_capability_names=required_names,
         )
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
-            "must not contain more than 32 items",
-        ):
-            parse_required_capability_contract_requirements(
-                rejected,
-                required_capability_names=required_names,
-            )
 
     def test_provided_reference_count_accepts_32_and_rejects_33(self) -> None:
         accepted = reference_values(seed=0, count=32)
         rejected = reference_values(seed=0, count=33)
-
-        self.assertEqual(
-            len(
-                parse_capability_contract_references(
-                    accepted,
-                    field_name="capabilities.provides.contract_references",
-                )
-            ),
-            32,
+        self.assert_count_limit(
+            parse_capability_contract_references,
+            accepted,
+            rejected,
+            field_name="capabilities.provides.contract_references",
         )
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
-            "must not contain more than 32 items",
-        ):
-            parse_capability_contract_references(
-                rejected,
-                field_name="capabilities.provides.contract_references",
-            )
 
     def test_requirement_reference_count_accepts_32_and_rejects_33(self) -> None:
         required_names = ("fixture.requirement_0",)
@@ -306,16 +283,15 @@ class CapabilityContractByteAndIdentityLimitTests(unittest.TestCase):
 
 
 class CapabilityContractSchemaStructuralLimitTests(unittest.TestCase):
+    def assert_schema_limit(self, accepted, rejected, pattern: str) -> None:
+        contract_schema(accepted)
+        with self.assertRaisesRegex(CapabilityContractDeclarationValidationError, pattern):
+            contract_schema(rejected)
+
     def test_schema_depth_accepts_16_and_rejects_17(self) -> None:
         accepted = nested_array_schema(depth=16)
         rejected = nested_array_schema(depth=17)
-
-        contract_schema(accepted)
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
-            "schema depth limit",
-        ):
-            contract_schema(rejected)
+        self.assert_schema_limit(accepted, rejected, "schema depth limit")
 
     def test_schema_nodes_accept_512_and_rejects_513_without_other_limit(self) -> None:
         accepted = schema_with_nodes(512)
@@ -324,46 +300,22 @@ class CapabilityContractSchemaStructuralLimitTests(unittest.TestCase):
         self.assertEqual(count_schema_nodes(rejected), 513)
         self.assertTrue(all(len(child["properties"]) <= 128 for child in child_schemas(accepted)))
         self.assertLess(canonical_schema_size(rejected), 65_536)
-
-        contract_schema(accepted)
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
-            "schema node limit",
-        ):
-            contract_schema(rejected)
+        self.assert_schema_limit(accepted, rejected, "schema node limit")
 
     def test_object_properties_accepts_128_and_rejects_129(self) -> None:
         accepted = object_schema(property_count=128)
         rejected = object_schema(property_count=129)
-
-        contract_schema(accepted)
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
-            "property limit",
-        ):
-            contract_schema(rejected)
+        self.assert_schema_limit(accepted, rejected, "property limit")
 
     def test_required_names_accepts_128_and_rejects_129(self) -> None:
         accepted = object_schema(property_count=128, required_count=128)
         rejected = object_schema(property_count=128, required_count=129)
-
-        contract_schema(accepted)
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
-            "member limit",
-        ):
-            contract_schema(rejected)
+        self.assert_schema_limit(accepted, rejected, "member limit")
 
     def test_enum_members_accepts_128_and_rejects_129(self) -> None:
         accepted = {"type": "string", "enum": [f"value_{index}" for index in range(128)]}
         rejected = {"type": "string", "enum": [f"value_{index}" for index in range(129)]}
-
-        contract_schema(accepted)
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
-            "member limit",
-        ):
-            contract_schema(rejected)
+        self.assert_schema_limit(accepted, rejected, "member limit")
 
     def test_property_name_accepts_128_utf8_bytes_and_rejects_129(self) -> None:
         accepted_name = "\u00e9" * 64
@@ -371,12 +323,11 @@ class CapabilityContractSchemaStructuralLimitTests(unittest.TestCase):
         self.assertEqual(len(accepted_name.encode("utf-8")), 128)
         self.assertEqual(len(rejected_name.encode("utf-8")), 129)
 
-        contract_schema(object_schema_with_property_name(accepted_name))
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
+        self.assert_schema_limit(
+            object_schema_with_property_name(accepted_name),
+            object_schema_with_property_name(rejected_name),
             "exceeds the byte limit",
-        ):
-            contract_schema(object_schema_with_property_name(rejected_name))
+        )
 
     def test_enum_string_accepts_4096_utf8_bytes_and_rejects_4097(self) -> None:
         accepted_value = "\u00e9" * 2_048
@@ -384,12 +335,11 @@ class CapabilityContractSchemaStructuralLimitTests(unittest.TestCase):
         self.assertEqual(len(accepted_value.encode("utf-8")), 4_096)
         self.assertEqual(len(rejected_value.encode("utf-8")), 4_097)
 
-        contract_schema({"type": "string", "enum": [accepted_value]})
-        with self.assertRaisesRegex(
-            CapabilityContractDeclarationValidationError,
+        self.assert_schema_limit(
+            {"type": "string", "enum": [accepted_value]},
+            {"type": "string", "enum": [rejected_value]},
             "exceeds the byte limit",
-        ):
-            contract_schema({"type": "string", "enum": [rejected_value]})
+        )
 
     def test_every_signed_64_constraint_accepts_both_boundaries(self) -> None:
         for field_name in ("minimum", "maximum", "const"):
