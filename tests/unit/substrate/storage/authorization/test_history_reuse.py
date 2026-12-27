@@ -95,22 +95,19 @@ class CeremonyEntityRecordTests(unittest.TestCase):
             ("source", "different"),
             ("actor_id", "different"),
             ("created_at", "different"),
-            ("payload", {"number": True}),
-            ("payload", {"number": 1}),
-            ("payload", {"number": 1.0}),
         ):
-            with self.subTest(field=field, kind=type(value)):
+            with self.subTest(field=field):
                 changed = self.events | {first.id: replace(first, **{field: value})}
                 self.assertNotEqual(original, self.memo._key(self.rows, changed, self.auth))
-        keys = [
-            self.memo._key(
-                self.rows,
-                self.events | {first.id: replace(first, payload={"number": value})},
-                self.auth,
-            )
-            for value in (True, 1, 1.0)
-        ]
-        self.assertEqual(len(set(keys)), 3)
+
+        keys = set()
+        for value in (True, 1, 1.0):
+            with self.subTest(number=type(value)):
+                changed = self.events | {first.id: replace(first, payload={"number": value})}
+                key = self.memo._key(self.rows, changed, self.auth)
+                self.assertNotEqual(original, key)
+                keys.add(key)
+        self.assertEqual(len(keys), 3)
 
     def test_changed_row_and_same_id_envelope_cannot_reuse_a_warm_parse(self):
         from dataclasses import replace
@@ -121,42 +118,29 @@ class CeremonyEntityRecordTests(unittest.TestCase):
         )
 
         expected = self.decode()
+        (warm_key,) = self.memo._entries
         row = next(iter(self.rows[schema.APPROVAL].values()))
-        previous = row["state"]
-        row["state"] = "approved"
-        with self.assertRaises(AuthorizationCeremonyUnavailable):
+        with patch.dict(row, state="approved"), self.assertRaises(AuthorizationCeremonyUnavailable):
             self.decode()
-        row["state"] = previous
+        self.assertEqual(tuple(self.memo._entries), (warm_key,))
+        self.assertEqual(self.decode(), expected)
+
         first = next(iter(self.events.values()))
-        self.events[first.id] = replace(first, actor_id="changed.actor")
-        with self.assertRaises(AuthorizationCeremonyUnavailable):
-            self.decode()
-        self.events[first.id] = first
-        self.assertEqual(self.decode(), expected)
-
-    def test_missing_ancestry_and_changed_successor_require_their_exact_facts(self):
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
-        expected = self.decode()
-        key = next(iter(self.events))
-        event = self.events.pop(key)
-        with self.assertRaises(AuthorizationCeremonyUnavailable):
-            self.decode()
-        self.events = {key: event, **self.events}
-        self.assertEqual(self.decode(), expected)
-        # A changed canonical successor is checked even with the same event ID.
-        from dataclasses import replace
-
         approval = next(e for e in self.events.values() if "approval_record" in e.payload)
         payload = dict(approval.payload)
         payload["approval_record"] = dict(payload["approval_record"], state="approved")
-        self.events[approval.id] = replace(approval, payload=payload)
-        with self.assertRaises(AuthorizationCeremonyUnavailable):
-            self.decode()
-        self.events[approval.id] = approval
-        self.assertEqual(self.decode(), expected)
+        missing = self.events.copy()
+        del missing[first.id]
+        for case, events in (
+            ("changed actor", self.events | {first.id: replace(first, actor_id="changed.actor")}),
+            ("missing ancestor", missing),
+            ("changed successor", self.events | {approval.id: replace(approval, payload=payload)}),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaises(AuthorizationCeremonyUnavailable):
+                    self.memo.decode_entities(self.rows, events, self.auth)
+                self.assertEqual(tuple(self.memo._entries), (warm_key,))
+                self.assertEqual(self.decode(), expected)
 
     def test_custom_decoder_and_supplied_mapping_keep_the_uncached_path(self):
         from collections import UserDict
