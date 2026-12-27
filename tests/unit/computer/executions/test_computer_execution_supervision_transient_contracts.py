@@ -8,6 +8,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.computer.executions.supervision_plans import (
     ComputerExecutionChallengePacket,
     ComputerExecutionChallengeToken,
+    ComputerExecutionPlan,
     ComputerExecutionPrepareRequest,
     ComputerExecutionPrepareResult,
     computer_execution_plan_commitment,
@@ -29,6 +30,7 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
 )
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
+    ComputerExecutionRequest,
 )
 from tests.support.computer.supervision.direct import (
     CHALLENGE_ID,
@@ -39,6 +41,30 @@ from tests.support.computer.supervision.direct import (
 
 TERMINAL_EVENT_ID = "00000000-0000-4000-8000-000000000007"
 OTHER_ID = "00000000-0000-4000-8000-000000000008"
+
+
+def _packet(
+    request: ComputerExecutionRequest, token: ComputerExecutionChallengeToken
+) -> ComputerExecutionChallengePacket:
+    return ComputerExecutionChallengePacket(
+        schema_id=COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
+        challenge_id=CHALLENGE_ID,
+        challenge_token=token,
+        resource_reference=RESOURCE_REFERENCE,
+        request=request,
+    )
+
+
+def _result(
+    plan: ComputerExecutionPlan, packet: ComputerExecutionChallengePacket, commitment: str
+) -> ComputerExecutionPrepareResult:
+    return ComputerExecutionPrepareResult(
+        schema_id=COMPUTER_EXECUTION_PREPARE_RESULT_SCHEMA_ID,
+        challenge_packet=packet,
+        plan=plan,
+        plan_commitment=commitment,
+        fingerprint=computer_execution_plan_fingerprint(commitment),
+    )
 
 
 class TransientContractTests(unittest.TestCase):
@@ -65,13 +91,7 @@ class TransientContractTests(unittest.TestCase):
             request=plan.request,
         )
         commitment = computer_execution_plan_commitment(plan, token)
-        result = ComputerExecutionPrepareResult(
-            schema_id=COMPUTER_EXECUTION_PREPARE_RESULT_SCHEMA_ID,
-            challenge_packet=packet,
-            plan=plan,
-            plan_commitment=commitment,
-            fingerprint=computer_execution_plan_fingerprint(commitment),
-        )
+        result = _result(plan, packet, commitment)
         parsed = parse_computer_execution_prepare_result(
             result.to_transport_payload(),
             contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
@@ -175,13 +195,7 @@ class TransientContractTests(unittest.TestCase):
         )
         self.assertEqual(parsed_plan, plan)
         token = ComputerExecutionChallengeToken(bytes(range(32)))
-        packet = ComputerExecutionChallengePacket(
-            schema_id=COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
-            challenge_id=CHALLENGE_ID,
-            challenge_token=token,
-            resource_reference=RESOURCE_REFERENCE,
-            request=plan.request,
-        )
+        packet = _packet(plan.request, token)
         self.assertEqual(
             parse_computer_execution_challenge_packet(
                 packet.to_transport_payload(),
@@ -193,21 +207,9 @@ class TransientContractTests(unittest.TestCase):
     def test_all_nested_transport_dtos_reject_unknown_fields_and_coercion(self) -> None:
         plan = _plan()
         token = ComputerExecutionChallengeToken(bytes(range(32)))
-        packet = ComputerExecutionChallengePacket(
-            schema_id=COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
-            challenge_id=CHALLENGE_ID,
-            challenge_token=token,
-            resource_reference=RESOURCE_REFERENCE,
-            request=plan.request,
-        )
+        packet = _packet(plan.request, token)
         commitment = computer_execution_plan_commitment(plan, token)
-        result = ComputerExecutionPrepareResult(
-            schema_id=COMPUTER_EXECUTION_PREPARE_RESULT_SCHEMA_ID,
-            challenge_packet=packet,
-            plan=plan,
-            plan_commitment=commitment,
-            fingerprint=computer_execution_plan_fingerprint(commitment),
-        )
+        result = _result(plan, packet, commitment)
         parse_cases = (
             (parse_computer_execution_plan, plan.to_payload()),
             (parse_computer_execution_challenge_packet, packet.to_transport_payload()),
@@ -255,29 +257,11 @@ class TransientContractTests(unittest.TestCase):
         oversized = _request(arguments=["\x01" * 8_192] * 4)
         token = ComputerExecutionChallengeToken(bytes(range(32)))
         with self.assertRaises(ComputerExecutionSupervisionValidationError):
-            ComputerExecutionChallengePacket(
-                schema_id=COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
-                challenge_id=CHALLENGE_ID,
-                challenge_token=token,
-                resource_reference=RESOURCE_REFERENCE,
-                request=oversized,
-            )
+            _packet(oversized, token)
         plan = _plan()
-        packet = ComputerExecutionChallengePacket(
-            schema_id=COMPUTER_EXECUTION_CHALLENGE_PACKET_SCHEMA_ID,
-            challenge_id=CHALLENGE_ID,
-            challenge_token=token,
-            resource_reference=RESOURCE_REFERENCE,
-            request=plan.request,
-        )
+        packet = _packet(plan.request, token)
         commitment = computer_execution_plan_commitment(plan, token)
-        result = ComputerExecutionPrepareResult(
-            schema_id=COMPUTER_EXECUTION_PREPARE_RESULT_SCHEMA_ID,
-            challenge_packet=packet,
-            plan=plan,
-            plan_commitment=commitment,
-            fingerprint=computer_execution_plan_fingerprint(commitment),
-        )
+        result = _result(plan, packet, commitment)
         self.assertLessEqual(
             len(canonical_json_bytes(packet.to_transport_payload())),
             COMPUTER_EXECUTION_MAX_CHALLENGE_PACKET_BYTES,
