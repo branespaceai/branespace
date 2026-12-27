@@ -3,11 +3,10 @@
 import unittest
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.computer_delegation_policy import (
     ComputerDelegationPolicyOutcomeUnknown,
     ComputerDelegationPolicyUnavailable,
@@ -39,14 +38,12 @@ from branespace.kernel.domain.governance.computer_delegation_policy import (
     ComputerDelegationPolicyDenied,
     computer_delegation_deadline,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class ComputerDelegationPolicyStoreTests(unittest.TestCase):
     def setUp(self):
-        self.directory = TemporaryDirectory()
-        self.addCleanup(self.directory.cleanup)
-        self.home = Path(self.directory.name)
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.connection = connect_existing_database(database_path(self.home))
         self.addCleanup(self.connection.close)
 

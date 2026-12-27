@@ -39,6 +39,7 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.restore.native import fixture
+from tests.support.substrate.home import initialized_home
 
 
 def _clock():
@@ -210,8 +211,7 @@ class SQLiteSelectedIdentityTests(_SelectedIdentityCases, unittest.TestCase):
     placeholder = "?"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.selected = select_core_storage(self.home)
         self.addCleanup(self.selected.close)
         self.storage = self.selected.conversation_storage()
