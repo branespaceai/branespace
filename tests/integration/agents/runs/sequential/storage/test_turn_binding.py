@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.sessions.personal.storage import PersonalTurnAccess
@@ -37,6 +37,7 @@ from tests.integration.substrate.restore.native import fixture as restore_fixtur
 from tests.integration.substrate.restore.native import test_native_tools
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 
 class SelectedTurnBindingContract:
@@ -274,8 +275,7 @@ class SQLiteSelectedTurnBindingTests(SelectedTurnBindingContract, unittest.TestC
     engine = "sqlite"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.reopen = lambda: self.enterContext(
             select_core_storage(self.home)
         ).conversation_storage()

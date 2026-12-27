@@ -55,6 +55,7 @@ from tests.integration.substrate.persistence import test_conversation_storage as
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 CONSUMED_AT = "2026-08-01T12:00:03Z"
 
@@ -504,12 +505,11 @@ class SelectedInitializationContract:
 
 class SQLiteSelectedInitializationTests(SelectedInitializationContract, unittest.TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        initialize_selected_core(self.home)
-        self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.reopen = lambda: self.enterContext(
             select_core_storage(self.home)
         ).conversation_storage()
+        self.provider = self.reopen()
         self.arrange()
 
 

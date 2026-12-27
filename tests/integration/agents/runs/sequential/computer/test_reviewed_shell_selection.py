@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.agents.agent_runs._sequential_composition_projections import (
     _operation_query_projection_from_result,
 )
@@ -79,6 +79,7 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _binding as fixture_agent_binding,
 )
 from tests.support.computer.service import fixtures
+from tests.support.substrate.home import initialized_home
 from tests.unit.app.services.agent_sessions import test_sequential_presenter_binding as presenter
 
 from . import test_request_consent as consent
@@ -95,8 +96,7 @@ WORK = r"C:\workspace\turn"
 
 class ReviewedShellSelectionTests(TestCase):
     def setUp(self):
-        self.home = Path(self.enterContext(TemporaryDirectory()))
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.catalog = SimpleNamespace(
             resolve_current_resource_reference_for_selection=self.resolve,
