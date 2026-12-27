@@ -32,7 +32,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
 from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
@@ -199,15 +199,14 @@ def _build_fixture(
     caller_dir.mkdir(parents=True)
     _write_json(caller_dir / "plugin.json", _caller_manifest(capability_name))
 
+    plugins = (PROVIDER_PLUGIN_ID, CALLER_PLUGIN_ID)
     if create_foreign_connection:
         foreign_dir = plugin_source_root / "provider.foreign"
         foreign_dir.mkdir(parents=True)
         _write_json(foreign_dir / "plugin.json", _foreign_manifest())
+        plugins += (FOREIGN_PLUGIN_ID,)
 
-    install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID, plugin_source_root)
-    install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID, plugin_source_root)
-    if create_foreign_connection:
-        install_enable_activate_plugin(app_home, FOREIGN_PLUGIN_ID, plugin_source_root)
+    activate_capability_fixtures(app_home, plugin_source_root, plugins)
 
     if create_default:
         connection_type_id = authority_connection_type_id
