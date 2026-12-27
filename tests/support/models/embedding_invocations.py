@@ -11,6 +11,7 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.models.embedding import (
     grant_model_embedding_authority,
+    invoke_model_embedding_with_trace,
     revoke_model_embedding_authority,
 )
 from branespace.app.services.models.embedding.bindings import (
@@ -67,6 +68,17 @@ def granted_embedding(*, behavior: str = "valid") -> Iterator[ModelEmbeddingProv
     with embedding_case(behavior=behavior) as fixture:
         grant_embedding_authority(fixture)
         yield fixture
+
+
+def invoke_embedding(fixture: ModelEmbeddingProviderFixture, payload):
+    return invoke_model_embedding_with_trace(
+        home=fixture.app_home,
+        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        payload=payload,
+        provider_id=FIXTURE_PROVIDER_ID,
+        plugin_source_roots=(fixture.plugin_source_root,),
+    )
 
 
 def grant_embedding_authority(fixture: ModelEmbeddingProviderFixture):

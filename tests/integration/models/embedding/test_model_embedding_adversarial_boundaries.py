@@ -26,11 +26,14 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
-from tests.support.models.embedding_invocations import embedding_case, granted_embedding
+from tests.support.models.embedding_invocations import (
+    embedding_case,
+    granted_embedding,
+    invoke_embedding,
+)
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_MODEL_ID,
-    FIXTURE_PROVIDER_ID,
     model_embedding_request,
 )
 
@@ -45,7 +48,7 @@ class ModelEmbeddingAdversarialBoundaryTests(unittest.TestCase):
                 frozen_model_id="deterministic.embed.unauthorized.v1",
             )
 
-            result = _invoke_embedding_with_trace(fixture, payload=payload)
+            result = invoke_embedding(fixture, payload=payload)
 
             self.assertEqual(result.invocation_result.invocation_state, "admission_denied")
             self.assertIsNone(result.invocation_result.response_envelope)
@@ -120,7 +123,7 @@ class ModelEmbeddingAdversarialBoundaryTests(unittest.TestCase):
                     )
 
                 with uncertainty_patch:
-                    result = _invoke_embedding_with_trace(
+                    result = invoke_embedding(
                         fixture,
                         payload=model_embedding_request("post-start uncertainty"),
                     )
@@ -217,17 +220,6 @@ class _SwitchingModelRequest(Mapping[str, object]):
 
     def __len__(self) -> int:
         return len(self._payload)
-
-
-def _invoke_embedding_with_trace(fixture, *, payload):
-    return invoke_model_embedding_with_trace(
-        home=fixture.app_home,
-        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        payload=payload,
-        provider_id=FIXTURE_PROVIDER_ID,
-        plugin_source_roots=(fixture.plugin_source_root,),
-    )
 
 
 def _embedding_event_types(app_home: Path) -> tuple[str, ...]:

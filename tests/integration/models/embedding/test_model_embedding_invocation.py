@@ -17,7 +17,6 @@ from branespace.app.services.extensions.runtime import load_plugin_runtime_provi
 from branespace.app.services.models.embedding import commands as model_embedding_commands
 from branespace.app.services.models.embedding import (
     invoke_model_embedding,
-    invoke_model_embedding_with_trace,
 )
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingBindingError,
@@ -82,6 +81,7 @@ from tests.support.models.embedding_invocations import (
     forbidden_payload_key_present,
     grant_embedding_authority,
     granted_embedding,
+    invoke_embedding,
     revoke_embedding_authority,
 )
 from tests.support.models.embedding_provider import (
@@ -508,17 +508,6 @@ class ModelEmbeddingInvocationTests(unittest.TestCase):
                             ),
                         )
                     )
-
-
-def invoke_embedding(fixture: ModelEmbeddingProviderFixture, payload):
-    return invoke_model_embedding_with_trace(
-        home=fixture.app_home,
-        caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        payload=payload,
-        provider_id=FIXTURE_PROVIDER_ID,
-        plugin_source_roots=(fixture.plugin_source_root,),
-    )
 
 
 def grant_raw_scope(
