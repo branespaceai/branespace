@@ -45,43 +45,22 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
             )
         )
 
-    def test_retained_family_is_inspectable_but_unavailable_for_live_selection(self) -> None:
-        preset = _preset()
-        retained = replace(
-            preset,
-            family="agent.run.composition_preset.sequential_trusted_host.v2",
-            execution_profile="agent.run.sequential.conversation_tools_trusted_host.v3",
-        )
-
-        availability = inspect_sequential_agent_run_composition_preset_availability(
-            retained,
-            home=Path("/tmp/branespace-test"),
-            plugin_source_roots=(),
-            mounted_runtime=SimpleNamespace(),
-        )
-
-        self.assertEqual(availability.state, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE)
-        self.assertEqual(availability.reason, PRESET_RETAINED_REASON)
-
-    def test_v4_family_is_visible_with_a_computer_selection_repair_reason(self) -> None:
-        preset = replace(
-            _preset(),
-            family="agent.run.composition_preset.sequential_trusted_host.v4",
-            execution_profile="agent.run.sequential.conversation_tools_trusted_host.v4",
-        )
-
-        availability = inspect_sequential_agent_run_composition_preset_availability(
-            preset,
-            home=Path("/tmp/branespace-test"),
-            plugin_source_roots=(),
-            mounted_runtime=SimpleNamespace(),
-        )
-
-        self.assertEqual(availability.state, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE)
-        self.assertEqual(
-            availability.reason,
-            COMPUTER_SELECTION_UPDATE_REQUIRED_REASON,
-        )
+    def test_retained_and_repairable_families_report_their_unavailability_reason(self) -> None:
+        for family, profile, reason in (
+            ("v2", "v3", PRESET_RETAINED_REASON),
+            ("v4", "v4", COMPUTER_SELECTION_UPDATE_REQUIRED_REASON),
+        ):
+            with self.subTest(family=family):
+                preset = replace(
+                    _preset(),
+                    family=f"agent.run.composition_preset.sequential_trusted_host.{family}",
+                    execution_profile=f"agent.run.sequential.conversation_tools_trusted_host.{profile}",
+                )
+                availability = _inspect(preset, SimpleNamespace())
+                self.assertEqual(
+                    availability.state, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE
+                )
+                self.assertEqual(availability.reason, reason)
 
     def test_revalidates_the_exact_saved_model_outside_recommended_options(self) -> None:
         preset = _preset()
@@ -145,39 +124,27 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         self.assertEqual(missing.state, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE)
         self.assertEqual(missing.reason, WEB_SEARCH_UNAVAILABLE_REASON)
 
-    def test_duplicate_current_computer_selection_fails_closed(self) -> None:
-        preset = _preset()
-        runtime = _runtime(preset)
-        computer = _computer(preset)
-        options = SimpleNamespace(
-            model_options=(_model(preset, supports_image_input=None),),
-            memory_bound_options=(),
-            computer_options=(computer, computer),
-        )
-
-        with _ready_options(options):
-            availability = _inspect(preset, runtime)
-
-        self.assertEqual(
-            availability.state,
-            SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE,
-        )
-        self.assertEqual(availability.reason, OPTIONS_INDETERMINATE_REASON)
-
-    def test_missing_current_computer_selection_is_unavailable(self) -> None:
-        preset = _preset()
-        runtime = _runtime(preset)
-        options = SimpleNamespace(
-            model_options=(_model(preset),),
-            memory_bound_options=(),
-            computer_options=(),
-        )
-
-        with _ready_options(options):
-            availability = _inspect(preset, runtime)
-
-        self.assertEqual(availability.state, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE)
-        self.assertEqual(availability.reason, COMPUTER_UNAVAILABLE_REASON)
+    def test_duplicate_and_missing_computer_selections_have_distinct_outcomes(self) -> None:
+        for count, state, reason in (
+            (
+                2,
+                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE,
+                OPTIONS_INDETERMINATE_REASON,
+            ),
+            (0, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE, COMPUTER_UNAVAILABLE_REASON),
+        ):
+            with self.subTest(computer_matches=count):
+                preset = _preset()
+                model = _model(preset, supports_image_input=None) if count else _model(preset)
+                options = SimpleNamespace(
+                    model_options=(model,),
+                    memory_bound_options=(),
+                    computer_options=(_computer(preset),) * count,
+                )
+                with _ready_options(options):
+                    availability = _inspect(preset, _runtime(preset))
+                self.assertEqual(availability.state, state)
+                self.assertEqual(availability.reason, reason)
 
     def test_bound_memory_with_unavailable_exact_child_authority_is_unavailable(self) -> None:
         preset = _preset(memory_bound=True)
