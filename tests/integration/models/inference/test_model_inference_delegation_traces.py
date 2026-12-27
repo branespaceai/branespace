@@ -41,42 +41,21 @@ from tests.support.models.inference_provider import (
     MODEL_CALLER_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
+    delegated_model_inputs,
+    delegating_model_home,
     grant_model_infer,
-    install_delegation_fixtures,
     model_request,
     write_model_caller_fixture,
     write_model_provider_fixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.cli import LocalCliTestCase
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import sqlite_storage_provider
 
 DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
 
 
-def _delegating_provider(root: Path) -> tuple[Path, Path, Path]:
-    home = initialized_home(root)
-    source = root / "plugins"
-    write_model_provider_fixture(
-        source,
-        call_log_path=root / "primary-model-provider-calls.log",
-        delegate_to_bound_model=True,
-        requires_model_infer=True,
-        declares_model_authority=True,
-    )
-    return home, source, root / "downstream-model-provider-calls.log"
-
-
 def _invoke_bound_model(home: Path, source: Path, message: str):
-    return invoke_model_inference_with_trace(
-        home=home,
-        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        payload=model_request(message),
-        provider_id=MODEL_PROVIDER_ID,
-        downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-        plugin_source_roots=(source,),
-    )
+    return invoke_model_inference_with_trace(**delegated_model_inputs(home, source, message))
 
 
 def _delegation_evidence(home: Path, traced):
@@ -110,8 +89,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, source, downstream_calls = _delegating_provider(Path(tmpdir))
-            install_delegation_fixtures(app_home, source, downstream_calls)
+            app_home, source, _, _ = delegating_model_home(
+                Path(tmpdir), delegate_to_bound_model=True
+            )
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
@@ -133,8 +113,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, source, downstream_calls = _delegating_provider(Path(tmpdir))
-            install_delegation_fixtures(app_home, source, downstream_calls)
+            app_home, source, _, downstream_calls = delegating_model_home(
+                Path(tmpdir), delegate_to_bound_model=True
+            )
             grant_model_infer(app_home)
 
             traced = _invoke_bound_model(app_home, source, "delegated denied relation")
@@ -171,22 +152,11 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             ("response_invalid", {"invalid_response": True}),
         ):
             with self.subTest(name=expected_state), tempfile.TemporaryDirectory() as tmpdir:
-                app_home, source, downstream_calls = _delegating_provider(Path(tmpdir))
-                write_model_provider_fixture(
-                    source,
-                    plugin_dir_name="downstream_model_provider",
-                    plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                    call_log_path=downstream_calls,
-                    **downstream_options,
+                app_home, source, _, _ = delegating_model_home(
+                    Path(tmpdir),
+                    delegate_to_bound_model=True,
+                    downstream_options=downstream_options,
                 )
-                write_model_caller_fixture(source)
-                for plugin_id in (
-                    MODEL_PROVIDER_PLUGIN_ID,
-                    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                    MODEL_CALLER_PLUGIN_ID,
-                ):
-                    install_enable_activate_plugin(app_home, plugin_id, source)
                 grant_model_infer(app_home)
                 grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 
@@ -210,18 +180,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
 
     def test_bound_model_delegation_result_hides_host_internals(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            primary_call_log_path = root / "primary-model-provider-calls.log"
-            downstream_call_log_path = root / "downstream-model-provider-calls.log"
-            write_model_provider_fixture(
-                plugin_source_root,
-                call_log_path=primary_call_log_path,
-                delegate_inspect_result_surface=True,
-                requires_model_infer=True,
+            app_home, plugin_source_root, primary_call_log_path, downstream_call_log_path = (
+                delegating_model_home(Path(tmpdir), delegate_inspect_result_surface=True)
             )
-            install_delegation_fixtures(app_home, plugin_source_root, downstream_call_log_path)
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
 

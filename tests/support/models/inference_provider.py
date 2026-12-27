@@ -450,7 +450,9 @@ def install_single_model(home: Path, source: Path, calls: Path, **provider_optio
     activate_capability_fixtures(home, source, (MODEL_PROVIDER_PLUGIN_ID, MODEL_CALLER_PLUGIN_ID))
 
 
-def delegating_model_home(root: Path, **primary_options) -> tuple[Path, Path, Path, Path]:
+def delegating_model_home(
+    root: Path, *, downstream_options: dict[str, bool] | None = None, **primary_options
+) -> tuple[Path, Path, Path, Path]:
     home = initialized_home(root)
     source = root / "plugins"
     primary_calls = root / "primary-model-provider-calls.log"
@@ -458,12 +460,12 @@ def delegating_model_home(root: Path, **primary_options) -> tuple[Path, Path, Pa
     write_model_provider_fixture(
         source, call_log_path=primary_calls, requires_model_infer=True, **primary_options
     )
-    install_delegation_fixtures(home, source, downstream_calls)
+    install_delegation_fixtures(home, source, downstream_calls, **(downstream_options or {}))
     return home, source, primary_calls, downstream_calls
 
 
 def install_delegation_fixtures(
-    app_home: Path, plugin_source_root: Path, downstream_call_log_path: Path
+    app_home: Path, plugin_source_root: Path, downstream_call_log_path: Path, **downstream_options
 ) -> None:
     write_model_provider_fixture(
         plugin_source_root,
@@ -471,6 +473,7 @@ def install_delegation_fixtures(
         plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
         provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
         call_log_path=downstream_call_log_path,
+        **downstream_options,
     )
     write_model_caller_fixture(plugin_source_root)
     activate_capability_fixtures(

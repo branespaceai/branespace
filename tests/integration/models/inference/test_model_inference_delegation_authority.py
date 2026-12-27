@@ -27,11 +27,8 @@ from tests.support.models.inference_provider import (
     grant_scoped_model_infer,
     model_inputs,
     model_request,
-    write_model_caller_fixture,
-    write_model_provider_fixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import sqlite_storage_provider
 
 DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
 
@@ -170,34 +167,16 @@ class ModelInferenceInvocationTests(unittest.TestCase):
 
     def test_bound_model_delegation_rejects_nested_delegation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            primary_call_log_path = root / "primary-model-provider-calls.log"
-            downstream_call_log_path = root / "downstream-model-provider-calls.log"
-            write_model_provider_fixture(
-                plugin_source_root,
-                call_log_path=primary_call_log_path,
-                delegate_to_bound_model=True,
-                requires_model_infer=True,
+            app_home, plugin_source_root, primary_call_log_path, downstream_call_log_path = (
+                delegating_model_home(
+                    Path(tmpdir),
+                    delegate_to_bound_model=True,
+                    downstream_options={
+                        "delegate_to_bound_model": True,
+                        "requires_model_infer": True,
+                    },
+                )
             )
-            write_model_provider_fixture(
-                plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=downstream_call_log_path,
-                delegate_to_bound_model=True,
-                requires_model_infer=True,
-            )
-            write_model_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(app_home, MODEL_CALLER_PLUGIN_ID, plugin_source_root)
             grant_model_infer(app_home)
             grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
             grant_model_infer(
