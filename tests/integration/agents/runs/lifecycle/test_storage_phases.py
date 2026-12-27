@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -37,7 +37,7 @@ from branespace.app.services.models.inference.invocation_events import ModelInvo
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
-from branespace.data_layer.sqlite.database.manager import connect_database, initialize_database
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.runs.agent_run_facts import (
     agent_run_job_metadata_payload_for_initiator,
@@ -59,6 +59,7 @@ from branespace.kernel.domain.models.model_inference import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.support.agents.runs.bindings import prepared_binding, runtime_snapshot
+from tests.support.substrate.home import sqlite_schema_home
 
 
 def identifier():
@@ -555,20 +556,16 @@ class LifecycleStorageContract:
 
 class SQLiteLifecycleStorageTests(LifecycleStorageContract, unittest.TestCase):
     def setUp(self):
-        self.path = initialize_database(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = database_path(sqlite_schema_home(root, directory="."))
         self.session = self.enterContext(self.open_session())
         self.facts, self.operation_id = prepared_binding().facts, identifier()
         self.initial_events = self.session.events.list_events()
 
+    @contextmanager
     def open_session(self):
-        from contextlib import contextmanager
-
-        @contextmanager
-        def opened():
-            with closing(connect_database(self.path)) as connection:
-                yield SQLiteConversationSession(connection)
-
-        return opened()
+        with closing(connect_database(self.path)) as connection:
+            yield SQLiteConversationSession(connection)
 
 
 @unittest.skipUnless(
