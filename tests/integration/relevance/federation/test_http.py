@@ -3,10 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import unittest
-from contextlib import closing
 from unittest.mock import patch
-
-from fastapi.testclient import TestClient
 
 from branespace.app.services.relevance.query.federation import (
     RelevanceFederationDiscoveryFailure,
@@ -41,6 +38,7 @@ from branespace.surfaces.http.features.relevance.relevance_federation.routes imp
 from tests.contract.relevance._query_v1_test_support import _response
 from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
 from tests.support.http.fakes import StaticStatusService
+from tests.support.http.local_server import LocalHttpTestCase
 
 PATH = "/api/v1/relevance-federations/query"
 AUTHORIZATIONS_PATH = "/api/v1/relevance-federations/authorizations"
@@ -54,10 +52,10 @@ FOCUS_SESSION_ID = "00000000-0000-4000-8000-000000000001"
 FOCUS_TURN_ID = "00000000-0000-4000-8000-000000000002"
 
 
-class HttpRelevanceFederationTests(unittest.TestCase):
+class HttpRelevanceFederationTests(LocalHttpTestCase):
     def test_source_subset_is_bounded_unique_and_forwarded_without_expanding_authority(self):
         endpoint = _Endpoint(_projection())
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         sources = ["ai.example.records", "ai.example.other_records"]
         response = client.post(
             PATH,
@@ -103,7 +101,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
 
     def test_query_returns_closed_no_store_federation_without_merged_scores(self) -> None:
         endpoint = _Endpoint(_projection())
-        response = TestClient(_route_app(endpoint)).post(
+        response = self.client(_route_app(endpoint)).post(
             PATH,
             headers=AUTHORIZATION,
             json={
@@ -139,17 +137,16 @@ class HttpRelevanceFederationTests(unittest.TestCase):
 
     def _projection_queries(self, initial: RelevanceFederationEndpointProjection):
         endpoint = _Endpoint(initial)
-        app = _route_app(endpoint)
+        client = self.client(_route_app(endpoint))
 
         def post(projection: RelevanceFederationEndpointProjection):
             endpoint._projection = projection
             endpoint.calls.clear()
-            with closing(TestClient(app)) as client:
-                response = client.post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
-                )
+            response = client.post(
+                PATH,
+                headers=AUTHORIZATION,
+                json={"focus_session_id": FOCUS_SESSION_ID, "max_results": 4},
+            )
             self.assertEqual(len(endpoint.calls), 1)
             return response
 
@@ -259,7 +256,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
 
     def test_local_http_authority_precedes_body_parsing(self) -> None:
         endpoint = _Endpoint(_projection())
-        response = TestClient(_route_app(endpoint, allowed=False)).post(
+        response = self.client(_route_app(endpoint, allowed=False)).post(
             PATH,
             headers=AUTHORIZATION,
             content='{"private-sentinel":"raw"}',
@@ -272,7 +269,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
 
     def test_request_is_bounded_and_cannot_select_routes_providers_or_grants(self) -> None:
         endpoint = _Endpoint(_projection())
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         for forbidden_field in ("provider_id", "route", "grant", "query"):
             with self.subTest(forbidden_field=forbidden_field):
                 response = client.post(
@@ -327,7 +324,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
         )
         for error_type, status_code, detail in cases:
             with self.subTest(error_type=error_type):
-                response = TestClient(_route_app(_FailingEndpoint(error_type))).post(
+                response = self.client(_route_app(_FailingEndpoint(error_type))).post(
                     PATH,
                     headers=AUTHORIZATION,
                     json={"focus_session_id": FOCUS_SESSION_ID},
@@ -336,7 +333,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
                 self.assertEqual(response.json(), {"detail": detail})
                 self.assertEqual(response.headers["cache-control"], "no-store")
 
-        unexpected = TestClient(_route_app(_FailingEndpoint(RuntimeError))).post(
+        unexpected = self.client(_route_app(_FailingEndpoint(RuntimeError))).post(
             PATH,
             headers=AUTHORIZATION,
             json={"focus_session_id": FOCUS_SESSION_ID},
@@ -351,7 +348,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
     def test_surface_rejects_a_forged_raw_score_in_federation_output(self) -> None:
         payload = copy.deepcopy(to_json_compatible(_projection().payload))
         payload["results"][0]["score"] = "0.999"
-        response = TestClient(
+        response = self.client(
             _route_app(_Endpoint(RelevanceFederationEndpointProjection(payload=payload)))
         ).post(
             PATH,
@@ -372,7 +369,7 @@ class HttpRelevanceFederationTests(unittest.TestCase):
             "MAX_RELEVANCE_FEDERATION_HTTP_RESPONSE_BYTES",
             1,
         ):
-            response = TestClient(_route_app(_Endpoint(_projection()))).post(
+            response = self.client(_route_app(_Endpoint(_projection()))).post(
                 PATH,
                 headers=AUTHORIZATION,
                 json={"focus_session_id": FOCUS_SESSION_ID},
@@ -385,10 +382,10 @@ class HttpRelevanceFederationTests(unittest.TestCase):
         )
 
 
-class HttpRelevanceAuthorizationTests(unittest.TestCase):
+class HttpRelevanceAuthorizationTests(LocalHttpTestCase):
     def test_inspection_is_authenticated_closed_and_no_store(self) -> None:
         endpoint = _AuthorizationEndpoint(_authorization_projection())
-        response = TestClient(_route_app(endpoint)).get(
+        response = self.client(_route_app(endpoint)).get(
             AUTHORIZATIONS_PATH,
             headers=AUTHORIZATION,
             params={
@@ -423,7 +420,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
 
     def test_inspection_requires_exactly_one_local_authority_header(self) -> None:
         endpoint = _AuthorizationEndpoint(_authorization_projection())
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         missing = client.get(
             AUTHORIZATIONS_PATH,
             params={"focus_session_id": FOCUS_SESSION_ID},
@@ -444,17 +441,16 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
 
     def _projection_reader(self):
         endpoint = _AuthorizationEndpoint(RelevanceAuthorizationListProjection(routes=()))
-        app = _route_app(endpoint)
+        client = self.client(_route_app(endpoint))
 
         def inspect(projection: RelevanceAuthorizationListProjection):
             endpoint._projection = projection
             endpoint.calls.clear()
-            with closing(TestClient(app)) as client:
-                response = client.get(
-                    AUTHORIZATIONS_PATH,
-                    headers=AUTHORIZATION,
-                    params={"focus_session_id": FOCUS_SESSION_ID},
-                )
+            response = client.get(
+                AUTHORIZATIONS_PATH,
+                headers=AUTHORIZATION,
+                params={"focus_session_id": FOCUS_SESSION_ID},
+            )
             self.assertEqual([operation for operation, _ in endpoint.calls], ["inspect"])
             return response
 
@@ -511,7 +507,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
     ) -> None:
         projection = _authorization_projection()
         endpoint = _AuthorizationEndpoint(projection)
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         common = {
             "focus_session_id": FOCUS_SESSION_ID,
             "focus_turn_id": FOCUS_TURN_ID,
@@ -569,7 +565,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
 
     def test_mutation_body_cannot_supply_or_widen_authority_scope(self) -> None:
         endpoint = _AuthorizationEndpoint(_authorization_projection())
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         base = {
             "focus_session_id": FOCUS_SESSION_ID,
             "source_plugin_id": "ai.branespace.crm.simple",
@@ -600,7 +596,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
 
     def test_mutation_auth_precedes_bounded_duplicate_safe_body_parsing(self) -> None:
         endpoint = _AuthorizationEndpoint(_authorization_projection())
-        denied = TestClient(_route_app(endpoint, allowed=False)).post(
+        denied = self.client(_route_app(endpoint, allowed=False)).post(
             GRANT_PATH,
             headers=AUTHORIZATION,
             content='{"private-sentinel":"raw"}',
@@ -609,7 +605,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
         self.assertEqual(denied.headers["cache-control"], "no-store")
         self.assertNotIn("private-sentinel", denied.text)
 
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         digest = _digest("authority-scope")
         duplicate = client.post(
             GRANT_PATH,
@@ -670,7 +666,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
         for error_type, status, detail in cases:
             with self.subTest(error_type=error_type):
                 endpoint = _FailingAuthorizationEndpoint(error_type("private-sentinel"))
-                response = TestClient(_route_app(endpoint)).post(
+                response = self.client(_route_app(endpoint)).post(
                     GRANT_PATH,
                     headers=AUTHORIZATION,
                     json=request,
@@ -680,7 +676,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertNotIn("private-sentinel", response.text)
 
-        unexpected = TestClient(
+        unexpected = self.client(
             _route_app(_FailingAuthorizationEndpoint(RuntimeError("private-sentinel")))
         ).post(
             GRANT_PATH,
@@ -697,25 +693,12 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
 
     def test_invalid_or_oversized_authorization_projection_fails_closed(self) -> None:
         inspect = self._projection_reader()
-        for invalid_values in (
+        for changes in (
+            {"disclosure_class": "private-sentinel"},
+            {"data_egress_class": "private-sentinel"},
+            {"authority_scope_digest": None},
+            {"authority_id": "ai.branespace.erp.simple/supabase"},
             {
-                **_authorization_route_values(),
-                "disclosure_class": "private-sentinel",
-            },
-            {
-                **_authorization_route_values(),
-                "data_egress_class": "private-sentinel",
-            },
-            {
-                **_authorization_route_values(),
-                "authority_scope_digest": None,
-            },
-            {
-                **_authorization_route_values(),
-                "authority_id": "ai.branespace.erp.simple/supabase",
-            },
-            {
-                **_authorization_route_values(),
                 "authority_id": None,
                 "authority_mode_id": None,
                 "route_kind": None,
@@ -723,6 +706,7 @@ class HttpRelevanceAuthorizationTests(unittest.TestCase):
                 "reason_code": "relevance.route_unavailable",
             },
         ):
+            invalid_values = _authorization_route_values() | changes
             with self.subTest(invalid_values=invalid_values):
                 invalid = RelevanceAuthorizationListProjection(
                     routes=(RelevanceAuthorizationRouteProjection(**invalid_values),)
