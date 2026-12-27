@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -16,6 +17,7 @@ from branespace.app.services.models.inference import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_DATA_EGRESS_CLASS,
     SCOPED_MODEL_PROVIDER_CLASS,
@@ -26,7 +28,6 @@ from tests.support.models.scoped_authority import (
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.plugins.lifecycle import (
     LOCAL_MODEL_CALLER_PLUGIN_ID,
-    install_enable_activate_plugin,
 )
 from tests.support.substrate.home import initialized_home
 
@@ -61,14 +62,7 @@ class LocalModelCallerPluginTests(unittest.TestCase):
     def test_activated_source_only_caller_contributes_model_infer_requirement(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = local_model_caller_scoped_fixture(root)
-
-            runtime = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
+        with _caller_runtime() as runtime:
             caller_result = next(
                 result
                 for result in runtime.plugin_results
@@ -92,15 +86,7 @@ class LocalModelCallerPluginTests(unittest.TestCase):
             )
 
     def test_source_only_caller_does_not_contribute_runtime_outputs(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = local_model_caller_scoped_fixture(root)
-
-            runtime = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
+        with _caller_runtime() as runtime:
             self.assertEqual(
                 runtime.active_capabilities.provided_by_plugin(LOCAL_MODEL_CALLER_PLUGIN_ID),
                 (),
@@ -133,19 +119,8 @@ class LocalModelCallerPluginTests(unittest.TestCase):
     def test_model_authority_grant_accepts_source_only_local_model_caller(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, _ = local_model_caller_scoped_fixture(root)
-
-            result = grant_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+        with _caller_request() as (target, _):
+            result = _grant(target)
 
             self.assertEqual(result.operation, "grant")
             self.assertEqual(result.status, "active")
@@ -161,77 +136,51 @@ class LocalModelCallerPluginTests(unittest.TestCase):
     def test_local_model_caller_invocation_requires_exact_model_authority(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, call_log_path = local_model_caller_scoped_fixture(root)
-
-            invocation = invoke_local_model_inference(
-                home=app_home,
-                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                input_text="blocked",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+        with _caller_request() as (target, call_log_path):
+            invocation = invoke_local_model_inference(input_text="blocked", **target)
 
             self.assertEqual(invocation.invocation_state, "admission_denied")
             self.assertEqual(invocation.invocation_reason, "scoped model authority grant required")
             self.assertFalse(call_log_path.exists())
 
     def test_exact_authority_allows_local_model_caller_invocation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home, plugin_source_root, call_log_path = local_model_caller_scoped_fixture(root)
-            grant_model_inference_authority(
-                storage_provider=select_core_storage(app_home).conversation_storage(),
-                home=app_home,
-                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            invocation = invoke_local_model_inference(
-                home=app_home,
-                caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
-                provider_id=SCOPED_MODEL_PROVIDER_ID,
-                model_id="deterministic.echo",
-                input_text="hello local caller",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(plugin_source_root,),
-            )
+        with _caller_request() as (target, call_log_path):
+            _grant(target)
+            invocation = invoke_local_model_inference(input_text="hello local caller", **target)
 
             self.assertEqual(invocation.invocation_state, "succeeded")
             self.assertEqual(invocation.text_outputs, ("scoped: hello local caller",))
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
 
 
-def write_local_model_caller_manifest(source_root: Path) -> Path:
-    plugin_dir = source_root / "core.local_model_caller"
-    plugin_dir.mkdir(parents=True, exist_ok=True)
-    manifest = {
-        "id": LOCAL_MODEL_CALLER_PLUGIN_ID,
-        "name": "Local Model Caller",
-        "version": "0.1.0",
-        "type": "feature",
-        "entrypoints": {},
-        "capabilities": {
-            "provides": [],
-            "requires": [MODEL_INFER_CAPABILITY_NAME],
-        },
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-    manifest_path = plugin_dir / "plugin.json"
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return manifest_path
+@contextmanager
+def _caller_runtime():
+    with tempfile.TemporaryDirectory() as directory:
+        home, source, _ = local_model_caller_scoped_fixture(Path(directory))
+        with load_plugin_runtime_providers(home=home, plugin_source_roots=(source,)) as runtime:
+            yield runtime
+
+
+@contextmanager
+def _caller_request():
+    with tempfile.TemporaryDirectory() as directory:
+        home, source, calls = local_model_caller_scoped_fixture(Path(directory))
+        target = dict(
+            home=home,
+            caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
+            provider_id=SCOPED_MODEL_PROVIDER_ID,
+            model_id="deterministic.echo",
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=(source,),
+        )
+        yield target, calls
+
+
+def _grant(target):
+    with select_core_storage(target["home"]) as selected:
+        return grant_model_inference_authority(
+            storage_provider=selected.conversation_storage(), **target
+        )
 
 
 def local_model_caller_scoped_fixture(root: Path) -> tuple[Path, Path, Path]:
@@ -242,16 +191,16 @@ def local_model_caller_scoped_fixture(root: Path) -> tuple[Path, Path, Path]:
         plugin_source_root,
         call_log_path=call_log_path,
     )
-    write_local_model_caller_manifest(plugin_source_root)
-    install_enable_activate_plugin(
-        app_home,
-        SCOPED_MODEL_PROVIDER_PLUGIN_ID,
-        plugin_source_root,
+    caller_dir = plugin_source_root / "core.local_model_caller"
+    caller_dir.mkdir(parents=True, exist_ok=True)
+    manifest = json.loads(
+        (LOCAL_MODEL_CALLER_PLUGIN_DIR / "plugin.json").read_text(encoding="utf-8")
     )
-    install_enable_activate_plugin(
+    (caller_dir / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    activate_capability_fixtures(
         app_home,
-        LOCAL_MODEL_CALLER_PLUGIN_ID,
         plugin_source_root,
+        (SCOPED_MODEL_PROVIDER_PLUGIN_ID, LOCAL_MODEL_CALLER_PLUGIN_ID),
     )
     return app_home, plugin_source_root, call_log_path
 
