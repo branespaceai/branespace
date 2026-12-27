@@ -14,7 +14,7 @@ from branespace.app.server.features.extensions.plugin_management.composition imp
 )
 from branespace.bootstrap.home.paths import ensure_home
 from tests.integration.substrate.operational import test_notifications_http as http
-from tests.support.extensions.plugin_activation import valid_connection_type
+from tests.support.extensions.plugin_activation import feature_manifest_data, valid_connection_type
 from tests.support.extensions.runtime_loading import activate_plugins
 
 
@@ -147,32 +147,18 @@ def write_manifest(
     connection_types: tuple[dict[str, object], ...] = (),
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        dumps(
-            {
-                "id": plugin_id,
-                "name": plugin_id,
-                "version": "0.1.0",
-                "type": "feature",
-                "entrypoints": {"python": "fixture.module:Plugin"},
-                "capabilities": {
-                    "provides": [
-                        {"name": capability, "risk_class": "low"} for capability in provides
-                    ],
-                    "requires": list(requires),
-                },
-                "brane_types": [],
-                "relation_types": [],
-                "event_types": list(event_types),
-                "projections": [],
-                "streams": [],
-                "migrations": [],
-                "settings_schema": settings_schema if settings_schema is not None else {},
-                "connection_types": list(connection_types),
-            }
-        ),
-        encoding="utf-8",
+    data = feature_manifest_data(plugin_id)
+    data.update(
+        entrypoints={"python": "fixture.module:Plugin"},
+        capabilities={
+            "provides": [{"name": capability, "risk_class": "low"} for capability in provides],
+            "requires": list(requires),
+        },
+        event_types=list(event_types),
+        settings_schema=settings_schema if settings_schema is not None else {},
+        connection_types=list(connection_types),
     )
+    path.write_text(dumps(data), encoding="utf-8")
     return path
 
 

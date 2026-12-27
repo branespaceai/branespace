@@ -20,6 +20,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from tests.support.extensions.plugin_activation import feature_manifest_data
 from tests.support.extensions.runtime_loading import (
     append_activation_success,
     install_enabled,
@@ -185,31 +186,21 @@ def write_manifest(
     settings_schema: dict[str, object] | None = None,
 ) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        dumps(
-            {
-                "id": plugin_id,
-                "name": plugin_id,
-                "version": "0.1.0",
-                "type": "feature",
-                "entrypoints": {"python": "fixture.module:Plugin"},
-                "capabilities": {
-                    "provides": [
-                        {"name": capability, "risk_class": "low"} for capability in provides
-                    ],
-                    "requires": list(requires),
-                },
-                "brane_types": list(brane_types),
-                "relation_types": list(relation_types),
-                "event_types": list(event_types),
-                "projections": list(projections),
-                "streams": list(streams),
-                "migrations": [],
-                "settings_schema": settings_schema if settings_schema is not None else {},
-            }
-        ),
-        encoding="utf-8",
+    data = feature_manifest_data(plugin_id)
+    data.update(
+        entrypoints={"python": "fixture.module:Plugin"},
+        capabilities={
+            "provides": [{"name": capability, "risk_class": "low"} for capability in provides],
+            "requires": list(requires),
+        },
+        brane_types=list(brane_types),
+        relation_types=list(relation_types),
+        event_types=list(event_types),
+        projections=list(projections),
+        streams=list(streams),
+        settings_schema=settings_schema if settings_schema is not None else {},
     )
+    path.write_text(dumps(data), encoding="utf-8")
     return path
 
 
@@ -218,23 +209,10 @@ def plugin_manifest(
     plugin_id: str,
     event_types: tuple[str, ...] = (),
 ) -> PluginManifest:
-    return PluginManifest.from_mapping(
-        {
-            "id": plugin_id,
-            "name": plugin_id,
-            "version": "0.1.0",
-            "type": "feature",
-            "entrypoints": {"python": "fixture.module:Plugin"},
-            "capabilities": {"provides": [], "requires": []},
-            "brane_types": [],
-            "relation_types": [],
-            "event_types": list(event_types),
-            "projections": [],
-            "streams": [],
-            "migrations": [],
-            "settings_schema": {},
-        }
-    )
+    data = feature_manifest_data(plugin_id)
+    data["entrypoints"] = {"python": "fixture.module:Plugin"}
+    data["event_types"] = list(event_types)
+    return PluginManifest.from_mapping(data)
 
 
 def install_disabled(lifecycle: SQLitePluginLifecycleStore, manifest_path: Path) -> None:
