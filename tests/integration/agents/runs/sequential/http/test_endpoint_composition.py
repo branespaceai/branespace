@@ -61,7 +61,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_command_res
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
-    SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
     SequentialRunChallengeToken,
     new_sequential_run_approval_decision_result,
     new_sequential_run_challenge_packet,
@@ -73,6 +72,10 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts im
     SequentialComputerOperationApprovalQueryState,
     SequentialRunChallengePreparationState,
 )
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
+    _id,
+    _prepare_request_payload,
+)
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
@@ -83,42 +86,17 @@ _NONCE = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 _COMMITMENT = "hmac-sha256:" + ("1" * 64)
 
 
-def _id(ordinal: int) -> str:
-    return f"00000000-0000-4000-8000-{ordinal:012d}"
-
-
 def _prepare_payload(*, web: bool) -> dict[str, object]:
-    descriptor = _descriptor()
-    return {
-        "schema_id": SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
-        "schema_version": 1,
-        "agent_provider_id": "agent.example",
-        "model_provider_id": "model.example",
-        "model_id": "model-a",
-        "presenter_session_id": _id(20) if web else None,
-        "memory_mode": "disabled",
-        "memory_recall_provider_id": None,
-        "memory_observe_provider_id": None,
-        "memory_scope_id": None,
-        "resource_reference": descriptor.resource_reference,
-        "computer_cwd": "/tmp",
-        "computer_predicates": [
-            {
-                "schema_id": "computer.execute.predicate.run_delegated.v1",
-                "schema_version": 1,
-                "predicate_ordinal": 1,
-                "approval_requirement": "per_operation" if web else "run_delegated",
-                "predicate_kind": "exact_executable",
-                "executable": "/usr/bin/printf",
-            }
-        ],
-        "computer_allowance": 1,
-        "delegation_lifetime_seconds": 60,
-        "request": {
-            "schema_version": 1,
-            "goal": [{"type": "text", "text": "endpoint composition"}],
-        },
-    }
+    payload: dict[str, Any] = _prepare_request_payload(web=web, goal_text="endpoint composition")
+    payload["computer_predicates"][0]["executable"] = "/usr/bin/printf"
+    payload.update(
+        model_id="model-a",
+        presenter_session_id=_id(20) if web else None,
+        resource_reference=_descriptor().resource_reference,
+        computer_allowance=1,
+        delegation_lifetime_seconds=60,
+    )
+    return payload
 
 
 def _challenge_packet_payload(*, web: bool) -> dict[str, object]:
@@ -148,6 +126,28 @@ def _proof(*, target_kind: str, target_id: str, decision: str) -> WebShellPresen
         expires_at="2026-08-02T10:01:00Z",
         mac="hmac-sha256:" + ("2" * 64),
     )
+
+
+def _denial_payload() -> dict[str, object]:
+    proof = _proof(target_kind="computer_operation", target_id=_id(30), decision="deny")
+    return {
+        "schema_id": "agent.run.computer_operation_approval_decision.v1",
+        "schema_version": 1,
+        "approval_id": _id(30),
+        "approval_plan_commitment": _COMMITMENT,
+        "decision": "deny",
+        "presenter_proof": proof.to_payload(),
+    }
+
+
+def _cancel_payload() -> dict[str, object]:
+    return {
+        "schema_id": "agent.run.cancel_request.sequential_trusted_host.v1",
+        "schema_version": 1,
+        "job_id": _id(3),
+        "run_id": _id(4),
+        "expected_delegation_revision": 1,
+    }
 
 
 class SequentialHttpEndpointCompositionTests(unittest.TestCase):
@@ -312,13 +312,7 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
                 authority_scope=_AUTHORITY_SCOPE,
                 idempotency_key="opaque-cancel-key",
                 job_id=_id(3),
-                cancel_request_payload={
-                    "schema_id": "agent.run.cancel_request.sequential_trusted_host.v1",
-                    "schema_version": 1,
-                    "job_id": _id(3),
-                    "run_id": _id(4),
-                    "expected_delegation_revision": 1,
-                },
+                cancel_request_payload=_cancel_payload(),
             )
         )
 
@@ -329,12 +323,9 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         )
         self.assertEqual(start.state.value, "unavailable")
         self.assertEqual(cancellation.state.value, "unavailable")
-        self.assertEqual(
-            sum(call["operation"] == "prepare" for call in custody.calls),
-            2,
-        )
+        self.assertEqual([call["operation"] for call in custody.calls], ["prepare", "prepare"])
+        self.assertEqual([call["operation"] for call in commands.calls], ["start", "cancel"])
         worker_threads = [call["thread_id"] for call in custody.calls + commands.calls]
-        self.assertTrue(worker_threads)
         self.assertTrue(all(thread_id != caller_thread for thread_id in worker_threads))
 
     def test_web_decisions_and_live_query_map_only_closed_results(self) -> None:
@@ -377,28 +368,20 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
                 presenter_session_id=_id(20),
             )
         )
-        operation_proof = _proof(
-            target_kind="computer_operation",
-            target_id=_id(30),
-            decision="deny",
-        )
         decision = asyncio.run(
             endpoint.decide_computer_operation_approval(
                 authority_scope=_AUTHORITY_SCOPE,
                 shell_origin=_SHELL_ORIGIN,
                 challenge_id=_id(1),
                 approval_id=_id(30),
-                decision_payload={
-                    "schema_id": "agent.run.computer_operation_approval_decision.v1",
-                    "schema_version": 1,
-                    "approval_id": _id(30),
-                    "approval_plan_commitment": _COMMITMENT,
-                    "decision": "deny",
-                    "presenter_proof": operation_proof.to_payload(),
-                },
+                decision_payload=_denial_payload(),
             )
         )
 
+        self.assertEqual(
+            [call["operation"] for call in custody.calls],
+            ["initial_decision", "query", "operation_decision"],
+        )
         self.assertEqual(initial.state.value, "unavailable")
         self.assertIs(query.state, SequentialComputerOperationApprovalQueryState.NONE)
         self.assertIs(
@@ -511,25 +494,13 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
                 self.assertEqual(over_capacity.state.value, "unavailable")
                 self.assertFalse(over_capacity_payload.accessed)
 
-                operation_proof = _proof(
-                    target_kind="computer_operation",
-                    target_id=_id(30),
-                    decision="deny",
-                )
                 decision_task = asyncio.create_task(
                     endpoint.decide_computer_operation_approval(
                         authority_scope=_AUTHORITY_SCOPE,
                         shell_origin=_SHELL_ORIGIN,
                         challenge_id=_id(1),
                         approval_id=_id(30),
-                        decision_payload={
-                            "schema_id": ("agent.run.computer_operation_approval_decision.v1"),
-                            "schema_version": 1,
-                            "approval_id": _id(30),
-                            "approval_plan_commitment": _COMMITMENT,
-                            "decision": "deny",
-                            "presenter_proof": operation_proof.to_payload(),
-                        },
+                        decision_payload=_denial_payload(),
                     )
                 )
                 await _wait_for_event(custody.control_started)
@@ -552,13 +523,7 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
                         authority_scope=_AUTHORITY_SCOPE,
                         idempotency_key="opaque-saturation-cancel-key",
                         job_id=_id(3),
-                        cancel_request_payload={
-                            "schema_id": ("agent.run.cancel_request.sequential_trusted_host.v1"),
-                            "schema_version": 1,
-                            "job_id": _id(3),
-                            "run_id": _id(4),
-                            "expected_delegation_revision": 1,
-                        },
+                        cancel_request_payload=_cancel_payload(),
                     ),
                     timeout=1.0,
                 )
@@ -689,10 +654,14 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
             ["database_unavailable"],
         )
 
+    def _server(self, **options):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        app = create_server_app(app_home=initialized_home(Path(directory)), **options)
+        self.addCleanup(lambda: asyncio.run(app.state.services.lifespan_startup_service.stop()))
+        return app
+
     def test_server_composes_one_runtime_custody_metadata_and_process_gate_graph(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            app_home = initialized_home(Path(directory))
-            app = create_server_app(app_home=app_home)
+        app = self._server()
 
         services = app.state.services
         endpoint = services.sequential_agent_runs_http_endpoint
@@ -743,11 +712,7 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         )
 
     def test_server_shares_exact_web_presenter_registry_and_origin(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            app = create_server_app(
-                app_home=initialized_home(Path(directory)),
-                local_shell_authority_handoff_shell_url=_SHELL_ORIGIN,
-            )
+        app = self._server(local_shell_authority_handoff_shell_url=_SHELL_ORIGIN)
 
         services = app.state.services
         endpoint = services.sequential_agent_runs_http_endpoint
@@ -760,7 +725,6 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         self.assertEqual(bootstrap._shell_origin, _SHELL_ORIGIN)
         self.assertIs(owner_factory._presenter_registry, bootstrap._registry)
         self.assertIs(owner_factory._presenter_registry, lifespan._web_shell_presenter_registry)
-        owner_factory._presenter_registry.close()
 
 
 class _Custody:
