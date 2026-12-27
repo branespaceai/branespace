@@ -331,20 +331,10 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertEqual(records[0].manifest_path, str(self.manifest.resolve()))
         self.assertEqual(event_types, ("kernel.plugin.installed",))
 
-    def test_plugins_install_is_idempotent_without_duplicate_event(self) -> None:
-        write_manifest(self.manifest, plugin_id=self.plugin_id, name="Fixture Provider")
-        self.init_cli_home(self.home)
-
-        self.install_provider()
-        second_stdout = self.install_provider()
-
-        self.assertIn(
-            "Plugin already installed: ai.branespace.fixture.provider",
-            second_stdout,
-        )
-        records, event_types = lifecycle_records_and_event_types(self.home)
-        self.assertEqual(len(records), 1)
-        self.assertEqual(event_types, ("kernel.plugin.installed",))
+        with self.subTest("repeat install is idempotent"):
+            second_stdout = self.install_provider()
+            self.assertIn("Plugin already installed: ai.branespace.fixture.provider", second_stdout)
+            self.assertEqual(lifecycle_records_and_event_types(self.home), (records, event_types))
 
     def test_plugins_install_replaces_changed_release_and_reports_new_state(self) -> None:
         write_manifest(
