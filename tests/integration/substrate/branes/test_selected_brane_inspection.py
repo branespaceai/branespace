@@ -22,6 +22,7 @@ from branespace.surfaces.http.application.managed import create_managed_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.substrate.restore.native import fixture
 from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 
 def inspection_app(home, provider=None):
@@ -149,8 +150,7 @@ class SQLiteSelectedBraneInspectionTests(_InspectionCases, unittest.TestCase):
     placeholder = "?"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = select_core_storage(self.home)
         self.addCleanup(selected.close)
         self.storage = selected.conversation_storage()

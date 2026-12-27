@@ -12,7 +12,7 @@ from threading import Barrier
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.app.services.relevance.persistence.projections import (
     RelevanceProjectionStorage,
@@ -48,6 +48,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance._fixtures import NOW, digest, metadata
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.home import initialized_home
 
 
 class SelectedProjectionContract:
@@ -642,8 +643,7 @@ class SQLiteSelectedProjectionTests(SelectedProjectionContract, unittest.TestCas
     database_violation = SQLiteIntegrityError
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = select_core_storage(self.home)
         self.addCleanup(selected.close)
         self.storage = selected.conversation_storage()

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.governance.agent_run_policy.endpoint import (
     AppAgentRunPolicyEndpoint,
 )
@@ -57,6 +57,7 @@ from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.substrate.restore.native import fixture
 from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.home import initialized_home
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 CONFIGURATIONS = (
@@ -604,8 +605,7 @@ class SQLiteSelectedPolicyTests(SelectedPolicyContract, unittest.TestCase):
     placeholder = "?"
 
     def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        initialize_selected_core(self.home)
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = select_core_storage(self.home)
         self.addCleanup(selected.close)
         self.storage = selected.conversation_storage()
