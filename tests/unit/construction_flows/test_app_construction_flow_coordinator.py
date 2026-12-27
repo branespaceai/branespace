@@ -51,6 +51,15 @@ from .app_fixtures import (
 from .fixtures import make_plan
 
 
+def _prepare_snapshot(plan, text: str, *, codec: SnapshotCodec | None = None, **options):
+    return prepare_harness(
+        plan=plan,
+        codec=SnapshotCodec() if codec is None else codec,
+        value=snapshot(text),
+        **options,
+    )
+
+
 def _single_stage(runtime: RuntimeFixture, *, on_validate=None):
     plan = make_plan(stage_count=1)
     codec = SnapshotCodec() if on_validate is None else SnapshotCodec(on_validate=on_validate)
@@ -123,12 +132,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                     side_effect=invoke,
                 ),
             ):
-                harness = prepare_harness(
-                    plan=plan,
-                    codec=codec,
-                    value=snapshot("x0"),
-                    operators=operators,
-                )
+                harness = _prepare_snapshot(plan, "x0", codec=codec, operators=operators)
                 self.assertEqual(runtime.active_scope_count(), 0)
                 outcome = harness.prepared.evaluate()
 
@@ -146,11 +150,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
 
     def test_zero_stage_flow_still_gates_before_one_sink_dispatch(self) -> None:
         plan = make_plan(stage_count=0, source_supports_port=False)
-        harness = prepare_harness(
-            plan=plan,
-            codec=SnapshotCodec(),
-            value=snapshot("raw"),
-        )
+        harness = _prepare_snapshot(plan, "raw")
 
         outcome = harness.prepared.evaluate()
 
@@ -165,10 +165,10 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         def fail_source_custody(_snapshot: object) -> None:
             raise MemoryError(CANARY)
 
-        harness = prepare_harness(
-            plan=make_plan(stage_count=0),
+        harness = _prepare_snapshot(
+            make_plan(stage_count=0),
+            "candidate",
             codec=SnapshotCodec(on_validate=fail_source_custody),
-            value=snapshot("candidate"),
         )
 
         outcome = harness.prepared.evaluate()
@@ -200,10 +200,10 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                     "_invoke_bound_construction_operator",
                 ) as invoke,
             ):
-                harness = prepare_harness(
-                    plan=plan,
+                harness = _prepare_snapshot(
+                    plan,
+                    "candidate",
                     codec=codec,
-                    value=snapshot("candidate"),
                     operators=(operator,),
                     runtime_fence=runtime.fence,
                 )
@@ -274,12 +274,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                         ConstructionAdmissionReason.IDENTITY_DRIFT,
                     )
                 }
-                harness = prepare_harness(
-                    plan=plan,
-                    codec=SnapshotCodec(),
-                    value=snapshot(CANARY),
-                    **kwargs,  # type: ignore[arg-type]
-                )
+                harness = _prepare_snapshot(plan, CANARY, **kwargs)
                 outcome = harness.prepared.evaluate()
                 self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
                 self.assertIs(outcome.withhold_reason, ConstructionWithholdReason.CUSTODY_LOST)
@@ -297,12 +292,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                 "_revalidate_construction_operator_binding",
                 side_effect=lambda *_args, **_kwargs: reasons.next(),
             ):
-                harness = prepare_harness(
-                    plan=plan,
-                    codec=codec,
-                    value=snapshot(CANARY),
-                    operators=(operator,),
-                )
+                harness = _prepare_snapshot(plan, CANARY, codec=codec, operators=(operator,))
                 outcome = harness.prepared.evaluate()
             self.assertIs(outcome.withhold_reason, ConstructionWithholdReason.CUSTODY_LOST)
             self.assertEqual(harness.source.calls, 0)
@@ -317,21 +307,15 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             gate.binding = make_plan(stage_count=0).gate  # type: ignore[attr-defined]
             return gate.verdict  # type: ignore[attr-defined]
 
-        gate_harness = prepare_harness(
-            plan=plan,
-            codec=SnapshotCodec(),
-            value=snapshot(CANARY),
-            gate_callback=mutate_gate,
-        )
+        gate_harness = _prepare_snapshot(plan, CANARY, gate_callback=mutate_gate)
         gate_holder["adapter"] = gate_harness.gate
         gate_outcome = gate_harness.prepared.evaluate()
         self.assertIs(gate_outcome.withhold_reason, ConstructionWithholdReason.GATE_UNCERTAIN)
         self.assertEqual((gate_harness.gate.calls, gate_harness.sink.calls), (1, 0))
 
-        sink_harness = prepare_harness(
-            plan=plan,
-            codec=SnapshotCodec(),
-            value=snapshot(CANARY),
+        sink_harness = _prepare_snapshot(
+            plan,
+            CANARY,
             sink_reasons=ReasonSchedule(
                 ConstructionAdmissionReason.CURRENT,
                 ConstructionAdmissionReason.CURRENT,
@@ -358,10 +342,9 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             )
             return sink.state  # type: ignore[attr-defined]
 
-        after_claim = prepare_harness(
-            plan=plan,
-            codec=SnapshotCodec(),
-            value=snapshot("approved"),
+        after_claim = _prepare_snapshot(
+            plan,
+            "approved",
             sink_callback=revoke_after_claim,
             execution_id=ConstructionExecutionId("execution:sink-revoked-after-claim"),
         )
@@ -389,12 +372,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                     new=invoke_then_stop,
                 ),
             ):
-                harness = prepare_harness(
-                    plan=plan,
-                    codec=codec,
-                    value=snapshot("x0"),
-                    operators=(operator,),
-                )
+                harness = _prepare_snapshot(plan, "x0", codec=codec, operators=(operator,))
                 outcome = harness.prepared.evaluate()
 
             self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
@@ -426,12 +404,8 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
 
             plan, codec, operator = _single_stage(runtime)
             with _current_binding(), _successful_invocation():
-                harness = prepare_harness(
-                    plan=plan,
-                    codec=codec,
-                    value=snapshot("x0"),
-                    operators=(operator,),
-                    sink_callback=consume,
+                harness = _prepare_snapshot(
+                    plan, "x0", codec=codec, operators=(operator,), sink_callback=consume
                 )
                 evaluator = Thread(
                     target=lambda: outcomes.append(harness.prepared.evaluate()),
@@ -533,12 +507,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                 raise AssertionError("provider must not be dispatched")
 
             with _current_binding():
-                harness = prepare_harness(
-                    plan=plan,
-                    codec=codec,
-                    value=snapshot(CANARY),
-                    operators=(operator,),
-                )
+                harness = _prepare_snapshot(plan, CANARY, codec=codec, operators=(operator,))
                 runtime.stop()
                 with patch.object(
                     coordinator_module,
@@ -560,13 +529,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         execution_id = ConstructionExecutionId("execution:duplicate-coordinators")
         claims = _ConstructionFlowClaimRegistry()
         first, second = (
-            prepare_harness(
-                plan=plan,
-                codec=SnapshotCodec(),
-                value=snapshot(label),
-                execution_id=execution_id,
-                claims=claims,
-            )
+            _prepare_snapshot(plan, label, execution_id=execution_id, claims=claims)
             for label in ("first", "second")
         )
         self.assertIs(first.prepared.evaluate().disposition, ConstructionDisposition.SUCCEEDED)
@@ -576,10 +539,9 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
 
         concurrent_claims = _ConstructionFlowClaimRegistry()
         pair = tuple(
-            prepare_harness(
-                plan=plan,
-                codec=SnapshotCodec(),
-                value=snapshot(f"candidate-{index}"),
+            _prepare_snapshot(
+                plan,
+                f"candidate-{index}",
                 execution_id=ConstructionExecutionId("execution:barrier-coordinators"),
                 claims=concurrent_claims,
             )
@@ -613,10 +575,8 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             if validation_calls == 3:
                 raise MemoryError(CANARY)
 
-        harness = prepare_harness(
-            plan=make_plan(stage_count=0),
-            codec=SnapshotCodec(on_validate=fail_before_sink),
-            value=snapshot("candidate"),
+        harness = _prepare_snapshot(
+            make_plan(stage_count=0), "candidate", codec=SnapshotCodec(on_validate=fail_before_sink)
         )
 
         outcome = harness.prepared.evaluate()
@@ -635,12 +595,7 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             pass
 
         plan = make_plan(stage_count=0)
-        harness = prepare_harness(
-            plan=plan,
-            codec=SnapshotCodec(),
-            value=snapshot(CANARY),
-            sink_failure=FatalSinkFailure(CANARY),
-        )
+        harness = _prepare_snapshot(plan, CANARY, sink_failure=FatalSinkFailure(CANARY))
 
         outcome = harness.prepared.evaluate()
 
@@ -674,10 +629,9 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
             ),
         ):
             with self.subTest(state=state.value):
-                harness = prepare_harness(
-                    plan=make_plan(stage_count=0),
-                    codec=SnapshotCodec(),
-                    value=snapshot("candidate"),
+                harness = _prepare_snapshot(
+                    make_plan(stage_count=0),
+                    "candidate",
                     execution_id=ConstructionExecutionId(f"execution:result-{state.value}"),
                 )
                 harness.sink.state = state
@@ -685,10 +639,9 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                 self.assertIs(outcome.disposition, disposition)
                 self.assertEqual((harness.sink.destination_claims, harness.sink.calls), (1, 1))
 
-        invalid = prepare_harness(
-            plan=make_plan(stage_count=0),
-            codec=SnapshotCodec(),
-            value=snapshot("candidate"),
+        invalid = _prepare_snapshot(
+            make_plan(stage_count=0),
+            "candidate",
             execution_id=ConstructionExecutionId("execution:result-invalid"),
             sink_callback=lambda _value: object(),
         )
