@@ -5,7 +5,6 @@ import unittest
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -70,9 +69,7 @@ class _DurableSnapshot:
 
 class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmpdir.cleanup)
-        self.home = initialized_home(Path(self._tmpdir.name))
+        self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = self.enterContext(closing(select_core_storage(self.home)))
         self.storage_provider = selected.conversation_storage()
 
@@ -163,26 +160,8 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         )
 
     def test_abandonment_invalidates_cancel_authority_then_cancels_job(self) -> None:
-        _, job, authorization = _create_job_authorization(self.home)
-        active = self._acquire(job.id)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                expected_acquisition_generation=active.acquisition_generation,
-                state=MemoryRevectorizeJobAuthorizationState.CANCEL_REQUESTED,
-                now=NOW,
-            )
-        cancellation = self._acquire(
-            job.id,
-            lane=(_MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION),
-        )
-
-        result = self._reconcile(
-            cancellation,
-            terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
-        )
+        job, cancellation = self._prepare_abandonment_acquisition()
+        result = self._reconcile(cancellation)
 
         self.assertIs(
             result.state,
@@ -253,10 +232,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         )
         before = self._snapshot(job.id)
 
-        result = self._reconcile(
-            stale,
-            terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
-        )
+        result = self._reconcile(stale)
 
         self.assertIs(
             result.state,
@@ -280,10 +256,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         self.assertEqual(before.job.payload, mismatched.metadata.payload)
         self.assertNotEqual(before.job.payload, acquisition.job.payload)
 
-        result = self._reconcile(
-            acquisition,
-            terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
-        )
+        result = self._reconcile(acquisition)
 
         self.assertIs(
             result.state,
@@ -300,10 +273,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
             "append",
             side_effect=RuntimeError("injected terminal event failure"),
         ):
-            result = self._reconcile(
-                acquisition,
-                terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
-            )
+            result = self._reconcile(acquisition)
 
         self.assertIs(
             result.state,
@@ -326,10 +296,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
             "transaction",
             transaction_with_unknown_commit,
         ):
-            result = self._reconcile(
-                acquisition,
-                terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
-            )
+            result = self._reconcile(acquisition)
 
         self.assertIs(
             result.state,
@@ -346,20 +313,14 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
 
     def test_repeat_terminalization_fails_closed_without_duplicate_event(self) -> None:
         job, acquisition = self._prepare_abandonment_acquisition()
-        first = self._reconcile(
-            acquisition,
-            terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
-        )
+        first = self._reconcile(acquisition)
         self.assertIs(
             first.state,
             _MemoryRevectorizationTerminalReconciliationState.COMMITTED,
         )
         before = self._snapshot(job.id)
 
-        second = self._reconcile(
-            acquisition,
-            terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
-        )
+        second = self._reconcile(acquisition)
 
         self.assertIs(
             second.state,
@@ -412,7 +373,9 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         self,
         acquisition: _MemoryRevectorizationJobAcquisition,
         *,
-        terminal_kind: _MemoryRevectorizationTerminalKind,
+        terminal_kind: _MemoryRevectorizationTerminalKind = (
+            _MemoryRevectorizationTerminalKind.ABANDONMENT
+        ),
     ):
         return _reconcile_memory_revectorization_terminal(
             storage_provider=self.storage_provider,
