@@ -27,6 +27,7 @@ from tests.integration.agents.function_tools.profiles import test_http_presets a
 from tests.integration.agents.function_tools.profiles import test_preset_commands as profiles
 from tests.integration.agents.function_tools.profiles import test_tool_options as tools
 from tests.support.extensions.contract_sidecars import base_manifest_data
+from tests.support.http.agent_presets import _RecordingEndpoint
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -91,26 +92,24 @@ def register(context):
 
 
 class FunctionProfileChoicesTests(unittest.TestCase):
-    def setUp(self):
+    def _stage_choices(self):
         self.f = profiles.FunctionToolPresetCommandTests()
         self.f.addCleanup = self.enterContext(ExitStack()).callback
         self.f.setUp()
         install_agent(self.f)
-        self.endpoint = AppFunctionToolPresetEndpoint(
+        endpoint = AppFunctionToolPresetEndpoint(
             storage_provider=sqlite_storage_provider(self.f.home),
             app_home=self.f.home,
             plugin_source_roots=(self.f.root,),
             mounted_runtime=self.f.mounted,
         )
-        self.addCleanup(self.endpoint.close)
-        self.client = self.http()
+        self.addCleanup(endpoint.close)
+        self.client = self.http(endpoint)
 
-    def http(self, *, allowed=True):
+    def http(self, endpoint, *, allowed=True):
         client = TestClient(
             create_asgi_app(
-                services=http.services(
-                    self.endpoint, verifier=FakeAuthorityVerifier(allowed=allowed)
-                )
+                services=http.services(endpoint, verifier=FakeAuthorityVerifier(allowed=allowed))
             ),
             headers=http.AUTHORIZATION,
         )
@@ -121,6 +120,7 @@ class FunctionProfileChoicesTests(unittest.TestCase):
         return self.client.get(PATH, params={"execution_profile": profile})
 
     def test_explicit_contract_choices_are_readonly_and_computer_reference_is_current(self):
+        self._stage_choices()
         before = self.f.events()
         with patch("socket.getaddrinfo", side_effect=AssertionError("choices did DNS")):
             response = self.query()
@@ -149,22 +149,23 @@ class FunctionProfileChoicesTests(unittest.TestCase):
         self.assertFalse(self.f.computer_calls.exists())
 
     def test_authority_and_closed_query_precede_runtime_reads(self):
-        with patch.object(
-            self.endpoint, "composition_choices", side_effect=AssertionError("read runtime")
+        endpoint = _RecordingEndpoint()
+        client = self.http(endpoint)
+        denied = self.http(endpoint, allowed=False).get(PATH + "?bad=1")
+        self.assertEqual(denied.status_code, 401)
+        for query in (
+            {},
+            {"execution_profile": "agent.run.sequential.trusted_host.v1"},
+            {"execution_profile": FUNCTION_TOOLS_PROFILE, "extra": "private"},
+            [("execution_profile", FUNCTION_TOOLS_PROFILE)] * 2,
         ):
-            denied = self.http(allowed=False).get(PATH + "?bad=1")
-            self.assertEqual(denied.status_code, 401)
-            for query in (
-                {},
-                {"execution_profile": "agent.run.sequential.trusted_host.v1"},
-                {"execution_profile": FUNCTION_TOOLS_PROFILE, "extra": "private"},
-                [("execution_profile", FUNCTION_TOOLS_PROFILE)] * 2,
-            ):
-                response = self.client.get(PATH, params=query)
-                self.assertEqual(response.status_code, 422, response.text)
-            self.assertEqual(self.client.request("GET", PATH, content="private").status_code, 422)
+            response = client.get(PATH, params=query)
+            self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(client.request("GET", PATH, content="private").status_code, 422)
+        self.assertEqual(endpoint.calls, [])
 
     def test_source_change_and_closed_host_never_reuse_old_choices(self):
+        self._stage_choices()
         self.assertEqual(self.query().status_code, 200)
         path = self.f.root / AGENT / "worker.py"
         path.write_text(path.read_text() + "\n# changed source\n")
