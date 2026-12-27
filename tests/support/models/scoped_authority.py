@@ -1,25 +1,11 @@
 from __future__ import annotations
 
-from contextlib import closing
 from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
-from branespace.kernel.domain.models.model_inference_authority import (
-    ModelInferenceAuthorityScope,
-)
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.support.plugins.lifecycle import (
-    initialized_home,
-    install_enable_activate_plugin,
-    write_manifest,
-)
+from tests.support.capabilities.admission import activate_capability_fixtures, write_inert_caller
+from tests.support.models.inference_provider import grant_scoped_model_infer as _grant_model_infer
+from tests.support.plugins.lifecycle import initialized_home, write_manifest
 
 SCOPED_MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.scoped_model_provider"
 SCOPED_MODEL_PROVIDER_ID = "ai.branespace.fixture.scoped_model_provider.default"
@@ -58,13 +44,18 @@ def scoped_fixture(
         provider_failure_code=provider_failure_code,
     )
     write_scoped_model_caller_fixture(plugin_source_root)
-    install_enable_activate_plugin(app_home, SCOPED_MODEL_PROVIDER_PLUGIN_ID, plugin_source_root)
-    install_enable_activate_plugin(app_home, SCOPED_MODEL_CALLER_PLUGIN_ID, plugin_source_root)
+    activate_capability_fixtures(
+        app_home,
+        plugin_source_root,
+        (SCOPED_MODEL_PROVIDER_PLUGIN_ID, SCOPED_MODEL_CALLER_PLUGIN_ID),
+    )
     return app_home, plugin_source_root, call_log_path
 
 
 def grant_scoped_model_infer(app_home: Path, *, model_id: str) -> None:
-    scope = ModelInferenceAuthorityScope.from_parts(
+    _grant_model_infer(
+        app_home,
+        caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
         provider_id=SCOPED_MODEL_PROVIDER_ID,
         provider_plugin_id=SCOPED_MODEL_PROVIDER_PLUGIN_ID,
         provider_class=SCOPED_MODEL_PROVIDER_CLASS,
@@ -72,20 +63,6 @@ def grant_scoped_model_infer(app_home: Path, *, model_id: str) -> None:
         data_egress_class=SCOPED_MODEL_DATA_EGRESS_CLASS,
         connection_type_id=SCOPED_MODEL_CONNECTION_TYPE_ID,
     )
-    with closing(connect_database(database_path(app_home))) as connection:
-        ScopedPermissionGrantService(
-            grants=SQLiteScopedPermissionGrantStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        ).grant(
-            caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-            risk_class=RiskClass.HIGH,
-            authority_scope_schema_id=scope.schema_id,
-            authority_scope=scope.payload,
-            authority_scope_digest=scope.digest,
-            actor_id="test-user",
-        )
 
 
 def write_scoped_model_provider_fixture(
@@ -179,26 +156,8 @@ def write_scoped_model_provider_fixture(
 
 
 def write_scoped_model_caller_fixture(source_root: Path) -> Path:
-    plugin_dir = source_root / "scoped_model_caller"
-    module_name = "scoped_model_caller"
-    write_manifest(
-        plugin_dir,
-        plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-        entrypoint=f"{module_name}:register",
-        provides=[],
-        requires=[MODEL_INFER_CAPABILITY_NAME],
+    return write_inert_caller(
+        source_root / "scoped_model_caller",
+        SCOPED_MODEL_CALLER_PLUGIN_ID,
+        MODEL_INFER_CAPABILITY_NAME,
     )
-    (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "from __future__ import annotations",
-                "",
-                "",
-                "def register(context):",
-                "    return None",
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
-    return plugin_dir / "plugin.json"
