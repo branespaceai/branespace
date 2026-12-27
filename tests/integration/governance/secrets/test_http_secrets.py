@@ -38,6 +38,7 @@ from tests.support.connections.fixtures import (
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.secrets.http_secret_fixtures import (
     AUTHORIZATION,
+    DEFAULT_VERIFIER,
     IDEMPOTENCY,
     FakeSecretCommand,
     ToggleUnavailableSecretVault,
@@ -124,9 +125,39 @@ class HttpSecretOnboardingSmokeTests(unittest.TestCase):
         )
 
 
+def _default_status(client: TestClient):
+    return client.get(
+        "/api/v1/connections/default-credential-status",
+        headers=AUTHORIZATION,
+        params={
+            "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+            "requirement_name": "api_key",
+        },
+    )
+
+
+def _configure_default(client: TestClient, *, idempotency_key: str, value: str):
+    return client.put(
+        "/api/v1/connections/default-credential",
+        headers={**AUTHORIZATION, "Idempotency-Key": idempotency_key},
+        json={
+            "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+            "requirement_name": "api_key",
+            "secret_value": value,
+        },
+    )
+
+
 class HttpSecretRouteTests(unittest.TestCase):
+    def _client(
+        self, *, command: object | None, verifier: object | None = DEFAULT_VERIFIER
+    ) -> TestClient:
+        client = TestClient(create_secret_route_app(command=command, verifier=verifier))
+        self.addCleanup(client.close)
+        return client
+
     def test_secret_store_requires_authority_before_secret_body_parse(self) -> None:
-        response = TestClient(create_secret_route_app(command=None, verifier=None)).post(
+        response = self._client(command=None, verifier=None).post(
             "/api/v1/secrets/store",
             headers=IDEMPOTENCY,
             content='{"secret_ref":"os:shared.openai","secret_value":"sk-live-not-for-output"',
@@ -137,7 +168,7 @@ class HttpSecretRouteTests(unittest.TestCase):
         self.assertNotIn("secret_value", response.text)
 
     def test_secret_store_requires_command_service_before_secret_body_parse(self) -> None:
-        response = TestClient(create_secret_route_app(command=None)).post(
+        response = self._client(command=None).post(
             "/api/v1/secrets/store",
             headers={**AUTHORIZATION, **IDEMPOTENCY},
             content='{"secret_ref":"os:shared.openai","secret_value":"raw-secret-sentinel"',
@@ -150,11 +181,9 @@ class HttpSecretRouteTests(unittest.TestCase):
     def test_secret_store_rejects_invalid_authority_before_body_parse(self) -> None:
         command = FakeSecretCommand()
 
-        response = TestClient(
-            create_secret_route_app(
-                command=command,
-                verifier=FakeAuthorityVerifier(allowed=False),
-            )
+        response = self._client(
+            command=command,
+            verifier=FakeAuthorityVerifier(allowed=False),
         ).post(
             "/api/v1/secrets/store",
             headers={**AUTHORIZATION, **IDEMPOTENCY},
@@ -168,7 +197,7 @@ class HttpSecretRouteTests(unittest.TestCase):
 
     def test_secret_store_rejects_duplicate_authority_and_idempotency_headers(self) -> None:
         command = FakeSecretCommand()
-        client = TestClient(create_secret_route_app(command=command))
+        client = self._client(command=command)
         body = {"secret_ref": "os:shared.openai", "secret_value": "test-only"}
 
         duplicate_authority = client.post(
@@ -196,7 +225,7 @@ class HttpSecretRouteTests(unittest.TestCase):
     def test_secret_store_requires_idempotency_key_before_body_parse(self) -> None:
         command = FakeSecretCommand()
 
-        response = TestClient(create_secret_route_app(command=command)).post(
+        response = self._client(command=command).post(
             "/api/v1/secrets/store",
             headers=AUTHORIZATION,
             content='{"secret_ref":"os:shared.openai","secret_value":"raw-secret-sentinel"',
@@ -212,7 +241,7 @@ class HttpSecretRouteTests(unittest.TestCase):
     ) -> None:
         command = FakeSecretCommand()
 
-        response = TestClient(create_secret_route_app(command=command)).post(
+        response = self._client(command=command).post(
             "/api/v1/secrets/store",
             headers={**AUTHORIZATION, "Idempotency-Key": "sk-live-not-metadata"},
             content='{"secret_ref":"os:shared.openai","secret_value":"raw-secret-sentinel"',
@@ -228,7 +257,7 @@ class HttpSecretRouteTests(unittest.TestCase):
         self,
     ) -> None:
         command = FakeSecretCommand()
-        client = TestClient(create_secret_route_app(command=command))
+        client = self._client(command=command)
 
         store = client.post(
             "/api/v1/secrets/store",
@@ -296,11 +325,9 @@ class HttpSecretRouteTests(unittest.TestCase):
         command = FakeSecretCommand()
         raw_secret = "default-credential-private-sentinel"
 
-        response = TestClient(
-            create_secret_route_app(
-                command=command,
-                verifier=FakeAuthorityVerifier(allowed=False),
-            )
+        response = self._client(
+            command=command,
+            verifier=FakeAuthorityVerifier(allowed=False),
         ).put(
             "/api/v1/connections/default-credential",
             headers={**AUTHORIZATION, **IDEMPOTENCY},
@@ -320,25 +347,12 @@ class HttpSecretRouteTests(unittest.TestCase):
 
     def test_default_credential_status_and_configure_are_ref_free_exact_contracts(self) -> None:
         command = FakeSecretCommand()
-        client = TestClient(create_secret_route_app(command=command))
+        client = self._client(command=command)
         raw_secret = "default-credential-private-sentinel"
 
-        status = client.get(
-            "/api/v1/connections/default-credential-status",
-            headers=AUTHORIZATION,
-            params={
-                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                "requirement_name": "api_key",
-            },
-        )
-        configured = client.put(
-            "/api/v1/connections/default-credential",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json={
-                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                "requirement_name": "api_key",
-                "secret_value": raw_secret,
-            },
+        status = _default_status(client)
+        configured = _configure_default(
+            client, idempotency_key=IDEMPOTENCY["Idempotency-Key"], value=raw_secret
         )
 
         self.assertEqual(status.status_code, 200)
@@ -386,14 +400,10 @@ class HttpSecretRouteTests(unittest.TestCase):
             )
         )
 
-        response = TestClient(create_secret_route_app(command=command)).put(
-            "/api/v1/connections/default-credential",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json={
-                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                "requirement_name": "api_key",
-                "secret_value": "unknown-outcome-private-sentinel",
-            },
+        response = _configure_default(
+            self._client(command=command),
+            idempotency_key=IDEMPOTENCY["Idempotency-Key"],
+            value="unknown-outcome-private-sentinel",
         )
 
         self.assertEqual(response.status_code, 503)
@@ -420,15 +430,9 @@ class HttpSecretRouteTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 vault=vault,
             )
-            client = TestClient(create_secret_route_app(command=command))
-            created = client.put(
-                "/api/v1/connections/default-credential",
-                headers={**AUTHORIZATION, "Idempotency-Key": "unavailable-initial-1"},
-                json={
-                    "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                    "requirement_name": "api_key",
-                    "secret_value": initial_secret,
-                },
+            client = self._client(command=command)
+            created = _configure_default(
+                client, idempotency_key="unavailable-initial-1", value=initial_secret
             )
             invalid_requirement = client.put(
                 "/api/v1/connections/default-credential",
@@ -453,57 +457,21 @@ class HttpSecretRouteTests(unittest.TestCase):
                 "resolve_global_default_connection_in_session",
                 side_effect=connection_api.ConnectionQueryError("private database detail"),
             ) as default_read:
-                query_unavailable = client.get(
-                    "/api/v1/connections/default-credential-status",
-                    headers=AUTHORIZATION,
-                    params={
-                        "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                        "requirement_name": "api_key",
-                    },
-                )
+                query_unavailable = _default_status(client)
             default_read.assert_called_once()
             with patch(
                 "branespace.data_layer.sqlite.extensions.plugins.store."
                 "SQLitePluginLifecycleStore.current_activation_facts",
                 side_effect=PluginLifecycleReadError("private lifecycle detail"),
             ):
-                contract_query_unavailable = client.get(
-                    "/api/v1/connections/default-credential-status",
-                    headers=AUTHORIZATION,
-                    params={
-                        "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                        "requirement_name": "api_key",
-                    },
-                )
-                contract_command_unavailable = client.put(
-                    "/api/v1/connections/default-credential",
-                    headers={
-                        **AUTHORIZATION,
-                        "Idempotency-Key": "contract-query-unavailable-1",
-                    },
-                    json={
-                        "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                        "requirement_name": "api_key",
-                        "secret_value": replacement_secret,
-                    },
+                contract_query_unavailable = _default_status(client)
+                contract_command_unavailable = _configure_default(
+                    client, idempotency_key="contract-query-unavailable-1", value=replacement_secret
                 )
             vault.unavailable = True
-            vault_unavailable_status = client.get(
-                "/api/v1/connections/default-credential-status",
-                headers=AUTHORIZATION,
-                params={
-                    "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                    "requirement_name": "api_key",
-                },
-            )
-            vault_unavailable_configure = client.put(
-                "/api/v1/connections/default-credential",
-                headers={**AUTHORIZATION, "Idempotency-Key": "unavailable-rotate-1"},
-                json={
-                    "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                    "requirement_name": "api_key",
-                    "secret_value": replacement_secret,
-                },
+            vault_unavailable_status = _default_status(client)
+            vault_unavailable_configure = _configure_default(
+                client, idempotency_key="unavailable-rotate-1", value=replacement_secret
             )
 
         self.assertEqual(created.status_code, 200, created.text)
@@ -559,28 +527,12 @@ class HttpSecretRouteTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 vault=vault,
             )
-            client = TestClient(create_secret_route_app(command=command))
+            client = self._client(command=command)
 
-            configured = client.put(
-                "/api/v1/connections/default-credential",
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "real-default-credential-1",
-                },
-                json={
-                    "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                    "requirement_name": "api_key",
-                    "secret_value": raw_secret,
-                },
+            configured = _configure_default(
+                client, idempotency_key="real-default-credential-1", value=raw_secret
             )
-            status = client.get(
-                "/api/v1/connections/default-credential-status",
-                headers=AUTHORIZATION,
-                params={
-                    "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                    "requirement_name": "api_key",
-                },
-            )
+            status = _default_status(client)
 
         self.assertEqual(configured.status_code, 200, configured.text)
         self.assertEqual(configured.json()["operation"], "created")
@@ -624,17 +576,10 @@ class HttpSecretRouteTests(unittest.TestCase):
                     "reconcile_standard_sequential_preset_resource_state",
                     return_value=reconciliation_state,
                 ) as reconcile:
-                    response = TestClient(create_secret_route_app(command=command)).put(
-                        "/api/v1/connections/default-credential",
-                        headers={
-                            **AUTHORIZATION,
-                            "Idempotency-Key": f"managed-profile-{reconciliation_state}",
-                        },
-                        json={
-                            "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                            "requirement_name": "api_key",
-                            "secret_value": (f"managed-profile-private-{reconciliation_state}"),
-                        },
+                    response = _configure_default(
+                        self._client(command=command),
+                        idempotency_key=f"managed-profile-{reconciliation_state}",
+                        value=(f"managed-profile-private-{reconciliation_state}"),
                     )
 
                 self.assertEqual(response.status_code, 200, response.text)
@@ -673,17 +618,10 @@ class HttpSecretRouteTests(unittest.TestCase):
                 "reconcile_standard_sequential_preset_resource_state",
                 side_effect=RuntimeError(private_failure),
             ):
-                response = TestClient(create_secret_route_app(command=command)).put(
-                    "/api/v1/connections/default-credential",
-                    headers={
-                        **AUTHORIZATION,
-                        "Idempotency-Key": "managed-profile-failure-1",
-                    },
-                    json={
-                        "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                        "requirement_name": "api_key",
-                        "secret_value": raw_secret,
-                    },
+                response = _configure_default(
+                    self._client(command=command),
+                    idempotency_key="managed-profile-failure-1",
+                    value=raw_secret,
                 )
 
         self.assertEqual(response.status_code, 200, response.text)
@@ -705,7 +643,7 @@ class HttpSecretRouteTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             )
 
-            response = TestClient(create_secret_route_app(command=command)).post(
+            response = self._client(command=command).post(
                 "/api/v1/secrets/store",
                 headers={**AUTHORIZATION, **IDEMPOTENCY},
                 json={
@@ -723,7 +661,7 @@ class HttpSecretRouteTests(unittest.TestCase):
     ) -> None:
         command = FakeSecretCommand()
 
-        response = TestClient(create_secret_route_app(command=command)).post(
+        response = self._client(command=command).post(
             "/api/v1/connections/onboard",
             headers={**AUTHORIZATION, **IDEMPOTENCY},
             json=valid_connection_onboard_body(),
@@ -761,7 +699,7 @@ class HttpSecretRouteTests(unittest.TestCase):
 
     def test_secret_validation_errors_are_sanitized(self) -> None:
         command = FakeSecretCommand()
-        client = TestClient(create_secret_route_app(command=command))
+        client = self._client(command=command)
 
         extra = client.post(
             "/api/v1/secrets/store",
@@ -794,13 +732,11 @@ class HttpSecretRouteTests(unittest.TestCase):
         self.assertNotIn("secret_values", combined_text)
 
     def test_secret_result_states_map_to_expected_status_codes(self) -> None:
-        duplicate_completed = TestClient(
-            create_secret_route_app(
-                command=FakeSecretCommand(
-                    store_projection=secret_command_projection(
-                        result_state="duplicate_completed",
-                        secret_ref=None,
-                    )
+        duplicate_completed = self._client(
+            command=FakeSecretCommand(
+                store_projection=secret_command_projection(
+                    result_state="duplicate_completed",
+                    secret_ref=None,
                 )
             )
         ).post(
@@ -808,13 +744,11 @@ class HttpSecretRouteTests(unittest.TestCase):
             headers={**AUTHORIZATION, **IDEMPOTENCY},
             json=valid_secret_store_body(),
         )
-        duplicate_in_progress = TestClient(
-            create_secret_route_app(
-                command=FakeSecretCommand(
-                    store_projection=secret_command_projection(
-                        result_state="duplicate_in_progress",
-                        secret_ref=None,
-                    )
+        duplicate_in_progress = self._client(
+            command=FakeSecretCommand(
+                store_projection=secret_command_projection(
+                    result_state="duplicate_in_progress",
+                    secret_ref=None,
                 )
             )
         ).post(
@@ -822,13 +756,11 @@ class HttpSecretRouteTests(unittest.TestCase):
             headers={**AUTHORIZATION, **IDEMPOTENCY},
             json=valid_secret_store_body(),
         )
-        conflict = TestClient(
-            create_secret_route_app(
-                command=FakeSecretCommand(
-                    store_projection=secret_command_projection(
-                        result_state="idempotency_conflict",
-                        secret_ref=None,
-                    )
+        conflict = self._client(
+            command=FakeSecretCommand(
+                store_projection=secret_command_projection(
+                    result_state="idempotency_conflict",
+                    secret_ref=None,
                 )
             )
         ).post(
