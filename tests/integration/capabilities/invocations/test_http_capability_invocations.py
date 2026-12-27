@@ -33,6 +33,7 @@ from tests.support.capabilities.admission import (
     CAPABILITY_NAME,
     PLUGIN_SOURCE_ROOT,
     activate_probe,
+    event_ids,
     grant_and_revoke_permission_gate,
     grant_permission_gate,
     initialized_permission_gate_home,
@@ -450,6 +451,9 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
     def test_post_invalid_caller_and_capability_strings_reject_before_side_effects(
         self,
     ) -> None:
+        app_home = activate_probe(initialized_home(self.new_root()))
+        client = self._mounted_client(app_home, raise_server_exceptions=False)
+        before = event_ids(app_home)
         cases = (
             ("caller_plugin_id", ""),
             ("caller_plugin_id", " padded.caller "),
@@ -458,15 +462,10 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         )
         for field_name, value in cases:
             with self.subTest(field_name=field_name, value=value):
-                app_home = activate_probe(initialized_home(self.new_root()))
                 body = valid_request_body(payload={})
                 body[field_name] = value
-
-                response = post_invocation(
-                    self._mounted_client(app_home, raise_server_exceptions=False), body
-                )
-
-                self._assert_invalid(response, app_home)
+                self._assert_invalid(post_invocation(client, body), app_home)
+                self.assertEqual(event_ids(app_home), before)
 
     def test_post_missing_payload_rejects_before_side_effects(self) -> None:
         app_home = activate_probe(initialized_home(self.new_root()))
