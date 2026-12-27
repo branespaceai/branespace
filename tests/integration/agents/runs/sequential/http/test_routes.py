@@ -63,9 +63,6 @@ from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures im
     _web_proof_payload,
 )
 from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
-    _plan_payload as _base_plan_payload,
-)
-from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
     _prepare_request_payload as _base_prepare_request_payload,
 )
 from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
@@ -86,40 +83,12 @@ def _prepare_request_payload(*, web: bool = True) -> dict[str, object]:
     return _base_prepare_request_payload(web=web, goal_text="transport contract")
 
 
-def _plan_payload(*, web: bool, descriptor_digest: str) -> dict[str, object]:
-    return _base_plan_payload(
-        web=web,
-        descriptor_digest=descriptor_digest,
-        authority_scope=AUTHORITY_SCOPE,
-        host_generation_id=_id(4),
-        goal_text="transport contract",
-    )
-
-
 def _prepare_result(*, web: bool = True):
     return _base_prepare_result(
         web=web,
         authority_scope=AUTHORITY_SCOPE,
         host_generation_id=_id(4),
         goal_text="transport contract",
-    )
-
-
-def _web_proof(
-    *,
-    target_kind: str,
-    target_id: str,
-    commitment: str,
-    fingerprint: str,
-    presenter_nonce: str = NONCE,
-) -> dict[str, object]:
-    return _web_proof_payload(
-        target_kind=target_kind,
-        target_id=target_id,
-        commitment=commitment,
-        fingerprint=fingerprint,
-        authority_scope=AUTHORITY_SCOPE,
-        presenter_nonce=presenter_nonce,
     )
 
 
@@ -130,11 +99,13 @@ def _initial_decision_payload() -> dict[str, object]:
         "schema_version": 1,
         "challenge_packet": to_json_compatible(result.challenge_packet.to_transport_payload()),
         "decision": "approve",
-        "presenter_proof": _web_proof(
+        "presenter_proof": _web_proof_payload(
+            authority_scope=AUTHORITY_SCOPE,
             target_kind="run_plan",
             target_id=result.challenge_packet.challenge_id,
             commitment=result.plan_commitment,
             fingerprint=result.fingerprint,
+            presenter_nonce=NONCE,
         ),
     }
 
@@ -187,7 +158,8 @@ def _operation_decision_payload() -> dict[str, object]:
         "approval_id": packet.plan.approval_id,
         "approval_plan_commitment": packet.approval_plan_commitment,
         "decision": "approve",
-        "presenter_proof": _web_proof(
+        "presenter_proof": _web_proof_payload(
+            authority_scope=AUTHORITY_SCOPE,
             target_kind="computer_operation",
             target_id=packet.plan.approval_id,
             commitment=packet.approval_plan_commitment,
