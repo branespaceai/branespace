@@ -5,7 +5,7 @@ import hmac
 import json
 import shutil
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
@@ -393,7 +393,7 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         self.assertFalse(observed["grant_closed"])
         self.assertIsNone(observed["grant_run"])
 
-    def _exercise_failure(self, *, mode):
+    def _reviewed_turn(self, *, context_limit=65536):
         fixture = coordinator.FunctionToolWebCoordinatorTests()
         self.addCleanup(fixture.doCleanups)
         case = profile.FunctionToolProfilePreparationTests
@@ -430,27 +430,24 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
             attached.update(grant=grant, action=action)
             return submit(owner, roles, text_blocks=("Inspect the board and preview a card.",))
 
-        with ExitStack() as overrides:
-            overrides.enter_context(
-                patch.object(
-                    case,
-                    "harness",
-                    lambda obj, **kw: original_harness(
-                        obj, **(kw | {"profile": UNIFIED_FUNCTION_TOOLS_PROFILE, "native": True})
-                    ),
-                )
-            )
-            overrides.enter_context(patch.object(case, "install_native", install_before_mount))
-            overrides.enter_context(
-                patch.object(FunctionToolSubmissionTests, "web_roles", web_roles)
-            )
-            overrides.enter_context(
-                patch.object(FunctionToolSubmissionTests, "submit_web", prepare)
-            )
-            overrides.enter_context(patch.object(worker, "WORKER_SOURCE", WORKER))
-            fixture.setUp()
+        with (
+            patch.object(
+                case,
+                "harness",
+                lambda obj, **kw: original_harness(
+                    obj, **(kw | {"profile": UNIFIED_FUNCTION_TOOLS_PROFILE, "native": True})
+                ),
+            ),
+            patch.object(case, "install_native", install_before_mount),
+            patch.object(FunctionToolSubmissionTests, "web_roles", web_roles),
+            patch.object(FunctionToolSubmissionTests, "submit_web", prepare),
+            patch.object(worker, "WORKER_SOURCE", WORKER),
+        ):
+            fixture.setUp(context_limit=context_limit)
+        return fixture, attached["grant"], attached["action"]
 
-        grant, action = attached["grant"], attached["action"]
+    def _exercise_failure(self, *, mode):
+        fixture, grant, action = self._reviewed_turn()
         first_app = 1 + len(
             fixture.f.prepared.profile.record.document.function_tool_bindings.bindings
         )
@@ -588,72 +585,12 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
     def exercise(
         self,
         *,
-        app=BOARD_FIXTURE,
         deliver=None,
-        setup=None,
         reject_after_preview=False,
         changes=None,
         context_limit=65536,
-        goal="Inspect the board and preview a card.",
     ):
-        fixture = coordinator.FunctionToolWebCoordinatorTests()
-        self.addCleanup(fixture.doCleanups)
-        case = profile.FunctionToolProfilePreparationTests
-        FunctionToolSubmissionTests = submission.FunctionToolSubmissionTests
-        original_harness = case.harness
-        install = case.install_native
-
-        def install_before_mount(owner, harness):
-            from tools.repository.repository_paths import REPOSITORY_ROOT
-
-            for name in ("core.conversations", "core.artifacts"):
-                if not (harness.root / name).exists():
-                    shutil.copytree(REPOSITORY_ROOT / "plugins" / name, harness.root / name)
-            spec = json.loads((app / "plugin.json").read_text())
-            shutil.copytree(
-                app,
-                harness.root / app.name,
-                ignore=shutil.ignore_patterns("node_modules", "ui", ".git", "scripts"),
-            )
-            self.assertTrue(_activate(harness.home, harness.root, plugin_id=spec["id"]).activated)
-            return install(owner, harness)
-
-        submit = FunctionToolSubmissionTests.submit_web
-        roles_factory = FunctionToolSubmissionTests.web_roles
-        attached = {}
-
-        def web_roles(owner):
-            roles, registry = roles_factory(owner)
-            attached["registry"] = registry
-            return roles, registry
-
-        def prepare(owner, roles):
-            grant, action = reviewed_window(self, owner, roles, app, attached["registry"])
-            attached.update(grant=grant, action=action)
-            return submit(owner, roles, text_blocks=(goal,))
-
-        with ExitStack() as overrides:
-            if setup:
-                setup(overrides)
-            overrides.enter_context(
-                patch.object(
-                    case,
-                    "harness",
-                    lambda obj, **kw: original_harness(
-                        obj, **(kw | {"profile": UNIFIED_FUNCTION_TOOLS_PROFILE, "native": True})
-                    ),
-                )
-            )
-            overrides.enter_context(patch.object(case, "install_native", install_before_mount))
-            overrides.enter_context(
-                patch.object(FunctionToolSubmissionTests, "web_roles", web_roles)
-            )
-            overrides.enter_context(
-                patch.object(FunctionToolSubmissionTests, "submit_web", prepare)
-            )
-            overrides.enter_context(patch.object(worker, "WORKER_SOURCE", WORKER))
-            fixture.setUp(context_limit=context_limit)
-        grant, action = attached["grant"], attached["action"]
+        fixture, grant, action = self._reviewed_turn(context_limit=context_limit)
         if deliver is None or changes is not None:
             first_app = 1 + len(
                 fixture.f.prepared.profile.record.document.function_tool_bindings.bindings
