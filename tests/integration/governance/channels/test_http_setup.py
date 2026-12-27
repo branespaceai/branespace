@@ -57,15 +57,30 @@ class HttpChannelSetupTests(LocalHttpTestCase):
         self.assertNotIn("private-sentinel", response.text)
         self.assertEqual(endpoint.command_calls, [])
 
-    def test_exactly_one_authorization_header_is_required(self) -> None:
-        for headers in (
-            {},
-            [("Authorization", "Bearer first"), ("Authorization", "Bearer second")],
+    def test_missing_or_duplicate_headers_are_rejected_before_dispatch(self) -> None:
+        endpoint = _Endpoint()
+        client = self.client(_route_app(endpoint))
+        duplicate = [("Authorization", "Bearer first"), ("Authorization", "Bearer second")]
+        auth = ("Authorization", "Bearer test")
+        origin = ("Origin", AUTHORIZATION["Origin"])
+        malformed = {"content": '{"private-sentinel":'}
+        for case, headers, body in (
+            ("neither header", [], {"json": COMMAND}),
+            ("two credentials without origin", duplicate, {"json": COMMAND}),
+            ("missing authorization", [origin], {"json": COMMAND}),
+            ("duplicate authorization", [*duplicate, origin], {"json": COMMAND}),
+            ("missing origin", [auth], malformed),
+            (
+                "duplicate origin",
+                [auth, ("Origin", "http://first"), ("Origin", "http://second")],
+                malformed,
+            ),
         ):
-            with self.subTest(headers=len(headers)):
-                endpoint = _Endpoint()
-                response = self._post(endpoint, headers=headers, json=COMMAND)
+            with self.subTest(case=case):
+                endpoint.command_calls.clear()
+                response = client.post(COMMAND_PATH, headers=headers, **body)
                 self.assertEqual(response.status_code, 401, response.text)
+                self.assertNotIn("private-sentinel", response.text)
                 self.assertEqual(endpoint.command_calls, [])
 
     def test_command_preserves_verified_scope_and_body_scoped_coordinates(self) -> None:
@@ -99,36 +114,25 @@ class HttpChannelSetupTests(LocalHttpTestCase):
         self.assertEqual(endpoint.command_calls, [])
 
     def test_strict_request_validation_does_not_echo_private_fields(self) -> None:
-        invalid_requests = (
-            COMMAND | {"private-sentinel": "hidden"},
-            COMMAND | {"operation": "arbitrary_effect"},
-            COMMAND | {"action_id": " padded "},
-            COMMAND | {"plugin_id": "x" * 256},
-            COMMAND | {"route_id": 14},
-            COMMAND | {"presenter_session_id": "not-a-session"},
-            COMMAND | {"payload": []},
-            COMMAND | {"payload": {"private-sentinel": float("inf")}},
-        )
-        for body in invalid_requests:
-            with self.subTest(body=next(reversed(body))):
-                endpoint = _Endpoint()
-                # Raw JSON allows testing non-finite input that the client refuses to encode.
-                response = self._post(endpoint, content=json.dumps(body))
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertNotIn("private-sentinel", response.text)
-                self.assertEqual(endpoint.command_calls, [])
-
-    def test_exactly_one_origin_is_required_before_private_body_read(self) -> None:
-        for origins in ([], ["http://first", "http://second"]):
-            with self.subTest(origin_count=len(origins)):
-                endpoint = _Endpoint()
-                response = self._post(
-                    endpoint,
-                    headers=[("Authorization", "Bearer test")]
-                    + [("Origin", origin) for origin in origins],
-                    content='{"private-sentinel":',
+        endpoint = _Endpoint()
+        client = self.client(_route_app(endpoint))
+        for case, changes in (
+            ("unknown field", {"private-sentinel": "hidden"}),
+            ("operation", {"operation": "arbitrary_effect"}),
+            ("padded action", {"action_id": " padded "}),
+            ("long plugin", {"plugin_id": "x" * 256}),
+            ("route type", {"route_id": 14}),
+            ("session", {"presenter_session_id": "not-a-session"}),
+            ("payload type", {"payload": []}),
+            ("nonfinite value", {"payload": {"private-sentinel": float("inf")}}),
+        ):
+            with self.subTest(case=case):
+                endpoint.command_calls.clear()
+                # Raw JSON keeps the non-finite value that the client refuses to encode.
+                response = client.post(
+                    COMMAND_PATH, headers=AUTHORIZATION, content=json.dumps(COMMAND | changes)
                 )
-                self.assertEqual(response.status_code, 401, response.text)
+                self.assertEqual(response.status_code, 422, response.text)
                 self.assertNotIn("private-sentinel", response.text)
                 self.assertEqual(endpoint.command_calls, [])
 
