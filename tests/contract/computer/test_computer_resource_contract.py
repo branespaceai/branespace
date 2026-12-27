@@ -165,50 +165,52 @@ class ComputerResourceContractTests(unittest.TestCase):
         self.assertEqual(drive_request.arguments[-1], "hello world")
         self.assertTrue(unc_request.executable.startswith("\\\\server"))
 
-    def test_platform_specific_request_validation_fails_closed(self) -> None:
+    def test_request_rejects_invalid_paths_fields_and_arguments_without_value_echo(self) -> None:
+        secret = "secret-token-123"
+        missing_cwd = posix_request_payload()
+        del missing_cwd["cwd"]
         invalid_posix = (
-            posix_request_payload(executable="bin/sh"),
-            posix_request_payload(cwd="tmp"),
-            posix_request_payload(executable="C:\\Windows\\System32\\cmd.exe"),
+            ("relative executable", posix_request_payload(executable="bin/sh")),
+            ("relative cwd", posix_request_payload(cwd="tmp")),
+            (
+                "Windows executable",
+                posix_request_payload(executable="C:\\Windows\\System32\\cmd.exe"),
+            ),
+            ("empty", {}),
+            ("missing cwd", missing_cwd),
+            ("provider", posix_request_payload() | {"provider_id": "secret-provider"}),
+            ("risk class", posix_request_payload() | {"risk_class": "critical"}),
+            ("schema version", posix_request_payload() | {"schema_version": 2}),
+            ("boolean version", posix_request_payload() | {"schema_version": True}),
+            ("tuple arguments", posix_request_payload() | {"arguments": ()}),
+            ("path length", posix_request_payload(executable="/" + "p" * 4_096)),
+            ("path bytes", posix_request_payload(executable="/" + "é" * 2_048)),
+            ("argument length", posix_request_payload(arguments=["a" * 8_193])),
+            ("argument bytes", posix_request_payload(arguments=["🙂" * 2_049])),
+            ("aggregate length", posix_request_payload(arguments=["a" * 8_192] * 9)),
+            ("aggregate bytes", posix_request_payload(arguments=["🙂" * 2_048] * 9)),
+            ("argument count", posix_request_payload(arguments=[""] * 129)),
+            ("executable NUL", posix_request_payload(executable=f"/{secret}\0tail")),
+            ("cwd surrogate", posix_request_payload(cwd=f"/{secret}\ud800tail")),
+            ("argument NUL", posix_request_payload(arguments=[f"{secret}\0tail"])),
+            ("argument surrogate", posix_request_payload(arguments=[f"{secret}\udfff"])),
         )
         invalid_windows = (
-            windows_request_payload(executable="cmd.exe"),
-            windows_request_payload(cwd="C:relative"),
-            windows_request_payload(executable="/bin/sh", cwd="/tmp"),
-            windows_request_payload(executable="\\rooted_without_drive"),
+            ("bare executable", windows_request_payload(executable="cmd.exe")),
+            ("drive-relative cwd", windows_request_payload(cwd="C:relative")),
+            ("POSIX paths", windows_request_payload(executable="/bin/sh", cwd="/tmp")),
+            ("missing drive", windows_request_payload(executable="\\rooted_without_drive")),
         )
-
-        for payload in invalid_posix:
-            with (
-                self.subTest(platform="posix", payload=payload),
-                self.assertRaises(ComputerExecutionContractValidationError),
-            ):
-                validate_posix_computer_execution_request_payload(payload)
-        for payload in invalid_windows:
-            with (
-                self.subTest(platform="windows", payload=payload),
-                self.assertRaises(ComputerExecutionContractValidationError),
-            ):
-                validate_windows_computer_execution_request_payload(payload)
-
-    def test_request_fields_are_exact_and_schema_version_is_strict(self) -> None:
-        base = posix_request_payload()
-        invalid = (
-            {},
-            {key: value for key, value in base.items() if key != "cwd"},
-            {**base, "provider_id": "secret-provider"},
-            {**base, "risk_class": "critical"},
-            {**base, "schema_version": 2},
-            {**base, "schema_version": True},
-            {**base, "arguments": ()},
-        )
-
-        for index, payload in enumerate(invalid):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ComputerExecutionContractValidationError),
-            ):
-                validate_posix_computer_execution_request_payload(payload)
+        for validate, cases in (
+            (validate_posix_computer_execution_request_payload, invalid_posix),
+            (validate_windows_computer_execution_request_payload, invalid_windows),
+        ):
+            for case, payload in cases:
+                with self.subTest(case=case):
+                    with self.assertRaises(ComputerExecutionContractValidationError) as raised:
+                        validate(payload)
+                    self.assertNotIn(secret, str(raised.exception))
+                    self.assertNotIn("secret-provider", str(raised.exception))
 
     def test_request_accepts_exact_path_argument_and_aggregate_bounds(self) -> None:
         exact_path = "/" + ("p" * 4_095)
@@ -228,39 +230,6 @@ class ComputerResourceContractTests(unittest.TestCase):
         self.assertEqual(len(path_request["executable"]), 4_096)
         self.assertEqual(len(argument_request["arguments"]), 8)
         self.assertEqual(len(cardinality_request["arguments"]), 128)
-
-    def test_request_rejects_scalar_utf8_individual_and_aggregate_overflow(self) -> None:
-        invalid = (
-            posix_request_payload(executable="/" + ("p" * 4_096)),
-            posix_request_payload(executable="/" + ("é" * 2_048)),
-            posix_request_payload(arguments=["a" * 8_193]),
-            posix_request_payload(arguments=["🙂" * 2_049]),
-            posix_request_payload(arguments=["a" * 8_192 for _ in range(9)]),
-            posix_request_payload(arguments=["🙂" * 2_048 for _ in range(9)]),
-            posix_request_payload(arguments=["" for _ in range(129)]),
-        )
-
-        for index, payload in enumerate(invalid):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ComputerExecutionContractValidationError),
-            ):
-                validate_posix_computer_execution_request_payload(payload)
-
-    def test_request_rejects_nul_and_lone_surrogates_without_value_echo(self) -> None:
-        secret = "secret-token-123"
-        invalid = (
-            posix_request_payload(executable=f"/{secret}\0tail"),
-            posix_request_payload(cwd=f"/{secret}\ud800tail"),
-            posix_request_payload(arguments=[f"{secret}\0tail"]),
-            posix_request_payload(arguments=[f"{secret}\udfff"]),
-        )
-
-        for index, payload in enumerate(invalid):
-            with self.subTest(case=index):
-                with self.assertRaises(ComputerExecutionContractValidationError) as raised:
-                    validate_posix_computer_execution_request_payload(payload)
-                self.assertNotIn(secret, str(raised.exception))
 
     def test_completed_response_is_binary_safe_and_immutable(self) -> None:
         payload = completed_response_payload(stdout=b"\x00\xffbinary", stderr=b"\x80")
