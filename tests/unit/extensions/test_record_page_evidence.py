@@ -157,7 +157,7 @@ class RecordPageEvidenceTests(unittest.TestCase):
                 cursor=None,
             )
 
-    def test_complete_page_and_witness_preserve_historical_arrays_and_old_target_versions(self):
+    def test_complete_page_preserves_historical_arrays_target_versions_and_cursor_order(self):
         evidence = self.acquire(limit=2)
         self.validate(evidence)  # The detached proof performs no I/O after snapshot exit.
         self.assertEqual(len(evidence.rows), 2)
@@ -175,46 +175,37 @@ class RecordPageEvidenceTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             evidence.documents[0].document["name"] = "Mutated"
 
-    def test_cursor_retains_exact_order_and_extra_row(self):
-        first = self.acquire(limit=2)
-        second = self.acquire(
-            limit=2,
-            after_changed_event_sequence=first.rows[0].changed_event_sequence,
-            after_record_id=first.rows[0].record_id,
-        )
-        self.validate(second)
-        self.assertEqual(second.rows[0], first.rows[1])
-        self.assertEqual(len(second.rows), 2)
+        with self.subTest("cursor retains exact order and extra row"):
+            second = self.acquire(
+                limit=2,
+                after_changed_event_sequence=evidence.rows[0].changed_event_sequence,
+                after_record_id=evidence.rows[0].record_id,
+            )
+            self.validate(second)
+            self.assertEqual(second.rows[0], evidence.rows[1])
+            self.assertEqual(len(second.rows), 2)
 
-    def test_corrupt_pagination_witness_graph_fails_the_whole_page(self):
+    def test_rejects_inconsistent_page_order_ownership_history_and_graph(self):
         evidence = self.acquire(limit=2)
-        witness = evidence.rows[1]
-        bad = replace(
-            evidence,
-            relations=tuple(
-                relation
-                for relation in evidence.relations
-                if not any(
-                    part.target_id == witness.current_version_brane_id
-                    for part in relation.participants
-                )
-            ),
-        )
-        with self.assertRaises(queries.DomainRecordQueryUnavailable):
-            self.validate(bad)
-
-    def test_missing_historical_position_or_wrong_owner_cannot_pass(self):
-        evidence = self.acquire(limit=2)
-        variants = (
-            replace(
+        witness = evidence.rows[1].current_version_brane_id
+        lifecycle = evidence.historical_versions[0].version.lifecycle_event_id
+        source = evidence.relations[0].source_event_id
+        variants = {
+            "missing witness graph": replace(
                 evidence,
                 relations=tuple(
-                    relation
-                    for relation in evidence.relations
-                    if relation.participants[0].role != "version[2]"
+                    r
+                    for r in evidence.relations
+                    if not any(p.target_id == witness for p in r.participants)
                 ),
             ),
-            replace(
+            "missing historical position": replace(
+                evidence,
+                relations=tuple(
+                    r for r in evidence.relations if r.participants[0].role != "version[2]"
+                ),
+            ),
+            "missing target owner": replace(
                 evidence,
                 ownerships=tuple(
                     owner
@@ -222,23 +213,20 @@ class RecordPageEvidenceTests(unittest.TestCase):
                     if owner.resource_id != self.target.record_id
                 ),
             ),
-            replace(
+            "missing historical event": replace(
+                evidence, events=tuple(e for e in evidence.events if e.id != lifecycle)
+            ),
+            "reversed rows": replace(evidence, rows=tuple(reversed(evidence.rows))),
+            "substituted graph source": replace(
                 evidence,
                 events=tuple(
-                    event
+                    replace(event, source="fixture.unrelated") if event.id == source else event
                     for event in evidence.events
-                    if event.id != evidence.historical_versions[0].version.lifecycle_event_id
                 ),
             ),
-            replace(evidence, rows=tuple(reversed(evidence.rows))),
-        )
-        for index, bad in enumerate(variants):
-            with (
-                self.subTest(index=index),
-                self.assertRaises(
-                    (queries.DomainRecordQueryUnavailable, RecordFieldsIntegrityError)
-                ),
-            ):
+        }
+        for case, bad in variants.items():
+            with self.subTest(case=case), self.assertRaises(queries.DomainRecordQueryUnavailable):
                 self.validate(bad)
 
     def test_acquisition_enforces_cumulative_bytes_and_count(self):
@@ -249,19 +237,6 @@ class RecordPageEvidenceTests(unittest.TestCase):
                 self.assertRaisesRegex(RecordFieldsIntegrityError, "budget"),
             ):
                 self.acquire()
-
-    def test_graph_source_event_substitution_is_rejected(self):
-        evidence = self.acquire(limit=2)
-        source_id = evidence.relations[0].source_event_id
-        corrupt = replace(
-            evidence,
-            events=tuple(
-                replace(event, source="fixture.unrelated") if event.id == source_id else event
-                for event in evidence.events
-            ),
-        )
-        with self.assertRaises(queries.DomainRecordQueryUnavailable):
-            self.validate(corrupt)
 
     def test_existing_page_keeps_its_row_and_owner_behavior(self):
         evidence = self.acquire(ACCOUNT)
