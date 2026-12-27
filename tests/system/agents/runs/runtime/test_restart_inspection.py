@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -35,15 +36,10 @@ from branespace.app.services.agents.runs.sequential.inspection.inspection import
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
-from branespace.data_layer.sqlite.computer_executions import (
-    SQLiteComputerExecutionStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -104,8 +100,7 @@ _EMPTY_LIFECYCLE = SequentialMoveLifecycleSnapshot(
 
 class SequentialAgentRestartInspectionTests(unittest.TestCase):
     def setUp(self) -> None:
-        self._temporary_directory = tempfile.TemporaryDirectory()
-        self.app_home = initialized_home(self._temporary_directory.name)
+        self.app_home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         with select_core_storage(self.app_home) as selected:
             initialized = _initialize(
                 self.app_home,
@@ -118,9 +113,6 @@ class SequentialAgentRestartInspectionTests(unittest.TestCase):
             self.job = claim.job
             self.run = claim.run
             self.delegation = claim.delegation
-
-    def tearDown(self) -> None:
-        self._temporary_directory.cleanup()
 
     def test_valid_completed_failed_cancelled_running_and_unknown_metadata(self) -> None:
         active = _snapshot(
@@ -549,44 +541,39 @@ class SequentialAgentCanonicalQuarantineInspectionTests(
     unittest.TestCase,
 ):
     def setUp(self) -> None:
-        self._temporary_directory = tempfile.TemporaryDirectory()
-        challenge = _prepared_challenge(
-            980,
-            physical_resource_lock_id="restart-inspection-shared-resource",
-        )
-        self.lock_id = challenge.physical_resource_lock_id
-        self.app_home = initialized_home(self._temporary_directory.name)
-        with select_core_storage(self.app_home) as selected:
-            initialized = _initialize(
-                self.app_home,
-                binding=_binding_with_physical_lock(self.lock_id),
-                storage_provider=selected.conversation_storage(),
+        with ExitStack() as resources:
+            root = resources.enter_context(tempfile.TemporaryDirectory())
+            challenge = _prepared_challenge(
+                980,
+                physical_resource_lock_id="restart-inspection-shared-resource",
             )
-            self.assertEqual(initialized.state, "initialized")
-            assert initialized.custody is not None
-            self.job = initialized.custody.claim_for_worker_launch().job
+            self.lock_id = challenge.physical_resource_lock_id
+            self.app_home = initialized_home(root)
+            with select_core_storage(self.app_home) as selected:
+                initialized = _initialize(
+                    self.app_home,
+                    binding=_binding_with_physical_lock(self.lock_id),
+                    storage_provider=selected.conversation_storage(),
+                )
+                self.assertEqual(initialized.state, "initialized")
+                assert initialized.custody is not None
+                self.job = initialized.custody.claim_for_worker_launch().job
 
-        self.connection = connect_existing_database(database_path(self.app_home))
-        self.transactions = SQLiteUnitOfWork(self.connection)
-        self.store = SQLiteComputerExecutionStore(
-            self.connection,
-            transactions=self.transactions,
-        )
-        self.events = SQLiteEventStore(self.connection)
-        approved = self._approve(
-            self._prepare(challenge),
-            now=ONE_MINUTE_LATER,
-        )
-        _, _, self.operation, _ = self._record_intent(
-            approved,
-            authority_id=_computer_uuid(980_001),
-            operation_id=_computer_uuid(980_002),
-            recorded_at=ONE_MINUTE_LATER,
-        )
-
-    def tearDown(self) -> None:
-        self.connection.close()
-        self._temporary_directory.cleanup()
+            self.connection = resources.enter_context(
+                closing(connect_existing_database(database_path(self.app_home)))
+            )
+            self._bind_stores()
+            approved = self._approve(
+                self._prepare(challenge),
+                now=ONE_MINUTE_LATER,
+            )
+            _, _, self.operation, _ = self._record_intent(
+                approved,
+                authority_id=_computer_uuid(980_001),
+                operation_id=_computer_uuid(980_002),
+                recorded_at=ONE_MINUTE_LATER,
+            )
+            self._resources = resources.pop_all()
 
     def test_aggregate_inspection_uses_canonical_intent_after_projection_loss(
         self,
