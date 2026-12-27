@@ -117,24 +117,6 @@ class ModelEmbeddingContractTests(unittest.TestCase):
 
         self.assertEqual(len(request.text_inputs), 17)
 
-    def test_request_rejects_input_text_and_model_bounds(self) -> None:
-        invalid_payloads = (
-            {**request_payload(), "input": []},
-            request_payload(*(str(index) for index in range(65))),
-            request_payload(""),
-            request_payload("x" * 32769),
-            request_payload(model_id=""),
-            request_payload(model_id="m" * 256),
-            request_payload(model_id=" padded "),
-        )
-
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ModelEmbeddingContractValidationError),
-            ):
-                ModelEmbeddingRequest.from_payload(payload)
-
     def test_request_accepts_only_two_purposes(self) -> None:
         for purpose in ("retrieval_query", "retrieval_document"):
             with self.subTest(purpose=purpose):
@@ -147,28 +129,33 @@ class ModelEmbeddingContractTests(unittest.TestCase):
             ModelEmbeddingRequest.from_payload(request_payload(purpose="classification"))
 
     def test_request_rejects_semantic_drift_without_echoing_values(self) -> None:
-        invalid_payloads = (
-            {},
-            {**request_payload(), "schema_version": 2},
-            {**request_payload(), "schema_version": True},
-            {**request_payload(), "input": [{"type": "image", "text": "secret-123"}]},
-            {
-                **request_payload(),
-                "input": [{"type": "text", "text": "hello", "extra": "secret-123"}],
-            },
-            {**request_payload(), "model": {"requested_model_id": "invalid\ud800secret"}},
-            {**request_payload(), "metadata": {"secret": "secret-123"}},
-            {**request_payload(), "unexpected": "secret-123"},
-        )
-
-        for index, payload in enumerate(invalid_payloads):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ModelEmbeddingContractValidationError) as raised,
-            ):
-                ModelEmbeddingRequest.from_payload(payload)
-
-            self.assertNotIn("secret-123", str(raised.exception))
+        for case, payload in (
+            ("no inputs", {**request_payload(), "input": []}),
+            ("too many inputs", request_payload(*(str(index) for index in range(65)))),
+            ("empty text", request_payload("")),
+            ("long text", request_payload("x" * 32769)),
+            ("empty model", request_payload(model_id="")),
+            ("long model", request_payload(model_id="m" * 256)),
+            ("padded model", request_payload(model_id=" padded ")),
+            ("invalid model", request_payload(model_id="invalid\ud800secret")),
+            ("empty request", {}),
+            ("schema version", {**request_payload(), "schema_version": 2}),
+            ("boolean version", {**request_payload(), "schema_version": True}),
+            ("image", {**request_payload(), "input": [{"type": "image", "text": "secret-123"}]}),
+            (
+                "extra input field",
+                {
+                    **request_payload(),
+                    "input": [{"type": "text", "text": "hello", "extra": "secret-123"}],
+                },
+            ),
+            ("metadata", {**request_payload(), "metadata": {"secret": "secret-123"}}),
+            ("extra request field", {**request_payload(), "unexpected": "secret-123"}),
+        ):
+            with self.subTest(case=case):
+                with self.assertRaises(ModelEmbeddingContractValidationError) as raised:
+                    ModelEmbeddingRequest.from_payload(payload)
+                self.assertNotIn("secret-123", str(raised.exception))
 
     def test_response_accepts_vectors_and_freezes_payload(self) -> None:
         payload = response_payload((1.0, 2.0), (3.0, 4.0))
