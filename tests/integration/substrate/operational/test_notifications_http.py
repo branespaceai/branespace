@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -50,6 +51,8 @@ class NotificationHttpTests(unittest.TestCase):
         endpoint.background_work.assert_not_called()
 
     def test_authority_checked_before_body_or_query_and_endpoint(self):
+        endpoint = _endpoint()
+        client = self.enterContext(closing(_client(endpoint)))
         for headers in ({}, [("Authorization", "one"), ("Authorization", "two")]):
             for method, path in (
                 ("GET", INBOX),
@@ -58,8 +61,9 @@ class NotificationHttpTests(unittest.TestCase):
                 ("POST", BATCH),
             ):
                 with self.subTest(method=method, headers=headers):
-                    endpoint = _endpoint()
-                    response = _client(endpoint).request(
+                    endpoint.reset_mock()
+                    client.cookies.clear()
+                    response = client.request(
                         method, path + "?private-sentinel=x", headers=headers, content="broken"
                     )
                     self.assertEqual(response.status_code, 401, response.text)
@@ -82,11 +86,14 @@ class NotificationHttpTests(unittest.TestCase):
             "attention=unknown",
         )
         work = ("cursor=", "cursor=%00", "cursor=a&cursor=b", "cursor=" + "x" * 1025)
+        endpoint = _endpoint()
+        client = self.enterContext(closing(_client(endpoint)))
         for path, queries in ((INBOX, common + inbox), (WORK, common + work)):
             for query in queries:
                 with self.subTest(path=path, query=query):
-                    endpoint = _endpoint()
-                    response = _client(endpoint).get(path + "?" + query, headers=AUTH)
+                    endpoint.reset_mock()
+                    client.cookies.clear()
+                    response = client.get(path + "?" + query, headers=AUTH)
                     self.assertEqual(response.status_code, 422, response.text)
                     self.assertEqual(endpoint.mock_calls, [])
 
