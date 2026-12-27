@@ -9,7 +9,7 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsSnapshotResult,
@@ -62,6 +62,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
 from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from tests.support.substrate.home import initialized_home
 from tests.unit.app.services.relevance._route_fixtures import (
     facets,
     mounted_runtime,
@@ -236,8 +237,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 )
 
     def lifecycle_composition(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        initialize_selected_core(home)
+        home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = self.enterContext(select_core_storage(home))
         return create_production_relevance_composition(
             app_home=home,
@@ -522,21 +522,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
     def test_factory_shares_one_exact_resolver_across_query_and_maintenance(
         self,
     ) -> None:
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        initialize_selected_core(home)
-        selected = self.enterContext(select_core_storage(home))
-        runtime = mounted_runtime(
-            app_home=home,
-            source_roots=(home,),
-            storage_provider=selected.conversation_storage(),
-        )
-
-        composition = create_production_relevance_composition(
-            app_home=home,
-            plugin_source_roots=(home,),
-            mounted_runtime=runtime,
-        )
-
+        composition = self.lifecycle_composition()
         query_resolver = composition.query_service._resolve_host_local_execution_binding
         maintenance_preplan = (
             composition.maintenance_runtime.service._planner._resolve_embedding_preplan
