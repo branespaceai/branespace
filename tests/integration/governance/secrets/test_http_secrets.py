@@ -32,7 +32,7 @@ from tests.support.connections.fixtures import (
     LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
     PLUGIN_SOURCE_ROOTS,
-    activate_openai_plugin,
+    active_openai_home,
     initialized_home,
     read_events,
 )
@@ -56,9 +56,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 class HttpSecretOnboardingSmokeTests(unittest.TestCase):
     def test_onboard_connection_smoke_projects_metadata_without_raw_secret(self) -> None:
         raw_secret = "raw-secret-sentinel-onboard"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             vault = RecordingSecretVault()
 
             result = onboard_connection_from_local_http(
@@ -128,9 +126,7 @@ class HttpSecretOnboardingSmokeTests(unittest.TestCase):
 
 @contextmanager
 def _default_client(vault: RecordingSecretVault, *, mounted_runtime=None):
-    with tempfile.TemporaryDirectory() as tmpdir:
-        app_home = initialized_home(tmpdir)
-        activate_openai_plugin(app_home)
+    with active_openai_home() as app_home:
         command = AppSecretCommand(
             storage_provider=sqlite_storage_provider(app_home),
             app_home=app_home,
@@ -553,10 +549,8 @@ class HttpSecretRouteTests(unittest.TestCase):
         ):
             with (
                 self.subTest(reconciliation_state=reconciliation_state),
-                tempfile.TemporaryDirectory() as tmpdir,
+                active_openai_home() as app_home,
             ):
-                app_home = initialized_home(tmpdir)
-                activate_openai_plugin(app_home)
                 vault = RecordingSecretVault()
                 mounted_runtime = object()
                 provider = sqlite_storage_provider(app_home)

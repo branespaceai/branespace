@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
@@ -41,7 +40,6 @@ from tests.support.connections.fixtures import (
     LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
     PLUGIN_SOURCE_ROOTS,
-    activate_openai_plugin,
     active_openai_home,
     connection_record_projection,
     initialized_home,
@@ -152,10 +150,7 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
         self.assertNotIn("secret_value", response.model_dump_json())
 
     def test_app_connection_command_projects_local_http_service_result(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
-
+        with active_openai_home() as app_home:
             projection = AppConnectionCommand(
                 storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
@@ -300,9 +295,7 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
         )
 
     def test_app_connection_reader_rejects_unbounded_record_projection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            activate_openai_plugin(app_home)
+        with active_openai_home() as app_home:
             AppConnectionCommand(
                 storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
