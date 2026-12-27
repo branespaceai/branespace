@@ -4,15 +4,12 @@ import tempfile
 import unittest
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.extensions.management.lifecycle.queries import plugin_list_entry
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -493,9 +490,7 @@ def plugin_manifest(
 
 class PluginActivationCurrentProjectionTests(unittest.TestCase):
     def setUp(self):
-        self.directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.home = ensure_home(Path(self.directory) / ".branespace")
-        initialize_database(self.home)
+        self.home = sqlite_schema_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.connection = self.enterContext(closing(connect_database(database_path(self.home))))
         self.lifecycle = SQLitePluginLifecycleStore(self.connection)
         self.events = SQLiteEventStore(self.connection)
