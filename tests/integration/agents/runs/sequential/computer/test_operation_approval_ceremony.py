@@ -9,7 +9,7 @@ from threading import Event as ThreadEvent
 from threading import Lock, Thread
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
     SequentialComputerOperationApprovalCancelled,
@@ -22,7 +22,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
     SequentialComputerOperationDelegationExpired,
     render_sequential_computer_operation_approval,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
@@ -66,6 +65,7 @@ from tests.integration.agents.runs.sequential.computer.operation_approval_fixtur
     insert_run_root,
 )
 from tests.support.computer.resources.descriptors import _limits
+from tests.support.substrate.home import initialized_home
 
 _PRIVATE_EXECUTABLE = "/private/t0-live-executable"
 _PRIVATE_ARGUMENT = "operation-private-argument-sentinel"
@@ -321,8 +321,7 @@ def _approval_inputs(
 class SequentialComputerOperationApprovalCeremonyTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmpdir = tempfile.TemporaryDirectory()
-        self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_selected_core(self.app_home)
+        self.app_home = initialized_home(self._tmpdir.name)
         self._open_database()
         self.delegation = _delegation()
         insert_run_root(self.connection, self.transactions, self.delegations, self.delegation)
