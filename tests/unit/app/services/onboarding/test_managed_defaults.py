@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
@@ -124,6 +125,24 @@ def _sequential_preset(**overrides: object) -> SimpleNamespace:
     }
     fields.update(overrides)
     return SimpleNamespace(**fields)
+
+
+@contextmanager
+def _current_sequential_preset(preset: SimpleNamespace):
+    default = SimpleNamespace(preset_id=preset.preset_id, preset_revision=preset.revision)
+    with (
+        patch(
+            f"{COMMANDS}.query_sequential_run_composition_options",
+            return_value=_ready_options("2"),
+        ),
+        patch(f"{COMMANDS}.resolve_standard_agent_tool_selections", return_value=EMPTY_TOOLS),
+        patch(f"{COMMANDS}.get_sequential_agent_run_composition_preset", return_value=preset),
+        patch(
+            f"{COMMANDS}.list_sequential_agent_run_composition_presets",
+            return_value=SimpleNamespace(default=default),
+        ),
+    ):
+        yield
 
 
 class OnboardingManagedDefaultTests(unittest.TestCase):
@@ -394,12 +413,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             }
         )
         with (
-            patch(
-                f"{COMMANDS}.query_sequential_run_composition_options",
-                return_value=_ready_options("2"),
-            ),
-            patch(f"{COMMANDS}.resolve_standard_agent_tool_selections", return_value=EMPTY_TOOLS),
-            patch(f"{COMMANDS}.get_sequential_agent_run_composition_preset", return_value=current),
+            _current_sequential_preset(current),
             patch(
                 f"{COMMANDS}._resolve_managed_v4_computer_selection_from_lineage",
                 return_value=computer_selection_id,
@@ -409,14 +423,6 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
                 return_value=SimpleNamespace(preset=updated),
             ) as replace_v5,
             patch(f"{COMMANDS}.create_sequential_agent_run_composition_preset_v5") as create,
-            patch(
-                f"{COMMANDS}.list_sequential_agent_run_composition_presets",
-                return_value=SimpleNamespace(
-                    default=SimpleNamespace(
-                        preset_id=current.preset_id, preset_revision=current.revision
-                    )
-                ),
-            ),
             patch(f"{COMMANDS}.set_default_sequential_agent_run_composition_preset") as set_default,
         ):
             preset_id = self._ensure_sequential()
@@ -446,12 +452,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             computer_resource_reference="11111111-1111-4111-8111-111111111111",
         )
         with (
-            patch(
-                f"{COMMANDS}.query_sequential_run_composition_options",
-                return_value=_ready_options("2"),
-            ),
-            patch(f"{COMMANDS}.resolve_standard_agent_tool_selections", return_value=EMPTY_TOOLS),
-            patch(f"{COMMANDS}.get_sequential_agent_run_composition_preset", return_value=current),
+            _current_sequential_preset(current),
             patch(
                 f"{COMMANDS}._resolve_managed_v4_computer_selection_from_lineage",
                 return_value=None,
@@ -459,14 +460,6 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             patch(
                 f"{COMMANDS}.replace_sequential_agent_run_composition_preset_family_v5"
             ) as replace_v5,
-            patch(
-                f"{COMMANDS}.list_sequential_agent_run_composition_presets",
-                return_value=SimpleNamespace(
-                    default=SimpleNamespace(
-                        preset_id=current.preset_id, preset_revision=current.revision
-                    )
-                ),
-            ),
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             self._ensure_sequential()
@@ -490,23 +483,8 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             status="active",
         )
         with (
-            patch(
-                f"{COMMANDS}.query_sequential_run_composition_options",
-                return_value=_ready_options("2"),
-            ),
-            patch(f"{COMMANDS}.resolve_standard_agent_tool_selections", return_value=EMPTY_TOOLS),
-            patch(
-                f"{COMMANDS}.get_sequential_agent_run_composition_preset", return_value=mismatched
-            ),
+            _current_sequential_preset(mismatched),
             patch(f"{COMMANDS}.replace_sequential_agent_run_composition_preset_v5") as replace_v5,
-            patch(
-                f"{COMMANDS}.list_sequential_agent_run_composition_presets",
-                return_value=SimpleNamespace(
-                    default=SimpleNamespace(
-                        preset_id=mismatched.preset_id, preset_revision=mismatched.revision
-                    )
-                ),
-            ),
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             self._ensure_sequential()
@@ -521,21 +499,8 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             revision=f"rev_{'b' * 32}",
         )
         with (
-            patch(
-                f"{COMMANDS}.query_sequential_run_composition_options",
-                return_value=_ready_options("2"),
-            ),
-            patch(f"{COMMANDS}.resolve_standard_agent_tool_selections", return_value=EMPTY_TOOLS),
-            patch(f"{COMMANDS}.get_sequential_agent_run_composition_preset", return_value=matching),
+            _current_sequential_preset(matching),
             patch(f"{COMMANDS}.replace_sequential_agent_run_composition_preset_v5") as replace_v5,
-            patch(
-                f"{COMMANDS}.list_sequential_agent_run_composition_presets",
-                return_value=SimpleNamespace(
-                    default=SimpleNamespace(
-                        preset_id=matching.preset_id, preset_revision=matching.revision
-                    )
-                ),
-            ),
         ):
             preset_id = self._ensure_sequential()
         self.assertEqual(preset_id, MANAGED_PRESET_ID)
