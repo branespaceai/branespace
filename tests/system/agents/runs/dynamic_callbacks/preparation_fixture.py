@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.runtime.loading.dtos import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
@@ -15,7 +14,6 @@ from branespace.app.services.extensions.runtime.loading.dtos import (
     ProviderHandlerReference,
 )
 from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
@@ -33,6 +31,8 @@ from branespace.kernel.services.extensions.plugins.activation import manifest_co
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
+from tests.support.plugins.lifecycle import runtime_manifest_data
+from tests.support.substrate.home import initialized_home
 from tests.system.agents.runs.dynamic_callbacks.operation import (
     MODEL_CONTRACT_ID,
     MODEL_CONTRACT_STEWARD_PLUGIN_ID,
@@ -57,8 +57,7 @@ def build_dynamic_agent_preparation_fixture(
     *,
     model_handler: Callable[[Any], Any] | None = None,
 ) -> DynamicAgentPreparationFixture:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
+    app_home = initialized_home(root)
     source_root = root / "plugins"
     source_root.mkdir(parents=True)
     steward_payload = json.loads(
@@ -79,9 +78,10 @@ def build_dynamic_agent_preparation_fixture(
         "contract_id": MODEL_CONTRACT_ID,
         "contract_digest": contract_package.contract_digest,
     }
-    agent_payload = _base_manifest(
+    agent_payload = runtime_manifest_data(
         plugin_id=TEST_DYNAMIC_AGENT_PLUGIN_ID,
         plugin_type="feature",
+        entrypoints={},
         capabilities={
             "provides": [],
             "requires": [MODEL_INFER_CAPABILITY_NAME],
@@ -254,36 +254,14 @@ class CountingModelHandler:
         }
 
 
-def _base_manifest(
-    *,
-    plugin_id: str,
-    plugin_type: str,
-    capabilities: MappingABC[str, Any],
-) -> dict[str, Any]:
-    return {
-        "id": plugin_id,
-        "name": plugin_id,
-        "version": "0.1.0",
-        "type": plugin_type,
-        "entrypoints": {},
-        "capabilities": capabilities,
-        "brane_types": [],
-        "relation_types": [],
-        "event_types": [],
-        "projections": [],
-        "streams": [],
-        "migrations": [],
-        "settings_schema": {},
-    }
-
-
 def _provider_manifest(
     plugin_id: str,
     contract_reference: MappingABC[str, Any],
 ) -> dict[str, Any]:
-    payload = _base_manifest(
+    return runtime_manifest_data(
         plugin_id=plugin_id,
         plugin_type="provider",
+        entrypoints={"python": "runtime:register"},
         capabilities={
             "provides": [
                 {
@@ -294,10 +272,8 @@ def _provider_manifest(
             ],
             "requires": [],
         },
+        runtime_artifacts=["runtime.py"],
     )
-    payload["entrypoints"] = {"python": "runtime:register"}
-    payload["runtime_artifacts"] = ["runtime.py"]
-    return payload
 
 
 def _write_manifest(directory: Path, payload: MappingABC[str, Any]) -> Path:
