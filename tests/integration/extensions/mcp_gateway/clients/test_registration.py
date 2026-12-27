@@ -111,40 +111,32 @@ class RemoteRegistrationTests(unittest.TestCase):
             ),
         }
 
-    def source_fixture(self, change, *, authentication="none"):
-        activated, inputs = self.fixture(OWNER)
-        raw = json.loads(
-            (conformance_plugin_directory("integration.mcp") / "plugin.json").read_text()
-        )
+    def assert_rejected_sources(self, *changes, authentication="none"):
+        owner, inputs = self.fixture(OWNER)
+        source = Path(owner.manifest_path).read_text()
         facet = next(
             item
             for item in self.contributions[OWNER].remote_sources
             if item.payload["authentication_class"] == authentication
         )
-        connection_type_id = facet.payload["connection_type_id"]
-        index = next(
-            index
-            for index, item in enumerate(raw["connection_types"])
-            if item["id"] == connection_type_id
-        )
-        change(raw["connection_types"][index])
-        manifest = PluginManifest.from_mapping(raw)
-        activated = replace(
-            activated, manifest=manifest, manifest_digest=manifest_contract_digest(manifest)
-        )
-        facet = AgentToolRemoteSource(
-            dict(facet.payload)
-            | {
-                "connection_type_declaration_digest": connection_type_digest(
-                    next(
-                        item for item in manifest.connection_types if item.id == connection_type_id
-                    )
+        type_id = facet.payload["connection_type_id"]
+        for index, change in enumerate(changes):
+            with self.subTest(authentication=authentication, case=index):
+                raw = json.loads(source)
+                change(next(item for item in raw["connection_types"] if item["id"] == type_id))
+                manifest = PluginManifest.from_mapping(raw)
+                activated = replace(
+                    owner, manifest=manifest, manifest_digest=manifest_contract_digest(manifest)
                 )
-            }
-        )
-        context = RuntimeRegistrationContext(OWNER)
-        context.declare_agent_tool_remote_source(facet=facet)
-        return activated, inputs | {"context": context}
+                declaration = next(item for item in manifest.connection_types if item.id == type_id)
+                payload = dict(facet.payload)
+                payload["connection_type_declaration_digest"] = connection_type_digest(declaration)
+                context = RuntimeRegistrationContext(OWNER)
+                context.declare_agent_tool_remote_source(facet=AgentToolRemoteSource(payload))
+                with self.assertRaises(AgentToolContractValidationError):
+                    materialize_function_tool_contributions(
+                        activated, **(inputs | {"context": context})
+                    )
 
     def test_staged_owner_and_gateway_publish_independent_exact_records_without_io(self):
         owner, gateway = self.contributions[OWNER], self.contributions[PLUGIN]
@@ -424,7 +416,7 @@ class RemoteRegistrationTests(unittest.TestCase):
         )
 
     def test_endpoint_projection_requires_exact_owned_declared_bounded_field(self):
-        for change in (
+        self.assert_rejected_sources(
             lambda item: item["settings_schema"].update(required=[]),
             lambda item: item["settings_schema"].update(required="endpoint"),
             lambda item: item["settings_schema"].update(properties=[]),
@@ -434,10 +426,7 @@ class RemoteRegistrationTests(unittest.TestCase):
             ),
             lambda item: item["settings_schema"]["properties"]["endpoint"].update(maxLength=2049),
             lambda item: item["settings_schema"]["properties"]["endpoint"].update(maxLength=True),
-        ):
-            activated, inputs = self.source_fixture(change)
-            with self.assertRaises(AgentToolContractValidationError):
-                materialize_function_tool_contributions(activated, **inputs)
+        )
         activated, inputs = self.fixture(OWNER)
         for other in (
             replace(activated, plugin_id=PLUGIN),
@@ -447,7 +436,7 @@ class RemoteRegistrationTests(unittest.TestCase):
                 materialize_function_tool_contributions(other, **inputs)
 
     def test_static_source_requires_only_exact_named_required_bearer_secret(self):
-        for change in (
+        self.assert_rejected_sources(
             lambda item: item.update(secret_requirements={}),
             lambda item: item["secret_requirements"]["bearer_token"].update(required=False),
             lambda item: item["secret_requirements"].update(
@@ -456,11 +445,9 @@ class RemoteRegistrationTests(unittest.TestCase):
             lambda item: item.update(
                 secret_requirements={"api_key": item["secret_requirements"]["bearer_token"]}
             ),
-        ):
-            activated, inputs = self.source_fixture(change, authentication="static_bearer")
-            with self.assertRaises(AgentToolContractValidationError):
-                materialize_function_tool_contributions(activated, **inputs)
-        activated, inputs = self.source_fixture(
+            authentication="static_bearer",
+        )
+        self.assert_rejected_sources(
             lambda item: item.update(
                 secret_requirements={
                     "bearer_token": {
@@ -471,8 +458,6 @@ class RemoteRegistrationTests(unittest.TestCase):
                 }
             )
         )
-        with self.assertRaises(AgentToolContractValidationError):
-            materialize_function_tool_contributions(activated, **inputs)
 
     def test_duplicate_source_and_oauth_selectors_without_evidence_cannot_publish(self):
         activated, inputs = self.fixture(OWNER)
