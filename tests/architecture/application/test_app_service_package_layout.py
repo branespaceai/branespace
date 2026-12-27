@@ -948,6 +948,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "_MemoryProfileLaneClaimsMixin",
                 "_MemoryProfileLaneDatabaseMixin",
                 "_MemoryProfileLaneStateMixin",
+                "_MemoryProfileCopyGuardMixin",
             ),
         )
         self.assertEqual(
@@ -957,6 +958,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "_MemoryProfileDatabaseAdmissionMixin",
                 "_MemoryProfileDatabaseCleanupMixin",
                 "_MemoryProfileValidationMixin",
+                "_MemoryProfileCopyGuardMixin",
             ),
         )
 

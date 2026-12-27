@@ -731,6 +731,12 @@ class DirectSupervisedComputerExecutionPersistenceArchitectureTests(_CheckedImpo
                 common + "transactions.canonical_commands.capture_command_implementations",
                 common + "transactions.observations.graph_reader_implementations",
             ),
+            "records.py": (
+                common + "agent_custody.computer.columns._AUTHORITY_COLUMNS",
+                common + "agent_custody.computer.columns._CHALLENGE_COLUMNS",
+                common + "agent_custody.computer.columns._OPERATION_COLUMNS",
+            ),
+            "evidence_rows.py": (common + "agent_custody.computer.columns._RUN_OPERATION_COLUMNS",),
             "challenge_coordination.py": (
                 "branespace.data_layer.sqlite.transactions.native.native_sqlite_connection",
             ),
