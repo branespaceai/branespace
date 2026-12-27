@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from json import dumps
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock
@@ -48,6 +47,7 @@ from tests.support.agents.runs.session_service import (
     create_and_submit,
     managed_session_service,
 )
+from tests.support.extensions.http_plugins import write_manifest
 
 PLUGIN_ID = "ai.branespace.fixture.provider"
 HTTP_ORIGIN = "local.http"
@@ -384,163 +384,95 @@ class PluginCommandAdmissionTests(unittest.TestCase):
         self.assertEqual(plugins.PLUGIN_DISABLE_COMMAND, "kernel.plugins.disable")
         self.assertEqual(plugins.PLUGIN_ACTIVATE_COMMAND, "kernel.plugins.activate")
 
+    def _command_home(self, state: PluginLifecycleState | None = None):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        home = initialized_home(root)
+        events = event_types(home)
+        source = root / "plugin-sources"
+        manifest = source / "fixture.provider" / "plugin.json"
+        write_manifest(
+            manifest,
+            plugin_id=PLUGIN_ID,
+            name="Fixture Provider",
+            entrypoints={"python": "fixture_runtime:Plugin"},
+        )
+        if state is not None:
+            install_lifecycle_record(
+                app_home=home, source_root=source, manifest_path=manifest, state=state
+            )
+        return home, source, events
+
     def test_install_admits_http_origin_through_the_existing_command(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            initialization_events = event_types(app_home)
-            plugin_source_root = root / "plugin-sources"
-            write_manifest(
-                plugin_source_root / "fixture.provider" / "plugin.json",
-                plugin_id=PLUGIN_ID,
-            )
+        app_home, plugin_source_root, initialization_events = self._command_home()
 
-            result = install_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=HTTP_ORIGIN,
-            )
+        result = install_plugin(
+            home=app_home,
+            plugin_id=PLUGIN_ID,
+            plugin_source_roots=(plugin_source_root,),
+            command_origin=HTTP_ORIGIN,
+        )
 
-            self.assertEqual(result.plugin_id, PLUGIN_ID)
-            self.assertEqual(
-                lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.INSTALLED}
-            )
-            self.assertEqual(
-                event_types(app_home), initialization_events + ("kernel.plugin.installed",)
-            )
+        self.assertEqual(result.plugin_id, PLUGIN_ID)
+        self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.INSTALLED})
+        self.assertEqual(
+            event_types(app_home), initialization_events + ("kernel.plugin.installed",)
+        )
 
     def test_enable_admits_http_origin_through_the_existing_command(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            initialization_events = event_types(app_home)
-            plugin_source_root = root / "plugin-sources"
-            manifest_path = write_manifest(
-                plugin_source_root / "fixture.provider" / "plugin.json",
-                plugin_id=PLUGIN_ID,
-            )
-            install_lifecycle_record(
-                app_home=app_home,
-                source_root=plugin_source_root,
-                manifest_path=manifest_path,
-                state=PluginLifecycleState.INSTALLED,
-            )
+        app_home, _, initialization_events = self._command_home(PluginLifecycleState.INSTALLED)
 
-            result = enable_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                command_origin=HTTP_ORIGIN,
-            )
+        result = enable_plugin(
+            home=app_home,
+            plugin_id=PLUGIN_ID,
+            command_origin=HTTP_ORIGIN,
+        )
 
-            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED})
-            self.assertTrue(result.changed)
-            self.assertEqual(
-                event_types(app_home), initialization_events + ("kernel.plugin.enabled",)
-            )
+        self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED})
+        self.assertTrue(result.changed)
+        self.assertEqual(event_types(app_home), initialization_events + ("kernel.plugin.enabled",))
 
     def test_disable_admits_http_origin_through_the_existing_command(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            initialization_events = event_types(app_home)
-            plugin_source_root = root / "plugin-sources"
-            manifest_path = write_manifest(
-                plugin_source_root / "fixture.provider" / "plugin.json",
-                plugin_id=PLUGIN_ID,
-            )
-            install_lifecycle_record(
-                app_home=app_home,
-                source_root=plugin_source_root,
-                manifest_path=manifest_path,
-                state=PluginLifecycleState.ENABLED,
-            )
+        app_home, _, initialization_events = self._command_home(PluginLifecycleState.ENABLED)
 
-            result = disable_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                command_origin=HTTP_ORIGIN,
-            )
+        result = disable_plugin(
+            home=app_home,
+            plugin_id=PLUGIN_ID,
+            command_origin=HTTP_ORIGIN,
+        )
 
-            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.DISABLED})
-            self.assertTrue(result.changed)
-            self.assertEqual(
-                event_types(app_home), initialization_events + ("kernel.plugin.disabled",)
-            )
+        self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.DISABLED})
+        self.assertTrue(result.changed)
+        self.assertEqual(event_types(app_home), initialization_events + ("kernel.plugin.disabled",))
 
     def test_activate_admits_http_origin_through_the_existing_command(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            initialization_events = event_types(app_home)
-            plugin_source_root = root / "plugin-sources"
-            manifest_path = write_manifest(
-                plugin_source_root / "fixture.provider" / "plugin.json",
-                plugin_id=PLUGIN_ID,
-            )
-            install_lifecycle_record(
-                app_home=app_home,
-                source_root=plugin_source_root,
-                manifest_path=manifest_path,
-                state=PluginLifecycleState.ENABLED,
-            )
-            plugin_db_path = app_home / "data" / "plugins" / PLUGIN_ID / "plugin.sqlite3"
+        app_home, plugin_source_root, initialization_events = self._command_home(
+            PluginLifecycleState.ENABLED
+        )
 
-            result = activate_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(plugin_source_root,),
-                command_origin=HTTP_ORIGIN,
-            )
+        plugin_db_path = app_home / "data" / "plugins" / PLUGIN_ID / "plugin.sqlite3"
 
-            self.assertTrue(result.activated)
-            self.assertFalse(plugin_db_path.exists())
-            self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED})
-            self.assertEqual(
-                event_types(app_home),
-                initialization_events + ("kernel.plugin.activation.succeeded",),
-            )
+        result = activate_plugin(
+            home=app_home,
+            plugin_id=PLUGIN_ID,
+            plugin_source_roots=(plugin_source_root,),
+            command_origin=HTTP_ORIGIN,
+        )
+
+        self.assertTrue(result.activated)
+        self.assertFalse(plugin_db_path.exists())
+        self.assertEqual(lifecycle_states(app_home), {PLUGIN_ID: PluginLifecycleState.ENABLED})
+        self.assertEqual(
+            event_types(app_home),
+            initialization_events + ("kernel.plugin.activation.succeeded",),
+        )
 
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
     initialize_selected_core(app_home)
     return app_home
-
-
-def write_manifest(
-    path: Path,
-    *,
-    plugin_id: str,
-    migrations: tuple[str, ...] = (),
-) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        dumps(
-            {
-                "id": plugin_id,
-                "name": "Fixture Provider",
-                "version": "0.1.0",
-                "type": "feature",
-                "entrypoints": {"python": "fixture_runtime:Plugin"},
-                "capabilities": {
-                    "provides": [],
-                    "requires": [],
-                },
-                "brane_types": [],
-                "relation_types": [],
-                "event_types": [],
-                "projections": [],
-                "streams": [],
-                "migrations": list(migrations),
-                "settings_schema": {},
-            }
-        ),
-        encoding="utf-8",
-    )
-    return path
 
 
 def install_lifecycle_record(
@@ -567,13 +499,10 @@ def install_lifecycle_record(
             store.update_state(plugin_id=PLUGIN_ID, state=state)
 
 
-def lifecycle_records(app_home: Path):
-    with closing(connect_database(database_path(app_home))) as connection:
-        return SQLitePluginLifecycleStore(connection).list_records()
-
-
 def lifecycle_states(app_home: Path) -> dict[str, PluginLifecycleState]:
-    return {record.plugin_id: record.state for record in lifecycle_records(app_home)}
+    with closing(connect_database(database_path(app_home))) as connection:
+        records = SQLitePluginLifecycleStore(connection).list_records()
+        return {record.plugin_id: record.state for record in records}
 
 
 def event_types(app_home: Path) -> tuple[str, ...]:
