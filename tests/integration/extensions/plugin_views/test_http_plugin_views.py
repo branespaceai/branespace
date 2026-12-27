@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import unittest
 
-from fastapi.testclient import TestClient
-
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -14,6 +12,7 @@ from branespace.surfaces.http.features.extensions.plugin_views.contracts import 
     PluginViewTypeCatalogProjection,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.http.local_server import LocalHttpTestCase
 
 AUTHORIZATION = {"Authorization": "Bearer plugin-view-test"}
 COORDINATE = {
@@ -33,9 +32,9 @@ ASSET = {
 }
 
 
-class HttpPluginViewTests(unittest.TestCase):
+class HttpPluginViewTests(LocalHttpTestCase):
     def test_catalog_is_authorized_bounded_and_no_store(self) -> None:
-        response = TestClient(_route_app(_Endpoint())).get(
+        response = self.client(_route_app(_Endpoint())).get(
             "/api/v1/plugin-view-types",
             headers=AUTHORIZATION,
         )
@@ -47,7 +46,7 @@ class HttpPluginViewTests(unittest.TestCase):
 
     def test_authority_precedes_private_body_read_and_parse(self) -> None:
         endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint, allowed=False)).post(
+        response = self.client(_route_app(endpoint, allowed=False)).post(
             "/api/v1/plugin-view-assets/read",
             headers=AUTHORIZATION,
             content='{"private-sentinel":',
@@ -60,7 +59,7 @@ class HttpPluginViewTests(unittest.TestCase):
 
     def test_asset_read_is_body_scoped_and_returns_exact_base64(self) -> None:
         endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint)).post(
+        response = self.client(_route_app(endpoint)).post(
             "/api/v1/plugin-view-assets/read",
             headers=AUTHORIZATION,
             json=COORDINATE | ASSET,
@@ -73,21 +72,9 @@ class HttpPluginViewTests(unittest.TestCase):
         self.assertEqual(response.json()["bytes_base64"], "YWJj")
         self.assertEqual(endpoint.asset_calls, [COORDINATE | ASSET])
 
-    def test_zero_byte_coordinate_is_rejected_before_dispatch(self) -> None:
-        endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint)).post(
-            "/api/v1/plugin-view-assets/read",
-            headers=AUTHORIZATION,
-            json=COORDINATE | ASSET | {"size_bytes": 0},
-        )
-
-        self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(endpoint.asset_calls, [])
-
     def test_named_resource_read_returns_identity_and_legacy_response_omits_it(self):
         endpoint = _Endpoint()
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         coordinate = COORDINATE | ASSET | {"asset_role": "data", "resource_id": "mesh"}
         response = client.post(
             "/api/v1/plugin-view-assets/read", headers=AUTHORIZATION, json=coordinate
@@ -109,8 +96,9 @@ class HttpPluginViewTests(unittest.TestCase):
 
     def test_resource_identity_and_asset_size_are_validated_before_dispatch(self):
         endpoint = _Endpoint()
-        client = TestClient(_route_app(endpoint))
+        client = self.client(_route_app(endpoint))
         for change in (
+            {"size_bytes": 0},
             {"asset_role": "data"},
             {"asset_role": "worker", "resource_id": None},
             {"resource_id": "mesh"},
@@ -120,22 +108,29 @@ class HttpPluginViewTests(unittest.TestCase):
             {"asset_role": "style", "size_bytes": 1_048_577},
         ):
             with self.subTest(change=change):
+                endpoint.asset_calls.clear()
                 response = client.post(
                     "/api/v1/plugin-view-assets/read",
                     headers=AUTHORIZATION,
                     json=COORDINATE | ASSET | change,
                 )
                 self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(endpoint.asset_calls, [])
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertEqual(endpoint.asset_calls, [])
 
     def test_asset_not_found_and_catalog_unavailable_are_bounded(self) -> None:
+        endpoint = _Endpoint()
+        client = self.client(_route_app(endpoint))
         for failure, expected_status in (("not_found", 404), ("unavailable", 503)):
             with self.subTest(failure=failure):
-                response = TestClient(_route_app(_Endpoint(failure=failure))).post(
+                endpoint.failure = failure
+                endpoint.asset_calls.clear()
+                response = client.post(
                     "/api/v1/plugin-view-assets/read",
                     headers=AUTHORIZATION,
                     json=COORDINATE | ASSET,
                 )
+                self.assertEqual(endpoint.asset_calls, [COORDINATE | ASSET])
                 self.assertEqual(response.status_code, expected_status, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertNotIn("example.board", response.text)
