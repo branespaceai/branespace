@@ -349,16 +349,18 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             with self.subTest(kind=kind, origin=origin, registry_id=registry_id):
                 discovery = _discovery(origin=origin, registry_id=registry_id)
                 probe = _probe_source(_FakeTransport([_json_response(discovery)]), base_url=origin)
+                transport = _FakeTransport([_json_response(discovery)])
                 with self.assertRaises(PluginRegistrySourceCommandError):
                     _create_source(
                         home,
-                        _FakeTransport([_json_response(discovery)]),
+                        transport,
                         kind=kind,
                         base_url=origin,
                         display_name="Spoofed presentation",
                         expected_registry_id=probe.registry_id,
                         expected_identity_digest=probe.identity_digest,
                     )
+                self.assertEqual(transport.calls, [])
                 self.assertEqual(list_plugin_registry_sources(home=home).sources, ())
                 self.assertEqual(_source_events(home), ())
 

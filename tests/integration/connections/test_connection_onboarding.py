@@ -53,6 +53,7 @@ from tests.support.connections.fixtures import (
     LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
     active_openai_home,
+    connection_rows,
     read_events,
     read_events_after,
 )
@@ -493,6 +494,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
                 self.assertEqual(vault.calls, [])
                 self.assertEqual(read_events_after(app_home, before_sequence), ())
+                self.assertEqual(connection_rows(app_home), ())
                 self.assert_sanitized_exception(context.exception, disallowed=(RAW_SECRET,))
 
     def test_missing_required_secret_and_unknown_requirement_reject_before_mutation(
@@ -525,6 +527,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
                 self.assertEqual(vault.calls, [])
                 self.assertEqual(read_events_after(app_home, before_sequence), ())
+                self.assertEqual(connection_rows(app_home), ())
 
     def test_raw_shaped_explicit_secret_ref_rejects_before_vault_access(
         self,
