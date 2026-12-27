@@ -118,11 +118,12 @@ class SelectedDebuggerContract(SelectedHostFixture):
             self.assertEqual(storage.events.list_events(), before)
         self.assertEqual(len(self.source.requests()), 2)
 
-    def test_prefix_bound_and_other_profile_cannot_disclose_an_outside_model_move(self):
-        self.completed_tool_run()
-        self.debugger_client()
-        (full,) = self.read().json()["runs"]
-        outside = full["rounds"][-1]["move_id"]
+        with self.subTest("prefix and other profile cannot disclose the last move"):
+            self._assert_history_bounds(run["rounds"][-1]["move_id"])
+        with self.subTest("missing private ownership blocks capture access"):
+            self._assert_missing_ownership(run["rounds"][0]["move_id"])
+
+    def _assert_history_bounds(self, outside):
         with patch.object(history, "MAX_DEBUG_MOVES", 1):
             response = self.read()
             self.assertEqual(response.status_code, 200, response.text)
@@ -188,11 +189,7 @@ class SelectedDebuggerContract(SelectedHostFixture):
                 )
         self.assertEqual(len(self.source.requests()), 2)
 
-    def test_missing_private_ownership_withholds_history_before_capture_access(self):
-        self.completed_tool_run()
-        self.debugger_client()
-        (run,) = self.read().json()["runs"]
-        move_id = run["rounds"][0]["move_id"]
+    def _assert_missing_ownership(self, move_id):
         with self.reopen().session() as storage, storage.transaction():
             # Deliberately lose one projection while retaining its canonical
             # facts. The reader must not infer private access from the Profile.
