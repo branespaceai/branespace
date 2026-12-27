@@ -37,6 +37,16 @@ def _prepare_request_payload(*, request: dict[str, object] | None = None) -> dic
     }
 
 
+def _command(
+    payload: object, *, command_origin: str = "local.cli", authority_scope: str = "scope"
+) -> PrepareSupervisedComputerCommand:
+    return PrepareSupervisedComputerCommand(
+        prepare_request_payload=payload,
+        command_origin=command_origin,
+        authority_scope=authority_scope,
+    )
+
+
 class _ProtocolTrap:
     def __init__(self) -> None:
         self.called = False
@@ -125,40 +135,22 @@ class PrepareSupervisedComputerCommandTests(unittest.TestCase):
         )
         for payload in invalid_payloads:
             with self.subTest(payload=payload), self.assertRaises(ValueError):
-                PrepareSupervisedComputerCommand(
-                    prepare_request_payload=payload,
-                    command_origin="local.cli",
-                    authority_scope="scope",
-                )
+                _command(payload)
 
     def test_non_builtin_values_fail_closed_without_caller_protocols(self) -> None:
         top_level_trap = _ProtocolTrap()
         with self.assertRaises(ValueError):
-            PrepareSupervisedComputerCommand(
-                prepare_request_payload=top_level_trap,
-                command_origin="local.cli",
-                authority_scope="scope",
-            )
+            _command(top_level_trap)
         self.assertFalse(top_level_trap.called)
 
         nested_trap = _ProtocolTrap()
         payload = _prepare_request_payload(request={"nested": nested_trap})
         with self.assertRaises(ValueError):
-            PrepareSupervisedComputerCommand(
-                prepare_request_payload=payload,
-                command_origin="local.cli",
-                authority_scope="scope",
-            )
+            _command(payload)
         self.assertFalse(nested_trap.called)
 
         with self.assertRaises(ValueError):
-            PrepareSupervisedComputerCommand(
-                prepare_request_payload=_prepare_request_payload(
-                    request={"nested": _ListTrap(["secret"])}
-                ),
-                command_origin="local.cli",
-                authority_scope="scope",
-            )
+            _command(_prepare_request_payload(request={"nested": _ListTrap(["secret"])}))
 
     def test_cyclic_over_depth_and_noncanonical_trees_fail_closed(self) -> None:
         cyclic: dict[str, object] = {}
@@ -177,11 +169,7 @@ class PrepareSupervisedComputerCommandTests(unittest.TestCase):
         for request in invalid_requests:
             assert isinstance(request, dict)
             with self.subTest(request_type=type(request)), self.assertRaises(ValueError):
-                PrepareSupervisedComputerCommand(
-                    prepare_request_payload=_prepare_request_payload(request=request),
-                    command_origin="local.cli",
-                    authority_scope="scope",
-                )
+                _command(_prepare_request_payload(request=request))
 
     def test_canonical_prepare_request_byte_limit_is_exact(self) -> None:
         seed = _prepare_request_payload(request={"padding": ""})
@@ -193,11 +181,7 @@ class PrepareSupervisedComputerCommandTests(unittest.TestCase):
             len(canonical_json_bytes(exact)),
             COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES,
         )
-        accepted = PrepareSupervisedComputerCommand(
-            prepare_request_payload=exact,
-            command_origin="local.http",
-            authority_scope="scope",
-        )
+        accepted = _command(exact, command_origin="local.http")
         self.assertEqual(
             len(canonical_json_bytes(accepted.prepare_request_payload)),
             COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES,
@@ -213,52 +197,33 @@ class PrepareSupervisedComputerCommandTests(unittest.TestCase):
             COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES + 1,
         )
         with self.assertRaises(ValueError):
-            PrepareSupervisedComputerCommand(
-                prepare_request_payload=oversized,
-                command_origin="local.http",
-                authority_scope="scope",
-            )
+            _command(oversized, command_origin="local.http")
 
         with self.assertRaises(ValueError):
-            PrepareSupervisedComputerCommand(
-                prepare_request_payload=_prepare_request_payload(request={"wide": [None] * 40_000}),
+            _command(
+                _prepare_request_payload(request={"wide": [None] * 40_000}),
                 command_origin="local.http",
-                authority_scope="scope",
             )
 
     def test_origin_and_authority_scope_are_exact_and_bounded(self) -> None:
         for origin in ("local.cli", "local.http"):
-            command = PrepareSupervisedComputerCommand(
-                prepare_request_payload=_prepare_request_payload(),
-                command_origin=origin,
-                authority_scope="tenant:e\u0301",
+            command = _command(
+                _prepare_request_payload(), command_origin=origin, authority_scope="tenant:e\u0301"
             )
             self.assertEqual(command.command_origin, origin)
             self.assertEqual(command.authority_scope, "tenant:e\u0301")
 
         for origin in ("plugin", "LOCAL.CLI", "", None):
             with self.subTest(origin=origin), self.assertRaises(ValueError):
-                PrepareSupervisedComputerCommand(
-                    prepare_request_payload=_prepare_request_payload(),
-                    command_origin=origin,  # type: ignore[arg-type]
-                    authority_scope="scope",
-                )
+                _command(_prepare_request_payload(), command_origin=origin)  # type: ignore[arg-type]
 
         for scope in ("", " padded", "padded ", "nul\x00scope", "x" * 8_193, "\ud800"):
             with self.subTest(scope=ascii(scope[:20])), self.assertRaises(ValueError):
-                PrepareSupervisedComputerCommand(
-                    prepare_request_payload=_prepare_request_payload(),
-                    command_origin="local.cli",
-                    authority_scope=scope,
-                )
+                _command(_prepare_request_payload(), authority_scope=scope)
 
         exact_utf8_boundary = "é" * 4_096
         self.assertEqual(len(exact_utf8_boundary.encode("utf-8")), 8_192)
-        command = PrepareSupervisedComputerCommand(
-            prepare_request_payload=_prepare_request_payload(),
-            command_origin="local.cli",
-            authority_scope=exact_utf8_boundary,
-        )
+        command = _command(_prepare_request_payload(), authority_scope=exact_utf8_boundary)
         self.assertEqual(command.authority_scope, exact_utf8_boundary)
 
     def test_command_api_cannot_accept_binding_or_authority_internals(self) -> None:
