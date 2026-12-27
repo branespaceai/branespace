@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
@@ -29,6 +30,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     MODEL_EMBEDDING_STARTED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.support.models import embedding_provider
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_MODEL_ID,
@@ -37,6 +39,21 @@ from tests.support.models.embedding_provider import (
     build_model_embedding_fixture,
 )
 from tests.support.models.event_command_faults import canonical_event_fault
+
+
+def executable_embedding_caller():
+    write_caller = embedding_provider._write_caller_plugin
+
+    def executable(source):
+        path = write_caller(source)
+        manifest = json.loads(path.read_text())
+        manifest["entrypoints"] = {"python": "runtime:register"}
+        manifest["runtime_artifacts"] = ["runtime.py"]
+        path.write_text(json.dumps(manifest))
+        (path.parent / "runtime.py").write_text("def register(context):\n    pass\n")
+        return path
+
+    return patch.object(embedding_provider, "_write_caller_plugin", executable)
 
 
 @contextmanager

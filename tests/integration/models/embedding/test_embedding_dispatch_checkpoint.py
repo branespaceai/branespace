@@ -4,7 +4,7 @@ import asyncio
 import json
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -36,6 +36,7 @@ from tests.support.models import embedding_provider as fixture_module
 from tests.support.models.embedding_invocations import (
     _child,
     embedding_event_types,
+    executable_embedding_caller,
     grant_embedding_authority,
     revoke_embedding_authority,
 )
@@ -157,7 +158,6 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        write_caller = fixture_module._write_caller_plugin
         write_provider = fixture_module._write_provider_plugin
         provider_source = fixture_module._provider_runtime_source
         self.model_revision_path = Path(temporary.name) / "model-revision.txt"
@@ -184,17 +184,8 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
                 f"else {fixture_module.FIXTURE_REVISION_ID!r})",
             )
 
-        def executable_caller(root):
-            path = write_caller(root)
-            payload = json.loads(path.read_text())
-            payload["entrypoints"] = {"python": "runtime:register"}
-            payload["runtime_artifacts"] = ["runtime.py"]
-            path.write_text(json.dumps(payload))
-            (path.parent / "runtime.py").write_text("def register(context):\n    pass\n")
-            return path
-
         with (
-            patch.object(fixture_module, "_write_caller_plugin", executable_caller),
+            executable_embedding_caller(),
             patch.object(fixture_module, "_write_provider_plugin", configurable_provider),
             patch.object(fixture_module, "_provider_runtime_source", mutable_remote_model),
         ):
@@ -555,18 +546,7 @@ class MultimodalParentFallbackTests(unittest.TestCase):
         from tests.support.models.embedding_invocations import all_events
 
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        write_caller = fixture_module._write_caller_plugin
-
-        def executable_caller(root):
-            path = write_caller(root)
-            manifest = json.loads(path.read_text())
-            manifest["entrypoints"] = {"python": "runtime:register"}
-            manifest["runtime_artifacts"] = ["runtime.py"]
-            path.write_text(json.dumps(manifest))
-            (path.parent / "runtime.py").write_text("def register(context):\n    pass\n")
-            return path
-
-        with patch.object(fixture_module, "_write_caller_plugin", executable_caller):
+        with executable_embedding_caller():
             fixture = build_multimodal_fixture(directory)
         child = resolve_child(fixture)
         grant_child(fixture, child)
@@ -659,24 +639,9 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
         from tests.support.models.embedding_invocations import all_events
 
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        write_caller = fixture_module._write_caller_plugin
-
-        def executable_caller(source):
-            path = write_caller(source)
-            manifest = json.loads(path.read_text())
-            manifest["entrypoints"] = {"python": "runtime:register"}
-            manifest["runtime_artifacts"] = ["runtime.py"]
-            path.write_text(json.dumps(manifest))
-            (path.parent / "runtime.py").write_text("def register(context):\n    pass\n")
-            return path
-
         mounted = None
         if route.startswith("multimodal"):
-            with patch.object(
-                fixture_module,
-                "_write_caller_plugin",
-                executable_caller if route == "multimodal_mounted" else write_caller,
-            ):
+            with executable_embedding_caller() if route == "multimodal_mounted" else nullcontext():
                 fixture = build_multimodal_fixture(root)
             child = resolve_child(fixture)
             grant_child(fixture, child)

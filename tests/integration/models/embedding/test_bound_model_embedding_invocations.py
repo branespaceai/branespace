@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
@@ -53,13 +52,13 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
 )
-from tests.support.models import embedding_provider as fixture_module
 from tests.support.models.embedding_invocations import (
     _child,
     _invoke,
     all_events,
     embedding_case,
     embedding_event_types,
+    executable_embedding_caller,
     forbidden_payload_key_present,
     grant_embedding_authority,
     granted_embedding,
@@ -150,20 +149,9 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertIsNone(captured.records[0].exc_info)
 
     def test_published_child_loads_once_and_observes_caller_changeback_and_grants(self):
-        write_caller = fixture_module._write_caller_plugin
-
-        def executable_caller(root):
-            path = write_caller(root)
-            payload = json.loads(path.read_text())
-            payload["entrypoints"] = {"python": "runtime:register"}
-            payload["runtime_artifacts"] = ["runtime.py"]
-            path.write_text(json.dumps(payload))
-            (path.parent / "runtime.py").write_text("def register(context):\n    pass\n")
-            return path
-
         for change in ("none", "revoke", "changeback"):
             with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
-                with patch.object(fixture_module, "_write_caller_plugin", executable_caller):
+                with executable_embedding_caller():
                     fixture = build_model_embedding_fixture(Path(directory))
                 grant_embedding_authority(fixture)
                 child = _child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE)
