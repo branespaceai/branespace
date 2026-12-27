@@ -283,6 +283,24 @@ def write_inert_caller(plugin_dir: Path, plugin_id: str, capability_name: str) -
     return plugin_dir / "plugin.json"
 
 
+def mismatched_provider_home(root: Path, *, with_caller: bool) -> tuple[Path, Path]:
+    home = initialized_home(root)
+    source = root / "plugins"
+    write_provider_fixture(source, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
+    write_provider_fixture(
+        source,
+        BROWSER_PROVIDER_PLUGIN_ID,
+        BROWSER_PROVIDER_ID,
+        capability_name=BROWSER_CAPABILITY_NAME,
+    )
+    plugins: tuple[str, ...] = (HIGH_PROVIDER_PLUGIN_ID, BROWSER_PROVIDER_PLUGIN_ID)
+    if with_caller:
+        write_caller_fixture(source)
+        plugins += (HIGH_CALLER_PLUGIN_ID,)
+    activate_capability_fixtures(home, source, plugins)
+    return home, source
+
+
 def broken_runtime_home(root: Path) -> tuple[Path, Path]:
     home = initialized_home(root)
     source_root = root / "plugins"

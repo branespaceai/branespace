@@ -11,9 +11,7 @@ from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteValidationError,
 )
 from tests.support.capabilities.admission import (
-    BROWSER_CAPABILITY_NAME,
     BROWSER_PROVIDER_ID,
-    BROWSER_PROVIDER_PLUGIN_ID,
     CAPABILITY_NAME,
     EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT,
     HIGH_CAPABILITY_NAME,
@@ -26,14 +24,16 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
+    activate_capability_fixtures,
     activate_diagnostic_providers,
     broken_runtime_home,
     event_types,
     lifecycle_states,
+    mismatched_provider_home,
     single_probe_home,
     write_provider_fixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_once, write_manifest
+from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import initialized_home
 
 
@@ -50,8 +50,9 @@ def _provider_pair(
     source = root / "plugins"
     write_provider_fixture(source, HIGH_PROVIDER_PLUGIN_ID, first_id)
     write_provider_fixture(source, SECOND_HIGH_PROVIDER_PLUGIN_ID, second_id)
-    install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, source)
-    install_enable_activate_once(app_home, SECOND_HIGH_PROVIDER_PLUGIN_ID, source)
+    activate_capability_fixtures(
+        app_home, source, (HIGH_PROVIDER_PLUGIN_ID, SECOND_HIGH_PROVIDER_PLUGIN_ID)
+    )
     return app_home, source
 
 
@@ -278,7 +279,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
             write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
+            activate_capability_fixtures(app_home, plugin_source_root, (HIGH_PROVIDER_PLUGIN_ID,))
 
             result = inspect_capability_route(
                 home=app_home,
@@ -295,18 +296,7 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
 
     def test_provider_id_for_different_capability_returns_capability_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                BROWSER_PROVIDER_PLUGIN_ID,
-                BROWSER_PROVIDER_ID,
-                capability_name=BROWSER_CAPABILITY_NAME,
-            )
-            install_enable_activate_once(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_once(app_home, BROWSER_PROVIDER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root = mismatched_provider_home(Path(tmpdir), with_caller=False)
 
             result = inspect_capability_route(
                 home=app_home,

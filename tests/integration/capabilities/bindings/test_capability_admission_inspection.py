@@ -29,9 +29,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.governance.permissions import PermissionValidationError
 from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from tests.support.capabilities.admission import (
-    BROWSER_CAPABILITY_NAME,
     BROWSER_PROVIDER_ID,
-    BROWSER_PROVIDER_PLUGIN_ID,
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
     EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT,
@@ -39,7 +37,6 @@ from tests.support.capabilities.admission import (
     HIGH_CALLER_PLUGIN_ID,
     HIGH_CAPABILITY_NAME,
     HIGH_PROVIDER_ID,
-    HIGH_PROVIDER_PLUGIN_ID,
     HIGH_RISK_REASON,
     LOW_RISK_REASON,
     PERMISSION_GATE_CALLER_PLUGIN_ID,
@@ -53,6 +50,7 @@ from tests.support.capabilities.admission import (
     RUNTIME_PROBE_PLUGIN_ID,
     SECOND_HIGH_PROVIDER_ID,
     SECOND_HIGH_PROVIDER_PLUGIN_ID,
+    activate_capability_fixtures,
     activate_diagnostic_providers,
     activate_probe,
     broken_runtime_home,
@@ -63,12 +61,11 @@ from tests.support.capabilities.admission import (
     high_risk_inputs,
     initialized_permission_gate_home,
     lifecycle_states,
+    mismatched_provider_home,
     remove_canonical_grant_projection,
     single_probe_home,
     write_caller_fixture,
-    write_provider_fixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.plugins.lifecycle import write_manifest as _write_manifest
 from tests.support.substrate.home import initialized_home
 
@@ -408,20 +405,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
     def test_provider_capability_mismatch_is_not_routed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_provider_fixture(plugin_source_root, HIGH_PROVIDER_PLUGIN_ID, HIGH_PROVIDER_ID)
-            write_provider_fixture(
-                plugin_source_root,
-                BROWSER_PROVIDER_PLUGIN_ID,
-                BROWSER_PROVIDER_ID,
-                capability_name=BROWSER_CAPABILITY_NAME,
-            )
-            write_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, BROWSER_PROVIDER_PLUGIN_ID, plugin_source_root)
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            app_home, plugin_source_root = mismatched_provider_home(Path(tmpdir), with_caller=True)
 
             result = _inspect(
                 home=app_home,
@@ -542,7 +526,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             provider_ids = activate_diagnostic_providers(
                 app_home, plugin_source_root, total_provider_count
             )
-            install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
+            activate_capability_fixtures(app_home, plugin_source_root, (HIGH_CALLER_PLUGIN_ID,))
 
             result = _inspect(
                 home=app_home,
