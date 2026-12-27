@@ -5,7 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
+from tests.support.capabilities.admission import activate_capability_fixtures
+from tests.support.plugins.lifecycle import initialized_home
 from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
 from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
@@ -66,15 +67,8 @@ def build_model_embedding_fixture(
     )
     caller_manifest_path = _write_caller_plugin(plugin_source_root)
 
-    install_enable_activate_plugin(
-        app_home,
-        FIXTURE_PROVIDER_PLUGIN_ID,
-        plugin_source_root,
-    )
-    install_enable_activate_plugin(
-        app_home,
-        FIXTURE_CALLER_PLUGIN_ID,
-        plugin_source_root,
+    activate_capability_fixtures(
+        app_home, plugin_source_root, (FIXTURE_PROVIDER_PLUGIN_ID, FIXTURE_CALLER_PLUGIN_ID)
     )
     return ModelEmbeddingProviderFixture(
         app_home=app_home,
