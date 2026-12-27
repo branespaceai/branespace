@@ -226,79 +226,52 @@ class UrllibRegistryReadTransportTests(unittest.TestCase):
                 self.assertEqual(len(opener.calls), 1)
 
     def test_prohibited_numeric_and_resolved_destinations_fail_before_network(self) -> None:
-        numeric_urls = (
-            "https://0.0.0.0/api/registry/v1/plugins",
-            "https://169.254.1.2/api/registry/v1/plugins",
-            "https://224.0.0.1/api/registry/v1/plugins",
-            "https://240.0.0.1/api/registry/v1/plugins",
-            "https://[fe80::1]/api/registry/v1/plugins",
-            "https://[ff02::1]/api/registry/v1/plugins",
-            "https://[::ffff:169.254.1.2]/api/registry/v1/plugins",
+        cases = (
+            ("https://0.0.0.0/api/registry/v1/plugins", ()),
+            ("https://169.254.1.2/api/registry/v1/plugins", ()),
+            ("https://224.0.0.1/api/registry/v1/plugins", ()),
+            ("https://240.0.0.1/api/registry/v1/plugins", ()),
+            ("https://[fe80::1]/api/registry/v1/plugins", ()),
+            ("https://[ff02::1]/api/registry/v1/plugins", ()),
+            ("https://[::ffff:169.254.1.2]/api/registry/v1/plugins", ()),
+            ("https://registry.example/path", ("10.0.0.2", "169.254.1.2")),
         )
-        for url in numeric_urls:
+        for url, addresses in cases:
             opener = FakeOpener(FakeResponse(url=url))
-            transport = UrllibRegistryReadTransport(
-                opener=opener,  # type: ignore[arg-type]
-                resolver=FakeResolver(()),
-            )
-            with self.subTest(url=url), self.assertRaises(RegistryTransportError):
-                transport.get(
-                    url,
-                    max_bytes=64,
-                    timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS,
-                )
-            self.assertEqual(opener.calls, [])
-
-        opener = FakeOpener(FakeResponse(url="https://registry.example/path"))
-        transport = UrllibRegistryReadTransport(
-            opener=opener,  # type: ignore[arg-type]
-            resolver=FakeResolver(("10.0.0.2", "169.254.1.2")),
-        )
-        with self.assertRaises(RegistryTransportError):
-            transport.get(
-                "https://registry.example/path",
-                max_bytes=64,
-                timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS,
-            )
-        self.assertEqual(opener.calls, [])
+            resolver = FakeResolver(addresses)
+            transport = UrllibRegistryReadTransport(opener=opener, resolver=resolver)  # type: ignore[arg-type]
+            with self.subTest(url=url):
+                with self.assertRaisesRegex(RegistryTransportError, "prohibited network class"):
+                    transport.get(url, max_bytes=64, timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS)
+                self.assertEqual(opener.calls, [])
+                self.assertEqual(resolver.calls, [("registry.example", 443)] if addresses else [])
 
     def test_response_constraints_are_enforced_without_retry(self) -> None:
         url = "https://registry.example/path"
         cases = (
-            FakeResponse(url=url, status=204),
-            FakeResponse(url="https://evil.example/path"),
-            FakeResponse(url=url, content_type="text/json"),
-            FakeResponse(url=url, content_encoding="gzip"),
-            FakeResponse(url=url, content_length="65"),
-            FakeResponse(url=url, content_length="bad"),
-            FakeResponse(url=url, body=b"a" * 65),
+            ("status", FakeResponse(url=url, status=204), "HTTP status 200"),
+            ("redirect", FakeResponse(url="https://evil.example/path"), "redirects"),
+            ("type", FakeResponse(url=url, content_type="text/json"), "application/json"),
+            ("encoding", FakeResponse(url=url, content_encoding="gzip"), "content encoding"),
+            ("declared size", FakeResponse(url=url, content_length="65"), "body exceeds"),
+            (
+                "invalid length",
+                FakeResponse(url=url, content_length="bad"),
+                "content length is invalid",
+            ),
+            ("actual size", FakeResponse(url=url, body=b"a" * 65), "body exceeds"),
+            ("offline", urllib.error.URLError("offline"), "GET failed"),
         )
-        for response in cases:
-            opener = FakeOpener(response)
+        for label, outcome, reason in cases:
+            opener = FakeOpener(outcome)
             transport = UrllibRegistryReadTransport(
                 opener=opener,  # type: ignore[arg-type]
                 resolver=FakeResolver(("10.0.0.2",)),
             )
-            with self.subTest(response=response), self.assertRaises(RegistryTransportError):
-                transport.get(
-                    url,
-                    max_bytes=64,
-                    timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS,
-                )
-            self.assertEqual(len(opener.calls), 1)
-
-        opener = FakeOpener(urllib.error.URLError("offline"))
-        transport = UrllibRegistryReadTransport(
-            opener=opener,  # type: ignore[arg-type]
-            resolver=FakeResolver(("10.0.0.2",)),
-        )
-        with self.assertRaisesRegex(RegistryTransportError, "GET failed"):
-            transport.get(
-                url,
-                max_bytes=64,
-                timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS,
-            )
-        self.assertEqual(len(opener.calls), 1)
+            with self.subTest(case=label):
+                with self.assertRaisesRegex(RegistryTransportError, reason):
+                    transport.get(url, max_bytes=64, timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS)
+                self.assertEqual(len(opener.calls), 1)
 
 
 if __name__ == "__main__":
