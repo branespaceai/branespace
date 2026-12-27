@@ -38,6 +38,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.substrate.persistence import test_conversation_storage as _storage_fixture
 from tests.integration.substrate.persistence import test_runtime_storage as _runtime_fixture
+from tests.support.substrate.home import initialized_home
 
 PRESET_ID = "preset_11111111111111111111111111111111"
 COMPUTER_SELECTION_ID = "sha256:" + "1" * 64
@@ -136,17 +137,12 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 self.assertEqual(SQLiteEventStore(connection).list_events(), before_events)
 
     def test_baseline_has_separate_family_tables(self) -> None:
-        migrations = tuple(
-            migration for migration in load_migrations() if migration.name == "agent_configuration"
-        )
-        self.assertEqual(len(migrations), 1)
-        self.assertEqual(
-            migrations[0].name,
-            "agent_configuration",
-        )
+        names = [migration.name for migration in load_migrations()]
+        self.assertEqual(names.count("agent_configuration"), 1)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 tables = {
                     row["name"]
@@ -192,12 +188,6 @@ def _replace_research(home, created, display_name, timestamp):
         actor_id=ACTOR_ID,
         clock=clock(timestamp),
     )
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def document_values(

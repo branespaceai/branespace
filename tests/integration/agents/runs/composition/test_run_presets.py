@@ -42,6 +42,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.services.composition_presets.agent_run import (
     AgentRunCompositionPresetService,
 )
+from tests.support.substrate.home import initialized_home
 
 PRESET_ID = "preset_11111111111111111111111111111111"
 REVISION_1 = "rev_11111111111111111111111111111111"
@@ -289,14 +290,12 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 self.assertFalse(connection.in_transaction)
 
     def test_migration_is_discovered_once_with_family_specific_tables(self) -> None:
-        migrations = tuple(
-            migration for migration in load_migrations() if migration.name == "agent_configuration"
-        )
-        self.assertEqual(len(migrations), 1)
-        self.assertEqual(migrations[0].name, "agent_configuration")
+        names = [migration.name for migration in load_migrations()]
+        self.assertEqual(names.count("agent_configuration"), 1)
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 tables = {
                     row["name"]
@@ -319,12 +318,6 @@ class _FailingCreateStore:
 
     def create(self, **_kwargs):
         raise RuntimeError("projection failed")
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
 
 
 def preset_events(connection):
