@@ -29,30 +29,7 @@ class ActivatedPluginContractsTests(unittest.TestCase):
             brane_types=("fixture.chat.message",),
         )
         manifest_path = "/fixture/plugins/chat/plugin.json"
-        records = currently_activated_plugin_manifests(
-            lifecycle_records=(
-                lifecycle_record(
-                    "ai.branespace.fixture.chat",
-                    state=PluginLifecycleState.ENABLED,
-                    manifest_path=manifest_path,
-                ),
-            ),
-            activation_candidates=(
-                ActivationManifestCandidate(
-                    plugin_id="ai.branespace.fixture.chat",
-                    manifest_path=manifest_path,
-                    manifest=manifest,
-                ),
-            ),
-            activation_statuses={
-                "ai.branespace.fixture.chat": activation_status(
-                    "ai.branespace.fixture.chat",
-                    manifest=manifest,
-                    manifest_path=manifest_path,
-                    activated=True,
-                )
-            },
-        )
+        records = _select_enabled(("ai.branespace.fixture.chat", manifest, manifest_path))
 
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].plugin_id, "ai.branespace.fixture.chat")
@@ -67,29 +44,8 @@ class ActivatedPluginContractsTests(unittest.TestCase):
         original_path = "/fixture/plugins/original/plugin.json"
         moved_path = "/fixture/plugins/moved/plugin.json"
 
-        records = currently_activated_plugin_manifests(
-            lifecycle_records=(
-                lifecycle_record(
-                    "ai.branespace.fixture.moved",
-                    state=PluginLifecycleState.ENABLED,
-                    manifest_path=original_path,
-                ),
-            ),
-            activation_candidates=(
-                ActivationManifestCandidate(
-                    plugin_id="ai.branespace.fixture.moved",
-                    manifest_path=moved_path,
-                    manifest=manifest,
-                ),
-            ),
-            activation_statuses={
-                "ai.branespace.fixture.moved": activation_status(
-                    "ai.branespace.fixture.moved",
-                    manifest=manifest,
-                    manifest_path=moved_path,
-                    activated=True,
-                )
-            },
+        records = _select_enabled(
+            ("ai.branespace.fixture.moved", manifest, moved_path), lifecycle_path=original_path
         )
 
         self.assertEqual(records, ())
@@ -211,45 +167,9 @@ class ActivatedPluginContractsTests(unittest.TestCase):
         first = plugin_manifest("ai.branespace.fixture.openai", provides=("model.infer",))
         second = plugin_manifest("ai.branespace.fixture.ollama", provides=("model.infer",))
 
-        records = currently_activated_plugin_manifests(
-            lifecycle_records=(
-                lifecycle_record(
-                    "ai.branespace.fixture.openai",
-                    state=PluginLifecycleState.ENABLED,
-                    manifest_path="/fixture/plugins/openai/plugin.json",
-                ),
-                lifecycle_record(
-                    "ai.branespace.fixture.ollama",
-                    state=PluginLifecycleState.ENABLED,
-                    manifest_path="/fixture/plugins/ollama/plugin.json",
-                ),
-            ),
-            activation_candidates=(
-                ActivationManifestCandidate(
-                    plugin_id="ai.branespace.fixture.openai",
-                    manifest_path="/fixture/plugins/openai/plugin.json",
-                    manifest=first,
-                ),
-                ActivationManifestCandidate(
-                    plugin_id="ai.branespace.fixture.ollama",
-                    manifest_path="/fixture/plugins/ollama/plugin.json",
-                    manifest=second,
-                ),
-            ),
-            activation_statuses={
-                "ai.branespace.fixture.openai": activation_status(
-                    "ai.branespace.fixture.openai",
-                    manifest=first,
-                    manifest_path="/fixture/plugins/openai/plugin.json",
-                    activated=True,
-                ),
-                "ai.branespace.fixture.ollama": activation_status(
-                    "ai.branespace.fixture.ollama",
-                    manifest=second,
-                    manifest_path="/fixture/plugins/ollama/plugin.json",
-                    activated=True,
-                ),
-            },
+        records = _select_enabled(
+            ("ai.branespace.fixture.openai", first, "/fixture/plugins/openai/plugin.json"),
+            ("ai.branespace.fixture.ollama", second, "/fixture/plugins/ollama/plugin.json"),
         )
 
         self.assertEqual(
@@ -264,36 +184,36 @@ class ActivatedPluginContractsTests(unittest.TestCase):
         )
         manifest_path = "/fixture/plugins/provider.openai/plugin.json"
 
-        records = currently_activated_plugin_manifests(
-            lifecycle_records=(
-                lifecycle_record(
-                    "ai.branespace.provider.openai",
-                    state=PluginLifecycleState.ENABLED,
-                    manifest_path=manifest_path,
-                ),
-            ),
-            activation_candidates=(
-                ActivationManifestCandidate(
-                    plugin_id="ai.branespace.provider.openai",
-                    manifest_path=manifest_path,
-                    manifest=manifest,
-                ),
-            ),
-            activation_statuses={
-                "ai.branespace.provider.openai": activation_status(
-                    "ai.branespace.provider.openai",
-                    manifest=manifest,
-                    manifest_path=manifest_path,
-                    activated=True,
-                )
-            },
-        )
+        records = _select_enabled(("ai.branespace.provider.openai", manifest, manifest_path))
 
         self.assertEqual(len(records), 1)
         self.assertEqual(
             records[0].manifest.connection_types[0].id,
             "ai.branespace.provider.openai.connection.account",
         )
+
+
+def _select_enabled(*plugins: tuple[str, PluginManifest, str], lifecycle_path: str | None = None):
+    return currently_activated_plugin_manifests(
+        lifecycle_records=tuple(
+            lifecycle_record(
+                plugin_id,
+                state=PluginLifecycleState.ENABLED,
+                manifest_path=path if lifecycle_path is None else lifecycle_path,
+            )
+            for plugin_id, _, path in plugins
+        ),
+        activation_candidates=tuple(
+            ActivationManifestCandidate(plugin_id=plugin_id, manifest_path=path, manifest=manifest)
+            for plugin_id, manifest, path in plugins
+        ),
+        activation_statuses={
+            plugin_id: activation_status(
+                plugin_id, manifest=manifest, manifest_path=path, activated=True
+            )
+            for plugin_id, manifest, path in plugins
+        },
+    )
 
 
 def lifecycle_record(
