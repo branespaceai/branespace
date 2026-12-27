@@ -127,6 +127,23 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
             **ORIGIN,
         ).record
 
+    def _create_legacy(self, display_name):
+        return self.service.create(
+            preset_id=LEGACY,
+            document=_document_v5(display_name=display_name, selection_digit="b"),
+            timestamp=TIME,
+            **ORIGIN,
+        ).record
+
+    def _replace_preset(self, expected_revision, value):
+        return self.service.replace(
+            preset_id=PRESET,
+            expected_revision=expected_revision,
+            document=value,
+            timestamp=LATER,
+            **ORIGIN,
+        )
+
     def rebuild(self, preset_id=PRESET):
         with self.transactions.transaction() as scope:
             return rebuild_function_tool_preset(
@@ -162,12 +179,9 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
 
     def test_empty_contextual_profile_survives_replace_reopen_and_canonical_rebuild(self):
         created = self.create(document(empty=True))
-        replaced = self.service.replace(
-            preset_id=PRESET,
-            expected_revision=created.revision,
-            document=document(empty=True, execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE),
-            timestamp=LATER,
-            **ORIGIN,
+        replaced = self._replace_preset(
+            created.revision,
+            document(empty=True, execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE),
         ).record
         self.assertEqual(
             [event.payload["execution_profile"] for event in self.events.list_events()],
@@ -211,24 +225,13 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         self.assertEqual(self.rebuild(), created)
 
     def test_complete_replace_can_explicitly_clear_tools_without_changing_legacy_default(self):
-        legacy = self.service.create(
-            preset_id=LEGACY,
-            document=_document_v5(display_name="Default", selection_digit="b"),
-            timestamp=TIME,
-            **ORIGIN,
-        ).record
+        legacy = self._create_legacy("Default")
         self.service.set_default(
             preset_id=LEGACY, expected_revision=legacy.revision, timestamp=TIME, **ORIGIN
         )
         before = self.store.get_default()
         created = self.create()
-        replaced = self.service.replace(
-            preset_id=PRESET,
-            expected_revision=created.revision,
-            document=document(empty=True),
-            timestamp=LATER,
-            **ORIGIN,
-        ).record
+        replaced = self._replace_preset(created.revision, document(empty=True)).record
         self.assertEqual(replaced.document.function_tool_bindings.bindings, ())
         self.assertEqual(
             self.connection.execute(
@@ -249,22 +252,12 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
                 preset_id=PRESET, document=document(), timestamp=TIME, **ORIGIN
             ).changed
         )
-        changed = self.service.replace(
-            preset_id=PRESET,
-            expected_revision=created.revision,
-            document=replace(document(), display_name="Renamed"),
-            timestamp=LATER,
-            **ORIGIN,
+        changed = self._replace_preset(
+            created.revision, replace(document(), display_name="Renamed")
         ).record
         count = len(self.events.list_events())
         with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
-            self.service.replace(
-                preset_id=PRESET,
-                expected_revision=created.revision,
-                document=document(empty=True),
-                timestamp=LATER,
-                **ORIGIN,
-            )
+            self._replace_preset(created.revision, document(empty=True))
         self.assertEqual(self.store.get(PRESET), changed)
         self.assertEqual(len(self.events.list_events()), count)
 
@@ -272,13 +265,7 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         created = self.create()
         self.in_use = True
         with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
-            self.service.replace(
-                preset_id=PRESET,
-                expected_revision=created.revision,
-                document=document(empty=True),
-                timestamp=LATER,
-                **ORIGIN,
-            )
+            self._replace_preset(created.revision, document(empty=True))
         with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
             self.service.delete(
                 preset_id=PRESET, expected_revision=created.revision, timestamp=LATER, **ORIGIN
@@ -292,12 +279,7 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
             preset_id=PRESET, expected_revision=created.revision, timestamp=TIME, **ORIGIN
         )
         self.assertEqual(self.store.get_default().preset_id, PRESET)
-        legacy = self.service.create(
-            preset_id=LEGACY,
-            document=_document_v5(display_name="Old", selection_digit="b"),
-            timestamp=TIME,
-            **ORIGIN,
-        ).record
+        legacy = self._create_legacy("Old")
         with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
             self.service.replace(
                 preset_id=LEGACY,
@@ -324,13 +306,7 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         self.assertEqual(upgraded.preset_id, created.preset_id)
         self.assertEqual(self.store.get_default().preset_revision, upgraded.revision)
         self.assertEqual(self.rebuild(), upgraded)
-        changed = self.service.replace(
-            preset_id=PRESET,
-            expected_revision=upgraded.revision,
-            document=document(empty=True),
-            timestamp=LATER,
-            **ORIGIN,
-        ).record
+        changed = self._replace_preset(upgraded.revision, document(empty=True)).record
         self.assertEqual(self.store.get_default().preset_revision, changed.revision)
         default = self.store.get_default()
         events = self.events.list_events()
@@ -432,12 +408,8 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         created = self.create(
             replace(document(), function_tool_bindings=SavedToolBindingSet((first, second)))
         )
-        changed = self.service.replace(
-            preset_id=PRESET,
-            expected_revision=created.revision,
-            document=replace(created.document, display_name="Exact tools"),
-            timestamp=LATER,
-            **ORIGIN,
+        changed = self._replace_preset(
+            created.revision, replace(created.document, display_name="Exact tools")
         ).record
         rows = self.connection.execute(
             "SELECT preset_revision, ordinal, binding_digest "
@@ -456,12 +428,7 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         self.assertEqual(self.events.list_events(), events)
 
     def test_replay_restores_missing_tombstone_and_preserves_unrelated_default(self):
-        legacy = self.service.create(
-            preset_id=LEGACY,
-            document=_document_v5(display_name="Legacy", selection_digit="b"),
-            timestamp=TIME,
-            **ORIGIN,
-        ).record
+        legacy = self._create_legacy("Legacy")
         self.service.set_default(
             preset_id=LEGACY, expected_revision=legacy.revision, timestamp=TIME, **ORIGIN
         )
@@ -557,24 +524,13 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
                SELECT RAISE(ABORT, 'fixture_binding_failure'); END"""
         )
         with self.assertRaises(sqlite3.IntegrityError):
-            self.service.replace(
-                preset_id=PRESET,
-                expected_revision=created.revision,
-                document=replace(document(), display_name="Fail save"),
-                timestamp=LATER,
-                **ORIGIN,
-            )
+            self._replace_preset(created.revision, replace(document(), display_name="Fail save"))
         self.assertEqual(self.store.get(PRESET), created)
         self.assertEqual(self.events.list_events(), events)
 
     def test_legacy_registry_filters_before_pagination_and_rejects_new_family_mutations(self):
         created = self.create()
-        legacy = self.service.create(
-            preset_id=LEGACY,
-            document=_document_v5(display_name="Old", selection_digit="b"),
-            timestamp=TIME,
-            **ORIGIN,
-        ).record
+        legacy = self._create_legacy("Old")
         old_store = SQLiteSequentialAgentRunCompositionPresetStore(
             self.connection, legacy_only=True
         )
@@ -608,12 +564,7 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
             revision_use=SimpleNamespace(has_nonterminal_for_preset_revision=lambda **_: False),
         )
         created = self.create()
-        legacy = self.service.create(
-            preset_id=LEGACY,
-            document=_document_v5(display_name="Old", selection_digit="b"),
-            timestamp=TIME,
-            **ORIGIN,
-        ).record
+        legacy = self._create_legacy("Old")
         page = list_sequential_agent_run_composition_presets(home=self.home, limit=1)
         self.assertEqual([item.preset_id for item in page.presets], [LEGACY])
         self.assertIsNone(page.next_after_preset_id)
