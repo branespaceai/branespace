@@ -317,39 +317,26 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                     required_plugin_ids=(SCHEDULER_PLUGIN_ID,),
                 )
 
-    def test_concurrent_identical_expansions_publish_once_and_both_succeed(self) -> None:
-        with TemporaryDirectory() as directory, ExitStack() as mounts:
-            home, roots, mounted = _mount(mounts, directory, runtime_with_loaded_plugins(()))
-            candidate = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID)
-            results = _expand_concurrently(home, roots, mounted, candidate)
+    def test_concurrent_expansions_publish_once(self) -> None:
+        for retained, failure in (
+            ((), None),
+            ((INDEPENDENT_TOOL_PLUGIN_ID,), UNRELATED_BROKEN_PLUGIN_ID),
+        ):
+            with (
+                self.subTest(retained=retained, failure=failure),
+                TemporaryDirectory() as directory,
+                ExitStack() as mounts,
+            ):
+                current = runtime_with_loaded_plugins(retained, failed_plugin_id=failure)
+                home, roots, mounted = _mount(mounts, directory, current)
+                ids = (*retained, SCHEDULER_PLUGIN_ID)
+                candidate = runtime_with_loaded_plugins(ids, failed_plugin_id=failure)
+                results = _expand_concurrently(home, roots, mounted, candidate)
 
-            self.assertEqual(sorted(result.changed for result in results), [False, True])
-            self.assertTrue(
-                all(result.loaded_plugin_ids == (SCHEDULER_PLUGIN_ID,) for result in results)
-            )
-            self.assertIs(mounted.loading_result, candidate)
-
-    def test_concurrent_expansion_tolerates_same_unrelated_failure(self) -> None:
-        with TemporaryDirectory() as directory, ExitStack() as mounts:
-            current = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID,), failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID
-            )
-            home, roots, mounted = _mount(mounts, directory, current)
-            candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
-                failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
-            )
-            results = _expand_concurrently(home, roots, mounted, candidate)
-
-            self.assertEqual(sorted(result.changed for result in results), [False, True])
-            self.assertTrue(
-                all(
-                    result.loaded_plugin_ids
-                    == tuple(sorted((INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID)))
-                    for result in results
-                )
-            )
-            self.assertIs(mounted.loading_result, candidate)
+                self.assertEqual(sorted(result.changed for result in results), [False, True])
+                for result in results:
+                    self.assertEqual(result.loaded_plugin_ids, tuple(sorted(ids)))
+                self.assertIs(mounted.loading_result, candidate)
 
     def test_rejects_candidate_that_requires_startup_and_preserves_generation(self) -> None:
         with TemporaryDirectory() as directory, ExitStack() as mounts:
@@ -371,97 +358,59 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             self.assertIs(mounted.loading_result, current)
             self.assertEqual(mounted.runtime_inspection.loaded_plugin_count, 0)
 
-    def test_rejects_replacement_of_already_loaded_artifact(self) -> None:
-        with TemporaryDirectory() as directory, ExitStack() as mounts:
-            current = runtime_with_loaded_plugin(SCHEDULER_PLUGIN_ID, digest_character="a")
-            home, roots, mounted = _mount(mounts, directory, current)
-            candidate = runtime_with_loaded_plugins(
-                (SCHEDULER_PLUGIN_ID, AGENT_PLUGIN_ID),
-                digest_character="b",
-            )
+    def test_retains_unrelated_runtime_when_adding_requested_plugin(self) -> None:
+        retained = (INDEPENDENT_TOOL_PLUGIN_ID,)
+        ids = (*retained, SCHEDULER_PLUGIN_ID)
+        for failure in (None, UNRELATED_BROKEN_PLUGIN_ID):
+            with (
+                self.subTest(failure=failure),
+                TemporaryDirectory() as directory,
+                ExitStack() as mounts,
+            ):
+                current = runtime_with_loaded_plugins(retained, failed_plugin_id=failure)
+                home, roots, mounted = _mount(mounts, directory, current)
+                candidate = runtime_with_loaded_plugins(ids, failed_plugin_id=failure)
+                with patch(LOADER, return_value=candidate) as load:
+                    result = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
 
-            self._assert_rejected(home, roots, mounted, AGENT_PLUGIN_ID, candidate)
+                self.assertTrue(result.changed)
+                self.assertEqual(result.expanded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
+                self.assertIs(mounted.loading_result, candidate)
+                retained_digest = next(
+                    item
+                    for item in candidate.activated_manifest_digests
+                    if item.plugin_id == INDEPENDENT_TOOL_PLUGIN_ID
+                )
+                self.assertEqual(retained_digest, current.activated_manifest_digests[0])
+                load.assert_called_once_with(
+                    review_selection=_require_approved_pre_import_releases,
+                    home=home,
+                    plugin_source_roots=roots,
+                    included_plugin_ids=frozenset(ids),
+                    storage_provider=sentinel.storage,
+                    native_stats_repository=sentinel.statistics,
+                    memory_native_vector_layouts=sentinel.memory_vector_layouts,
+                    expected_history=_PUBLICATION.history,
+                )
 
-            self.assertIs(mounted.loading_result, current)
-
-    def test_retains_exact_unrelated_runtime_while_adding_requested_runtime(self) -> None:
-        with TemporaryDirectory() as directory, ExitStack() as mounts:
-            current = runtime_with_loaded_plugin(INDEPENDENT_TOOL_PLUGIN_ID)
-            home, roots, mounted = _mount(mounts, directory, current)
-            candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
-                digest_character="a",
-            )
-
-            with patch(LOADER, return_value=candidate) as load:
-                result = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
-
-            self.assertTrue(result.changed)
-            self.assertEqual(result.expanded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
-            self.assertIs(mounted.loading_result, candidate)
-            retained = next(
-                identity
-                for identity in candidate.activated_manifest_digests
-                if identity.plugin_id == INDEPENDENT_TOOL_PLUGIN_ID
-            )
-            self.assertEqual(retained, current.activated_manifest_digests[0])
-            load.assert_called_once_with(
-                review_selection=_require_approved_pre_import_releases,
-                home=home,
-                plugin_source_roots=roots,
-                included_plugin_ids=frozenset({INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID}),
-                storage_provider=sentinel.storage,
-                native_stats_repository=sentinel.statistics,
-                memory_native_vector_layouts=sentinel.memory_vector_layouts,
-                expected_history=_PUBLICATION.history,
-            )
-
-    def test_unrelated_failed_plugin_does_not_block_requested_runtime_addition(self) -> None:
-        with TemporaryDirectory() as directory, ExitStack() as mounts:
-            current = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID,), failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID
-            )
-            home, roots, mounted = _mount(mounts, directory, current)
-            candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
-                failed_plugin_id=UNRELATED_BROKEN_PLUGIN_ID,
-            )
-
-            with patch(LOADER, return_value=candidate):
-                result = _expand(home, roots, mounted, SCHEDULER_PLUGIN_ID)
-
-            self.assertTrue(result.changed)
-            self.assertEqual(result.expanded_plugin_ids, (SCHEDULER_PLUGIN_ID,))
-            self.assertIs(mounted.loading_result, candidate)
-
-    def test_rejects_unrequested_runtime_addition(self) -> None:
-        with TemporaryDirectory() as directory, ExitStack() as mounts:
-            current = runtime_with_loaded_plugins(())
-            home, roots, mounted = _mount(mounts, directory, current)
-            candidate = runtime_with_loaded_plugins(
-                (SCHEDULER_PLUGIN_ID, INDEPENDENT_TOOL_PLUGIN_ID),
-                digest_character="a",
-            )
-
-            self._assert_rejected(home, roots, mounted, SCHEDULER_PLUGIN_ID, candidate)
-
-            self.assertIs(mounted.loading_result, current)
-
-    def test_rejects_replacement_of_retained_unrelated_runtime(self) -> None:
-        with TemporaryDirectory() as directory, ExitStack() as mounts:
-            current = runtime_with_loaded_plugin(
-                INDEPENDENT_TOOL_PLUGIN_ID,
-                digest_character="a",
-            )
-            home, roots, mounted = _mount(mounts, directory, current)
-            candidate = runtime_with_loaded_plugins(
-                (INDEPENDENT_TOOL_PLUGIN_ID, SCHEDULER_PLUGIN_ID),
-                digest_character="b",
-            )
-
-            self._assert_rejected(home, roots, mounted, SCHEDULER_PLUGIN_ID, candidate)
-
-            self.assertIs(mounted.loading_result, current)
+    def test_rejects_replacement_or_unrequested_addition(self) -> None:
+        scheduler = SCHEDULER_PLUGIN_ID
+        tool = INDEPENDENT_TOOL_PLUGIN_ID
+        for case, loaded, requested, proposed, digest in (
+            ("replace scheduler", (scheduler,), AGENT_PLUGIN_ID, (scheduler, AGENT_PLUGIN_ID), "b"),
+            ("extra tool", (), scheduler, (scheduler, tool), "a"),
+            ("replace tool", (tool,), scheduler, (tool, scheduler), "b"),
+        ):
+            with (
+                self.subTest(case=case),
+                TemporaryDirectory() as directory,
+                ExitStack() as mounts,
+            ):
+                current = runtime_with_loaded_plugins(loaded, digest_character="a")
+                home, roots, mounted = _mount(mounts, directory, current)
+                candidate = runtime_with_loaded_plugins(proposed, digest_character=digest)
+                self._assert_rejected(home, roots, mounted, requested, candidate)
+                self.assertIs(mounted.loading_result, current)
 
     def test_rejects_contribution_drift_from_retained_unrelated_runtime(self) -> None:
         with TemporaryDirectory() as directory, ExitStack() as mounts:
