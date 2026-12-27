@@ -28,8 +28,8 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.contra
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import (
+    load_and_mount_plugin_runtime,
     load_plugin_runtime_providers,
-    mount_plugin_runtime,
 )
 from branespace.app.services.extensions.runtime.loading import runtime_loading
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
@@ -418,11 +418,8 @@ def _computer_harness():
                 return_value=_host_facts(),
             ),
         ):
-            loading = load_plugin_runtime_providers(
+            mounted = load_and_mount_plugin_runtime(
                 home=base.app_home, plugin_source_roots=(base.source_root,)
-            )
-            mounted = mount_plugin_runtime(
-                home=base.app_home, source_roots=(base.source_root,), loading_result=loading
             )
             try:
                 records = mounted.computer_resources.inspection_records(
@@ -436,7 +433,9 @@ def _computer_harness():
                 )
                 resource = prepare_sequential_run_computer_resource(
                     app_home=base.app_home,
-                    storage_provider=runtime_storage_provider(base.app_home, loading),
+                    storage_provider=runtime_storage_provider(
+                        base.app_home, mounted.loading_result
+                    ),
                     catalog=mounted.computer_resources,
                     prepared_resource=prepared,
                     presenter_id=SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
