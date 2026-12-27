@@ -17,6 +17,11 @@ from branespace.kernel.services.commands import (
 )
 
 
+def _cli_only_policy(command_name: str) -> CommandPolicy:
+    descriptor = CommandDescriptor(name=command_name, allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,))
+    return CommandPolicy(descriptors=(descriptor,))
+
+
 class CommandPolicyTests(unittest.TestCase):
     def test_descriptor_requires_name_and_allowed_origin(self) -> None:
         with self.assertRaisesRegex(CommandValidationError, "command_name"):
@@ -42,14 +47,7 @@ class CommandPolicyTests(unittest.TestCase):
             CommandRequest(command_name="kernel.plugins.install", origin=" local.cli ")
 
     def test_policy_denies_unknown_command(self) -> None:
-        policy = CommandPolicy(
-            descriptors=(
-                CommandDescriptor(
-                    name="kernel.plugins.install",
-                    allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
-                ),
-            )
-        )
+        policy = _cli_only_policy("kernel.plugins.install")
 
         decision = policy.decide(
             CommandRequest(command_name="kernel.plugins.activate", origin=LOCAL_CLI_COMMAND_ORIGIN)
@@ -66,14 +64,7 @@ class CommandPolicyTests(unittest.TestCase):
         )
 
     def test_policy_denies_disallowed_origin(self) -> None:
-        policy = CommandPolicy(
-            descriptors=(
-                CommandDescriptor(
-                    name="kernel.plugins.install",
-                    allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
-                ),
-            )
-        )
+        policy = _cli_only_policy("kernel.plugins.install")
 
         decision = policy.decide(
             CommandRequest(command_name="kernel.plugins.install", origin="local.http")
@@ -88,14 +79,7 @@ class CommandPolicyTests(unittest.TestCase):
         )
 
     def test_local_http_origin_constant_is_valid_but_not_implicitly_allowed(self) -> None:
-        policy = CommandPolicy(
-            descriptors=(
-                CommandDescriptor(
-                    name="kernel.capability_invocations.invoke",
-                    allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
-                ),
-            )
-        )
+        policy = _cli_only_policy("kernel.capability_invocations.invoke")
 
         decision = policy.decide(
             CommandRequest(
@@ -120,14 +104,7 @@ class CommandPolicyTests(unittest.TestCase):
                 origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
         )
-        denied = CommandPolicy(
-            descriptors=(
-                CommandDescriptor(
-                    name="kernel.plugins.install",
-                    allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
-                ),
-            )
-        ).decide(
+        denied = CAPABILITY_INVOCATION_COMMAND_POLICY.decide(
             CommandRequest(
                 command_name="kernel.plugins.install",
                 origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -139,14 +116,7 @@ class CommandPolicyTests(unittest.TestCase):
         self.assertFalse(denied.allowed)
 
     def test_policy_allows_listed_origin(self) -> None:
-        policy = CommandPolicy(
-            descriptors=(
-                CommandDescriptor(
-                    name="kernel.plugins.install",
-                    allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
-                ),
-            )
-        )
+        policy = _cli_only_policy("kernel.plugins.install")
 
         decision = policy.decide(
             CommandRequest(
@@ -160,14 +130,7 @@ class CommandPolicyTests(unittest.TestCase):
         self.assertEqual(decision.reason, "command origin allowed.")
 
     def test_require_allowed_raises_for_denied_command(self) -> None:
-        policy = CommandPolicy(
-            descriptors=(
-                CommandDescriptor(
-                    name="kernel.plugins.install",
-                    allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN,),
-                ),
-            )
-        )
+        policy = _cli_only_policy("kernel.plugins.install")
 
         with self.assertRaisesRegex(
             CommandPolicyDenied,
