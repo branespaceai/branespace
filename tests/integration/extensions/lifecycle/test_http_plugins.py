@@ -582,78 +582,51 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             )
 
     def test_malformed_plugin_runtime_observation_fails_hook_without_event(self) -> None:
-        from branespace.app.services.extensions.runtime import AppLifecycleHookDeliveryState
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            plugin_id = "ai.branespace.fixture.observer"
-            app, app_home, _ = _activated_server(
-                root,
-                plugin_id,
-                "Observer Plugin",
-                _ready_hook("context.record_observation(kind='ready', data=[])"),
-            )
-
-            with TestClient(app) as client:
-                response = client.get("/api/v1/plugins/runtime")
-
-            delivery = app.state.plugin_runtime.app_lifecycle_ready_delivery
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
-            self.assertEqual(delivery.delivered_count, 0)
-            self.assertEqual(delivery.failed_count, 1)
-            self.assertEqual(delivery.hook_results[0].state, AppLifecycleHookDeliveryState.FAILED)
-            self.assertEqual(delivery.hook_results[0].detail, "app lifecycle hook failed.")
-            self.assertEqual(
-                response.json()["app_lifecycle_ready_delivery"]["failed_count"],
-                1,
-            )
-            self.assertEqual(
-                response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["detail"],
-                "app lifecycle hook failed.",
-            )
-            self.assertNotIn("data must be a JSON object", response.text)
+        self._assert_ready_hook_failure(
+            "ai.branespace.fixture.observer",
+            "Observer Plugin",
+            "context.record_observation(kind='ready', data=[])",
+            "data must be a JSON object",
+        )
 
     def test_server_lifespan_records_lifecycle_hook_failure_without_failing_startup(
         self,
     ) -> None:
+        self._assert_ready_hook_failure(
+            "ai.branespace.fixture.failed",
+            "Failed Plugin",
+            "raise RuntimeError('fixture ready failure')",
+            "fixture ready failure",
+        )
+
+    def _assert_ready_hook_failure(self, plugin_id, name, hook, private_detail):
         from branespace.app.services.extensions.runtime import AppLifecycleHookDeliveryState
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            plugin_id = "ai.branespace.fixture.failed"
-            app, _, _ = _activated_server(
-                root,
-                plugin_id,
-                "Failed Plugin",
-                _ready_hook("raise RuntimeError('fixture ready failure')"),
-            )
-
+            app, app_home, _ = _activated_server(Path(tmpdir), plugin_id, name, _ready_hook(hook))
             with TestClient(app) as client:
                 response = client.get("/api/v1/plugins/runtime")
 
+            self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
             delivery = app.state.plugin_runtime.app_lifecycle_ready_delivery
-            self.assertEqual(response.status_code, 200)
             self.assertEqual(delivery.delivered_count, 0)
             self.assertEqual(delivery.failed_count, 1)
+            self.assertEqual(len(delivery.hook_results), 1)
             self.assertEqual(delivery.hook_results[0].state, AppLifecycleHookDeliveryState.FAILED)
             self.assertEqual(delivery.hook_results[0].detail, "app lifecycle hook failed.")
-            self.assertIn("started", response.json())
-            self.assertIn("app_lifecycle_ready_delivery", response.json())
-            self.assertTrue(response.json()["started"])
-            self.assertEqual(
-                response.json()["app_lifecycle_ready_delivery"]["failed_count"],
-                1,
-            )
-            self.assertEqual(
-                response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["state"],
-                "failed",
-            )
-            self.assertEqual(
-                response.json()["app_lifecycle_ready_delivery"]["hook_results"][0]["detail"],
-                "app lifecycle hook failed.",
-            )
-            self.assertNotIn("fixture ready failure", response.text)
+
+            self.assertEqual(response.status_code, 200)
+            body = response.json()
+            self.assertIn("started", body)
+            self.assertIn("app_lifecycle_ready_delivery", body)
+            self.assertTrue(body["started"])
+            reported = body["app_lifecycle_ready_delivery"]
+            self.assertEqual(reported["delivered_count"], 0)
+            self.assertEqual(reported["failed_count"], 1)
+            self.assertEqual(len(reported["hook_results"]), 1)
+            self.assertEqual(reported["hook_results"][0]["state"], "failed")
+            self.assertEqual(reported["hook_results"][0]["detail"], "app lifecycle hook failed.")
+            self.assertNotIn(private_detail, response.text)
 
     def test_plugin_preflight_endpoint_projects_enabled_plugin_readiness(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
