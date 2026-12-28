@@ -69,6 +69,11 @@ from tests.support.capabilities.admission import (
 from tests.support.plugins.lifecycle import write_manifest as _write_manifest
 from tests.support.substrate.home import initialized_home
 
+_GATE_SELECTION = (
+    PERMISSION_GATE_PROVIDER_ID,
+    PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+    PERMISSION_GATE_CAPABILITY_NAME,
+)
 _GATE_INPUTS = dict(
     caller_plugin_id=PERMISSION_GATE_CALLER_PLUGIN_ID,
     capability_name=PERMISSION_GATE_CAPABILITY_NAME,
@@ -167,6 +172,15 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
             self.assertFalse(app_home.exists())
 
+    def _assert_unavailable(self, result) -> None:
+        self.assertFalse(result.admission_available)
+        self.assertEqual(result.admission_state, "unavailable")
+        self.assertIsNone(result.admission_reason)
+        self.assertIsNone(result.route_state)
+        self.assertIsNone(result.route_reason)
+        self.assertIsNone(result.permission_allowed)
+        self.assertIsNone(result.permission_reason)
+
     def test_missing_database_unavailable_without_creating_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -179,16 +193,10 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             self.assertIsNone(result.requested_provider_id)
             self.assertEqual(result.database_error, "Permission persistence is unavailable.")
             self.assertIsNone(result.grant_read_error)
-            self.assertFalse(result.admission_available)
-            self.assertEqual(result.admission_state, "unavailable")
-            self.assertIsNone(result.admission_reason)
-            self.assertIsNone(result.route_state)
-            self.assertIsNone(result.route_reason)
+            self._assert_unavailable(result)
             self.assertEqual(result.provider_count, 0)
             self.assertEqual(result.provider_omitted_count, 0)
             self.assertIsNone(result.selected_provider_id)
-            self.assertIsNone(result.permission_allowed)
-            self.assertIsNone(result.permission_reason)
             self.assertFalse(result.caller_active)
             self.assertFalse(result.caller_declares_capability)
             self.assertEqual(result.providers, ())
@@ -254,72 +262,59 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         self.assertEqual(result.admission_state, "admitted")
         self.assertEqual(result.selected_provider_id, PROVIDER_ID)
 
+    def _assert_high_risk_selection(self, result, selection, *, allowed: bool) -> None:
+        reason = GRANT_MATCHED_REASON if allowed else HIGH_RISK_REASON
+        self.assertTrue(result.admission_available)
+        self.assertEqual(result.admission_state, "admitted" if allowed else "denied")
+        self.assertEqual(result.admission_reason, reason)
+        self.assertEqual(result.route_state, "selected")
+        self.assertEqual(result.route_reason, "explicit provider matched capability.")
+        self.assertEqual(
+            (
+                result.selected_provider_id,
+                result.selected_provider_plugin_id,
+                result.selected_capability_name,
+            ),
+            selection,
+        )
+        self.assertEqual(result.selected_risk_class, "high")
+        self.assertIs(result.permission_allowed, allowed)
+        self.assertEqual(result.permission_reason, reason)
+        self.assertTrue(result.caller_active)
+        self.assertTrue(result.caller_declares_capability)
+
     def test_repo_local_permission_gate_probe_denies_before_grant_then_admits_after_cli_grant(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_permission_gate_home(tmpdir)
-
             denied = _inspect(app_home, **_GATE_INPUTS)
-
-            self.assertTrue(denied.admission_available)
-            self.assertEqual(denied.admission_state, "denied")
-            self.assertEqual(denied.admission_reason, HIGH_RISK_REASON)
-            self.assertEqual(denied.route_state, "selected")
-            self.assertEqual(denied.route_reason, "explicit provider matched capability.")
-            self.assertEqual(denied.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
-            self.assertEqual(
-                denied.selected_provider_plugin_id,
-                PERMISSION_GATE_PROVIDER_PLUGIN_ID,
-            )
-            self.assertEqual(denied.selected_capability_name, PERMISSION_GATE_CAPABILITY_NAME)
-            self.assertEqual(denied.selected_risk_class, "high")
-            self.assertFalse(denied.permission_allowed)
-            self.assertEqual(denied.permission_reason, HIGH_RISK_REASON)
-            self.assertTrue(denied.caller_active)
-            self.assertTrue(denied.caller_declares_capability)
+            self._assert_high_risk_selection(denied, _GATE_SELECTION, allowed=False)
 
             grant_permission_gate(app_home)
 
             admitted = _inspect(app_home, **_GATE_INPUTS)
-
-            self.assertTrue(admitted.admission_available)
-            self.assertEqual(admitted.admission_state, "admitted")
-            self.assertEqual(admitted.admission_reason, GRANT_MATCHED_REASON)
-            self.assertEqual(admitted.route_state, "selected")
-            self.assertEqual(admitted.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
-            self.assertEqual(
-                admitted.selected_provider_plugin_id,
-                PERMISSION_GATE_PROVIDER_PLUGIN_ID,
-            )
-            self.assertEqual(admitted.selected_capability_name, PERMISSION_GATE_CAPABILITY_NAME)
-            self.assertEqual(admitted.selected_risk_class, "high")
-            self.assertTrue(admitted.permission_allowed)
-            self.assertEqual(admitted.permission_reason, GRANT_MATCHED_REASON)
+            self._assert_high_risk_selection(admitted, _GATE_SELECTION, allowed=True)
 
     def test_repo_local_permission_gate_probe_denies_after_revoked_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_permission_gate_home(tmpdir)
             grant_and_revoke_permission_gate(app_home)
-
             result = _inspect(app_home, **_GATE_INPUTS)
+            self._assert_high_risk_selection(result, _GATE_SELECTION, allowed=False)
 
-            self.assertTrue(result.admission_available)
-            self.assertEqual(result.admission_state, "denied")
-            self.assertEqual(result.admission_reason, HIGH_RISK_REASON)
-            self.assertEqual(result.route_state, "selected")
-            self.assertEqual(result.route_reason, "explicit provider matched capability.")
-            self.assertEqual(result.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
-            self.assertEqual(
-                result.selected_provider_plugin_id,
-                PERMISSION_GATE_PROVIDER_PLUGIN_ID,
-            )
-            self.assertEqual(result.selected_capability_name, PERMISSION_GATE_CAPABILITY_NAME)
-            self.assertEqual(result.selected_risk_class, "high")
-            self.assertFalse(result.permission_allowed)
-            self.assertEqual(result.permission_reason, HIGH_RISK_REASON)
-            self.assertTrue(result.caller_active)
-            self.assertTrue(result.caller_declares_capability)
+    def _assert_not_routed(self, result, state: str, reason: str, *, providers: int) -> None:
+        self.assertTrue(result.admission_available)
+        self.assertEqual(result.admission_state, "not_routed")
+        self.assertEqual(result.route_state, state)
+        self.assertEqual(result.route_reason, reason)
+        self.assertEqual(result.admission_reason, f"route {state} ({reason})")
+        self.assertEqual(result.provider_count, providers)
+        self.assertIsNone(result.selected_provider_id)
+        self.assertIsNone(result.permission_allowed)
+        self.assertIsNone(result.permission_reason)
+        self.assertTrue(result.caller_active)
+        self.assertTrue(result.caller_declares_capability)
 
     def test_multiple_providers_without_explicit_provider_are_not_routed_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -327,20 +322,9 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
             result = _inspect(**inputs)
 
-            self.assertTrue(result.admission_available)
-            self.assertEqual(result.admission_state, "not_routed")
-            self.assertEqual(
-                result.admission_reason,
-                "route ambiguous (capability has multiple active providers.)",
+            self._assert_not_routed(
+                result, "ambiguous", "capability has multiple active providers.", providers=2
             )
-            self.assertEqual(result.route_state, "ambiguous")
-            self.assertEqual(result.route_reason, "capability has multiple active providers.")
-            self.assertEqual(result.provider_count, 2)
-            self.assertIsNone(result.selected_provider_id)
-            self.assertIsNone(result.permission_allowed)
-            self.assertIsNone(result.permission_reason)
-            self.assertTrue(result.caller_active)
-            self.assertTrue(result.caller_declares_capability)
             self.assertEqual(
                 tuple(provider.provider_id for provider in result.providers),
                 (HIGH_PROVIDER_ID, SECOND_HIGH_PROVIDER_ID),
@@ -352,21 +336,13 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             inputs = high_risk_inputs(initialized_home(Path(tmpdir)), second_provider=True)
 
-            denied = _inspect(**inputs, provider_id=SECOND_HIGH_PROVIDER_ID)
-
-            self.assertTrue(denied.admission_available)
-            self.assertEqual(denied.admission_state, "denied")
-            self.assertEqual(denied.admission_reason, HIGH_RISK_REASON)
-            self.assertEqual(denied.route_state, "selected")
-            self.assertEqual(denied.route_reason, "explicit provider matched capability.")
-            self.assertEqual(denied.selected_provider_id, SECOND_HIGH_PROVIDER_ID)
-            self.assertEqual(
-                denied.selected_provider_plugin_id,
+            selection = (
+                SECOND_HIGH_PROVIDER_ID,
                 SECOND_HIGH_PROVIDER_PLUGIN_ID,
+                HIGH_CAPABILITY_NAME,
             )
-            self.assertEqual(denied.selected_risk_class, "high")
-            self.assertFalse(denied.permission_allowed)
-            self.assertEqual(denied.permission_reason, HIGH_RISK_REASON)
+            denied = _inspect(**inputs, provider_id=SECOND_HIGH_PROVIDER_ID)
+            self._assert_high_risk_selection(denied, selection, allowed=False)
 
             grant_permission(
                 home=inputs["home"],
@@ -378,12 +354,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
             admitted = _inspect(**inputs, provider_id=SECOND_HIGH_PROVIDER_ID)
 
-            self.assertTrue(admitted.admission_available)
-            self.assertEqual(admitted.admission_state, "admitted")
-            self.assertEqual(admitted.admission_reason, GRANT_MATCHED_REASON)
-            self.assertTrue(admitted.permission_allowed)
-            self.assertEqual(admitted.permission_reason, GRANT_MATCHED_REASON)
-            self.assertEqual(admitted.selected_provider_id, SECOND_HIGH_PROVIDER_ID)
+            self._assert_high_risk_selection(admitted, selection, allowed=True)
 
     def test_unknown_provider_id_is_not_routed_invalid_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -391,17 +362,9 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
             result = _inspect(**inputs, provider_id="ai.branespace.fixture.missing.default")
 
-            self.assertTrue(result.admission_available)
-            self.assertEqual(result.admission_state, "not_routed")
-            self.assertEqual(result.route_state, "invalid_provider")
-            self.assertEqual(result.route_reason, "requested provider is not active.")
-            self.assertEqual(
-                result.admission_reason,
-                "route invalid_provider (requested provider is not active.)",
+            self._assert_not_routed(
+                result, "invalid_provider", "requested provider is not active.", providers=1
             )
-            self.assertEqual(result.provider_count, 1)
-            self.assertIsNone(result.selected_provider_id)
-            self.assertIsNone(result.permission_allowed)
 
     def test_provider_capability_mismatch_is_not_routed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -415,21 +378,12 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
-            self.assertTrue(result.admission_available)
-            self.assertEqual(result.admission_state, "not_routed")
-            self.assertEqual(result.route_state, "capability_mismatch")
-            self.assertEqual(
-                result.route_reason,
+            self._assert_not_routed(
+                result,
+                "capability_mismatch",
                 "requested provider does not provide requested capability.",
+                providers=1,
             )
-            self.assertEqual(
-                result.admission_reason,
-                "route capability_mismatch "
-                "(requested provider does not provide requested capability.)",
-            )
-            self.assertEqual(result.provider_count, 1)
-            self.assertIsNone(result.selected_provider_id)
-            self.assertIsNone(result.permission_allowed)
 
     def test_source_discovery_error_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -439,16 +393,11 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
             result = _inspect(app_home, plugin_source_roots=(missing_source_root,))
 
-            self.assertFalse(result.admission_available)
-            self.assertEqual(result.admission_state, "unavailable")
-            self.assertIsNone(result.admission_reason)
-            self.assertIsNone(result.route_state)
-            self.assertIsNone(result.route_reason)
+            self._assert_unavailable(result)
             self.assertEqual(result.source_error_count, 1)
             self.assertEqual(result.source_conflict_count, 0)
             self.assertEqual(result.provider_count, 0)
             self.assertEqual(result.providers, ())
-            self.assertIsNone(result.permission_allowed)
 
     def test_source_conflict_is_unavailable(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -467,11 +416,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
             result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
 
-            self.assertFalse(result.admission_available)
-            self.assertEqual(result.admission_state, "unavailable")
-            self.assertIsNone(result.admission_reason)
-            self.assertIsNone(result.route_state)
-            self.assertIsNone(result.route_reason)
+            self._assert_unavailable(result)
             self.assertEqual(result.source_error_count, 0)
             self.assertEqual(result.source_conflict_count, 1)
             self.assertEqual(result.provider_count, 0)
@@ -483,12 +428,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
             result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
 
-            self.assertFalse(result.admission_available)
-            self.assertEqual(result.admission_state, "unavailable")
-            self.assertIsNone(result.admission_reason)
-            self.assertIsNone(result.route_state)
-            self.assertIsNone(result.route_reason)
-            self.assertIsNone(result.permission_allowed)
+            self._assert_unavailable(result)
             self.assertEqual(result.runtime_failed_import_count, 1)
             self.assertEqual(result.runtime_failed_entrypoint_count, 0)
             self.assertEqual(result.runtime_failed_provider_validation_count, 0)
@@ -505,16 +445,12 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
 
             result = _inspect(app_home)
 
-            self.assertFalse(result.admission_available)
-            self.assertEqual(result.admission_state, "unavailable")
+            self._assert_unavailable(result)
             self.assertIsNotNone(result.grant_read_error)
             self.assertEqual(
                 result.grant_read_error,
                 "Permission grants contradict canonical authority or are unavailable.",
             )
-            self.assertIsNone(result.route_state)
-            self.assertIsNone(result.route_reason)
-            self.assertIsNone(result.permission_allowed)
 
     def test_provider_diagnostics_cap_at_50_with_omitted_count(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -535,12 +471,12 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
-            self.assertTrue(result.admission_available)
-            self.assertEqual(result.admission_state, "not_routed")
-            self.assertEqual(result.route_state, "ambiguous")
-            self.assertTrue(result.caller_active)
-            self.assertTrue(result.caller_declares_capability)
-            self.assertEqual(result.provider_count, total_provider_count)
+            self._assert_not_routed(
+                result,
+                "ambiguous",
+                "capability has multiple active providers.",
+                providers=total_provider_count,
+            )
             self.assertEqual(len(result.providers), EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT)
             self.assertEqual(result.provider_omitted_count, 5)
             self.assertEqual(
