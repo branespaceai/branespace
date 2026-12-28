@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import MappingProxyType
 from unittest.mock import patch
@@ -27,6 +28,7 @@ from branespace.app.services.construction_flows.exact_subject_operation import (
 from branespace.app.services.construction_flows.exact_subjects import (
     ExactConstructionSubjectDisposition,
     ExactConstructionSubjectRequest,
+    ExactConstructionSubjectResult,
 )
 from branespace.app.services.extensions.runtime.loading import queries as plugin_runtime_queries
 from branespace.kernel.domain.construction_flows.primitives import (
@@ -237,15 +239,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                     result = self._construct_metadata(f"Reject {label} drift before reveal")
 
                 self.assertTrue(triggered())
-                self.assertIs(
-                    result.disposition,
-                    ExactConstructionSubjectDisposition.WITHHELD,
-                )
-                self.assertIsNone(result.subject)
-                self.assertIs(
-                    result.withhold_reason,
-                    ConstructionWithholdReason.OPERATOR_UNCERTAIN,
-                )
+                self._assert_withheld(result, ConstructionWithholdReason.OPERATOR_UNCERTAIN)
                 self.assertEqual(
                     construction_operator_call_count(self.fixture, METADATA_PROVIDER_ID),
                     before_calls,
@@ -300,12 +294,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
             result = self._construct_metadata("Never release after post-operator evidence drift")
 
         self.assertTrue(triggered())
-        self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
-        self.assertIsNone(result.subject)
-        self.assertIs(
-            result.withhold_reason,
-            ConstructionWithholdReason.GATE_IDENTITY_DRIFT,
-        )
+        self._assert_withheld(result, ConstructionWithholdReason.GATE_IDENTITY_DRIFT)
         self.assertEqual(
             construction_operator_call_count(self.fixture, METADATA_PROVIDER_ID),
             before_calls + 1,
@@ -441,182 +430,128 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
         self.assertEqual(self._call_counts(), before_calls)
         self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
 
-    def test_invalid_source_is_withheld_without_handler_or_fallback(self) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
+    @contextmanager
+    def _expect_no_writes(self, *, metadata_calls: int = 0):
+        before = durable_snapshot(self.fixture.app_home)
+        metadata, geometry, external = self._call_counts()
+        yield
+        self.assertEqual(self._call_counts(), (metadata + metadata_calls, geometry, external))
+        self.assertEqual(durable_snapshot(self.fixture.app_home), before)
 
-        result = self._construct_metadata(
-            "Must not escape", classification="not-declared-by-the-contract"
-        )
-
+    def _assert_withheld(
+        self, result: ExactConstructionSubjectResult, reason: ConstructionWithholdReason
+    ) -> None:
         self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
         self.assertIsNone(result.subject)
-        self.assertIs(result.withhold_reason, ConstructionWithholdReason.SOURCE_INVALID)
-        self.assertEqual(self._call_counts(), before_calls)
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
+        self.assertIs(result.withhold_reason, reason)
+        self.assertNotIn("canary", str(result.to_payload()))
+
+    def test_invalid_source_is_withheld_without_handler_or_fallback(self) -> None:
+        with self._expect_no_writes():
+            result = self._construct_metadata(
+                "Must not escape", classification="not-declared-by-the-contract"
+            )
+            self._assert_withheld(result, ConstructionWithholdReason.SOURCE_INVALID)
 
     def test_cross_subject_and_frontend_only_selection_are_inapplicable_pre_x0(
         self,
     ) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
+        with self._expect_no_writes():
+            for provider_id in (GEOMETRY_PROVIDER_ID, FRONTEND_PLUGIN_ID):
+                with self.subTest(provider_id=provider_id):
+                    result = self._construct_metadata(
+                        "Must not reach an unbound participant", provider_ids=(provider_id,)
+                    )
+                    self.assertIs(
+                        result.disposition, ExactConstructionSubjectDisposition.INAPPLICABLE
+                    )
+                    self.assertIsNone(result.subject)
+                    self.assertIsNone(result.withhold_reason)
 
-        for provider_id in (GEOMETRY_PROVIDER_ID, FRONTEND_PLUGIN_ID):
-            with self.subTest(provider_id=provider_id):
-                result = self._construct_metadata(
-                    "Must not reach an unbound participant", provider_ids=(provider_id,)
-                )
-                self.assertIs(
-                    result.disposition,
-                    ExactConstructionSubjectDisposition.INAPPLICABLE,
-                )
-                self.assertIsNone(result.subject)
-                self.assertIsNone(result.withhold_reason)
-
-        self.assertEqual(self._call_counts(), before_calls)
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
+    def _assert_handler_failures(self, title: str, cases) -> None:
+        with self._expect_no_writes():
+            _reset_adversarial_handler_calls()
+            for handler, reason in cases:
+                with (
+                    self.subTest(handler=handler.__name__, reason=reason),
+                    _replace_runtime_handler(self.fixture, METADATA_PROVIDER_ID, handler),
+                ):
+                    self._assert_withheld(self._construct_metadata(title), reason)
+            self.assertEqual(_adversarial_handler_call_count(), len(cases))
 
     def test_provider_failure_and_invalid_replacement_never_release_last_good(self) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
-        _reset_adversarial_handler_calls()
-        cases = (
-            (_failing_metadata_handler, ConstructionWithholdReason.OPERATOR_FAILED),
-            (_invalid_metadata_handler, ConstructionWithholdReason.OPERATOR_INVALID),
+        self._assert_handler_failures(
+            "Last good candidate must not escape",
+            (
+                (_failing_metadata_handler, ConstructionWithholdReason.OPERATOR_FAILED),
+                (_invalid_metadata_handler, ConstructionWithholdReason.OPERATOR_INVALID),
+            ),
         )
-
-        for handler, expected_reason in cases:
-            with (
-                self.subTest(reason=expected_reason),
-                _replace_runtime_handler(
-                    self.fixture,
-                    METADATA_PROVIDER_ID,
-                    handler,
-                ),
-            ):
-                result = self._construct_metadata("Last good candidate must not escape")
-                self.assertIs(
-                    result.disposition,
-                    ExactConstructionSubjectDisposition.WITHHELD,
-                )
-                self.assertIsNone(result.subject)
-                self.assertIs(result.withhold_reason, expected_reason)
-
-        self.assertEqual(_adversarial_handler_call_count(), len(cases))
-        self.assertEqual(self._call_counts(), before_calls)
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
 
     def test_fatal_provider_failures_are_operator_uncertain_without_fallback(self) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
-        _reset_adversarial_handler_calls()
-
-        for handler in (
-            _system_exit_metadata_handler,
-            _keyboard_interrupt_metadata_handler,
-            _memory_error_metadata_handler,
-        ):
-            with (
-                self.subTest(handler=handler.__name__),
-                _replace_runtime_handler(
-                    self.fixture,
-                    METADATA_PROVIDER_ID,
-                    handler,
-                ),
-            ):
-                result = self._construct_metadata("Fatal provider failure must stay contained")
-
-                self.assertIs(
-                    result.disposition,
-                    ExactConstructionSubjectDisposition.WITHHELD,
-                )
-                self.assertIsNone(result.subject)
-                self.assertIs(
-                    result.withhold_reason,
-                    ConstructionWithholdReason.OPERATOR_UNCERTAIN,
-                )
-
-        self.assertEqual(_adversarial_handler_call_count(), 3)
-        self.assertEqual(self._call_counts(), before_calls)
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
+        uncertain = ConstructionWithholdReason.OPERATOR_UNCERTAIN
+        self._assert_handler_failures(
+            "Fatal provider failure must stay contained",
+            (
+                (_system_exit_metadata_handler, uncertain),
+                (_keyboard_interrupt_metadata_handler, uncertain),
+                (_memory_error_metadata_handler, uncertain),
+            ),
+        )
 
     def test_source_host_runtime_failure_is_source_uncertain(self) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
+        with self._expect_no_writes():
+            with patch.object(
+                ExactConstructionSubjectCodec,
+                "capture",
+                autospec=True,
+                side_effect=MemoryError("source runtime canary"),
+            ):
+                result = self._construct_metadata("Source host failure")
+            self._assert_withheld(result, ConstructionWithholdReason.SOURCE_UNCERTAIN)
 
-        with patch.object(
-            ExactConstructionSubjectCodec,
-            "capture",
-            autospec=True,
-            side_effect=MemoryError("source runtime canary"),
-        ):
-            result = self._construct_metadata("Source host failure")
-
-        self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
-        self.assertIsNone(result.subject)
-        self.assertIs(
-            result.withhold_reason,
-            ConstructionWithholdReason.SOURCE_UNCERTAIN,
-        )
-        self.assertNotIn("canary", str(result.to_payload()))
-        self.assertEqual(self._call_counts(), before_calls)
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
+    def _assert_decode_failure(
+        self, title: str, failure: Exception, reason: ConstructionWithholdReason
+    ) -> None:
+        with self._expect_no_writes(metadata_calls=1):
+            with patch.object(
+                ExactConstructionSubjectCodec, "decode_response", autospec=True, side_effect=failure
+            ):
+                result = self._construct_metadata(title)
+            self._assert_withheld(result, reason)
 
     def test_operator_codec_runtime_failure_is_operator_uncertain(self) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
-
-        with patch.object(
-            ExactConstructionSubjectCodec,
-            "decode_response",
-            autospec=True,
-            side_effect=RuntimeError("operator runtime canary"),
-        ):
-            result = self._construct_metadata("Operator codec host failure")
-
-        self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
-        self.assertIsNone(result.subject)
-        self.assertIs(
-            result.withhold_reason,
+        self._assert_decode_failure(
+            "Operator codec host failure",
+            RuntimeError("operator runtime canary"),
             ConstructionWithholdReason.OPERATOR_UNCERTAIN,
         )
-        self.assertNotIn("canary", str(result.to_payload()))
-        self.assertEqual(
-            self._call_counts(),
-            (before_calls[0] + 1, before_calls[1], before_calls[2]),
-        )
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
+
+    def _assert_release_failure(
+        self, title: str, failure: Exception, reason: ConstructionWithholdReason
+    ) -> None:
+        with self._expect_no_writes():
+            with (
+                patch.object(
+                    ExactConstructionSubjectCodec, "release", autospec=True, side_effect=failure
+                ) as release,
+                patch.object(
+                    exact_subject_operation_module._ExactConstructionLocalReturnSink,
+                    "claim_and_consume",
+                    autospec=True,
+                ) as sink_claim,
+            ):
+                result = self._construct_metadata(title, provider_ids=())
+            self._assert_withheld(result, reason)
+            release.assert_called_once()
+            sink_claim.assert_not_called()
 
     def test_gate_codec_runtime_failure_is_gate_uncertain_before_sink(self) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
-
-        with (
-            patch.object(
-                ExactConstructionSubjectCodec,
-                "release",
-                autospec=True,
-                side_effect=MemoryError("gate runtime canary"),
-            ) as release,
-            patch.object(
-                exact_subject_operation_module._ExactConstructionLocalReturnSink,
-                "claim_and_consume",
-                autospec=True,
-            ) as sink_claim,
-        ):
-            result = self._construct_metadata("Gate codec host failure", provider_ids=())
-
-        self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
-        self.assertIsNone(result.subject)
-        self.assertIs(
-            result.withhold_reason,
+        self._assert_release_failure(
+            "Gate codec host failure",
+            MemoryError("gate runtime canary"),
             ConstructionWithholdReason.GATE_UNCERTAIN,
         )
-        self.assertNotIn("canary", str(result.to_payload()))
-        release.assert_called_once()
-        sink_claim.assert_not_called()
-        self.assertEqual(self._call_counts(), before_calls)
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
 
     def test_second_sink_materialization_failure_is_outcome_unknown(self) -> None:
         before_durable = durable_snapshot(self.fixture.app_home)
@@ -683,16 +618,7 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
                     result = self._construct_metadata("Host currentness failure")
 
                 self.assertTrue(triggered())
-                self.assertIs(
-                    result.disposition,
-                    ExactConstructionSubjectDisposition.WITHHELD,
-                )
-                self.assertIsNone(result.subject)
-                self.assertIs(
-                    result.withhold_reason,
-                    ConstructionWithholdReason.GATE_UNAVAILABLE,
-                )
-                self.assertNotIn("canary", str(result.to_payload()))
+                self._assert_withheld(result, ConstructionWithholdReason.GATE_UNAVAILABLE)
         self.assertEqual(
             self._call_counts(),
             (before_calls[0] + 2, before_calls[1], before_calls[2]),
@@ -725,91 +651,37 @@ class PluginAuthoredExactSubjectOperationTests(unittest.TestCase):
             )
 
         self.assertEqual(release_calls, 2)
-        self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
-        self.assertIsNone(result.subject)
-        self.assertIs(
-            result.withhold_reason,
-            ConstructionWithholdReason.SINK_UNAVAILABLE,
-        )
+        self._assert_withheld(result, ConstructionWithholdReason.SINK_UNAVAILABLE)
         self.assertEqual(self._call_counts(), before_calls)
         self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
 
     def test_sink_host_runtime_failure_is_unavailable_not_identity_drift(self) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
-
-        with patch.object(
-            exact_subject_operation_module,
-            "approved_release_commitment",
-            side_effect=RuntimeError("sink runtime canary"),
-        ):
-            result = self._construct_metadata("Sink host failure", provider_ids=())
-
-        self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
-        self.assertIsNone(result.subject)
-        self.assertIs(
-            result.withhold_reason,
-            ConstructionWithholdReason.SINK_UNAVAILABLE,
-        )
-        self.assertNotIn("canary", str(result.to_payload()))
-        self.assertEqual(self._call_counts(), before_calls)
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
+        with self._expect_no_writes():
+            with patch.object(
+                exact_subject_operation_module,
+                "approved_release_commitment",
+                side_effect=RuntimeError("sink runtime canary"),
+            ):
+                result = self._construct_metadata("Sink host failure", provider_ids=())
+            self._assert_withheld(result, ConstructionWithholdReason.SINK_UNAVAILABLE)
 
     def test_canonical_response_overflow_is_operator_invalid_without_fallback(
         self,
     ) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
-        failure = ExactConstructionSubjectCanonicalizationError(
-            "operator response exceeds canonical integer eligibility."
+        self._assert_decode_failure(
+            "Canonical overflow must not release X0",
+            ExactConstructionSubjectCanonicalizationError(
+                "operator response exceeds canonical integer eligibility."
+            ),
+            ConstructionWithholdReason.OPERATOR_INVALID,
         )
-
-        with patch.object(
-            ExactConstructionSubjectCodec,
-            "decode_response",
-            autospec=True,
-            side_effect=failure,
-        ):
-            result = self._construct_metadata("Canonical overflow must not release X0")
-
-        self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
-        self.assertIsNone(result.subject)
-        self.assertIs(result.withhold_reason, ConstructionWithholdReason.OPERATOR_INVALID)
-        self.assertEqual(
-            self._call_counts(),
-            (before_calls[0] + 1, before_calls[1], before_calls[2]),
-        )
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
 
     def test_result_preflight_failure_withholds_before_one_use_sink_claim(self) -> None:
-        before_durable = durable_snapshot(self.fixture.app_home)
-        before_calls = self._call_counts()
-        failure = ExactConstructionSubjectCanonicalizationError(
-            "released result wrapper is ineligible."
+        self._assert_release_failure(
+            "Gate-owned result preflight",
+            ExactConstructionSubjectCanonicalizationError("released result wrapper is ineligible."),
+            ConstructionWithholdReason.GATE_FAILED,
         )
-
-        with (
-            patch.object(
-                ExactConstructionSubjectCodec,
-                "release",
-                autospec=True,
-                side_effect=failure,
-            ) as release,
-            patch.object(
-                exact_subject_operation_module._ExactConstructionLocalReturnSink,
-                "claim_and_consume",
-                autospec=True,
-            ) as sink_claim,
-        ):
-            result = self._construct_metadata("Gate-owned result preflight", provider_ids=())
-
-        self.assertIs(result.disposition, ExactConstructionSubjectDisposition.WITHHELD)
-        self.assertIsNone(result.subject)
-        self.assertIs(result.withhold_reason, ConstructionWithholdReason.GATE_FAILED)
-        release.assert_called_once()
-        sink_claim.assert_not_called()
-        self.assertEqual(self._call_counts(), before_calls)
-        self.assertEqual(durable_snapshot(self.fixture.app_home), before_durable)
 
     def _construct_metadata(
         self,
