@@ -46,6 +46,53 @@ try {
             throw 'Only the manager exit code should be reported'
         }
     }
+    $direct = $type.GetMethod('DirectFailure', [Reflection.BindingFlags]'Static,NonPublic')
+    $notice = "Setup could not confirm completion. Keep all files. Do not retry or uninstall.`r`nInstaller exit"
+    $line = "Branespace installation did not complete: request=$request phase=publication."
+    foreach ($phase in @('initial-installation', 'inventory', 'launcher-check', 'candidate', 'staging-and-owner-inspection',
+        'owner-inspection', 'preparation', 'stop-and-backup', 'publication', 'storage-admission',
+        'private-selection', 'file-completion', 'public-registration', 'restart-and-completion')) {
+        $stderr = "$private`r`n" + $line.Replace('publication', $phase) + " $private`r`n"
+        $failure = $direct.Invoke($null, @([int]75, $request, $stderr, $true))
+        if ($failure.GetType() -ne $errorResult.GetType() -or
+            $failure.Message -cne "$notice 75, phase $phase, request $request") {
+            throw 'Direct Setup must offer only the correlated installer diagnostic for copying'
+        }
+    }
+    $busy = 'Close the Branespace Launcher and open Setup again. No update was reserved.'
+    $blocked = $line.Replace('publication.', "launcher-busy. $busy") + "`r`n"
+    $conflict = $errorResult.GetType().GetField('DirectLauncherBusy', [Reflection.BindingFlags]'Instance,NonPublic')
+    foreach ($phase in @('launcher-busy', 'launcher-check')) {
+        $report = $native.Replace('publication', $phase) + " $busy"
+        $managedError = $describe.Invoke($null, @(1, $report, ''))
+        if ($conflict.GetValue($managedError) -or $managedError.Message -cne "$prefix, installer exit 75, phase $phase, request $request" -or
+            $describe.Invoke($null, @(1, '', $report.Replace('exit 75', 'exit 65'))).Message -cne $prefix) {
+            throw 'Managed failures should include correlated launcher phases without Direct retry guidance'
+        }
+    }
+    $refusal = $direct.Invoke($null, @(75, $request, $blocked, $true))
+    if (!$conflict.GetValue($refusal) -or $refusal.Message -cne "$busy`r`nInstaller exit 75, phase launcher-busy, request $request") {
+        throw 'A known pre-reservation launcher conflict needs its own recovery guidance'
+    }
+    $repair = $direct.Invoke($null, @(75, $request, $blocked, $false))
+    if ($conflict.GetValue($repair) -or $repair.Message -cne "$notice 75, request $request") {
+        throw 'A repair or initial install cannot offer to restart Setup'
+    }
+    foreach ($other in @($private, $native, $line.Replace('publication.', 'unrecognized.'),
+        $blocked.Replace($request, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'), "$blocked$private",
+        $blocked.Replace($busy, 'uncertain'), "$blocked`r`n", $blocked.TrimEnd(),
+        $line.Replace($request, 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'), "$line`n$line")) {
+        $uncertain = $direct.Invoke($null, @([int]75, $request, $other, $true))
+        if ($conflict.GetValue($uncertain) -or $uncertain.Message -cne "$notice 75, request $request") {
+            throw 'Unconfirmed Direct diagnostics must omit the phase'
+        }
+    }
+    foreach ($code in @(0, 64, 65)) {
+        if ($direct.Invoke($null, @($code, $request, $blocked, $true)).Message -cne "$notice $code, request $request" -or
+            $direct.Invoke($null, @($code, $request, $line, $true)).Message -cne "$notice $code, request $request") {
+            throw 'Only the native phase failure exit can report a phase'
+        }
+    }
     $recovery = $type.GetNestedType('Recovery', [Reflection.BindingFlags]'NonPublic')
     $constructor = $recovery.GetConstructor([Reflection.BindingFlags]'Instance,NonPublic', $null, [type[]]@([string]), $null)
     $intent = "branespace.windows_package_reservation.v1`n$request`n" + ('a' * 64) + "`n"

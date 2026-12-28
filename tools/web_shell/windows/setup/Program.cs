@@ -107,10 +107,14 @@ internal static partial class Setup {
     }
 
     sealed class UpgradeException : IOException {
-        internal UpgradeException(string message) : base(message) {}
+        internal readonly bool DirectLauncherBusy;
+        internal UpgradeException(string message, bool directLauncherBusy = false) : base(message) {
+            DirectLauncherBusy = directLauncherBusy;
+        }
     }
 
-    static string Run(ProcessStartInfo start, string failure, bool upgrading = false) {
+    static string Run(ProcessStartInfo start, string failure, bool upgrading = false,
+                      string directRequest = null, bool directUpdate = false) {
         using (var process = Process.Start(start)) {
             process.StandardInput.Close();
             var output = process.StandardOutput.ReadToEndAsync();
@@ -120,6 +124,8 @@ internal static partial class Setup {
             string errorText = error.GetAwaiter().GetResult();
             if (process.ExitCode != 0) {
                 if (upgrading) throw UpgradeFailure(process.ExitCode, result, errorText);
+                if (directRequest != null)
+                    throw DirectFailure(process.ExitCode, directRequest, errorText, directUpdate && result.Length == 0);
                 throw new IOException(failure);
             }
             return result.Trim();
@@ -128,15 +134,39 @@ internal static partial class Setup {
 
     // Keep diagnostic output to installer-owned fields. Chocolatey's raw output can
     // include paths, package scripts, configured sources and environment details.
+    const string RequestPattern = @"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})";
+    const string UpdatePhases = "inventory|candidate|staging-and-owner-inspection|owner-inspection|preparation|" +
+        "stop-and-backup|publication|storage-admission|private-selection|file-completion|public-registration|restart-and-completion";
+
+    static UpgradeException DirectFailure(int exit, string request, string error, bool updateWithoutOutput) {
+        string details = "Installer exit " + exit.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // Only exit 75 reaches the native phase report. The request comes from
+        // Setup's own command, including the original reservation ID on repair.
+        if (exit == 75) {
+            const string prefix = "Branespace installation did not complete: request=";
+            const string busy = "Close the Branespace Launcher and open Setup again. No update was reserved.";
+            string blocked = prefix + request + " phase=launcher-busy. " + busy;
+            if (updateWithoutOutput && (error == blocked + "\r\n" || error == blocked + "\n"))
+                return new UpgradeException(busy + "\r\n" + details + ", phase launcher-busy, request " + request,
+                    directLauncherBusy:true);
+            const string pattern = @"(?m)^" + prefix + RequestPattern +
+                @" phase=(initial-installation|launcher-check|" + UpdatePhases + @")\.";
+            Match native = Regex.Match(error, pattern);
+            if (native.Success && native.Groups[1].Value == request && !native.NextMatch().Success)
+                details += ", phase " + native.Groups[2].Value;
+        }
+        return new UpgradeException("Setup could not confirm completion. Keep all files. Do not retry or uninstall.\r\n" +
+            details + ", request " + request);
+    }
+
     static UpgradeException UpgradeFailure(int exit, string output, string error) {
         const string pattern = @"\bNative installer exit ([0-9]{1,3}):\s+Branespace installation did not complete:\s+request=" +
-            @"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\s+phase=(inventory|candidate|staging-and-owner-inspection|" +
-            @"owner-inspection|preparation|stop-and-backup|publication|storage-admission|private-selection|file-completion|" +
-            @"public-registration|restart-and-completion)\.";
+            RequestPattern + @"\s+phase=(launcher-busy|launcher-check|" + UpdatePhases + @")\.";
         Match native = Regex.Match(error, pattern);
         if (!native.Success) native = Regex.Match(output, pattern);
         string details = "Chocolatey exit " + exit.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        if (native.Success)
+        if (native.Success && (native.Groups[1].Value == "75" ||
+            !native.Groups[3].Value.StartsWith("launcher-", StringComparison.Ordinal)))
             details += ", installer exit " + native.Groups[1].Value + ", phase " + native.Groups[3].Value +
                 ", request " + native.Groups[2].Value;
         return new UpgradeException("Setup could not verify the upgrade. Keep Branespace installed.\r\n" + details);
@@ -307,11 +337,10 @@ internal static partial class Setup {
             string request = recovery == null ? Guid.NewGuid().ToString("D") : recovery.Id;
             string args = operation + " \"" + App + "\" " + request + " @PRODUCT_VERSION@ x86_64 " +
                 release.Compatibility + " " + release.Archive + " " + release.ArchiveBytes + " " + Publisher;
-            const string failure = "The installer could not confirm completion. The installer files are available for inspection.";
-            string output = Run(Command(tool, args, null), failure);
+            string output = Run(Command(tool, args, null), null, directRequest:request, directUpdate:operation == "update");
             string completed = recovery != null ? "update-repair-complete" : previous == null ? "installation-complete" : "update-complete";
             if (Array.IndexOf(output.Split(new[]{"\r\n","\n"}, StringSplitOptions.RemoveEmptyEntries), completed) < 0)
-                throw new IOException(failure);
+                throw DirectFailure(0, request, "", false);
             if (recovery != null) recovery.CheckCompleted(release.Label);
         }
     }
@@ -372,26 +401,33 @@ internal static partial class Setup {
         if (recovery == null && !managed && installed != null && installed[0] == expected) return direct.Revision;
         if (recovery != null && !finishUpdate(direct.Revision)) throw new OperationCanceledException();
         string scratch = null;
-        bool completed = false;
         try {
             using (var stage = new BootstrapStagingV3()) {
-                scratch = stage.Root;
-                progress(recovery != null ? "Finishing your Branespace update…" : managed ? "Updating Branespace through Chocolatey…" : "Installing Branespace…");
-                if (managed) ManagedInstall(stage, previous, recovery, nativeCompleted);
-                else DirectInstall(stage, installed, direct, recovery);
-                if (InstalledLabel() != expected) throw new IOException("Branespace could not confirm the installed build.");
-                completed = true;
-                return direct.Revision;
+                try {
+                    progress(recovery != null ? "Finishing your Branespace update…" : managed ? "Updating Branespace through Chocolatey…" : "Installing Branespace…");
+                    if (managed) ManagedInstall(stage, previous, recovery, nativeCompleted);
+                    else DirectInstall(stage, installed, direct, recovery);
+                    if (InstalledLabel() != expected) throw new IOException("Branespace could not confirm the installed build.");
+                    scratch = stage.Root;
+                    return direct.Revision;
+                } catch (UpgradeException failure) {
+                    if (failure.DirectLauncherBusy) scratch = stage.Root;
+                    throw;
+                } finally {
+                    // Delete only known downloads while the staging path is locked.
+                    // Retain every file when the outcome is uncertain.
+                    if (scratch != null) {
+                        try {
+                            var names = managed ? new[]{PackageName, "NuGet.Config", "nuget.exe", "BranespaceInstaller.exe", "application.zip", "payload.json", "payload.cat"} :
+                                new[]{"BranespaceInstaller.exe", "application.zip", "payload.json", "payload.cat"};
+                            foreach (string name in names) File.Delete(Path.Combine(scratch, name));
+                        } catch (IOException) {} catch (UnauthorizedAccessException) {}
+                    }
+                }
             }
         } finally {
-            // Leave all evidence after uncertainty. Only our known downloads are ours to remove.
-            if (completed && scratch != null) {
-                try {
-                    var names = managed ? new[]{PackageName, "NuGet.Config", "nuget.exe", "BranespaceInstaller.exe", "application.zip", "payload.json", "payload.cat"} :
-                        new[]{"BranespaceInstaller.exe", "application.zip", "payload.json", "payload.cat"};
-                    foreach (string name in names) File.Delete(Path.Combine(scratch, name));
-                    Directory.Delete(scratch);
-                }
+            if (scratch != null) {
+                try { Directory.Delete(scratch); }
                 catch (IOException) {} catch (UnauthorizedAccessException) {}
             }
         }
