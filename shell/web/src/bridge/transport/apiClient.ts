@@ -67,50 +67,18 @@ export interface TextEventStreamOptions extends JsonRequestOptions {
 export type JsonPutRequestOptions = JsonPostRequestOptions;
 export type JsonPatchRequestOptions = JsonPostRequestOptions;
 
-export async function fetchJson<T>(
+export function fetchJson<T>(
   path: string,
   options: JsonRequestOptions = {},
 ): Promise<T> {
-  const url = requestUrl(path, options.apiBase);
-  let response: Response;
-
-  try {
-    response = await (options.fetchImpl ?? fetch)(url, {
-      credentials: "omit",
-      cache: "no-store",
-      headers: {
-        Accept: "application/json",
-        ...options.headers,
-      },
-      signal: options.signal,
-    });
-  } catch {
-    throw requestFailure(options.signal);
-  }
-
-  return parseJsonResponse<T>(response, options);
+  return readWithoutBody<T>(path, options, "application/json", parseJsonResponse);
 }
 
-export async function fetchBinary(
+export function fetchBinary(
   path: string,
   options: BinaryGetRequestOptions = {},
 ): Promise<Blob> {
-  const url = requestUrl(path, options.apiBase);
-  let response: Response;
-  try {
-    response = await (options.fetchImpl ?? fetch)(url, {
-      credentials: "omit",
-      cache: "no-store",
-      headers: {
-        Accept: "*/*",
-        ...options.headers,
-      },
-      signal: options.signal,
-    });
-  } catch {
-    throw requestFailure(options.signal);
-  }
-  return parseBinaryResponse(response, options);
+  return readWithoutBody(path, options, "*/*", parseBinaryResponse);
 }
 
 /** Origin-bound local reads use POST because browsers omit Origin on same-origin GET. */
@@ -181,32 +149,11 @@ async function parseBinaryResponse(response: Response, options: JsonRequestOptio
   return new Blob(chunks, { type: contentType });
 }
 
-export async function postJson<T>(
+export function postJson<T>(
   path: string,
   options: JsonPostRequestOptions,
 ): Promise<T> {
-  const url = requestUrl(path, options.apiBase);
-  let response: Response;
-
-  try {
-    response = await (options.fetchImpl ?? fetch)(url, {
-      method: "POST",
-      ...(options.redirect ? { redirect: options.redirect } : {}),
-      credentials: "omit",
-      cache: "no-store",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-        ...options.headers,
-      },
-      body: JSON.stringify(options.body),
-      signal: options.signal,
-    });
-  } catch {
-    throw requestFailure(options.signal);
-  }
-
-  return parseJsonResponse<T>(response, options);
+  return sendJson<T>("POST", path, options);
 }
 
 export async function putJson<T>(
@@ -230,29 +177,11 @@ export async function deleteJson<T>(
   return sendJson<T>("DELETE", path, options);
 }
 
-export async function postJsonWithoutBody<T>(
+export function postJsonWithoutBody<T>(
   path: string,
   options: JsonRequestOptions = {},
 ): Promise<T> {
-  const url = requestUrl(path, options.apiBase);
-  let response: Response;
-
-  try {
-    response = await (options.fetchImpl ?? fetch)(url, {
-      method: "POST",
-      credentials: "omit",
-      cache: "no-store",
-      headers: {
-        Accept: "application/json",
-        ...options.headers,
-      },
-      signal: options.signal,
-    });
-  } catch {
-    throw requestFailure(options.signal);
-  }
-
-  return parseJsonResponse<T>(response, options);
+  return readWithoutBody<T>(path, options, "application/json", parseJsonResponse, "POST");
 }
 
 export async function postBinaryJson<T>(
@@ -369,8 +298,31 @@ export async function fetchTextEventStream(
   }
 }
 
+async function readWithoutBody<T>(
+  path: string,
+  options: JsonRequestOptions,
+  accept: string,
+  parse: (response: Response, options: JsonRequestOptions) => Promise<T>,
+  method?: "POST",
+): Promise<T> {
+  const url = requestUrl(path, options.apiBase);
+  let response: Response;
+  try {
+    response = await (options.fetchImpl ?? fetch)(url, {
+      ...(method ? { method } : {}),
+      credentials: "omit",
+      cache: "no-store",
+      headers: { Accept: accept, ...options.headers },
+      signal: options.signal,
+    });
+  } catch {
+    throw requestFailure(options.signal);
+  }
+  return parse(response, options);
+}
+
 async function sendJson<T>(
-  method: "PUT" | "PATCH" | "DELETE",
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   options: JsonPostRequestOptions,
 ): Promise<T> {
@@ -380,6 +332,7 @@ async function sendJson<T>(
   try {
     response = await (options.fetchImpl ?? fetch)(url, {
       method,
+      ...(method === "POST" && options.redirect ? { redirect: options.redirect } : {}),
       credentials: "omit",
       cache: "no-store",
       headers: {
