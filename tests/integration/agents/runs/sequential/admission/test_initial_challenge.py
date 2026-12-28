@@ -18,14 +18,11 @@ from branespace.app.services.agents.runs.sequential.preparation.initial import (
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
-    SequentialRunInitialChallengeResult,
     SequentialRunInitialChallengeState,
     _FixturePreparedSequentialRunInitialChallenge,
+    _FixtureSequentialRunInitialChallengeResult,
     _prepare_local_cli_sequential_run_initial_challenge_for_test_fixture,
     _present_and_initialize_local_cli_sequential_run_for_test_fixture,
-)
-from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
-    _consume_approved_challenge_for_test_fixture as _fixture_challenge_initializer,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     SequentialRunInitialChallengePersistenceUnavailableError,
@@ -95,19 +92,6 @@ _AFTER_APPROVAL = "2026-08-01T12:00:02Z"
 
 
 class SequentialAgentInitialChallengeTests(unittest.TestCase):
-    def test_consumed_fixture_claim_borrows_the_callers_retained_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-            result = _approve_and_present(fixture)
-            self.assertIs(result.state, SequentialRunInitialChallengeState.INITIALIZED)
-            claim = result.session_custody.claim_for_worker_launch()
-            self.assertIs(claim._storage_provider, fixture.storage_provider)
-            with fixture.storage_provider.session(readonly=True) as session:
-                self.assertEqual(session.runtime.get_job(claim.job.id), claim.job)
-            resources.close()
-            with self.assertRaises(CoreStorageUnavailable), fixture.storage_provider.session():
-                self.fail("A released fixture owner admitted another session")
-
     def test_direct_prepare_atomically_replaces_sequential_prepared_tuple(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture = _prepared_fixture(Path(tmpdir), resources=resources)
@@ -387,6 +371,8 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             terminal = _Terminal(fixture.app_home, approve=True)
             launch_fence_observations: list[str] = []
 
+            initialize = service._consume_approved_challenge_for_test_fixture
+
             def launch_fence(**values: object):
                 with closing(
                     connect_existing_database(database_path(fixture.app_home))
@@ -402,29 +388,12 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                     counts = _lifecycle_counts(connection)
                 self.assertEqual(counts, (0, 0, 0, 0))
                 launch_fence_observations.append(state)
-                return _fixture_challenge_initializer(**values)
+                return initialize(**values)
 
-            with (
-                patch.object(
-                    service,
-                    "_current_utc_timestamp",
-                    side_effect=(
-                        "2026-08-01T12:00:01Z",
-                        "2026-08-01T12:00:02Z",
-                        "2026-08-01T12:00:03Z",
-                    ),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                    return_value=terminal,
-                ),
-                patch.object(
-                    service,
-                    "_consume_approved_challenge_for_test_fixture",
-                    side_effect=launch_fence,
-                ),
+            with patch.object(
+                service, "_consume_approved_challenge_for_test_fixture", new=launch_fence
             ):
-                result = _present(fixture)
+                result = _approve_and_present(fixture, terminal=terminal)
 
             self.assertIs(
                 result.state,
@@ -437,6 +406,11 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             assert result.token_claim is not None
             self.assertEqual(result.token_claim.challenge_token_transport_value, _TOKEN)
             claim = result.session_custody.claim_for_worker_launch()
+            self.assertIs(claim._storage_provider, fixture.storage_provider)
+            with fixture.storage_provider.session(readonly=True) as session:
+                self.assertEqual(session.runtime.get_job(claim.job.id), claim.job)
+            with self.assertRaises(RuntimeError):
+                result.session_custody.claim_for_worker_launch()
             self.assertEqual(claim.job.id, result.challenge.payload["job_id"])
             self.assertEqual(claim.run.id, result.challenge.payload["run_id"])
             self.assertEqual(
@@ -452,6 +426,10 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
             with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
                 self.assertEqual(_lifecycle_counts(connection), (1, 1, 1, 0))
 
+            resources.close()
+            with self.assertRaises(CoreStorageUnavailable), fixture.storage_provider.session():
+                self.fail("A released fixture owner admitted another session")
+
     def test_consumption_cas_loss_rolls_back_lifecycle_and_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture = _prepared_fixture(Path(tmpdir), resources=resources)
@@ -466,27 +444,10 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                     raise SequentialRunChallengeCompareAndSetError("lost")
                 return original_cas(store, **values)
 
-            with (
-                patch.object(
-                    service,
-                    "_current_utc_timestamp",
-                    side_effect=(
-                        "2026-08-01T12:00:01Z",
-                        "2026-08-01T12:00:02Z",
-                        "2026-08-01T12:00:03Z",
-                    ),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                    return_value=_Terminal(fixture.app_home, approve=True),
-                ),
-                patch.object(
-                    SQLiteSequentialRunChallengeStore,
-                    "compare_and_set",
-                    new=fail_consumption,
-                ),
+            with patch.object(
+                SQLiteSequentialRunChallengeStore, "compare_and_set", new=fail_consumption
             ):
-                result = _present(fixture)
+                result = _approve_and_present(fixture)
 
             self.assertIs(
                 result.state,
@@ -566,7 +527,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
     def _assert_committed_uncertainty(
         self,
         fixture: _Fixture,
-        result: SequentialRunInitialChallengeResult,
+        result: _FixtureSequentialRunInitialChallengeResult,
     ) -> None:
         self.assertIs(result.state, SequentialRunInitialChallengeState.OUTCOME_UNKNOWN)
         self.assertIsNone(result.session_custody)
@@ -848,7 +809,11 @@ def _present(
         )
 
 
-def _approve_and_present(fixture: _Fixture) -> SequentialRunInitialChallengeResult:
+def _approve_and_present(
+    fixture: _Fixture, *, terminal: _Terminal | None = None
+) -> _FixtureSequentialRunInitialChallengeResult:
+    if terminal is None:
+        terminal = _Terminal(fixture.app_home, approve=True)
     with (
         patch.object(
             service,
@@ -861,7 +826,7 @@ def _approve_and_present(fixture: _Fixture) -> SequentialRunInitialChallengeResu
         ),
         patch(
             "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-            return_value=_Terminal(fixture.app_home, approve=True),
+            return_value=terminal,
         ),
     ):
         return _present(fixture)
