@@ -50,12 +50,12 @@ def _presenter_headers(key: str):
 
 
 @contextmanager
-def _recording_client(key: str):
+def _recording_clients():
     with _http_service() as (service, preset, open_client):
         endpoint = AppAgentSessionEndpoint(service=service, worker=None)
         created = endpoint.create(
             authority_scope=AUTHORITY_SCOPE,
-            idempotency_key=f"{key}-create",
+            idempotency_key="presenter-http-create",
         )
         projection = endpoint.submit_turn(
             session_id=created.session.session_id,
@@ -63,11 +63,14 @@ def _recording_client(key: str):
             model_id=None,
             text_blocks=("Bounded projection fixture.",),
             authority_scope=AUTHORITY_SCOPE,
-            idempotency_key=f"{key}-fixture",
+            idempotency_key="presenter-http-fixture",
         )
-        recording = _RecordingTurnSubmitEndpoint(projection)
-        client = open_client(recording)
-        yield client, recording, f"{PATH}/{created.session.session_id}/turns", preset
+
+        def open_recording():
+            recording = _RecordingTurnSubmitEndpoint(projection)
+            return open_client(recording), recording
+
+        yield open_recording, f"{PATH}/{created.session.session_id}/turns", preset
 
 
 def _sequential_body(preset):
@@ -377,25 +380,79 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         for response in (created, duplicate, submitted, listed, reopened, inspected):
             self.assertEqual(response.headers["cache-control"], "no-store")
 
-    def test_sequential_turn_requires_and_forwards_exact_web_presenter_headers(
-        self,
-    ) -> None:
-        with _recording_client("presenter-http") as (client, recording, url, preset):
-            response = client.post(
-                url,
-                headers=_presenter_headers("presenter-http-submit"),
-                json=_sequential_body(preset),
-            )
+    def test_turn_presenter_headers_and_origin_by_execution_mode(self) -> None:
+        with _recording_clients() as (open_recording, url, preset):
+            body = _sequential_body(preset)
+            with self.subTest(case="sequential presenter"):
+                client, recording = open_recording()
+                response = client.post(
+                    url, headers=_presenter_headers("presenter-http-submit"), json=body
+                )
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertEqual(len(recording.submissions), 1)
+                submitted = recording.submissions[0]
+                self.assertEqual(submitted["web_presenter_session_id"], PRESENTER_SESSION_ID)
+                self.assertEqual(submitted["shell_origin"], SHELL_ORIGIN)
+                self.assertNotIn(PRESENTER_SESSION_ID, response.text)
+                self.assertNotIn(SHELL_ORIGIN, response.text)
 
-        self.assertEqual(response.status_code, 202, response.text)
-        self.assertEqual(len(recording.submissions), 1)
-        self.assertEqual(
-            recording.submissions[0]["web_presenter_session_id"],
-            PRESENTER_SESSION_ID,
-        )
-        self.assertEqual(recording.submissions[0]["shell_origin"], SHELL_ORIGIN)
-        self.assertNotIn(PRESENTER_SESSION_ID, response.text)
-        self.assertNotIn(SHELL_ORIGIN, response.text)
+            presenter = "Branespace-Presenter-Session-Id"
+            client, recording = open_recording()
+            for key, values in (
+                ("presenter-missing", ()),
+                (
+                    "presenter-duplicate",
+                    (PRESENTER_SESSION_ID, "00000000-0000-4000-8000-000000000149"),
+                ),
+                ("presenter-noncanonical", (PRESENTER_SESSION_ID.upper(),)),
+            ):
+                with self.subTest(case=key):
+                    headers = [*_headers(key).items(), ("Origin", SHELL_ORIGIN)]
+                    headers.extend((presenter, value) for value in values)
+                    response = client.post(url, headers=headers, json=body)
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    self.assertEqual(recording.submissions, [])
+
+            client, recording = open_recording()
+            for key, origins in (
+                ("origin-missing", ()),
+                ("origin-duplicate", (SHELL_ORIGIN, "http://localhost:5173")),
+                ("origin-remote", ("https://example.invalid:443",)),
+                ("origin-noncanonical", (f"{SHELL_ORIGIN}/",)),
+            ):
+                with self.subTest(case=key):
+                    headers = [
+                        *AUTHORIZATION.items(),
+                        (presenter, PRESENTER_SESSION_ID),
+                        ("Idempotency-Key", key),
+                    ]
+                    headers.extend(("Origin", origin) for origin in origins)
+                    response = client.post(url, headers=headers, json=body)
+                    self.assertEqual(response.status_code, 401, response.text)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    self.assertEqual(recording.submissions, [])
+
+            with self.subTest(case="ordinary turn"):
+                client, recording = open_recording()
+                body = _text_turn(preset, "Use one move.")
+                accepted = client.post(
+                    url,
+                    headers={
+                        **_headers("generic-origin-accepted"),
+                        "Origin": "https://example.invalid",
+                    },
+                    json=body,
+                )
+                self.assertEqual(accepted.status_code, 202, accepted.text)
+                self.assertEqual(len(recording.submissions), 1)
+                self.assertIsNone(recording.submissions[0]["web_presenter_session_id"])
+                self.assertIsNone(recording.submissions[0]["shell_origin"])
+                rejected = client.post(
+                    url, headers=_presenter_headers("generic-origin-rejected"), json=body
+                )
+                self.assertEqual(rejected.status_code, 422, rejected.text)
+                self.assertEqual(len(recording.submissions), 1)
 
     def test_exact_sequential_retry_replays_before_fresh_presenter_preacceptance(
         self,
@@ -456,101 +513,6 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(fresh_key.status_code, 503, fresh_key.text)
         self.assertEqual(len(control.presenter_resolution_calls), 2)
         self.assertNotIn(PRESENTER_SESSION_ID, duplicate.text)
-
-    def test_sequential_turn_rejects_missing_duplicate_or_noncanonical_presenter_headers(
-        self,
-    ) -> None:
-        with _recording_client("presenter-invalid") as (client, recording, url, preset):
-            body = _sequential_body(preset)
-            missing = client.post(
-                url,
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "presenter-missing",
-                    "Origin": SHELL_ORIGIN,
-                },
-                json=body,
-            )
-            duplicate = client.post(
-                url,
-                headers=[
-                    ("Authorization", "Bearer local-secret"),
-                    ("Idempotency-Key", "presenter-duplicate"),
-                    ("Origin", SHELL_ORIGIN),
-                    ("Branespace-Presenter-Session-Id", PRESENTER_SESSION_ID),
-                    (
-                        "Branespace-Presenter-Session-Id",
-                        "00000000-0000-4000-8000-000000000149",
-                    ),
-                ],
-                json=body,
-            )
-            noncanonical = client.post(
-                url,
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "presenter-noncanonical",
-                    "Origin": SHELL_ORIGIN,
-                    "Branespace-Presenter-Session-Id": PRESENTER_SESSION_ID.upper(),
-                },
-                json=body,
-            )
-
-        for response in (missing, duplicate, noncanonical):
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(recording.submissions, [])
-
-    def test_sequential_turn_rejects_missing_duplicate_remote_or_noncanonical_origin(
-        self,
-    ) -> None:
-        with _recording_client("origin-invalid") as (client, recording, url, preset):
-            body = _sequential_body(preset)
-            base_headers = [
-                ("Authorization", "Bearer local-secret"),
-                ("Branespace-Presenter-Session-Id", PRESENTER_SESSION_ID),
-            ]
-
-            def post(key: str, *origins: str):
-                headers = [*base_headers, ("Idempotency-Key", key)]
-                headers.extend(("Origin", origin) for origin in origins)
-                return client.post(url, headers=headers, json=body)
-
-            missing = post("origin-missing")
-            duplicate = post("origin-duplicate", SHELL_ORIGIN, "http://localhost:5173")
-            remote = post("origin-remote", "https://example.invalid:443")
-            noncanonical = post("origin-noncanonical", f"{SHELL_ORIGIN}/")
-
-        for response in (missing, duplicate, remote, noncanonical):
-            self.assertEqual(response.status_code, 401, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(recording.submissions, [])
-
-    def test_nonsequential_turn_ignores_normal_origin_but_rejects_presenter_selector(
-        self,
-    ) -> None:
-        with _recording_client("generic-origin") as (client, recording, url, preset):
-            body = _text_turn(preset, "Use one move.")
-            accepted = client.post(
-                url,
-                headers={
-                    **AUTHORIZATION,
-                    "Idempotency-Key": "generic-origin-accepted",
-                    "Origin": "https://example.invalid",
-                },
-                json=body,
-            )
-            rejected = client.post(
-                url,
-                headers=_presenter_headers("generic-origin-rejected"),
-                json=body,
-            )
-
-        self.assertEqual(accepted.status_code, 202, accepted.text)
-        self.assertEqual(rejected.status_code, 422, rejected.text)
-        self.assertEqual(len(recording.submissions), 1)
-        self.assertIsNone(recording.submissions[0]["web_presenter_session_id"])
-        self.assertIsNone(recording.submissions[0]["shell_origin"])
 
     def test_turn_sequential_challenge_is_scoped_to_an_existing_session_turn(self) -> None:
         with _http_service() as (service, preset, open_client):
