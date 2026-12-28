@@ -232,29 +232,15 @@ describe("spatial semantic neighborhood Core adapter", () => {
   });
 
   test("rejects a projection from a different semantic provider", async () => {
-    const post = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      provider_id: "ai.branespace.spatial.unexpected.default",
-    }));
-
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(post), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial semantic provider correlation is invalid.");
+    await expectRejectedProjection(
+      { provider_id: "ai.branespace.spatial.unexpected.default" },
+      "Spatial semantic provider correlation is invalid.",
+    );
   });
 
   test("rejects a projection attributed to a different provider plugin", async () => {
-    const post = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      provider_plugin_id: "ai.branespace.spatial.unexpected",
-    }));
-
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(post), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow(
+    await expectRejectedProjection(
+      { provider_plugin_id: "ai.branespace.spatial.unexpected" },
       "Spatial semantic provider plugin correlation is invalid.",
     );
   });
@@ -327,208 +313,87 @@ describe("spatial semantic neighborhood Core adapter", () => {
   });
 
   test("rejects a ready projection with no exact focus node", async () => {
-    const post = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      nodes: [projection().nodes[1]],
-      edges: [],
-    }));
-
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(post), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial ready neighborhood graph is incomplete.");
+    await expectRejectedProjection(
+      { nodes: [graph(1).nodes[1]], edges: [] },
+      "Spatial ready neighborhood graph is incomplete.",
+    );
   });
 
   test("rejects same-session and unlinked target claims", async () => {
+    const { nodes, edges } = graph(1);
     const sameSession = {
-      ...projection().nodes[1],
+      ...nodes[1],
       brane_id: `brane_${"c".repeat(32)}`,
       session_id: SESSION_ID,
     };
     const unlinked = {
-      ...projection().nodes[1],
+      ...nodes[1],
       brane_id: `brane_${"d".repeat(32)}`,
       session_id: "session-unlinked",
       turn_id: "turn-unlinked",
     };
-    const sameSessionPost = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      nodes: [projection().nodes[0], sameSession],
-      edges: [
-        {
-          ...projection().edges[0],
-          target_brane_id: sameSession.brane_id,
-        },
-      ],
-    }));
-    const unlinkedPost = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      nodes: [...projection().nodes, unlinked],
-    }));
-
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(sameSessionPost), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial neighborhood target provenance is invalid.");
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(unlinkedPost), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial neighborhood contains an unlinked target.");
+    await expectRejectedProjection({
+      nodes: [nodes[0], sameSession],
+      edges: [{ ...edges[0], target_brane_id: sameSession.brane_id }],
+    }, "Spatial neighborhood target provenance is invalid.");
+    await expectRejectedProjection(
+      { nodes: [...nodes, unlinked] },
+      "Spatial neighborhood contains an unlinked target.",
+    );
   });
 
   test("rejects wrong-session focus and focus-mislabeled target claims", async () => {
-    const wrongFocusPost = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      nodes: projection().nodes.map((node) =>
-        node.is_focus
-          ? { ...node, session_id: "session-wrong-focus" }
-          : node,
-      ),
-    }));
-    const mislabeledTargetPost = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      nodes: projection().nodes.map((node) =>
-        node.brane_id === NEIGHBOR_BRANE_ID
-          ? { ...node, is_focus: true, session_id: SESSION_ID }
-          : node,
-      ),
-    }));
-
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(wrongFocusPost), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial neighborhood focus provenance is invalid.");
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(mislabeledTargetPost), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial ready neighborhood graph is incomplete.");
+    const [focus, target] = graph(1).nodes;
+    await expectRejectedProjection(
+      { nodes: [{ ...focus, session_id: "session-wrong-focus" }, target] },
+      "Spatial neighborhood focus provenance is invalid.",
+    );
+    await expectRejectedProjection(
+      { nodes: [focus, { ...target, is_focus: true, session_id: SESSION_ID }] },
+      "Spatial ready neighborhood graph is incomplete.",
+    );
   });
 
   test("rejects reversed edges and duplicate ranks", async () => {
-    const reversedPost = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      edges: [
-        {
-          ...projection().edges[0],
-          source_brane_id: NEIGHBOR_BRANE_ID,
-          target_brane_id: FOCUS_BRANE_ID,
-        },
-      ],
-    }));
+    const { nodes, edges: [edge] } = graph(1);
+    await expectRejectedProjection({
+      edges: [{
+        ...edge,
+        source_brane_id: NEIGHBOR_BRANE_ID,
+        target_brane_id: FOCUS_BRANE_ID,
+      }],
+    }, "Spatial neighborhood edge direction is invalid.");
+
     const secondNeighbor = {
-      ...projection().nodes[1],
+      ...nodes[1],
       brane_id: `brane_${"e".repeat(32)}`,
       session_id: "session-second-neighbor",
       turn_id: "turn-second-neighbor",
     };
-    const duplicateRankPost = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      nodes: [...projection().nodes, secondNeighbor],
-      edges: [
-        projection().edges[0],
-        {
-          ...projection().edges[0],
-          target_brane_id: secondNeighbor.brane_id,
-          rank: 1,
-        },
-      ],
-    }));
-
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(reversedPost), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial neighborhood edge direction is invalid.");
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(duplicateRankPost), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial neighborhood edge rank is invalid.");
+    await expectRejectedProjection({
+      nodes: [...nodes, secondNeighbor],
+      edges: [edge, { ...edge, target_brane_id: secondNeighbor.brane_id, rank: 1 }],
+    }, "Spatial neighborhood edge rank is invalid.");
   });
 
   test("rejects latest-query turn version skew", async () => {
-    const post = vi.fn<TrustedRouteClient["post"]>(async () => ({
-      ...projection(),
-      focus_turn_id: projection().nodes[0].turn_id,
-    }));
-
-    await expect(
-      querySpatialSemanticNeighborhood(routeClient(post), {
-        focusSessionId: SESSION_ID,
-      }),
-    ).rejects.toThrow("Spatial neighborhood turn correlation is invalid.");
+    await expectRejectedProjection(
+      { focus_turn_id: graph(1).nodes[0].turn_id },
+      "Spatial neighborhood turn correlation is invalid.",
+    );
   });
 });
 
-function projection() {
-  return {
-    schema_id: "spatial.semantic_neighborhood.v1",
-    state: "ready",
-    focus_session_id: SESSION_ID,
-    focus_turn_id: null,
-    source_watermark: 248,
-    provider_id: SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
-    provider_plugin_id: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
-    provider_capability_name: "spatial.semantic_neighborhood.rank",
-    truncated: false,
-    nodes: [
-      {
-        brane_id: FOCUS_BRANE_ID,
-        session_id: SESSION_ID,
-        turn_id: "91c62d32-17af-49fb-b8e1-9e62508ff031",
-        role: "assistant",
-        title: "John von Neumann",
-        summary: "A completed answer in the current conversation.",
-        created_at: "2026-08-24T11:00:00.000Z",
-        source_event_sequence: 241,
-        is_focus: true,
-      },
-      {
-        brane_id: NEIGHBOR_BRANE_ID,
-        session_id: "f249054a-401f-4838-8bd2-b713bfa81f4c",
-        turn_id: "b43b2226-ce31-4fea-a263-9b7bcc34bbd5",
-        role: "assistant",
-        title: "A related conversation",
-        summary: "Semantically related durable content from another session.",
-        created_at: "2026-08-24T11:30:00.000Z",
-        source_event_sequence: 245,
-        is_focus: false,
-      },
-    ],
-    edges: [
-      {
-        source_brane_id: FOCUS_BRANE_ID,
-        target_brane_id: NEIGHBOR_BRANE_ID,
-        kind: "semantic_similarity",
-        score: 0.82,
-        rank: 1,
-      },
-    ],
-  };
+async function expectRejectedProjection(overrides: Record<string, unknown>, message: string) {
+  const post = vi.fn<TrustedRouteClient["post"]>(async () => ({ ...projection(), ...overrides }));
+  await expect(querySpatialSemanticNeighborhood(routeClient(post), {
+    focusSessionId: SESSION_ID,
+  })).rejects.toThrow(message);
+  expect(post).toHaveBeenCalledOnce();
 }
 
-function pagedProjection(options: {
-  readonly rank?: number;
-  readonly nextCursor?: string | null;
-} = {}) {
-  const rank = options.rank ?? 1;
+function graph(rank: number) {
   return {
-    schema_id: "spatial.semantic_neighborhood.v2",
-    state: "ready",
-    focus_session_id: SESSION_ID,
-    focus_turn_id: null,
-    conversation_watermark: 401,
-    provider_id: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
-    provider_plugin_id: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
-    provider_capability_name: "relevance.query",
-    candidate_snapshot_truncated: false,
-    next_cursor:
-      options.nextCursor === undefined ? "cursor-page-2" : options.nextCursor,
     nodes: [
       {
         brane_id: FOCUS_BRANE_ID,
@@ -562,6 +427,42 @@ function pagedProjection(options: {
         rank,
       },
     ],
+  };
+}
+
+function projection() {
+  return {
+    schema_id: "spatial.semantic_neighborhood.v1",
+    state: "ready",
+    focus_session_id: SESSION_ID,
+    focus_turn_id: null,
+    source_watermark: 248,
+    provider_id: SPATIAL_LOCAL_LEXICAL_PROVIDER_ID,
+    provider_plugin_id: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
+    provider_capability_name: "spatial.semantic_neighborhood.rank",
+    truncated: false,
+    ...graph(1),
+  };
+}
+
+function pagedProjection(options: {
+  readonly rank?: number;
+  readonly nextCursor?: string | null;
+} = {}) {
+  const rank = options.rank ?? 1;
+  return {
+    schema_id: "spatial.semantic_neighborhood.v2",
+    state: "ready",
+    focus_session_id: SESSION_ID,
+    focus_turn_id: null,
+    conversation_watermark: 401,
+    provider_id: SPATIAL_LOCAL_LEXICAL_V2_PROVIDER_ID,
+    provider_plugin_id: SPATIAL_LOCAL_LEXICAL_PLUGIN_ID,
+    provider_capability_name: "relevance.query",
+    candidate_snapshot_truncated: false,
+    next_cursor:
+      options.nextCursor === undefined ? "cursor-page-2" : options.nextCursor,
+    ...graph(rank),
   };
 }
 
