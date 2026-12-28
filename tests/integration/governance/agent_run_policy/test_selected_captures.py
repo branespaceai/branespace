@@ -1,6 +1,5 @@
 """Immutable captured model budgets through selected policy-store composition."""
 
-import json
 import os
 import unittest
 from unittest.mock import patch
@@ -176,10 +175,28 @@ class PostgreSQLCaptureTests(SelectedCaptureContract, unittest.TestCase):
             connection.execute("SET LOCAL enable_seqscan=off")
             self.assertEqual(len(observed), 1)
             statement, arguments = observed[0]
-            rows = connection.execute("EXPLAIN (FORMAT JSON) " + statement, arguments).fetchall()
-            for expected in ("events_runtime_run_lineage", "computer_quarantine_job_event"):
-                with self.subTest(index=expected):
-                    self.assertIn(expected, json.dumps(rows))
+            row = connection.execute("EXPLAIN (FORMAT JSON) " + statement, arguments).fetchone()
+            nodes = [row["QUERY PLAN"][0]["Plan"]]
+            conditions = {}
+            while nodes:
+                node = nodes.pop()
+                nodes.extend(node.get("Plans", ()))
+                if "Index Name" in node:
+                    conditions[node["Index Name"]] = node.get("Index Cond", "")
+            # Migration 0039 adds equivalent, string-only correlation indexes.
+            for key, original in (
+                ("run_id", "events_runtime_run_lineage"),
+                ("job_id", "computer_quarantine_job_event"),
+            ):
+                with self.subTest(key=key):
+                    self.assertTrue(
+                        any(
+                            f"'{key}'" in cond and "event_type" in cond
+                            for name, cond in conditions.items()
+                            if name in (original, f"events_correlation_{key}")
+                        ),
+                        sorted(conditions),
+                    )
 
 
 class NativeCaptureContract(SelectedCaptureContract):
