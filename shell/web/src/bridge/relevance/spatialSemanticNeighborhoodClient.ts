@@ -26,7 +26,6 @@ import {
   type SpatialSemanticNeighborhoodEdge,
   type SpatialSemanticNeighborhoodNode,
   type SpatialSemanticNeighborhoodV2,
-  type SpatialSemanticRole,
 } from "../../contracts/relevance/spatial";
 
 const QUERY_PATH = "/api/v1/spatial-semantic-neighborhoods/query";
@@ -230,19 +229,12 @@ function parseSpatialSemanticNeighborhood(
     );
   }
 
-  const nodes = parseNodes(record.nodes, expected.maxNeighbors);
-  const nodeIds = new Set(nodes.map((node) => node.braneId));
-  if (nodeIds.size !== nodes.length) {
-    throw new TypeError("Spatial neighborhood node identities are not unique.");
-  }
-  const edges = parseEdges(record.edges, expected.maxNeighbors, nodeIds);
-  validateGraphClosure({
+  const { nodes, edges } = parseGraph(record, {
     state,
     focusSessionId: expected.focusSessionId,
     focusTurnId,
     maxNeighbors: expected.maxNeighbors,
-    nodes,
-    edges,
+    page: null,
   });
 
   return {
@@ -318,26 +310,12 @@ function parsePagedSpatialSemanticNeighborhood(
     throw new TypeError("Message relevance capability is invalid.");
   }
 
-  const nodes = parsePagedNodes(record.nodes, expected.maximumPageItems);
-  const nodeIds = new Set(nodes.map((node) => node.braneId));
-  if (nodeIds.size !== nodes.length) {
-    throw new TypeError(
-      "Spatial paged neighborhood node identities are not unique.",
-    );
-  }
-  const edges = parsePagedEdges(
-    record.edges,
-    expected.maximumPageItems,
-    nodeIds,
-    expected.firstPage,
-  );
-  validatePagedGraphClosure({
+  const { nodes, edges } = parseGraph(record, {
     state,
     focusSessionId: expected.focusSessionId,
     focusTurnId,
-    maximumPageItems: expected.maximumPageItems,
-    nodes,
-    edges,
+    maxNeighbors: expected.maximumPageItems,
+    page: expected.firstPage ? "first" : "continuation",
   });
   const conversationWatermark = requireSequence(
     record.conversation_watermark,
@@ -379,59 +357,136 @@ function parsePagedSpatialSemanticNeighborhood(
   };
 }
 
-function parsePagedNodes(
-  value: unknown,
-  maximumPageItems: number,
-): readonly SpatialSemanticNeighborhoodNode[] {
-  const raw = requireArray(value, "Spatial paged neighborhood nodes");
-  if (raw.length > maximumPageItems * 2) {
-    throw new TypeError("Spatial paged neighborhood node bound is invalid.");
+function parseGraph(
+  record: Record<string, unknown>,
+  query: {
+    state: "ready" | "empty";
+    focusSessionId: string;
+    focusTurnId: string | null;
+    maxNeighbors: number;
+    page: "first" | "continuation" | null;
+  },
+) {
+  const { state, focusSessionId, focusTurnId, maxNeighbors, page } = query;
+  const paged = page !== null;
+  const prefix = paged ? "Spatial paged" : "Spatial";
+  const maxFocus = paged ? maxNeighbors : MAX_FOCUS_MESSAGE_NODES;
+  const raw = requireArray(record.nodes, `${prefix} neighborhood nodes`);
+  if (raw.length > maxFocus + maxNeighbors) {
+    throw new TypeError(`${prefix} neighborhood node bound is invalid.`);
   }
-  return raw.map((candidate) => {
-    const node = requireExactRecord(candidate, [
-      "brane_id",
-      "session_id",
-      "turn_id",
-      "role",
-      "title",
-      "summary",
-      "created_at",
-      "source_event_sequence",
-      "is_focus",
-    ]);
-    const role = requireString(node.role, 1, 16, "Spatial node role");
-    if (role !== "user" && role !== "assistant") {
-      throw new TypeError("Spatial node role is invalid.");
+  const nodes = raw.map(parseNode);
+  const nodeById = new Map(nodes.map((node) => [node.braneId, node]));
+  if (nodeById.size !== nodes.length) {
+    throw new TypeError(`${prefix} neighborhood node identities are not unique.`);
+  }
+  const edges = paged
+    ? parsePagedEdges(record.edges, maxNeighbors, nodeById, page === "first")
+    : parseEdges(record.edges, maxNeighbors, nodeById);
+
+  const focusNodes = nodes.filter((node) => node.isFocus);
+  const targetNodes = nodes.filter((node) => !node.isFocus);
+  if (focusNodes.length > maxFocus || targetNodes.length > maxNeighbors) {
+    throw new TypeError(`${prefix} neighborhood node class bound is invalid.`);
+  }
+  for (const node of focusNodes) {
+    if (
+      node.sessionId !== focusSessionId ||
+      (focusTurnId !== null && node.turnId !== focusTurnId)
+    ) {
+      throw new TypeError(`${prefix} neighborhood focus provenance is invalid.`);
     }
-    return {
-      braneId: requireIdentity(node.brane_id, "Spatial node brane identity"),
-      sessionId: requireIdentity(
-        node.session_id,
-        "Spatial node session identity",
-      ),
-      turnId: requireIdentity(node.turn_id, "Spatial node turn identity"),
-      role: role as SpatialSemanticRole,
-      title: requireBoundedText(node.title, 256, "Spatial node title"),
-      summary: requireBoundedText(node.summary, 280, "Spatial node summary"),
-      createdAt: requireString(
-        node.created_at,
-        1,
-        64,
-        "Spatial node creation time",
-      ),
-      sourceEventSequence: requireSequence(
-        node.source_event_sequence,
-        "Spatial node source event sequence",
-      ),
-      isFocus: requireBoolean(node.is_focus, "Spatial node focus state"),
-    };
-  });
+  }
+  if (targetNodes.some((node) => node.sessionId === focusSessionId)) {
+    throw new TypeError(`${prefix} neighborhood target provenance is invalid.`);
+  }
+
+  // V1 may retain unlinked focus messages. A page contains only linked endpoints.
+  if (state === "empty") {
+    const unexpectedNodes = paged ? nodes : targetNodes;
+    if (unexpectedNodes.length !== 0 || edges.length !== 0) {
+      throw new TypeError(`${prefix} empty neighborhood graph is invalid.`);
+    }
+    return { nodes, edges };
+  }
+  if (focusNodes.length === 0 || targetNodes.length === 0 || edges.length === 0) {
+    throw new TypeError(`${prefix} ready neighborhood graph is incomplete.`);
+  }
+  const linkedFocus = new Set<string>();
+  const linkedTargets = new Set<string>();
+  for (const edge of edges) {
+    const source = nodeById.get(edge.sourceBraneId);
+    const target = nodeById.get(edge.targetBraneId);
+    if (
+      source === undefined ||
+      target === undefined ||
+      !source.isFocus ||
+      source.sessionId !== focusSessionId ||
+      target.isFocus ||
+      target.sessionId === focusSessionId
+    ) {
+      throw new TypeError(`${prefix} neighborhood edge direction is invalid.`);
+    }
+    linkedFocus.add(source.braneId);
+    linkedTargets.add(target.braneId);
+  }
+  if (
+    (paged && focusNodes.some((node) => !linkedFocus.has(node.braneId))) ||
+    targetNodes.some((node) => !linkedTargets.has(node.braneId))
+  ) {
+    throw new TypeError(
+      paged
+        ? "Spatial paged neighborhood contains an unlinked node."
+        : "Spatial neighborhood contains an unlinked target.",
+    );
+  }
+  return { nodes, edges };
+}
+
+function parseNode(candidate: unknown): SpatialSemanticNeighborhoodNode {
+  const node = requireExactRecord(candidate, [
+    "brane_id",
+    "session_id",
+    "turn_id",
+    "role",
+    "title",
+    "summary",
+    "created_at",
+    "source_event_sequence",
+    "is_focus",
+  ]);
+  const role = requireString(node.role, 1, 16, "Spatial node role");
+  if (role !== "user" && role !== "assistant") {
+    throw new TypeError("Spatial node role is invalid.");
+  }
+  return {
+    braneId: requireIdentity(node.brane_id, "Spatial node brane identity"),
+    sessionId: requireIdentity(
+      node.session_id,
+      "Spatial node session identity",
+    ),
+    turnId: requireIdentity(node.turn_id, "Spatial node turn identity"),
+    role,
+    title: requireBoundedText(node.title, 256, "Spatial node title"),
+    summary: requireBoundedText(node.summary, 280, "Spatial node summary"),
+    createdAt: requireString(
+      node.created_at,
+      1,
+      64,
+      "Spatial node creation time",
+    ),
+    sourceEventSequence: requireSequence(
+      node.source_event_sequence,
+      "Spatial node source event sequence",
+    ),
+    isFocus: requireBoolean(node.is_focus, "Spatial node focus state"),
+  };
 }
 
 function parsePagedEdges(
   value: unknown,
   maximumPageItems: number,
-  nodeIds: ReadonlySet<string>,
+  nodeById: ReadonlyMap<string, SpatialSemanticNeighborhoodNode>,
   firstPage: boolean,
 ): readonly SpatialSemanticNeighborhoodEdge[] {
   const raw = requireArray(value, "Spatial paged neighborhood edges");
@@ -460,8 +515,8 @@ function parsePagedEdges(
     );
     if (
       sourceBraneId === targetBraneId ||
-      !nodeIds.has(sourceBraneId) ||
-      !nodeIds.has(targetBraneId)
+      !nodeById.has(sourceBraneId) ||
+      !nodeById.has(targetBraneId)
     ) {
       throw new TypeError("Spatial paged neighborhood edge reference is invalid.");
     }
@@ -506,115 +561,6 @@ function parsePagedEdges(
   });
 }
 
-function validatePagedGraphClosure(value: {
-  state: "ready" | "empty";
-  focusSessionId: string;
-  focusTurnId: string | null;
-  maximumPageItems: number;
-  nodes: readonly SpatialSemanticNeighborhoodNode[];
-  edges: readonly SpatialSemanticNeighborhoodEdge[];
-}): void {
-  const nodeById = new Map(value.nodes.map((node) => [node.braneId, node]));
-  const focusNodes = value.nodes.filter((node) => node.isFocus);
-  const targetNodes = value.nodes.filter((node) => !node.isFocus);
-  if (
-    focusNodes.length > value.maximumPageItems ||
-    targetNodes.length > value.maximumPageItems
-  ) {
-    throw new TypeError("Spatial paged neighborhood node class bound is invalid.");
-  }
-  for (const node of focusNodes) {
-    if (
-      node.sessionId !== value.focusSessionId ||
-      (value.focusTurnId !== null && node.turnId !== value.focusTurnId)
-    ) {
-      throw new TypeError("Spatial paged neighborhood focus provenance is invalid.");
-    }
-  }
-  if (targetNodes.some((node) => node.sessionId === value.focusSessionId)) {
-    throw new TypeError("Spatial paged neighborhood target provenance is invalid.");
-  }
-  if (value.state === "empty") {
-    if (value.nodes.length !== 0 || value.edges.length !== 0) {
-      throw new TypeError("Spatial paged empty neighborhood graph is invalid.");
-    }
-    return;
-  }
-  if (focusNodes.length === 0 || targetNodes.length === 0 || value.edges.length === 0) {
-    throw new TypeError("Spatial paged ready neighborhood graph is incomplete.");
-  }
-  const linkedFocus = new Set<string>();
-  const linkedTargets = new Set<string>();
-  for (const edge of value.edges) {
-    const source = nodeById.get(edge.sourceBraneId);
-    const target = nodeById.get(edge.targetBraneId);
-    if (
-      source === undefined ||
-      target === undefined ||
-      !source.isFocus ||
-      source.sessionId !== value.focusSessionId ||
-      target.isFocus ||
-      target.sessionId === value.focusSessionId
-    ) {
-      throw new TypeError("Spatial paged neighborhood edge direction is invalid.");
-    }
-    linkedFocus.add(source.braneId);
-    linkedTargets.add(target.braneId);
-  }
-  if (
-    focusNodes.some((node) => !linkedFocus.has(node.braneId)) ||
-    targetNodes.some((node) => !linkedTargets.has(node.braneId))
-  ) {
-    throw new TypeError("Spatial paged neighborhood contains an unlinked node.");
-  }
-}
-
-function parseNodes(
-  value: unknown,
-  maxNeighbors: number,
-): readonly SpatialSemanticNeighborhoodNode[] {
-  const raw = requireArray(value, "Spatial neighborhood nodes");
-  if (raw.length > maxNeighbors + MAX_FOCUS_MESSAGE_NODES) {
-    throw new TypeError("Spatial neighborhood node bound is invalid.");
-  }
-  return raw.map((candidate) => {
-    const node = requireExactRecord(candidate, [
-      "brane_id",
-      "session_id",
-      "turn_id",
-      "role",
-      "title",
-      "summary",
-      "created_at",
-      "source_event_sequence",
-      "is_focus",
-    ]);
-    const role = requireString(node.role, 1, 16, "Spatial node role");
-    if (role !== "user" && role !== "assistant") {
-      throw new TypeError("Spatial node role is invalid.");
-    }
-    return {
-      braneId: requireIdentity(node.brane_id, "Spatial node brane identity"),
-      sessionId: requireIdentity(node.session_id, "Spatial node session identity"),
-      turnId: requireIdentity(node.turn_id, "Spatial node turn identity"),
-      role: role as SpatialSemanticRole,
-      title: requireBoundedText(node.title, 256, "Spatial node title"),
-      summary: requireBoundedText(node.summary, 280, "Spatial node summary"),
-      createdAt: requireString(
-        node.created_at,
-        1,
-        64,
-        "Spatial node creation time",
-      ),
-      sourceEventSequence: requireSequence(
-        node.source_event_sequence,
-        "Spatial node source event sequence",
-      ),
-      isFocus: requireBoolean(node.is_focus, "Spatial node focus state"),
-    };
-  });
-}
-
 function requireSpatialCapability(
   value: unknown,
 ): typeof SPATIAL_SEMANTIC_NEIGHBORHOOD_CAPABILITY {
@@ -631,7 +577,7 @@ function requireSpatialCapability(
 function parseEdges(
   value: unknown,
   maxNeighbors: number,
-  nodeIds: ReadonlySet<string>,
+  nodeById: ReadonlyMap<string, SpatialSemanticNeighborhoodNode>,
 ): readonly SpatialSemanticNeighborhoodEdge[] {
   const raw = requireArray(value, "Spatial neighborhood edges");
   if (raw.length > maxNeighbors) {
@@ -657,8 +603,8 @@ function parseEdges(
     );
     if (
       sourceBraneId === targetBraneId ||
-      !nodeIds.has(sourceBraneId) ||
-      !nodeIds.has(targetBraneId)
+      !nodeById.has(sourceBraneId) ||
+      !nodeById.has(targetBraneId)
     ) {
       throw new TypeError("Spatial neighborhood edge reference is invalid.");
     }
@@ -696,65 +642,4 @@ function parseEdges(
       rank,
     };
   });
-}
-
-function validateGraphClosure(value: {
-  state: "ready" | "empty";
-  focusSessionId: string;
-  focusTurnId: string | null;
-  maxNeighbors: number;
-  nodes: readonly SpatialSemanticNeighborhoodNode[];
-  edges: readonly SpatialSemanticNeighborhoodEdge[];
-}): void {
-  const nodeById = new Map(value.nodes.map((node) => [node.braneId, node]));
-  const focusNodes = value.nodes.filter((node) => node.isFocus);
-  const targetNodes = value.nodes.filter((node) => !node.isFocus);
-  if (
-    focusNodes.length > MAX_FOCUS_MESSAGE_NODES ||
-    targetNodes.length > value.maxNeighbors
-  ) {
-    throw new TypeError("Spatial neighborhood node class bound is invalid.");
-  }
-
-  for (const node of focusNodes) {
-    if (
-      node.sessionId !== value.focusSessionId ||
-      (value.focusTurnId !== null && node.turnId !== value.focusTurnId)
-    ) {
-      throw new TypeError("Spatial neighborhood focus provenance is invalid.");
-    }
-  }
-  if (targetNodes.some((node) => node.sessionId === value.focusSessionId)) {
-    throw new TypeError("Spatial neighborhood target provenance is invalid.");
-  }
-
-  if (value.state === "empty") {
-    if (targetNodes.length !== 0 || value.edges.length !== 0) {
-      throw new TypeError("Spatial empty neighborhood graph is invalid.");
-    }
-    return;
-  }
-  if (focusNodes.length === 0 || targetNodes.length === 0 || value.edges.length === 0) {
-    throw new TypeError("Spatial ready neighborhood graph is incomplete.");
-  }
-
-  const reachableTargets = new Set<string>();
-  for (const edge of value.edges) {
-    const source = nodeById.get(edge.sourceBraneId);
-    const target = nodeById.get(edge.targetBraneId);
-    if (
-      source === undefined ||
-      target === undefined ||
-      !source.isFocus ||
-      source.sessionId !== value.focusSessionId ||
-      target.isFocus ||
-      target.sessionId === value.focusSessionId
-    ) {
-      throw new TypeError("Spatial neighborhood edge direction is invalid.");
-    }
-    reachableTargets.add(target.braneId);
-  }
-  if (targetNodes.some((node) => !reachableTargets.has(node.braneId))) {
-    throw new TypeError("Spatial neighborhood contains an unlinked target.");
-  }
 }
