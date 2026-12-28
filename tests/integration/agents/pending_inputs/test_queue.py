@@ -250,6 +250,12 @@ class PendingInputTests(unittest.TestCase):
     def test_held_queue_projects_startup_storage_contention_from_its_linked_turn(self):
         self.assert_held_turn_reason("function_tool_initial_storage_busy")
 
+    def test_held_queue_projects_tool_list_expiry_from_its_linked_turn(self):
+        self.assert_held_turn_reason("function_tool_initial_catalog_expired")
+
+    def test_held_queue_projects_unconfirmed_access_from_its_linked_turn(self):
+        self.assert_held_turn_reason("function_tool_initial_authority_unconfirmed")
+
     def assert_held_turn_reason(self, reason_code):
         first = self.enqueue()
         self.enqueue("Next in line")

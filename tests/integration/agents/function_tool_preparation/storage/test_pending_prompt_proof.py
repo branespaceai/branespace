@@ -2,6 +2,7 @@
 
 import multiprocessing
 import os
+import shutil
 import sys
 import unittest
 from dataclasses import replace
@@ -9,11 +10,18 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.preparation import owner as owners
+from branespace.app.services.agents.runs.sequential.preparation.session import diagnostics
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
+from branespace.app.services.agents.sessions.runtime import function_tool_web as web
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
+)
+from branespace.app.services.computer_executions.custody.gates import ComputerExecutionProcessGates
+from branespace.app.services.governance.connections.catalog import saved_observations
+from branespace.app.services.governance.connections.catalog.outcomes import (
+    RemoteCatalogReadinessExpired,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
@@ -33,6 +41,7 @@ from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixt
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.substrate.database import process_destination
+from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 def _revoke_in_process(kind, coordinates, grant, results):
@@ -122,6 +131,19 @@ class PendingPromptProofContract(RemoteExecutionFixture):
             self.assertEqual(storage.turns.get(claimed.turn_id).state.value, "outcome_unknown")
         self.assertFalse(self.source.requests())
 
+    def authorized_web_roles(self):
+        prepare = test_intake.prepare_function_tool_web_roles
+        with patch.object(
+            test_intake,
+            "prepare_function_tool_web_roles",
+            lambda **values: prepare(**values, remote_catalog=self.discovery),
+        ):
+            roles, registry = test_intake.IntakeContract.web_roles(self)
+        grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
+        self.addCleanup(grants.close)
+        grants.authorize_all(**(self.command(grants.inspect()) | {"command_origin": "local.http"}))
+        return roles, registry
+
     def test_second_web_start_after_mcp_turn_and_history_discard(self):
         """Late history acquisition inside approval must remain read-only.
 
@@ -157,16 +179,7 @@ class PendingPromptProofContract(RemoteExecutionFixture):
             "idempotency_key": str(uuid4()),
             "text_blocks": ("Read the same MCP server again.",),
         }
-        prepare = test_intake.prepare_function_tool_web_roles
-        with patch.object(
-            test_intake,
-            "prepare_function_tool_web_roles",
-            lambda **values: prepare(**values, remote_catalog=self.discovery),
-        ):
-            roles, _ = test_intake.IntakeContract.web_roles(self)
-        grants = FunctionToolProfileAuthority(profile=roles.profile, computer=roles.computer)
-        self.addCleanup(grants.close)
-        grants.authorize_all(**(self.command(grants.inspect()) | {"command_origin": "local.http"}))
+        roles, _ = self.authorized_web_roles()
         _, self.turn = test_intake.IntakeContract.submit_web(self, roles)
         self.prepared = test_intake.IntakeContract.prepare_web_context(
             self, roles, self.turn, per_operation=True
@@ -291,6 +304,92 @@ class SQLitePendingPromptProofTests(PendingPromptProofContract, unittest.TestCas
 
     def setUp(self):
         self.setup_launch(test_profile.SQLiteProfileTests.setUp)
+
+    def expired_web_turn(self, checkpoint):
+        for name in ("core.conversations", "core.artifacts"):
+            if not (self.root / name).exists():
+                shutil.copytree(REPOSITORY_ROOT / "plugins" / name, self.root / name)
+        self.arrange_profile()
+        self.arrange_intake()
+        self.addCleanup(self.sessions.close)
+        _, registry = self.authorized_web_roles()
+        gates = ComputerExecutionProcessGates()
+        self.addCleanup(gates.finish_shutdown, timeout_seconds=1)
+        self.addCleanup(gates.begin_shutdown)
+        hosted = web.FunctionToolWebTurn(
+            **self.arguments(),
+            remote_catalog=self.discovery,
+            presenter_registry=registry,
+            shell_origin=self.web_session.shell_origin,
+            authority_scope=self.web_session.authority_scope,
+            presenter_session_id=self.web_session.presenter_session_id,
+            session_id=self.intake["session_id"],
+            text_blocks=self.intake["text_blocks"],
+            idempotency_key=self.intake["idempotency_key"],
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+            computer_process_gates=gates,
+        )
+        self.addCleanup(hosted.close)
+        require = saved_observations.require_saved_readiness
+
+        def expired(observation):
+            # Expire only this catalog witness, never the challenge or the process clock.
+            try:
+                require(replace(observation, cutoff_ns=0))
+            except RemoteCatalogReadinessExpired as error:
+                error.args = ("private readiness detail",)
+                raise
+
+        def at_expiry(*args, **kwargs):
+            with patch.object(saved_observations, "require_saved_readiness", expired):
+                return checkpoint(*args, **kwargs)
+
+        with (
+            patch.object(owners, checkpoint.__name__, side_effect=at_expiry) as checked,
+            patch.object(web, "execute_function_tool_web_turn") as execute,
+            self.assertLogs(diagnostics.__name__, level="WARNING") as logs,
+        ):
+            receipt = hosted.submit(**hosted._surface)
+            self.assertTrue(hosted._finished.wait(30))
+        execute.assert_not_called()
+        self.assertEqual(self.source.requests(), [])
+        self.assertFalse(self.source.computer_calls.exists())
+        checked.assert_called_once()
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.runtime.list_jobs(), ())
+            turn = reader.turns.get(receipt.turn.turn_id)
+        self.assertEqual(turn.state.value, "failed")
+        self.assertIsNone(turn.job_id)
+        self.assertIsNone(turn.run_id)
+        diagnostic = "\n".join(logs.output)
+        self.assertNotIn("private readiness detail", diagnostic)
+        self.assertNotIn("private readiness detail", turn.reason)
+        return turn, checked.call_args, diagnostic
+
+    def test_catalog_expiry_during_authority_capture_creates_no_challenge(self):
+        turn, call, log = self.expired_web_turn(owners.capture_function_tool_initial_authority)
+        challenge_id = call.args[0].prepare_result.challenge_packet.challenge_id
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIsNone(reader.sequential_challenges.get(challenge_id))
+        self.assertEqual(turn.reason_code, "function_tool_initial_catalog_expired")
+        self.assertRegex(log, r"stage=initial .*saved_observations:")
+
+    def test_catalog_expiry_after_implicit_approval_fails_without_a_run(self):
+        turn, call, log = self.expired_web_turn(
+            owners._consume_approved_challenge_and_initialize_sequential_agent_session
+        )
+        approved = call.kwargs["approved_challenge"]
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            challenge = reader.sequential_challenges.get(approved.challenge_id)
+        self.assertEqual(challenge.state.value, "invalidated")
+        self.assertEqual(challenge.invalidation_code.value, "agent_binding_changed")
+        self.assertIsNotNone(challenge.payload["approved_at"])
+        self.assertIsNone(challenge.payload.get("consumed_at"))
+        self.assertEqual(turn.reason_code, "function_tool_initial_authority_unconfirmed")
+        self.assertRegex(
+            log, rf"challenge={approved.challenge_id} stage=consumption .*saved_observations:"
+        )
 
 
 @unittest.skipUnless(

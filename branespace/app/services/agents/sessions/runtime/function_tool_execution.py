@@ -18,8 +18,14 @@ from branespace.app.services.agents.runs.function_tools.inspection.runs import (
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
+from branespace.app.services.agents.runs.function_tools.preparation.initial import (
+    FunctionToolInitialConsentUnavailable,
+)
 from branespace.app.services.agents.runs.function_tools.preparation.launch_custody import (
     FunctionToolInitialLaunchCustody,
+)
+from branespace.app.services.agents.runs.function_tools.preparation.owner import (
+    FunctionToolInitialOwnerUnavailable,
 )
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspaceError,
@@ -27,6 +33,7 @@ from branespace.app.services.agents.sessions.context.operation_workspace import 
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     COMPUTER_OPERATION_STOP_REASONS,
+    INITIAL_TOOL_STOP_REASONS,
     AgentSessionError,
     AgentSessionOutcomeUnknown,
 )
@@ -47,7 +54,46 @@ from branespace.app.services.computer_executions.approvals.shell_selection impor
     REVIEW_REQUIRED_MESSAGE,
     REVIEW_REQUIRED_REASON,
 )
+from branespace.app.services.governance.connections.catalog.bindings import (
+    RemoteFunctionToolPreparationExpired,
+    RemoteFunctionToolUnavailable,
+)
+from branespace.app.services.governance.connections.catalog.discovery import (
+    RemoteCatalogReadinessExpired,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunSupervisedChallengeInvalidationCode,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+
+
+def initial_catalog_failure(error):
+    """Recognize only a definite deadline refusal through host preparation wrappers."""
+    for _ in range(6):
+        if type(error) in (RemoteCatalogReadinessExpired, RemoteFunctionToolPreparationExpired):
+            return "function_tool_initial_catalog_expired"
+        if type(error) not in (
+            FunctionToolInitialOwnerUnavailable,
+            FunctionToolInitialConsentUnavailable,
+            RemoteFunctionToolUnavailable,
+        ):
+            break
+        error = error.__cause__ or error.__context__
+    return None
+
+
+def initial_consumption_failure(initialized):
+    """A confirmed invalidation does not establish which binding check failed."""
+    challenge = initialized.challenge
+    if (
+        initialized.state.value == "denied"
+        and challenge is not None
+        and challenge.payload["approved_at"] is not None
+        and challenge.invalidation_code
+        is SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
+    ):
+        return "function_tool_initial_authority_unconfirmed"
+    return None
 
 
 def fail_unpublished_function_tool_turn(
@@ -61,6 +107,7 @@ def fail_unpublished_function_tool_turn(
     context_storage_busy=False,
     initial_storage_check_failed=False,
     initial_storage_busy=False,
+    initial_tool_failure=None,
 ):
     """Close a failed launch once, preserving any Run that already exists."""
     home = service._app_home
@@ -107,6 +154,8 @@ def fail_unpublished_function_tool_turn(
         if initial_storage_busy
         else "function_tool_initial_storage_check_failed"
         if initial_storage_check_failed
+        else initial_tool_failure
+        if initial_tool_failure in INITIAL_TOOL_STOP_REASONS
         else "function_tool_initial_unavailable",
         reason=(
             "The Run outcome could not be proven. Inspect the turn before submitting another request."
@@ -130,7 +179,10 @@ def fail_unpublished_function_tool_turn(
                 "No Agent Run was created. Your message remains saved; it was not retried."
             )
             if initial_storage_check_failed
-            else "The Agent Run could not start. The cause has not been established."
+            else INITIAL_TOOL_STOP_REASONS.get(
+                initial_tool_failure,
+                "The Agent Run could not start. The cause has not been established.",
+            )
         ),
         agent_run_invocation_id=current.agent_run_invocation_id,
         job_id=current.job_id,

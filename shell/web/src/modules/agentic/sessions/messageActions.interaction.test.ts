@@ -14,6 +14,7 @@ describe("Agentic workspace interaction boundary", () => {
   test.each([
     "computer_operation_approval_expired", "computer_resource_unavailable", "function_tool_run_failed",
     "function_tool_initial_storage_busy", "function_tool_initial_unavailable",
+    "function_tool_initial_catalog_expired", "function_tool_initial_authority_unconfirmed",
   ])(
     "restores a stopped prompt for editing without replaying it (%s)", async reasonCode => {
       const turn = { ...functionToolSessionTurn("failed"), reasonCode,

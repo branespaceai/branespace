@@ -84,6 +84,13 @@ class FunctionToolContextCurrentnessTests(unittest.TestCase):
         self.assert_guarded_storage_detail(
             ("No Agent Run", "Send it again"), initial_storage_busy=True
         )
+        for failure in (
+            "function_tool_initial_catalog_expired",
+            "function_tool_initial_authority_unconfirmed",
+        ):
+            self.assert_guarded_storage_detail(
+                ("tool list was up to date", "Agent did not start"), initial_tool_failure=failure
+            )
 
     def assert_guarded_storage_detail(self, forbidden, **detail):
         for unknown, bound_run in ((True, False), (False, True)):

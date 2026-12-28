@@ -136,6 +136,8 @@ describe("Core-owned prompt queue", () => {
     ["routing_classifier_unavailable", "Routing stopped", "could not get a decision"],
     ["profile_preparation_storage_busy", "Storage busy", "before starting this turn"],
     ["function_tool_initial_storage_busy", "Storage busy", "before the Agent could start"],
+    ["function_tool_initial_catalog_expired", "Check tool list", "before the Agent could start"],
+    ["function_tool_initial_authority_unconfirmed", "Access check failed", "could no longer verify"],
     ["routing_target_storage_busy", "Storage busy", "It did not start a turn"],
     ["routing_storage_busy", "Storage busy", "waiting for database access"],
   ])("shows the routing hold %s with a way to reuse the prompt", async (reason, label, explanation) => {

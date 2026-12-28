@@ -30,6 +30,18 @@ def preparation_storage_failure(error):
     return None
 
 
+INITIAL_TOOL_STOP_REASONS = {
+    "function_tool_initial_catalog_expired": (
+        "Core couldn’t verify that the tool list was up to date before the Agent could start. "
+        "Check the connection’s tools before sending again."
+    ),
+    "function_tool_initial_authority_unconfirmed": (
+        "The Agent did not start because Core could no longer verify the approved "
+        "profile or its access. Review the profile’s tools and permissions before sending again."
+    ),
+}
+
+
 COMPUTER_OPERATION_STOP_REASONS = {
     "computer_operation_approval_expired": (
         "The approval request expired before this computer operation started, so that "

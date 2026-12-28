@@ -55,6 +55,8 @@ from branespace.app.services.agents.sessions.projections.activity import AgentSe
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_web_turn,
     fail_unpublished_function_tool_turn,
+    initial_catalog_failure,
+    initial_consumption_failure,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     FunctionToolRunRolesStorageBusy,
@@ -563,11 +565,17 @@ class FunctionToolWebTurn:
                     if initialized is None:
                         return
                     if initialized.state.value != "initialized":
-                        report_run_failure(turn_id=claimed.turn_id, stage=stage)
+                        challenge = initialized.challenge
+                        report_run_failure(
+                            turn_id=claimed.turn_id,
+                            challenge_id=challenge.challenge_id if challenge else None,
+                            stage=stage,
+                        )
                         self._fail_unpublished_turn(
                             service,
                             claimed,
                             unknown=initialized.state.value == "outcome_unknown",
+                            initial_tool_failure=initial_consumption_failure(initialized),
                             shell_review_required=(
                                 initialized.failure_code == REVIEW_REQUIRED_REASON
                             ),
@@ -682,6 +690,9 @@ class FunctionToolWebTurn:
                         and type(error) is FunctionToolTurnContextStorageBusy,
                         initial_storage_busy=stage == "initial"
                         and type(error) is SequentialRunInitialChallengeStorageBusy,
+                        initial_tool_failure=(
+                            initial_catalog_failure(error) if stage == "initial" else None
+                        ),
                     )
                 except Exception:
                     unknown = True
@@ -859,6 +870,7 @@ class FunctionToolWebTurn:
         context_storage_busy=False,
         initial_storage_check_failed=False,
         initial_storage_busy=False,
+        initial_tool_failure=None,
     ):
         with self._condition:
             unapproved_expiry = (
@@ -882,6 +894,7 @@ class FunctionToolWebTurn:
             context_storage_busy=context_storage_busy,
             initial_storage_check_failed=initial_storage_check_failed,
             initial_storage_busy=initial_storage_busy,
+            initial_tool_failure=initial_tool_failure,
         )
 
     def _publish(self, state, *, prepare_result=None, turn_id=None):

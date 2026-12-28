@@ -398,6 +398,7 @@ def _initialize_sequential_agent_session(
     delegation: SequentialRunDelegation | None = None
     consumed_challenge: SequentialRunSupervisedChallenge | None = None
     invalidated_challenge: SequentialRunSupervisedChallenge | None = None
+    refusal = None
     committed = False
     try:
         fixture_challenge_consumption = (
@@ -525,7 +526,7 @@ def _initialize_sequential_agent_session(
                         lifetime_seconds=computer_policy.payload["delegation_lifetime_seconds"],
                     )
                     if not expired_after_lock and not fixture_challenge_consumption:
-                        invalidated_challenge = (
+                        invalidated_challenge, refusal = (
                             _invalidate_if_consumption_seal_changed_in_current_transaction(
                                 storage=session,
                                 scope=transaction_scope,
@@ -626,6 +627,12 @@ def _initialize_sequential_agent_session(
         )
 
     if invalidated_challenge is not None:
+        # Keep diagnostic handlers outside the writer. Only the exact readback
+        # below can establish that no Run was created.
+        if refusal is not None:
+            report_run_failure(
+                challenge_id=invalidated_challenge.challenge_id, stage="consumption", error=refusal
+            )
         try:
             with (
                 closing(RunStorage(provider, expected_history)) as owner,

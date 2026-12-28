@@ -534,7 +534,7 @@ def _invalidate_if_consumption_seal_changed_in_current_transaction(
     settings: AgentRunSequentialWorkerSettings | None,
     authority: _SequentialRunConsumptionAuthoritySnapshot | None,
     transitioned_at: str,
-) -> SequentialRunSupervisedChallenge | None:
+) -> tuple[SequentialRunSupervisedChallenge | None, Exception | None]:
     invalidated = _invalidate_challenge_if_worker_settings_changed_in_current_transaction(
         connection=connection,
         transactions=transactions,
@@ -546,7 +546,7 @@ def _invalidate_if_consumption_seal_changed_in_current_transaction(
         transitioned_at=transitioned_at,
     )
     if invalidated is not None:
-        return invalidated
+        return invalidated, None
     return _invalidate_challenge_if_consumption_authority_changed_in_current_transaction(
         connection=connection,
         transactions=transactions,
@@ -569,11 +569,11 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
     challenge: SequentialRunSupervisedChallenge,
     sealed: _SequentialRunConsumptionAuthoritySnapshot | None,
     transitioned_at: str,
-) -> SequentialRunSupervisedChallenge | None:
+) -> tuple[SequentialRunSupervisedChallenge | None, Exception | None]:
     """Compare every sealed authority fact on the lifecycle write connection."""
 
     if sealed is None:
-        return None
+        return None, None
     if connection is not None or transactions is not None:
         raise TypeError("Selected consumption cannot mix storage participants.")
     storage.require_participants(scope)
@@ -584,6 +584,7 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
         storage=storage,
         sealed=sealed,
     )
+    refusal = None
     if drift_code is None and sealed.function_tool_consent is not None:
         consent = _require_function_tool_consent(
             sealed.function_tool_consent,
@@ -613,10 +614,11 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
                 now=datetime.fromisoformat(transitioned_at),
             )
             _require_unbound_turn_in_session(storage, consent)
-        except FunctionToolInitialConsentUnavailable, FunctionToolTurnBindingUnavailable:
+        except (FunctionToolInitialConsentUnavailable, FunctionToolTurnBindingUnavailable) as error:
+            refusal = error
             drift_code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
     if drift_code is None:
-        return None
+        return None, None
     invalidated = invalidate_sequential_run_challenge(
         challenge,
         invalidation_code=drift_code,
@@ -629,7 +631,7 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
     )
     if persisted != invalidated:
         raise ValueError("authority-drift invalidation write is inexact.")
-    return persisted
+    return persisted, refusal
 
 
 def _require_unbound_turn_in_session(storage, consent):

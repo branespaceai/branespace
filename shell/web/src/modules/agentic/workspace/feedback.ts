@@ -6,6 +6,10 @@ import { clearNode, element } from "./view";
 
 export function turnInterruption(reason: string | null) {
   switch (reason) {
+    case "function_tool_initial_catalog_expired":
+      return { label: "Check tool list", explanation: "Core couldn’t verify that the tool list was up to date before the Agent could start. Check the connection’s tools before sending again." };
+    case "function_tool_initial_authority_unconfirmed":
+      return { label: "Access check failed", explanation: "The Agent did not start because Core could no longer verify the approved profile or its access. Review the profile’s tools and permissions before sending again." };
     case "function_tool_initial_storage_busy":
       return { label: "Storage busy", explanation: "Your prompt was saved. Local storage was busy before the Agent could start. You can submit the prompt again." };
     case "function_tool_initial_approval_expired":
