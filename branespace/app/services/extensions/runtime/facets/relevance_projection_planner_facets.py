@@ -45,6 +45,7 @@ from .relevance_provider_facets import (
     _same_object_tuple,
     _same_route_set,
 )
+from .relevance_route_facets import _RelevanceRouteFacet
 
 RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID = "relevance.projection.host_local.planner.v1"
 RELEVANCE_HOST_PROJECTION_ROUTE_SUPPORT_DIGEST_PROTOCOL = (
@@ -189,7 +190,7 @@ class RelevanceHostProjectionPlannerContext:
 
 
 @final
-class RelevanceHostProjectionPlannerRuntimeFacet:
+class RelevanceHostProjectionPlannerRuntimeFacet(_RelevanceRouteFacet):
     """Host-minted pure planner under one exact host-local route support."""
 
     __slots__ = ("_handler", "_provider_runtime_facet", "_route_support")
@@ -224,46 +225,6 @@ class RelevanceHostProjectionPlannerRuntimeFacet:
     @property
     def facet_id(self) -> str:
         return RELEVANCE_HOST_PROJECTION_PLANNER_FACET_ID
-
-    @property
-    def provider_runtime_facet(self) -> RelevanceProviderRuntimeFacet:
-        return self._provider_runtime_facet
-
-    @property
-    def provider(self) -> ActiveCapabilityProviderDescriptor:
-        return self.provider_runtime_facet.provider
-
-    @property
-    def provider_id(self) -> str:
-        return self.provider_runtime_facet.provider_id
-
-    @property
-    def provider_plugin_id(self) -> str:
-        return self.provider_runtime_facet.provider_plugin_id
-
-    @property
-    def provider_plugin_version(self) -> str:
-        return self.provider_runtime_facet.provider_plugin_version
-
-    @property
-    def activated_manifest_digest(self) -> str:
-        return self.provider_runtime_facet.activated_manifest_digest
-
-    @property
-    def runtime_artifact_revision(self) -> str:
-        return self.provider_runtime_facet.runtime_artifact_revision
-
-    @property
-    def provider_artifact_digest(self) -> str:
-        return self.provider_runtime_facet.provider_artifact_digest
-
-    @property
-    def artifact_paths(self) -> tuple[str, ...]:
-        return self.provider_runtime_facet.artifact_paths
-
-    @property
-    def route_support(self) -> RelevanceProviderRouteSupport:
-        return self._route_support
 
     @property
     def route_support_digest(self) -> str:

@@ -16,10 +16,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_CAPABILITY_NAME,
     RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
 )
-from branespace.kernel.services.capabilities.registry import (
-    ActiveCapabilityProviderDescriptor,
-    CapabilityRegistrationError,
-)
+from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
@@ -33,6 +30,7 @@ from .relevance_provider_facets import (
     _same_object_tuple,
     _same_route_set,
 )
+from .relevance_route_facets import _RelevanceRouteFacet
 
 RELEVANCE_AUTHORITY_LOCAL_READINESS_FACET_ID = "relevance.query.authority_local.readiness.v1"
 _READINESS_FACET_GUARD = object()
@@ -69,7 +67,7 @@ class RelevanceAuthorityLocalReadinessDeclaration:
 
 
 @final
-class RelevanceAuthorityLocalReadinessRuntimeFacet:
+class RelevanceAuthorityLocalReadinessRuntimeFacet(_RelevanceRouteFacet):
     """Host-minted readiness callable under one exact provider route support."""
 
     __slots__ = ("_corpus_id", "_handler", "_provider_runtime_facet", "_route_support")
@@ -102,46 +100,6 @@ class RelevanceAuthorityLocalReadinessRuntimeFacet:
         object.__setattr__(self, "_route_support", route_support)
         object.__setattr__(self, "_corpus_id", _validate_identifier("corpus_id", corpus_id))
         object.__setattr__(self, "_handler", handler)
-
-    @property
-    def provider_runtime_facet(self) -> RelevanceProviderRuntimeFacet:
-        return self._provider_runtime_facet
-
-    @property
-    def provider(self) -> ActiveCapabilityProviderDescriptor:
-        return self.provider_runtime_facet.provider
-
-    @property
-    def provider_id(self) -> str:
-        return self.provider_runtime_facet.provider_id
-
-    @property
-    def provider_plugin_id(self) -> str:
-        return self.provider_runtime_facet.provider_plugin_id
-
-    @property
-    def provider_plugin_version(self) -> str:
-        return self.provider_runtime_facet.provider_plugin_version
-
-    @property
-    def activated_manifest_digest(self) -> str:
-        return self.provider_runtime_facet.activated_manifest_digest
-
-    @property
-    def runtime_artifact_revision(self) -> str:
-        return self.provider_runtime_facet.runtime_artifact_revision
-
-    @property
-    def provider_artifact_digest(self) -> str:
-        return self.provider_runtime_facet.provider_artifact_digest
-
-    @property
-    def artifact_paths(self) -> tuple[str, ...]:
-        return self.provider_runtime_facet.artifact_paths
-
-    @property
-    def route_support(self) -> RelevanceProviderRouteSupport:
-        return self._route_support
 
     @property
     def facet_id(self) -> str:

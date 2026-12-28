@@ -412,6 +412,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "relevance_projection_planner_facets.py",
                 "relevance_projection_worker_facets.py",
                 "relevance_provider_facets.py",
+                "relevance_route_facets.py",
                 "requirement_normalization.py",
             },
             "extensions/runtime/loading": {

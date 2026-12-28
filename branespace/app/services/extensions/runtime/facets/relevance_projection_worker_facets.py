@@ -33,6 +33,7 @@ from .relevance_provider_facets import (
     _same_object_tuple,
     relevance_registration_context,
 )
+from .relevance_route_facets import _RelevanceRouteFacet
 
 RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID = "relevance.projection.host_local.worker.v1"
 RELEVANCE_PLUGIN_LOCAL_PROJECTION_WORKER_FACET_ID = "relevance.projection.plugin_local.worker.v1"
@@ -80,7 +81,7 @@ class RelevanceProjectionWorkerDeclaration:
 
 
 @final
-class RelevanceProjectionWorkerRuntimeFacet:
+class RelevanceProjectionWorkerRuntimeFacet(_RelevanceRouteFacet):
     """Host-minted worker authority for one exact relevance route support."""
 
     __slots__ = (
@@ -118,46 +119,6 @@ class RelevanceProjectionWorkerRuntimeFacet:
         object.__setattr__(self, "_route_support", route_support)
         object.__setattr__(self, "_worker_facet_id", worker_facet_id)
         object.__setattr__(self, "_handler", handler)
-
-    @property
-    def provider_runtime_facet(self) -> RelevanceProviderRuntimeFacet:
-        return self._provider_runtime_facet
-
-    @property
-    def provider(self) -> ActiveCapabilityProviderDescriptor:
-        return self.provider_runtime_facet.provider
-
-    @property
-    def provider_id(self) -> str:
-        return self.provider_runtime_facet.provider_id
-
-    @property
-    def provider_plugin_id(self) -> str:
-        return self.provider_runtime_facet.provider_plugin_id
-
-    @property
-    def provider_plugin_version(self) -> str:
-        return self.provider_runtime_facet.provider_plugin_version
-
-    @property
-    def activated_manifest_digest(self) -> str:
-        return self.provider_runtime_facet.activated_manifest_digest
-
-    @property
-    def runtime_artifact_revision(self) -> str:
-        return self.provider_runtime_facet.runtime_artifact_revision
-
-    @property
-    def provider_artifact_digest(self) -> str:
-        return self.provider_runtime_facet.provider_artifact_digest
-
-    @property
-    def artifact_paths(self) -> tuple[str, ...]:
-        return self.provider_runtime_facet.artifact_paths
-
-    @property
-    def route_support(self) -> RelevanceProviderRouteSupport:
-        return self._route_support
 
     @property
     def worker_facet_id(self) -> str:
