@@ -592,7 +592,12 @@ class CatalogReadMemoTests(unittest.TestCase):
 
         expected = self.observed()
         revision = last_event_sequence(self.home)
-        with self.store() as (_, _, store), patch.object(catalogs, "_GRAPH_BOUND", 1):
+        # The statement cache key omits the test-only bound. Keep this limit local.
+        with (
+            self.store() as (_, _, store),
+            patch.object(catalogs, "_GRAPH_BOUND", 1),
+            patch.object(catalogs, "_catalog_statement", catalogs._catalog_statement.__wrapped__),
+        ):
             self.assertEqual(store.get_many((self.identity,)), (expected,))
             self.assertEqual(store.historical_observation_at(revision), expected)
 

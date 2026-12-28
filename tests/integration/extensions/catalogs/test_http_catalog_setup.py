@@ -252,6 +252,19 @@ class HttpCatalogSetupTests(unittest.TestCase):
                 self.assertEqual(rejected.status_code, status, rejected.text)
                 self.assertNotIn("private-sentinel", rejected.text)
             self.assertEqual(last_event_sequence(self.f.home), before_dependencies)
+            # GET withholds renewal until the saved profile's tool grants are active.
+            saved_remote, saved_typed = saved["function_tool_bindings"]
+            persisted_remote = saved_remote.copy()
+            self.assertEqual(
+                persisted_remote.pop("gateway_renewal_digest"), remote["gateway_renewal_digest"]
+            )
+            self.assertNotIn("gateway_renewal_digest", saved_typed)
+            preset_path = profile_http.PATH + "/" + saved["preset_id"]
+            before_restart = self.client.get(preset_path)
+            self.assertEqual(before_restart.status_code, 200, before_restart.text)
+            self.assertEqual(
+                before_restart.json()["function_tool_bindings"], [persisted_remote, saved_typed]
+            )
             self.profiles.close()
             restarted = self.http(self.endpoint())
             recovered = restarted.get(self.base + "/catalog-operations", params=self.query)
@@ -269,10 +282,11 @@ class HttpCatalogSetupTests(unittest.TestCase):
             unavailable = restarted.get(profile_http.OPTIONS, params=selected_query)
             self.assertEqual(unavailable.status_code, 409, unavailable.text)
             self.assertEqual(unavailable.json(), {"detail": "connection_tools_review_required"})
-            stored = restarted.get(profile_http.PATH + "/" + saved["preset_id"])
+            stored = restarted.get(preset_path)
             self.assertEqual(stored.status_code, 200, stored.text)
             self.assertEqual(
-                stored.json()["function_tool_bindings"], saved["function_tool_bindings"]
+                stored.json()["function_tool_bindings"],
+                before_restart.json()["function_tool_bindings"],
             )
             cold_dependencies = restarted.get(dependency_path, params=dependency_query)
             self.assertEqual(cold_dependencies.status_code, 200, cold_dependencies.text)
@@ -289,6 +303,7 @@ class HttpCatalogSetupTests(unittest.TestCase):
             created,
             durable,
             unavailable,
+            before_restart,
             stored,
             dependencies,
             cold_dependencies,

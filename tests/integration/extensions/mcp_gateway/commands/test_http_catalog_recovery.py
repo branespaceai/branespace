@@ -143,7 +143,7 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
         f.setUp()
         f.setup_catalog(expires_in=110, allow_refresh=True)
         profiles = AppFunctionToolPresetEndpoint(
-            storage_provider=sqlite_storage_provider(f.home),
+            storage_provider=f.captured_provider(),
             app_home=f.home,
             plugin_source_roots=f.roots,
             mounted_runtime=f.commands._mounted,

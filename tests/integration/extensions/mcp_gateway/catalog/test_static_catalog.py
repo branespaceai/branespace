@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing
 from unittest.mock import patch
 
 from branespace.app.services.governance.connections.catalog.context import (
@@ -250,18 +250,18 @@ class StaticMcpCatalogTests(unittest.TestCase):
         from branespace.app.services.governance.connections.catalog import credentials
 
         provider = self.discovery._provider
+        history = self.discovery._mounted.loading_result._publication_metadata.history
         published = []
         invalidate = credentials._persist_invalidation
 
         def lose_readback(context):
             class UnavailableReadback:
-                @contextmanager
-                def session(self, *, readonly=False):
-                    if readonly:
-                        published.append(True)
-                        raise ValueError("synthetic reflection readback loss")
-                    with provider.session(readonly=readonly) as storage:
-                        yield storage
+                def session(self):
+                    return provider.session()
+
+                def phase_session(self, *, readonly, expected_history):
+                    published.append((readonly, expected_history))
+                    raise ValueError("synthetic reflection readback loss")
 
             with patch.object(context._owner, "_provider", UnavailableReadback()):
                 invalidate(context)
@@ -274,7 +274,7 @@ class StaticMcpCatalogTests(unittest.TestCase):
         ):
             result = self.discover()
         self.assertEqual(len(seen), 1)
-        self.assertEqual(published, [True])
+        self.assertEqual(published, [(True, history)])
         self.assertIs(self.discovery._provider, provider)
         self.assertEqual((result.status, result.dispatch_status), ("unavailable", "unknown"))
         self.assertIsNone(result.response)
