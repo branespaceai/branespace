@@ -1,14 +1,9 @@
 from __future__ import annotations
 
-import io
-import sys
 import unittest
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.cli.main import main
 from branespace.app.services.memory.revectorizations import (
     MemoryRevectorizationCancelResult,
     MemoryRevectorizationStartResult,
@@ -16,6 +11,7 @@ from branespace.app.services.memory.revectorizations import (
 )
 from branespace.app.services.memory.revectorizations.operator import foreground
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.support.substrate.cli import LocalCliTestCase
 
 APP_HOME = Path("/tmp/brane-memory-revectorization-cli-home")
 SOURCE_ROOT_ONE = Path("/tmp/brane-memory-revectorization-cli-plugins-one")
@@ -42,7 +38,7 @@ class _MountedRuntimeStub:
         self.calls.append("runtime.stop")
 
 
-class MemoryRevectorizationCliTests(unittest.TestCase):
+class MemoryRevectorizationCliTests(LocalCliTestCase):
     def setUp(self):
         self.storage_provider = object()
         selection = patch("branespace.app.cli.commands.agentic.memory.select_core_storage")
@@ -53,18 +49,12 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         selected.memory_native_vector_layouts.return_value = self.native_vector_layouts
 
     def test_help_exposes_only_the_three_dedicated_commands(self) -> None:
-        code, stdout, stderr = self.run_cli(["memory", "revectorize", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
+        stdout = self.assert_cli_success(["memory", "revectorize", "--help"])
         self.assertIn("start", stdout)
         self.assertIn("cancel", stdout)
         self.assertIn("status", stdout)
 
-        code, stdout, stderr = self.run_cli(["memory", "revectorize", "start", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
+        stdout = self.assert_cli_success(["memory", "revectorize", "start", "--help"])
         self.assertIn("--memory-provider-id", stdout)
         self.assertIn("--memory-scope-id", stdout)
         self.assertIn("--expected-settings-revision", stdout)
@@ -81,10 +71,7 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, stdout)
 
-        code, stdout, stderr = self.run_cli(["memory", "revectorize", "status", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
+        stdout = self.assert_cli_success(["memory", "revectorize", "status", "--help"])
         self.assertIn("job_id", stdout)
         self.assertIn("--home", stdout)
         self.assertNotIn("--plugin-source-root", stdout)
@@ -127,41 +114,44 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
                 )
                 self.assertNotIn("PRIVATE_", stderr)
 
-    @contextmanager
-    def _foreground_driver(self, *, job_state: str) -> Iterator[_MountedRuntimeStub]:
-        calls: list[str] = []
-        runtime = _MountedRuntimeStub(calls)
+    def _run_foreground(self, action, args, result, job_state, expected_prefix):
+        runtime = _MountedRuntimeStub([])
         driver = Mock()
 
-        def load_runtime(**_kwargs: object) -> _MountedRuntimeStub:
-            calls.append("runtime.load")
-            return runtime
+        def step(name, value=None):
+            def record(**_kwargs):
+                runtime.calls.append(name)
+                return value
 
-        def build_driver(**_kwargs: object) -> Mock:
-            calls.append("driver.build")
-            return driver
+            return record
 
-        def wake_job(**_kwargs: object) -> None:
-            calls.append("driver.wake")
-
-        def status_query(**_kwargs: object) -> MemoryRevectorizationStatusResult:
-            calls.append("status.read")
-            return status_result(job_state=job_state)
-
-        driver.wake_job.side_effect = wake_job
+        driver.wake_job.side_effect = step("driver.wake")
         with (
             patch.object(
-                foreground, "load_and_mount_plugin_runtime", side_effect=load_runtime
+                foreground,
+                "load_and_mount_plugin_runtime",
+                side_effect=step("runtime.load", runtime),
             ) as load,
             patch.object(
-                foreground, "_MemoryRevectorizationDriver", side_effect=build_driver
+                foreground,
+                f"{action}_memory_revectorization_from_local_operator",
+                side_effect=step(f"command.{action}", result),
+            ) as command,
+            patch.object(
+                foreground, "_MemoryRevectorizationDriver", side_effect=step("driver.build", driver)
             ) as driver_type,
             patch.object(
-                foreground, "get_memory_revectorization_status", side_effect=status_query
+                foreground,
+                "get_memory_revectorization_status",
+                side_effect=step("status.read", status_result(job_state=job_state)),
             ) as status,
         ):
-            yield runtime
+            stdout = self.assert_cli_success(args)
 
+        self.assertEqual(
+            runtime.calls,
+            [*expected_prefix, "driver.build", "driver.wake", "status.read", "runtime.stop"],
+        )
         load.assert_called_once_with(
             storage_provider=self.storage_provider,
             home=APP_HOME,
@@ -177,35 +167,19 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
         status.assert_called_once_with(
             storage_provider=self.storage_provider, app_home=APP_HOME, job_id=JOB_ID
         )
+        self.assertIn("Memory revectorization status: found", stdout)
+        self.assertIn(f"job_state: {job_state}", stdout)
+        self.assertNotIn("acquisition_generation", stdout)
+        self.assertNotIn("request_digest", stdout)
+        return stdout, command, runtime
 
     def test_start_mounts_starts_drives_queries_and_stops_in_order(self) -> None:
-        def start_command(**_kwargs: object) -> MemoryRevectorizationStartResult:
-            runtime.calls.append("command.start")
-            return start_result()
-
-        with (
-            self._foreground_driver(job_state="completed") as runtime,
-            patch.object(
-                foreground,
-                "start_memory_revectorization_from_local_operator",
-                side_effect=start_command,
-            ) as start,
-        ):
-            code, stdout, stderr = self.run_cli(self.start_args())
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        self.assertEqual(
-            runtime.calls,
-            [
-                "runtime.load",
-                "runtime.start",
-                "command.start",
-                "driver.build",
-                "driver.wake",
-                "status.read",
-                "runtime.stop",
-            ],
+        stdout, start, runtime = self._run_foreground(
+            "start",
+            self.start_args(),
+            start_result(),
+            "completed",
+            ["runtime.load", "runtime.start", "command.start"],
         )
         start.assert_called_once_with(
             home=APP_HOME,
@@ -217,40 +191,15 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             actor_id=ACTOR_ID,
         )
         self.assertIn("Memory revectorization start: queued", stdout)
-        self.assertIn("Memory revectorization status: found", stdout)
-        self.assertIn("job_state: completed", stdout)
-        self.assertNotIn("acquisition_generation", stdout)
         self.assertNotIn("private", stdout.lower())
-        self.assertNotIn("request_digest", stdout)
 
     def test_cancel_mounts_starts_drives_queries_and_stops_in_order(self) -> None:
-        def cancel_command(**_kwargs: object) -> MemoryRevectorizationCancelResult:
-            runtime.calls.append("command.cancel")
-            return cancel_result()
-
-        with (
-            self._foreground_driver(job_state="cancelled") as runtime,
-            patch.object(
-                foreground,
-                "cancel_memory_revectorization_from_local_operator",
-                side_effect=cancel_command,
-            ) as cancel,
-        ):
-            code, stdout, stderr = self.run_cli(self.cancel_args())
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        self.assertEqual(
-            runtime.calls,
-            [
-                "command.cancel",
-                "runtime.load",
-                "runtime.start",
-                "driver.build",
-                "driver.wake",
-                "status.read",
-                "runtime.stop",
-            ],
+        stdout, cancel, _ = self._run_foreground(
+            "cancel",
+            self.cancel_args(),
+            cancel_result(),
+            "cancelled",
+            ["command.cancel", "runtime.load", "runtime.start"],
         )
         cancel.assert_called_once_with(
             storage_provider=self.storage_provider,
@@ -259,10 +208,6 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             actor_id=ACTOR_ID,
         )
         self.assertIn("Memory revectorization cancel: cancel_requested", stdout)
-        self.assertIn("Memory revectorization status: found", stdout)
-        self.assertIn("job_state: cancelled", stdout)
-        self.assertNotIn("acquisition_generation", stdout)
-        self.assertNotIn("request_digest", stdout)
 
     def test_no_generation_still_starts_and_stops_runtime_without_a_driver(self) -> None:
         calls: list[str] = []
@@ -283,10 +228,8 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             patch.object(foreground, "_MemoryRevectorizationDriver") as driver_type,
             patch.object(foreground, "get_memory_revectorization_status") as status,
         ):
-            code, stdout, stderr = self.run_cli(self.start_args())
+            stdout = self.assert_cli_success(self.start_args())
 
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
         self.assertEqual(calls, ["runtime.start", "runtime.stop"])
         driver_type.assert_not_called()
         status.assert_not_called()
@@ -311,10 +254,8 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             patch.object(foreground, "_MemoryRevectorizationDriver") as driver_type,
             patch.object(foreground, "get_memory_revectorization_status") as status,
         ):
-            code, stdout, stderr = self.run_cli(self.cancel_args())
+            stdout = self.assert_cli_success(self.cancel_args())
 
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
         self.assertEqual(calls, [])
         load.assert_not_called()
         driver_type.assert_not_called()
@@ -459,17 +400,6 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             "--actor-id",
             ACTOR_ID,
         ]
-
-    @staticmethod
-    def run_cli(argv: list[str]) -> tuple[int, str, str]:
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        with patch.object(sys, "stdout", stdout), patch.object(sys, "stderr", stderr):
-            try:
-                code = main(argv)
-            except SystemExit as exc:
-                code = int(exc.code)
-        return code, stdout.getvalue(), stderr.getvalue()
 
 
 def start_result(
