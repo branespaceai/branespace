@@ -416,56 +416,46 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             self.assertEqual(embedding_event_types(fixture), ())
 
     def test_pre_provider_denial_records_failure_without_invoking(self) -> None:
+        self._assert_checkpoint_denial(outer_result="authority_denied")
+
+    def test_child_revocation_inside_successful_outer_checkpoint_fails_closed(self) -> None:
+        self._assert_checkpoint_denial(
+            outer_result=None, command_origin="internal.fixture.bound_parent"
+        )
+
+    def _assert_checkpoint_denial(self, *, outer_result: str | None, **origin: str) -> None:
         with _granted_query() as (fixture, child):
 
-            def revoke() -> str:
+            def revoke() -> str | None:
                 self.assertEqual(
                     embedding_event_types(fixture),
                     (MODEL_EMBEDDING_STARTED_EVENT_TYPE,),
                 )
                 self.assertEqual(fixture.provider_call_count, 0)
                 revoke_embedding_authority(fixture)
-                return "authority_denied"
+                return outer_result
 
             result = _invoke(
                 fixture,
                 child=child,
                 text_inputs=("not disclosed",),
                 pre_provider_revalidation=revoke,
+                **origin,
             )
-
-            self.assertEqual(result.invocation_state, "authority_denied")
-            self.assertIsNone(result.response)
-            self.assertEqual(fixture.provider_call_count, 0)
-            self.assert_failed_events(fixture)
-
-    def test_child_revocation_inside_successful_outer_checkpoint_fails_closed(self) -> None:
-        with _granted_query() as (fixture, child):
-
-            def revoke_without_reporting_outer_failure() -> None:
-                self.assertEqual(
-                    embedding_event_types(fixture),
-                    (MODEL_EMBEDDING_STARTED_EVENT_TYPE,),
-                )
-                self.assertEqual(fixture.provider_call_count, 0)
-                revoke_embedding_authority(fixture)
-
-            result = _invoke(
-                fixture,
-                child=child,
-                text_inputs=("not disclosed",),
-                command_origin="internal.fixture.bound_parent",
-                pre_provider_revalidation=revoke_without_reporting_outer_failure,
-            )
-
             self.assertEqual(result.invocation_state, "authority_denied")
             self.assertIsNone(result.response)
             self.assertEqual(fixture.provider_call_count, 0)
             self.assert_failed_events(fixture)
 
     def test_outer_revalidation_is_retained_by_the_typed_provider_membrane(self) -> None:
+        self._assert_guard_revalidation(revoke_child=False, expected=[False])
+
+    def test_typed_provider_guard_rechecks_retained_child_grant(self) -> None:
+        self._assert_guard_revalidation(revoke_child=True, expected=[True, False])
+
+    def _assert_guard_revalidation(self, *, revoke_child: bool, expected: list[bool]) -> None:
         with _granted_query() as (fixture, child):
-            current = [True]
+            current = True
             guard_results: list[bool] = []
 
             def typed_sink(
@@ -477,62 +467,31 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 _after_dispatch_child_check,
                 _entry_observation=None,
             ) -> object:
+                nonlocal current
                 self.assertEqual(expected_command_origin, LOCAL_CLI_COMMAND_ORIGIN)
                 self.assertIsNone(before_provider_dispatch)
                 self.assertIsNone(_after_dispatch_child_check)
-                current[0] = False
+                if revoke_child:
+                    guard_results.append(operation_authority_guard())
+                    revoke_embedding_authority(fixture)
+                else:
+                    current = False
                 guard_results.append(operation_authority_guard())
                 raise RuntimeError("stop before provider dispatch")
 
+            options = (
+                {}
+                if revoke_child
+                else {"pre_provider_revalidation": lambda: None if current else "unavailable"}
+            )
             with patch.object(
                 bound_invocations,
                 "_invoke_typed_model_embedding_provider",
                 side_effect=typed_sink,
             ):
-                result = _invoke(
-                    fixture,
-                    child=child,
-                    text_inputs=("not disclosed",),
-                    pre_provider_revalidation=lambda: None if current[0] else "unavailable",
-                )
+                result = _invoke(fixture, child=child, text_inputs=("not disclosed",), **options)
 
-            self.assertEqual(guard_results, [False])
-            self.assertEqual(result.invocation_state, "outcome_unknown")
-            self.assertEqual(fixture.provider_call_count, 0)
-
-    def test_typed_provider_guard_rechecks_retained_child_grant(self) -> None:
-        with _granted_query() as (fixture, child):
-            guard_results: list[bool] = []
-
-            def typed_sink(
-                _prepared: object,
-                *,
-                expected_command_origin: str,
-                operation_authority_guard,
-                before_provider_dispatch,
-                _after_dispatch_child_check,
-                _entry_observation=None,
-            ) -> object:
-                self.assertEqual(expected_command_origin, LOCAL_CLI_COMMAND_ORIGIN)
-                self.assertIsNone(before_provider_dispatch)
-                self.assertIsNone(_after_dispatch_child_check)
-                guard_results.append(operation_authority_guard())
-                revoke_embedding_authority(fixture)
-                guard_results.append(operation_authority_guard())
-                raise RuntimeError("stop before retained provider effect")
-
-            with patch.object(
-                bound_invocations,
-                "_invoke_typed_model_embedding_provider",
-                side_effect=typed_sink,
-            ):
-                result = _invoke(
-                    fixture,
-                    child=child,
-                    text_inputs=("not disclosed",),
-                )
-
-            self.assertEqual(guard_results, [True, False])
+            self.assertEqual(guard_results, expected)
             self.assertEqual(result.invocation_state, "outcome_unknown")
             self.assertEqual(fixture.provider_call_count, 0)
 
