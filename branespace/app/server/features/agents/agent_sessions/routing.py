@@ -808,6 +808,8 @@ class AppRoutingSessionEndpoint:
                 except RoutingSubmissionRejected, RoutingProfileConflict:
                     raise RoutingCatalogPreflightFailed("tools_changed") from None
                 yield session
+            # Closing the snapshot can block. Fence discovery after releasing it.
+            require_local()
 
         def require_current():
             with current_snapshot(after_wait=True):

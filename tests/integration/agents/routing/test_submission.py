@@ -6,13 +6,16 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
+from time import monotonic_ns
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
+from branespace.app.services.agents.routing.catalog_readiness import RoutingCatalogPreflightFailed
 from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
 from branespace.app.services.agents.routing.request import routing_digest
+from branespace.app.services.agents.routing.storage import PrivateRoutingAttempts, routing_session
 from branespace.app.services.extensions.management.lifecycle.activity import (
     selected_agent_activity_reader,
 )
@@ -781,10 +784,6 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
 
     def test_closed_catalog_failure_never_enters_ordinary_target_or_replays(self):
-        from branespace.app.services.agents.routing.catalog_readiness import (
-            RoutingCatalogPreflightFailed,
-        )
-
         with (
             self.function_tool_target(FUNCTION_TOOLS_PROFILE),
             patch.object(
@@ -807,10 +806,7 @@ class RoutingSubmissionTests(unittest.TestCase):
         dispatch.assert_not_called()
         self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
 
-    def test_catalog_snapshot_can_finish_while_another_route_holds_the_owner_lock(self):
-        from time import monotonic_ns
-
-        from branespace.app.services.agents.routing.storage import PrivateRoutingAttempts
+    def catalog_target(self, target):
         from branespace.app.services.agents.routing_profiles.candidates import (
             resolve_routing_candidates,
         )
@@ -824,10 +820,14 @@ class RoutingSubmissionTests(unittest.TestCase):
             attempt_id="guarded-attempt",
             state="dispatching",
             cancellation_requested=False,
-            selected_target=self.candidate,
+            selected_target=target,
             router_profile_id=self.profile.profile_id,
             router_profile_revision=self.profile.revision,
         )
+        return record, selected
+
+    def test_catalog_snapshot_can_finish_while_another_route_holds_the_owner_lock(self):
+        record, selected = self.catalog_target(self.candidate)
         started = Event()
 
         def refresh(_catalog, *, read_stage, **_):
@@ -862,12 +862,7 @@ class RoutingSubmissionTests(unittest.TestCase):
             presenter.assert_called_once()
 
     def test_cancel_while_catalog_snapshot_waits_prevents_review(self):
-        from time import monotonic_ns
-
         from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-        from branespace.app.services.agents.routing.catalog_readiness import (
-            RoutingCatalogPreflightFailed,
-        )
 
         cancelled = Event()
 
@@ -903,27 +898,16 @@ class RoutingSubmissionTests(unittest.TestCase):
         presenter.assert_not_called()
 
     def test_target_preflight_rechecks_cancel_deadline_presenter_and_exact_profile(self):
-        from branespace.app.services.agents.routing.catalog_readiness import (
-            RoutingCatalogPreflightFailed,
-        )
-        from branespace.app.services.agents.routing_profiles.candidates import (
-            resolve_routing_candidates,
-        )
-
-        with (
-            self.service._execution.provider.session(readonly=True) as session,
-            session.read_snapshot(),
+        record, selected = self.catalog_target("exact-target")
+        for mutation in (
+            "cancel",
+            "deadline",
+            "deadline_at_exit",
+            "presenter",
+            "profile",
+            "cancel_on_close",
+            "deadline_on_close",
         ):
-            selected = resolve_routing_candidates((self.candidate,), session=session)[0]
-        record = SimpleNamespace(
-            attempt_id="guarded-attempt",
-            state="dispatching",
-            cancellation_requested=False,
-            selected_target="exact-target",
-            router_profile_id=self.profile.profile_id,
-            router_profile_revision=self.profile.revision,
-        )
-        for mutation in ("cancel", "deadline", "deadline_at_exit", "presenter", "profile"):
             with self.subTest(mutation=mutation):
                 cancellation = Event()
                 clock = [1]
@@ -932,6 +916,7 @@ class RoutingSubmissionTests(unittest.TestCase):
                     _catalog,
                     *,
                     require_current,
+                    read_stage,
                     deadline_ns,
                     mutation=mutation,
                     cancellation=cancellation,
@@ -939,6 +924,20 @@ class RoutingSubmissionTests(unittest.TestCase):
                     **_,
                 ):
                     self.assertEqual(deadline_ns, 10)
+                    if mutation.endswith("_on_close"):
+
+                        @contextmanager
+                        def snapshot(*args, **kwargs):
+                            with routing_session(*args, **kwargs) as current:
+                                yield current
+                            if mutation == "cancel_on_close":
+                                cancellation.set()
+                            else:
+                                clock[0] = deadline_ns
+
+                        with patch(_OWNER + ".routing_session", snapshot), read_stage():
+                            pass
+                        self.fail("Dispatch reached after catalog snapshot closed too late.")
                     require_current()
                     if mutation == "cancel":
                         cancellation.set()
@@ -953,10 +952,7 @@ class RoutingSubmissionTests(unittest.TestCase):
                     require_current()
 
                 with (
-                    patch(
-                        "branespace.app.services.agents.routing.storage.PrivateRoutingAttempts.get",
-                        return_value=record,
-                    ),
+                    patch.object(PrivateRoutingAttempts, "get", return_value=record),
                     patch.object(
                         self.owner, "require_surface", return_value=self.surface
                     ) as surface_check,
@@ -981,6 +977,8 @@ class RoutingSubmissionTests(unittest.TestCase):
                         caught.exception.reason_code,
                         {
                             "cancel": "routing_catalog_cancelled",
+                            "cancel_on_close": "routing_catalog_cancelled",
+                            "deadline_on_close": "routing_catalog_preparation_expired",
                             "deadline": "routing_catalog_preparation_expired",
                             "deadline_at_exit": "routing_catalog_preparation_expired",
                             "profile": "routing_catalog_tools_changed",
