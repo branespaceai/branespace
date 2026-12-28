@@ -14,9 +14,8 @@ from branespace.kernel.domain.extensions.domain_records import (
     validate_domain_record_uuid,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME = (
@@ -444,21 +443,12 @@ def _operation(value: Any) -> str:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} must be an object."
-        )
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} must be an object."
-        )
-    return compatible
+    return require_json_object(
+        value,
+        field_name,
+        SpatialSemanticRecordNeighborhoodRankV2ContractValidationError,
+        expected="an object",
+    )
 
 
 def _exact_fields(

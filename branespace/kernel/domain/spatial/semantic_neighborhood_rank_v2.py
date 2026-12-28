@@ -9,9 +9,8 @@ from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME = "spatial.semantic_neighborhood.rank"
@@ -411,21 +410,12 @@ def _operation(value: Any) -> str:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-            f"{field_name} must be an object."
-        )
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-            f"{field_name} must be an object."
-        )
-    return compatible
+    return require_json_object(
+        value,
+        field_name,
+        SpatialSemanticNeighborhoodRankV2ContractValidationError,
+        expected="an object",
+    )
 
 
 def _exact_fields(

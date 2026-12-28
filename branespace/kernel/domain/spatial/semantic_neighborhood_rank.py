@@ -6,9 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME = "spatial.semantic_neighborhood.rank"
@@ -280,17 +279,9 @@ def _schema(value: Mapping[str, Any], *, schema_id: str, field_name: str) -> Non
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise SpatialSemanticNeighborhoodContractValidationError(f"{field_name} must be an object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise SpatialSemanticNeighborhoodContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise SpatialSemanticNeighborhoodContractValidationError(f"{field_name} must be an object.")
-    return compatible
+    return require_json_object(
+        value, field_name, SpatialSemanticNeighborhoodContractValidationError, expected="an object"
+    )
 
 
 def _exact_fields(value: Mapping[str, Any], expected: frozenset[str], field_name: str) -> None:
