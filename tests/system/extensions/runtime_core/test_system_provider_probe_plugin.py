@@ -4,10 +4,8 @@ import json
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
-
-from fastapi.testclient import TestClient
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.runtime.plugins.sources import discover_source_plugins
@@ -21,7 +19,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 from branespace.app.services.extensions.runtime import (
     PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
     PluginRuntimeLoadState,
-    load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -31,6 +28,8 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
+from tests.support.extensions.runtime_loading import load_runtime
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.home import initialized_home
 
@@ -44,7 +43,7 @@ RUNTIME_MODULE_NAME = "provider_probe"
 MISMATCHED_CAPABILITY_NAME = "system.provider_probe.other"
 
 
-class SystemProviderProbePluginTests(unittest.TestCase):
+class SystemProviderProbePluginTests(LocalHttpTestCase):
     def test_source_catalog_discovers_provider_probe_without_importing_runtime(
         self,
     ) -> None:
@@ -96,14 +95,11 @@ class SystemProviderProbePluginTests(unittest.TestCase):
         self,
     ) -> None:
         sys.modules.pop(RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_provider_probe(app_home)
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
             probe_result = provider_probe_load_result(runtime_result.plugin_results)
             self.assertIs(probe_result.state, PluginRuntimeLoadState.LOADED)
@@ -143,113 +139,95 @@ class SystemProviderProbePluginTests(unittest.TestCase):
     def test_provider_probe_http_runtime_inspection_reports_provider_without_start_work(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_provider_probe(app_home)
+        app_home = initialized_home(self.new_root())
+        install_enable_activate_provider_probe(app_home)
 
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-            response = TestClient(app).get("/api/v1/plugins/runtime")
+        body = self._inspect_without_lifespan(app_home)
+        probe_result = provider_probe_json_result(body["plugin_results"])
+        self.assertFalse(body["started"])
+        self.assertIsNone(body["app_lifecycle_ready_delivery"])
+        self.assertEqual(probe_result["state"], "loaded")
+        self.assertEqual(probe_result["provider_ids"], [PROVIDER_ID])
+        self.assertEqual(probe_result["provider_handler_ids"], [PROVIDER_ID])
+        self.assertEqual(body["active_provider_count"], 1)
+        self.assertEqual(body["provider_handler_count"], 1)
+        self.assertEqual(
+            body["active_providers"],
+            [
+                {
+                    "provider_id": PROVIDER_ID,
+                    "provider_plugin_id": PLUGIN_ID,
+                    "capability_name": CAPABILITY_NAME,
+                    "risk_class": "low",
+                    "handler_registered": True,
+                }
+            ],
+        )
+        self.assertEqual(body["app_lifecycle_hook_count"], 0)
+        self.assertEqual(read_runtime_observation_event_types(app_home), ())
 
-            self.assertEqual(response.status_code, 200)
-            body = response.json()
-            probe_result = provider_probe_json_result(body["plugin_results"])
-            self.assertFalse(body["started"])
-            self.assertIsNone(body["app_lifecycle_ready_delivery"])
-            self.assertEqual(probe_result["state"], "loaded")
-            self.assertEqual(probe_result["provider_ids"], [PROVIDER_ID])
-            self.assertEqual(probe_result["provider_handler_ids"], [PROVIDER_ID])
-            self.assertEqual(body["active_provider_count"], 1)
-            self.assertEqual(body["provider_handler_count"], 1)
-            self.assertEqual(
-                body["active_providers"],
-                [
-                    {
-                        "provider_id": PROVIDER_ID,
-                        "provider_plugin_id": PLUGIN_ID,
-                        "capability_name": CAPABILITY_NAME,
-                        "risk_class": "low",
-                        "handler_registered": True,
-                    }
-                ],
-            )
-            self.assertEqual(body["app_lifecycle_hook_count"], 0)
-            self.assertEqual(read_runtime_observation_event_types(app_home), ())
+    def _inspect_without_lifespan(self, app_home: Path) -> dict:
+        app = create_server_app(
+            app_home=app_home,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        )
+        response = self.client(app).get("/api/v1/plugins/runtime")
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def _assert_skipped(self, app_home: Path) -> None:
+        runtime_json = self._inspect_without_lifespan(app_home)
+        probe_result = provider_probe_json_result(runtime_json["plugin_results"])
+        self.assertEqual(probe_result["state"], "skipped_not_activated")
+        self.assertEqual(probe_result["provider_ids"], [])
+        self.assertEqual(runtime_json["loaded_plugin_count"], 0)
+        self.assertEqual(runtime_json["active_provider_count"], 0)
+        self.assertEqual(runtime_json["active_providers"], [])
+        self.assertEqual(read_runtime_observation_event_types(app_home), ())
+        self.assertNotIn(RUNTIME_MODULE_NAME, sys.modules)
 
     def test_provider_probe_source_only_state_registers_no_provider(self) -> None:
         sys.modules.pop(RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
+        app_home = initialized_home(self.new_root())
 
-            runtime_json = inspect_without_lifespan(app_home)
-
-            probe_result = provider_probe_json_result(runtime_json["plugin_results"])
-            self.assertEqual(probe_result["state"], "skipped_not_activated")
-            self.assertEqual(probe_result["provider_ids"], [])
-            self.assertEqual(runtime_json["loaded_plugin_count"], 0)
-            self.assertEqual(runtime_json["active_provider_count"], 0)
-            self.assertEqual(runtime_json["active_providers"], [])
-            self.assertEqual(read_runtime_observation_event_types(app_home), ())
-            self.assertNotIn(RUNTIME_MODULE_NAME, sys.modules)
+        self._assert_skipped(app_home)
 
     def test_provider_probe_enabled_but_not_activated_state_registers_no_provider(
         self,
     ) -> None:
         sys.modules.pop(RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            enable_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+        app_home = initialized_home(self.new_root())
+        install_plugin(
+            home=app_home,
+            plugin_id=PLUGIN_ID,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        enable_plugin(
+            home=app_home,
+            plugin_id=PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
 
-            runtime_json = inspect_without_lifespan(app_home)
-
-            probe_result = provider_probe_json_result(runtime_json["plugin_results"])
-            self.assertEqual(probe_result["state"], "skipped_not_activated")
-            self.assertEqual(probe_result["provider_ids"], [])
-            self.assertEqual(runtime_json["loaded_plugin_count"], 0)
-            self.assertEqual(runtime_json["active_provider_count"], 0)
-            self.assertEqual(runtime_json["active_providers"], [])
-            self.assertEqual(read_runtime_observation_event_types(app_home), ())
-            self.assertNotIn(RUNTIME_MODULE_NAME, sys.modules)
+        self._assert_skipped(app_home)
 
     def test_provider_probe_disabled_after_activation_registers_no_provider(self) -> None:
         sys.modules.pop(RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_provider_probe(app_home)
-            disable_plugin(
-                home=app_home,
-                plugin_id=PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
+        app_home = initialized_home(self.new_root())
+        install_enable_activate_provider_probe(app_home)
+        disable_plugin(
+            home=app_home,
+            plugin_id=PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
 
-            runtime_json = inspect_without_lifespan(app_home)
-
-            probe_result = provider_probe_json_result(runtime_json["plugin_results"])
-            self.assertEqual(probe_result["state"], "skipped_not_activated")
-            self.assertEqual(probe_result["provider_ids"], [])
-            self.assertEqual(runtime_json["loaded_plugin_count"], 0)
-            self.assertEqual(runtime_json["active_provider_count"], 0)
-            self.assertEqual(runtime_json["active_providers"], [])
-            self.assertEqual(read_runtime_observation_event_types(app_home), ())
-            self.assertNotIn(RUNTIME_MODULE_NAME, sys.modules)
+        self._assert_skipped(app_home)
 
     def test_provider_probe_missing_python_runtime_entrypoint_remains_inert(
         self,
     ) -> None:
         sys.modules.pop(RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -263,10 +241,7 @@ class SystemProviderProbePluginTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            runtime_result = load_runtime(app_home, plugin_source_root, cleanup)
 
             probe_result = provider_probe_load_result(runtime_result.plugin_results)
             self.assertIs(
@@ -288,7 +263,7 @@ class SystemProviderProbePluginTests(unittest.TestCase):
         self,
     ) -> None:
         sys.modules.pop(RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -302,10 +277,7 @@ class SystemProviderProbePluginTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            runtime_result = load_runtime(app_home, plugin_source_root, cleanup)
 
             probe_result = provider_probe_load_result(runtime_result.plugin_results)
             self.assertIs(
@@ -384,15 +356,6 @@ def write_provider_probe_source_variant(
         encoding="utf-8",
     )
     return manifest_path
-
-
-def inspect_without_lifespan(app_home: Path) -> dict:
-    app = create_server_app(
-        app_home=app_home,
-        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-    )
-    response = TestClient(app).get("/api/v1/plugins/runtime")
-    return response.json()
 
 
 def provider_probe_load_result(plugin_results):

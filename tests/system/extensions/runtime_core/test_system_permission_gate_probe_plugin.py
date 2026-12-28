@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
@@ -14,11 +15,11 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
-    load_plugin_runtime_providers,
 )
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
+from tests.support.extensions.runtime_loading import load_runtime
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.home import initialized_home
 
@@ -150,15 +151,12 @@ class SystemPermissionGateProbePluginTests(unittest.TestCase):
     ) -> None:
         sys.modules.pop(PROVIDER_RUNTIME_MODULE_NAME, None)
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
             provider_result = permission_gate_provider_load_result(
                 runtime_result.plugin_results,
@@ -220,13 +218,10 @@ class SystemPermissionGateProbePluginTests(unittest.TestCase):
     def test_permission_gate_source_only_state_registers_no_provider(self) -> None:
         sys.modules.pop(PROVIDER_RUNTIME_MODULE_NAME, None)
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
             provider_result = permission_gate_provider_load_result(
                 runtime_result.plugin_results,

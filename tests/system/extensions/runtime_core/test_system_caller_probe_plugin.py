@@ -4,10 +4,8 @@ import json
 import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
-
-from fastapi.testclient import TestClient
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.runtime.plugins.sources import discover_source_plugins
@@ -21,7 +19,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 from branespace.app.services.extensions.runtime import (
     PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
     PluginRuntimeLoadState,
-    load_plugin_runtime_providers,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -34,6 +31,8 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     REQUIRED_CAPABILITY_UNAVAILABLE,
 )
+from tests.support.extensions.runtime_loading import load_runtime
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.home import initialized_home
 
@@ -53,7 +52,7 @@ PROVIDER_RUNTIME_MODULE_NAME = "provider_probe"
 REQUIRED_CAPABILITY_NAME = "system.provider_probe.observe"
 
 
-class SystemCallerProbePluginTests(unittest.TestCase):
+class SystemCallerProbePluginTests(LocalHttpTestCase):
     def test_source_catalog_discovers_caller_probe_without_importing_runtime(
         self,
     ) -> None:
@@ -99,7 +98,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
         self,
     ) -> None:
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
             install_enable_caller_probe(app_home)
 
@@ -109,10 +108,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
             caller_result = caller_probe_load_result(runtime_result.plugin_results)
             self.assertFalse(activation.activated)
@@ -156,15 +152,12 @@ class SystemCallerProbePluginTests(unittest.TestCase):
     ) -> None:
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
         sys.modules.pop(PROVIDER_RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_provider_probe(app_home)
             install_enable_activate_caller_probe(app_home)
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
             provider_result = provider_probe_load_result(runtime_result.plugin_results)
             caller_result = caller_probe_load_result(runtime_result.plugin_results)
@@ -202,55 +195,51 @@ class SystemCallerProbePluginTests(unittest.TestCase):
     def test_caller_probe_http_runtime_inspection_reports_loaded_without_provider(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_provider_probe(app_home)
-            install_enable_activate_caller_probe(app_home)
+        app_home = initialized_home(self.new_root())
+        install_enable_activate_provider_probe(app_home)
+        install_enable_activate_caller_probe(app_home)
 
-            app = create_server_app(
-                app_home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-            response = TestClient(app).get("/api/v1/plugins/runtime")
+        app = create_server_app(
+            app_home=app_home,
+            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+        )
+        response = self.client(app).get("/api/v1/plugins/runtime")
 
-            self.assertEqual(response.status_code, 200)
-            body = response.json()
-            provider_result = provider_probe_json_result(body["plugin_results"])
-            caller_result = caller_probe_json_result(body["plugin_results"])
-            self.assertFalse(body["started"])
-            self.assertIsNone(body["app_lifecycle_ready_delivery"])
-            self.assertEqual(provider_result["state"], "loaded")
-            self.assertEqual(provider_result["provider_ids"], [PROVIDER_ID])
-            self.assertEqual(provider_result["provider_handler_ids"], [PROVIDER_ID])
-            self.assertEqual(caller_result["state"], "loaded")
-            self.assertEqual(caller_result["provider_ids"], [])
-            self.assertEqual(caller_result["provider_handler_ids"], [])
-            self.assertEqual(body["active_provider_count"], 1)
-            self.assertEqual(body["provider_handler_count"], 1)
-            self.assertEqual(
-                body["active_providers"],
-                [
-                    {
-                        "provider_id": PROVIDER_ID,
-                        "provider_plugin_id": PROVIDER_PLUGIN_ID,
-                        "capability_name": REQUIRED_CAPABILITY_NAME,
-                        "risk_class": "low",
-                        "handler_registered": True,
-                    }
-                ],
-            )
-            self.assertEqual(body["app_lifecycle_hook_count"], 0)
-            self.assertEqual(read_runtime_observation_event_types(app_home), ())
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        provider_result = provider_probe_json_result(body["plugin_results"])
+        caller_result = caller_probe_json_result(body["plugin_results"])
+        self.assertFalse(body["started"])
+        self.assertIsNone(body["app_lifecycle_ready_delivery"])
+        self.assertEqual(provider_result["state"], "loaded")
+        self.assertEqual(provider_result["provider_ids"], [PROVIDER_ID])
+        self.assertEqual(provider_result["provider_handler_ids"], [PROVIDER_ID])
+        self.assertEqual(caller_result["state"], "loaded")
+        self.assertEqual(caller_result["provider_ids"], [])
+        self.assertEqual(caller_result["provider_handler_ids"], [])
+        self.assertEqual(body["active_provider_count"], 1)
+        self.assertEqual(body["provider_handler_count"], 1)
+        self.assertEqual(
+            body["active_providers"],
+            [
+                {
+                    "provider_id": PROVIDER_ID,
+                    "provider_plugin_id": PROVIDER_PLUGIN_ID,
+                    "capability_name": REQUIRED_CAPABILITY_NAME,
+                    "risk_class": "low",
+                    "handler_registered": True,
+                }
+            ],
+        )
+        self.assertEqual(body["app_lifecycle_hook_count"], 0)
+        self.assertEqual(read_runtime_observation_event_types(app_home), ())
 
     def test_caller_probe_source_only_state_registers_no_active_requirement(self) -> None:
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
             caller_result = caller_probe_load_result(runtime_result.plugin_results)
             self.assertIs(caller_result.state, PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED)
@@ -267,14 +256,11 @@ class SystemCallerProbePluginTests(unittest.TestCase):
         self,
     ) -> None:
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
             install_enable_caller_probe(app_home)
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
             caller_result = caller_probe_load_result(runtime_result.plugin_results)
             self.assertIs(caller_result.state, PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED)
@@ -291,7 +277,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
         self,
     ) -> None:
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
             install_enable_activate_provider_probe(app_home)
             install_enable_activate_caller_probe(app_home)
@@ -301,10 +287,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
+            runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
             provider_result = provider_probe_load_result(runtime_result.plugin_results)
             caller_result = caller_probe_load_result(runtime_result.plugin_results)
@@ -326,7 +309,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
         self,
     ) -> None:
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             app_home = initialized_home(root)
             plugin_source_root = root / "plugins"
@@ -345,10 +328,7 @@ class SystemCallerProbePluginTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
-            runtime_result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            runtime_result = load_runtime(app_home, plugin_source_root, cleanup)
 
             provider_result = provider_probe_load_result(runtime_result.plugin_results)
             caller_result = caller_probe_load_result(runtime_result.plugin_results)
