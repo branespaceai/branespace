@@ -75,7 +75,7 @@ from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
 from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tests.support.substrate.home import initialized_home
@@ -146,8 +146,8 @@ def _build_fixture(
     )
     if configure_fixture_before_activation is not None:
         configure_fixture_before_activation(app_home, source_root)
-    for plugin_id in (PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
+    plugin_ids = (PROVIDER_ONE_PLUGIN_ID, PROVIDER_TWO_PLUGIN_ID, CALLER_PLUGIN_ID)
+    activate_capability_fixtures(app_home, source_root, plugin_ids)
     runtime = load_plugin_runtime_providers(
         home=app_home,
         plugin_source_roots=(source_root,),

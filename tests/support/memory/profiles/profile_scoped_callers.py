@@ -64,6 +64,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     PROVIDER_CLASS_DETERMINISTIC_TEST,
     ModelInferenceAuthorityScope,
 )
+from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.extensions.runtime_loading import mount_handoff, mounted_fixture
 from tests.support.memory.operations.operation_plans import (
     _base_manifest,
@@ -79,7 +80,6 @@ from tests.support.memory.operations.operation_plans import (
 from tests.support.memory.operations.operation_plans import (
     _Fixture as _MemoryPlanFixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 _AGENT_PLUGIN_ID = "ai.branespace.fixture.memory_profile_agent"
@@ -119,8 +119,9 @@ def _build_fixture(
     )
     memory.runtime.close()
     _write_outer_plugins(memory.source_root)
-    for plugin_id in (_MODEL_PLUGIN_ID, _AGENT_PLUGIN_ID):
-        install_enable_activate_plugin(memory.app_home, plugin_id, memory.source_root)
+    activate_capability_fixtures(
+        memory.app_home, memory.source_root, (_MODEL_PLUGIN_ID, _AGENT_PLUGIN_ID)
+    )
     runtime = load_plugin_runtime_providers(
         home=memory.app_home,
         plugin_source_roots=(memory.source_root,),
