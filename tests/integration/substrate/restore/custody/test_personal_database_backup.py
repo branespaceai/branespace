@@ -406,7 +406,9 @@ class PersonalPostgreSQLRecordBackupTests(PostgreSQLRestoreFixture):
         self.revision = CoreStorageRevision(
             self.identity, 1, "2" * 64, self.identity.bootstrap_digest
         )
-        self.storage = self.provider()
+        with self.provider().session(readonly=True) as session, session.read_snapshot():
+            initial_history = session.history.current()
+        self.storage = self.provider(initial_history)
         self.prepare()
         first, current = self.record_versions()
         self.assertNotEqual(first.current_version_brane_id, current.current_version_brane_id)
