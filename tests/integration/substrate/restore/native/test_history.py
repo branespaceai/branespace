@@ -516,19 +516,19 @@ class SQLiteStorageHistoryTests(HistorySessionContract, unittest.TestCase):
 
 class PostgreSQLStorageHistoryTests(HistorySessionContract, fixture.PostgreSQLRestoreFixture):
     def test_first_submission_titles_remain_readable_after_history_transition(self):
-        from branespace.app.services.agents.sessions.projections.queries import list_sessions
+        from branespace.app.services.agents.sessions.projections.queries import read_session_catalog
         from tests.support.agents.runs.session_service import verify_native_session_title_page
 
         initial = self.enroll()
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         verify_native_session_title_page(self, self.provider(initial), home)
         history = self.publish_next(initial)
-        page = list_sessions(
+        page = read_session_catalog(
             app_home=home,
             include_archived=False,
             normalized_limit=100,
             storage_provider=self.provider(history),
-        )
+        ).sessions
         self.assertEqual(len(page), 4)
         self.assertEqual(
             {row.title for row in page},
