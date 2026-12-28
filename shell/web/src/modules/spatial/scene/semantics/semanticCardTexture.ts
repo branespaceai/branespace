@@ -1,11 +1,16 @@
-import * as THREE from "three";
+import type * as THREE from "three";
 import type { SpatialSourceKind } from "../geometry/spatialClusterLayout";
 import {
   type ResolvedSpatialPalette,
 } from "../geometry/spatialPalette";
 import {
-  type SemanticSatelliteInput,
-} from "./semanticParticleField";
+  createTextureCanvas,
+  drawCornerBrackets,
+  finishTexture,
+  roundedRect,
+  truncate,
+} from "./labelTexture";
+import type { SemanticSatelliteInput } from "./semanticParticleField";
 
 const CARD_SURFACE_ALPHA = 0.84;
 const CARD_GLOW_BLUR = 26;
@@ -23,18 +28,9 @@ export function createCardTexture(
   data: SemanticSatelliteInput,
   palette: ResolvedSpatialPalette,
 ): THREE.CanvasTexture | undefined {
-  const canvas = document.createElement("canvas");
-  canvas.width = 640;
-  canvas.height = 250;
-  let context: CanvasRenderingContext2D | null = null;
-  try {
-    context = canvas.getContext("2d");
-  } catch {
-    return undefined;
-  }
-  if (context === null) return undefined;
-
-  context.clearRect(0, 0, canvas.width, canvas.height);
+  const surface = createTextureCanvas(640, 250);
+  if (!surface) return undefined;
+  const { canvas, context } = surface;
   const semanticColor = semanticCssColor(data, palette);
   roundedRect(context, 6, 6, 628, 238, 22);
   context.globalAlpha = CARD_SURFACE_ALPHA;
@@ -55,7 +51,9 @@ export function createCardTexture(
   context.globalAlpha = 1;
   context.lineWidth = 3;
   context.stroke();
-  drawCornerBrackets(context, semanticColor);
+  drawCornerBrackets(
+    context, semanticColor, canvas, 6 + CARD_BRACKET_INSET, CARD_BRACKET_LENGTH,
+  );
 
   const hasThumbnail = drawCardThumbnail(
     context,
@@ -93,10 +91,7 @@ export function createCardTexture(
     2,
   );
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
+  return finishTexture(canvas);
 }
 
 /** The eyebrow text starts here, past the kind glyph. */
@@ -124,32 +119,6 @@ function drawKindGlyph(
     roundedRect(context, 37, 39, 10, 10, 5);
     context.fill();
   }
-}
-
-function drawCornerBrackets(
-  context: CanvasRenderingContext2D,
-  color: string,
-): void {
-  const left = 6 + CARD_BRACKET_INSET;
-  const right = 634 - CARD_BRACKET_INSET;
-  const top = 6 + CARD_BRACKET_INSET;
-  const bottom = 244 - CARD_BRACKET_INSET;
-  context.strokeStyle = color;
-  context.lineWidth = 3;
-  context.globalAlpha = 0.9;
-  for (const [x, y, dx, dy] of [
-    [left, top, 1, 1],
-    [right, top, -1, 1],
-    [left, bottom, 1, -1],
-    [right, bottom, -1, -1],
-  ] as const) {
-    context.beginPath();
-    context.moveTo(x, y + dy * CARD_BRACKET_LENGTH);
-    context.lineTo(x, y);
-    context.lineTo(x + dx * CARD_BRACKET_LENGTH, y);
-    context.stroke();
-  }
-  context.globalAlpha = 1;
 }
 
 function drawEyebrowRule(
@@ -227,27 +196,6 @@ function drawCardThumbnail(
   return true;
 }
 
-function roundedRect(
-  context: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-  radius: number,
-): void {
-  context.beginPath();
-  context.moveTo(x + radius, y);
-  context.lineTo(x + width - radius, y);
-  context.quadraticCurveTo(x + width, y, x + width, y + radius);
-  context.lineTo(x + width, y + height - radius);
-  context.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-  context.lineTo(x + radius, y + height);
-  context.quadraticCurveTo(x, y + height, x, y + height - radius);
-  context.lineTo(x, y + radius);
-  context.quadraticCurveTo(x, y, x + radius, y);
-  context.closePath();
-}
-
 function drawWrappedText(
   context: CanvasRenderingContext2D,
   value: string,
@@ -307,11 +255,4 @@ export function sameTextureData(
     left.accent === right.accent &&
     left.thumbnailIdentity === right.thumbnailIdentity &&
     (left.thumbnailIdentity !== undefined || left.thumbnail === right.thumbnail);
-}
-
-function truncate(value: string, maximum: number): string {
-  const plain = value.replace(/\s+/gu, " ").trim();
-  return plain.length <= maximum
-    ? plain
-    : `${plain.slice(0, maximum - 1).trimEnd()}…`;
 }

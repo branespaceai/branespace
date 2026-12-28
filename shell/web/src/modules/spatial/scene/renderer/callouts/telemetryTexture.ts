@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { ResolvedSpatialPalette } from "../../geometry/spatialPalette";
-import { roundedRect, truncate } from "../../semantics/labelTexture";
+import { createTextureCanvas, finishTexture, roundedRect, truncate } from "../../semantics/labelTexture";
 
 export interface SpatialTelemetryLine {
   readonly text: string;
@@ -81,18 +81,9 @@ export function createTelemetryTexture(
   accent: string,
 ): SpatialTelemetryTexture | undefined {
   if (lines.length === 0) return undefined;
-  const canvas = document.createElement("canvas");
-  canvas.width = WIDTH;
-  canvas.height = PADDING_Y * 2 + lines.length * LINE_HEIGHT;
-  let context: CanvasRenderingContext2D | null = null;
-  try {
-    context = canvas.getContext("2d");
-  } catch {
-    return undefined;
-  }
-  if (context === null) return undefined;
-
-  context.clearRect(0, 0, canvas.width, canvas.height);
+  const surface = createTextureCanvas(WIDTH, PADDING_Y * 2 + lines.length * LINE_HEIGHT);
+  if (!surface) return undefined;
+  const { canvas, context } = surface;
   roundedRect(context, 3, 3, canvas.width - 6, canvas.height - 6, 10);
   context.globalAlpha = SURFACE_ALPHA;
   context.fillStyle = palette.surface;
@@ -130,8 +121,5 @@ export function createTelemetryTexture(
     context.fillText(truncate(line.text, MAX_CHARS), PADDING_X, y, WIDTH - PADDING_X * 2);
   });
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return { texture, aspect: canvas.width / canvas.height };
+  return { texture: finishTexture(canvas), aspect: canvas.width / canvas.height };
 }

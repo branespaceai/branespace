@@ -4,15 +4,11 @@ import type { ResolvedSpatialPalette } from "../geometry/spatialPalette";
 export const LABEL_TEXTURE_ASPECT = 512 / 200;
 export const READOUT_TEXTURE_ASPECT = 256 / 96;
 
-/** One bare mono numeral in the accent color, for a small HUD readout. */
-export function createReadoutTexture(
-  text: string,
-  color: string,
-): THREE.CanvasTexture | undefined {
+export function createTextureCanvas(width: number, height: number) {
   const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 96;
-  let context: CanvasRenderingContext2D | null = null;
+  canvas.width = width;
+  canvas.height = height;
+  let context: CanvasRenderingContext2D | null;
   try {
     context = canvas.getContext("2d");
   } catch {
@@ -20,15 +16,30 @@ export function createReadoutTexture(
   }
   if (context === null) return undefined;
   context.clearRect(0, 0, canvas.width, canvas.height);
+  return { canvas, context };
+}
+
+export function finishTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/** One bare mono numeral in the accent color, for a small HUD readout. */
+export function createReadoutTexture(
+  text: string,
+  color: string,
+): THREE.CanvasTexture | undefined {
+  const surface = createTextureCanvas(256, 96);
+  if (!surface) return undefined;
+  const { canvas, context } = surface;
   context.fillStyle = color;
   context.font = "600 60px ui-monospace, \"SF Mono\", Menlo, Consolas, monospace";
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillText(text, 128, 50, 240);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
+  return finishTexture(canvas);
 }
 
 export interface SpatialLabelPlate {
@@ -47,18 +58,9 @@ export function createLabelTexture(
   palette: ResolvedSpatialPalette,
   accent: string,
 ): THREE.CanvasTexture | undefined {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 200;
-  let context: CanvasRenderingContext2D | null = null;
-  try {
-    context = canvas.getContext("2d");
-  } catch {
-    return undefined;
-  }
-  if (context === null) return undefined;
-
-  context.clearRect(0, 0, canvas.width, canvas.height);
+  const surface = createTextureCanvas(512, 200);
+  if (!surface) return undefined;
+  const { canvas, context } = surface;
   roundedRect(context, 5, 5, 502, 190, 18);
   context.globalAlpha = 0.82;
   context.fillStyle = palette.surface;
@@ -75,7 +77,7 @@ export function createLabelTexture(
   context.globalAlpha = 1;
   context.lineWidth = 2;
   context.stroke();
-  drawBrackets(context, accent);
+  drawCornerBrackets(context, accent, canvas, 5 + 14, 20);
 
   context.fillStyle = accent;
   context.font = "700 22px system-ui, sans-serif";
@@ -87,19 +89,20 @@ export function createLabelTexture(
   context.font = "24px system-ui, sans-serif";
   context.fillText(truncate(plate.detail, 40), 28, 158, 456);
 
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
+  return finishTexture(canvas);
 }
 
-function drawBrackets(context: CanvasRenderingContext2D, color: string): void {
-  const inset = 14;
-  const length = 20;
-  const left = 5 + inset;
-  const right = 507 - inset;
-  const top = 5 + inset;
-  const bottom = 195 - inset;
+export function drawCornerBrackets(
+  context: CanvasRenderingContext2D,
+  color: string,
+  canvas: HTMLCanvasElement,
+  inset: number,
+  length: number,
+): void {
+  const left = inset;
+  const right = canvas.width - inset;
+  const top = inset;
+  const bottom = canvas.height - inset;
   context.strokeStyle = color;
   context.lineWidth = 3;
   context.globalAlpha = 0.9;
