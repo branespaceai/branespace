@@ -40,48 +40,60 @@ def runtime_service(connection) -> RuntimeService:
     )
 
 
+def _transaction_runtime(connection):
+    store = SQLiteRuntimeStore(connection)
+    events = SQLiteEventStore(connection)
+    transactions = SQLiteUnitOfWork(connection)
+    service = RuntimeService(runtime=store, events=events, transactions=transactions)
+    return service, transactions, events
+
+
 class RuntimeSQLiteIntegrationTests(unittest.TestCase):
+    def _assert_running_graph(self, job, run, move, events) -> None:
+        self.assertIs(job.state, JobState.RUNNING)
+        self.assertIs(run.state, RunState.RUNNING)
+        self.assertIs(move.state, MoveState.RUNNING)
+        self.assertEqual(
+            [event.event_type for event in events],
+            [
+                "kernel.job.created",
+                "kernel.job.state_changed",
+                "kernel.run.created",
+                "kernel.run.state_changed",
+                "kernel.move.created",
+                "kernel.move.state_changed",
+            ],
+        )
+
+    @staticmethod
+    def _start_in_current_transaction(service, scope, *, payload):
+        job = service.create_job_in_current_transaction(
+            scope=scope, job_type="user.request", payload=payload, actor_id="user"
+        )
+        running_job = service.transition_job_in_current_transaction(
+            scope=scope, job_id=job.id, state=JobState.RUNNING, actor_id="system"
+        )
+        run = service.create_run_in_current_transaction(
+            scope=scope, job_id=job.id, actor_id="system"
+        )
+        running_run = service.transition_run_in_current_transaction(
+            scope=scope, run_id=run.id, state=RunState.RUNNING, actor_id="system"
+        )
+        return running_job, running_run, run.id
+
     def test_current_transaction_variants_compose_all_runtime_mutations_atomically(
         self,
     ) -> None:
         with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLiteRuntimeStore(connection)
-                events = SQLiteEventStore(connection)
-                transactions = SQLiteUnitOfWork(connection)
-                service = RuntimeService(
-                    runtime=store,
-                    events=events,
-                    transactions=transactions,
-                )
-
+                service, transactions, events = _transaction_runtime(connection)
                 with transactions.transaction() as scope:
-                    job = service.create_job_in_current_transaction(
-                        scope=scope,
-                        job_type="user.request",
-                        payload={"prompt": "hello"},
-                        actor_id="user",
-                    )
-                    running_job = service.transition_job_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        state=JobState.RUNNING,
-                        actor_id="system",
-                    )
-                    run = service.create_run_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        actor_id="system",
-                    )
-                    running_run = service.transition_run_in_current_transaction(
-                        scope=scope,
-                        run_id=run.id,
-                        state=RunState.RUNNING,
-                        actor_id="system",
+                    running_job, running_run, run_id = self._start_in_current_transaction(
+                        service, scope, payload={"prompt": "hello"}
                     )
                     move = service.create_move_in_current_transaction(
                         scope=scope,
-                        run_id=run.id,
+                        run_id=run_id,
                         move_type="capability.request",
                         payload={"capability": "model.infer"},
                         actor_id="system",
@@ -95,62 +107,19 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
 
                 persisted_events = events.list_events()
 
-            self.assertIs(running_job.state, JobState.RUNNING)
-            self.assertIs(running_run.state, RunState.RUNNING)
-            self.assertIs(running_move.state, MoveState.RUNNING)
-            self.assertEqual(
-                [event.event_type for event in persisted_events],
-                [
-                    "kernel.job.created",
-                    "kernel.job.state_changed",
-                    "kernel.run.created",
-                    "kernel.run.state_changed",
-                    "kernel.move.created",
-                    "kernel.move.state_changed",
-                ],
-            )
+            self._assert_running_graph(running_job, running_run, running_move, persisted_events)
 
     def test_outer_transaction_rolls_back_multiple_runtime_mutations_and_events(
         self,
     ) -> None:
         with _runtime_home() as app_home:
             with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLiteRuntimeStore(connection)
-                events = SQLiteEventStore(connection)
-                transactions = SQLiteUnitOfWork(connection)
-                service = RuntimeService(
-                    runtime=store,
-                    events=events,
-                    transactions=transactions,
-                )
-
+                service, transactions, _ = _transaction_runtime(connection)
                 with (
                     self.assertRaisesRegex(RuntimeError, "force rollback"),
                     transactions.transaction() as scope,
                 ):
-                    job = service.create_job_in_current_transaction(
-                        scope=scope,
-                        job_type="user.request",
-                        payload={},
-                        actor_id="user",
-                    )
-                    service.transition_job_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        state=JobState.RUNNING,
-                        actor_id="system",
-                    )
-                    run = service.create_run_in_current_transaction(
-                        scope=scope,
-                        job_id=job.id,
-                        actor_id="system",
-                    )
-                    service.transition_run_in_current_transaction(
-                        scope=scope,
-                        run_id=run.id,
-                        state=RunState.RUNNING,
-                        actor_id="system",
-                    )
+                    self._start_in_current_transaction(service, scope, payload={})
                     raise RuntimeError("force rollback")
 
                 row_counts = {
@@ -198,20 +167,7 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
 
                 events = SQLiteEventStore(connection).list_events()
 
-            self.assertEqual(running_job.state, JobState.RUNNING)
-            self.assertEqual(running_run.state, RunState.RUNNING)
-            self.assertEqual(running_move.state, MoveState.RUNNING)
-            self.assertEqual(
-                [event.event_type for event in events],
-                [
-                    "kernel.job.created",
-                    "kernel.job.state_changed",
-                    "kernel.run.created",
-                    "kernel.run.state_changed",
-                    "kernel.move.created",
-                    "kernel.move.state_changed",
-                ],
-            )
+            self._assert_running_graph(running_job, running_run, running_move, events)
 
     def test_transition_states_accept_domain_string_values_on_sqlite_path(self) -> None:
         with _runtime_home() as app_home:
