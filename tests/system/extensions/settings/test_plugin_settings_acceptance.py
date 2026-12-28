@@ -51,7 +51,7 @@ from tests.support.models.settings_options_provider import (
     SETTINGS_PROVIDER_PLUGIN_ID,
     write_settings_model_provider_fixture,
 )
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import pinned_sqlite_provider, sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 REPOSITORY_PLUGIN_ROOT = PROJECT_ROOT / "plugins"
@@ -325,7 +325,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
 
     def _replace(self, settings, *, runtime_snapshot=None):
         return replace_plugin_settings(
-            storage_provider=sqlite_storage_provider(self.app_home),
+            storage_provider=pinned_sqlite_provider(self.app_home),
             home=self.app_home,
             plugin_source_roots=self.source_roots,
             plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
