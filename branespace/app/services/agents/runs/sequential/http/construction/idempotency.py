@@ -12,6 +12,8 @@ from branespace.app.services.agents.runs.sequential.http.commands.idempotency im
     SequentialHttpFreshRowDisposition,
     SequentialHttpIdempotencyUnavailableError,
     SequentialHttpIdempotencyValidationError,
+    _rebuild_reservation_record,
+    _scope,
     sequential_http_idempotency_window,
     validate_sequential_http_idempotency_key,
 )
@@ -32,9 +34,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempo
     SequentialHttpConstructionStartIdempotencyInput,
     sequential_http_construction_start_request_digest,
 )
-from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
-    AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -43,7 +42,6 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
@@ -375,14 +373,9 @@ def sequential_http_construction_start_idempotency_scope(
     value: SequentialHttpConstructionStartIdempotencyInput,
 ) -> CommandIdempotencyScope:
     exact = _exact_input(value)
-    return CommandIdempotencyScope(
+    return _scope(
         command_name=SEQUENTIAL_HTTP_START_COMMAND_NAME,
-        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
         authority_scope=exact.authority_scope,
-        caller_plugin_id=None,
-        capability_name=None,
-        requested_provider_id=None,
-        profile_namespace=AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
     )
 
 
@@ -606,30 +599,7 @@ def _reconstruct_reservation(
     scope = record.scope
     if type(scope) is not CommandIdempotencyScope:
         raise CommandIdempotencyValidationError("reservation scope is invalid.")
-    reconstructed_scope = CommandIdempotencyScope(
-        command_name=scope.command_name,
-        command_origin=scope.command_origin,
-        authority_scope=scope.authority_scope,
-        caller_plugin_id=scope.caller_plugin_id,
-        capability_name=scope.capability_name,
-        requested_provider_id=scope.requested_provider_id,
-        profile_namespace=scope.profile_namespace,
-    )
-    reconstructed_record = CommandIdempotencyRecord(
-        scope=reconstructed_scope,
-        idempotency_key=record.idempotency_key,
-        request_digest=record.request_digest,
-        state=record.state,
-        selected_provider_id=record.selected_provider_id,
-        invocation_id=record.invocation_id,
-        trace_event_id=record.trace_event_id,
-        trace_event_sequence=record.trace_event_sequence,
-        failure_category=record.failure_category,
-        failure_reason=record.failure_reason,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-        expires_at=record.expires_at,
-    )
+    reconstructed_record = _rebuild_reservation_record(record, scope)
     return CommandIdempotencyReservationResult(
         state=value.state,
         record=reconstructed_record,

@@ -28,8 +28,6 @@ from branespace.app.services.agents.runs.sequential.http.commands.metadata_class
 )
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
-    SequentialInspectionStructuralInvalid,
-    SequentialInspectionUnavailable,
 )
 from branespace.app.services.agents.runs.sequential.inspection.snapshot import (
     validate_sequential_inspection_move_chunk,
@@ -73,12 +71,6 @@ class _PreflightFailure(Enum):
     IDEMPOTENCY_COLLISION = auto()
     AUTHORITY_UNAVAILABLE = auto()
     CHALLENGE_UNAVAILABLE = auto()
-
-
-class _ClassificationFailure(Enum):
-    INPUT_INEXACT = auto()
-    INPUT_INVALID = auto()
-    PURPOSE_INEXACT = auto()
 
 
 class SequentialHttpResponseConstructionMetadataAdapter:
@@ -141,30 +133,23 @@ class SequentialHttpResponseConstructionMetadataAdapter:
         value: SequentialHttpConstructionStartIdempotencyInput,
         purpose: SequentialHttpMetadataReadPurpose,
     ) -> SequentialHttpResponseConstructionMetadataEvidence:
-        attempt: (
-            tuple[
-                SequentialHttpConstructionStartIdempotencyInput,
-                SequentialHttpMetadataReadPurpose,
-            ]
-            | _ClassificationFailure
-            | None
-        ) = None
-        try:
-            attempt = _classification_inputs_attempt(value=value, purpose=purpose)
-        except Exception:
-            attempt = _ClassificationFailure.INPUT_INVALID
-        del value, purpose
-        if attempt is _ClassificationFailure.INPUT_INEXACT:
-            del attempt
+        if type(value) is not SequentialHttpConstructionStartIdempotencyInput:
+            del value, purpose
             raise TypeError("HTTP construction start input must be exact.") from None
-        if attempt is _ClassificationFailure.PURPOSE_INEXACT:
-            del attempt
+        if type(purpose) is not SequentialHttpMetadataReadPurpose:
+            del value, purpose
             raise TypeError("HTTP metadata read purpose must be exact.") from None
-        if attempt is _ClassificationFailure.INPUT_INVALID:
-            del attempt
+        # Raise only after dropping the candidate and leaving any private validation error.
+        candidate = None
+        try:
+            candidate = SequentialHttpConstructionStartIdempotencyInput(value.payload)
+            exact = candidate if candidate == value else None
+        except Exception:
+            exact = None
+        del candidate, value
+        if exact is None:
+            del exact, purpose
             raise ValueError("HTTP construction start input is invalid.") from None
-        exact, exact_purpose = attempt
-        del attempt
         result: SequentialHttpResponseConstructionMetadataEvidence | None = None
         rows: SequentialHttpStartMetadataRows | None = None
         try:
@@ -172,9 +157,7 @@ class SequentialHttpResponseConstructionMetadataAdapter:
                 challenge_id=exact.challenge_id,
                 move_chunk_validator=validate_sequential_inspection_move_chunk,
             )
-            result = self._classify_rows(rows, value=exact, purpose=exact_purpose)
-        except SequentialInspectionUnavailable, SequentialInspectionStructuralInvalid:
-            result = None
+            result = self._classify_rows(rows, value=exact, purpose=purpose)
         except Exception:
             result = None
         rows = None
@@ -182,12 +165,12 @@ class SequentialHttpResponseConstructionMetadataAdapter:
             try:
                 result = _absent(
                     value=exact,
-                    purpose=exact_purpose,
+                    purpose=purpose,
                     state=SequentialHttpDurableMetadataState.READ_UNAVAILABLE,
                 )
             except Exception:
                 result = None
-        del exact, exact_purpose, rows
+        del exact, purpose, rows
         if result is None:
             raise RuntimeError("HTTP construction metadata is unavailable.") from None
         return result
@@ -287,8 +270,6 @@ def _preflight_construction_start_attempt(
         return _PreflightFailure.INVALID
     try:
         raw = reader.read_challenge(challenge_id=packet.challenge_id)
-    except SequentialInspectionUnavailable, SequentialInspectionStructuralInvalid:
-        return _PreflightFailure.CHALLENGE_UNAVAILABLE
     except Exception:
         return _PreflightFailure.CHALLENGE_UNAVAILABLE
     if type(raw) is not SequentialRunResponseConstructionSupervisedChallenge:
@@ -424,54 +405,6 @@ def _absent(
         resource_quarantined=False,
         observation_lane_state=None,
     )
-
-
-def _classification_inputs_attempt(
-    *,
-    value: object,
-    purpose: object,
-) -> (
-    tuple[
-        SequentialHttpConstructionStartIdempotencyInput,
-        SequentialHttpMetadataReadPurpose,
-    ]
-    | _ClassificationFailure
-):
-    if type(value) is not SequentialHttpConstructionStartIdempotencyInput:
-        return _ClassificationFailure.INPUT_INEXACT
-    if type(purpose) is not SequentialHttpMetadataReadPurpose:
-        return _ClassificationFailure.PURPOSE_INEXACT
-    try:
-        return _exact_input(value), purpose
-    except Exception:
-        return _ClassificationFailure.INPUT_INVALID
-
-
-def _exact_input(
-    value: SequentialHttpConstructionStartIdempotencyInput,
-) -> SequentialHttpConstructionStartIdempotencyInput:
-    candidate = value
-    del value
-    if type(candidate) is not SequentialHttpConstructionStartIdempotencyInput:
-        del candidate
-        raise TypeError("HTTP construction start input must be exact.") from None
-    exact: SequentialHttpConstructionStartIdempotencyInput | None = None
-    malformed = False
-    coherent = False
-    try:
-        exact = SequentialHttpConstructionStartIdempotencyInput(candidate.payload)
-        coherent = exact == candidate
-    except Exception:
-        malformed = True
-    if malformed:
-        del candidate, exact, coherent
-        raise ValueError("HTTP construction start input is invalid.") from None
-    if not coherent:
-        del candidate, exact, coherent
-        raise ValueError("HTTP construction start input drifted.") from None
-    result = exact
-    del candidate, exact, coherent
-    return result
 
 
 def _timestamp(value: str) -> datetime:

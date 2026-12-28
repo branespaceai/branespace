@@ -556,6 +556,36 @@ def _fresh_evidence(
     return value
 
 
+def _rebuild_reservation_record(
+    record: CommandIdempotencyRecord, scope: CommandIdempotencyScope
+) -> CommandIdempotencyRecord:
+    """Rerun the scope and record constructors after the caller checks their exact types."""
+    reconstructed_scope = CommandIdempotencyScope(
+        command_name=scope.command_name,
+        command_origin=scope.command_origin,
+        authority_scope=scope.authority_scope,
+        caller_plugin_id=scope.caller_plugin_id,
+        capability_name=scope.capability_name,
+        requested_provider_id=scope.requested_provider_id,
+        profile_namespace=scope.profile_namespace,
+    )
+    return CommandIdempotencyRecord(
+        scope=reconstructed_scope,
+        idempotency_key=record.idempotency_key,
+        request_digest=record.request_digest,
+        state=record.state,
+        selected_provider_id=record.selected_provider_id,
+        invocation_id=record.invocation_id,
+        trace_event_id=record.trace_event_id,
+        trace_event_sequence=record.trace_event_sequence,
+        failure_category=record.failure_category,
+        failure_reason=record.failure_reason,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+        expires_at=record.expires_at,
+    )
+
+
 def _validate_reservation_evidence(
     value: SequentialHttpIdempotencyReservationEvidence,
 ) -> None:
@@ -608,30 +638,7 @@ def _validate_reservation_evidence(
     ):
         raise SequentialHttpIdempotencyValidationError("reservation record is invalid.")
     try:
-        reconstructed_scope = CommandIdempotencyScope(
-            command_name=record.scope.command_name,
-            command_origin=record.scope.command_origin,
-            authority_scope=record.scope.authority_scope,
-            caller_plugin_id=record.scope.caller_plugin_id,
-            capability_name=record.scope.capability_name,
-            requested_provider_id=record.scope.requested_provider_id,
-            profile_namespace=record.scope.profile_namespace,
-        )
-        reconstructed_record = CommandIdempotencyRecord(
-            scope=reconstructed_scope,
-            idempotency_key=record.idempotency_key,
-            request_digest=record.request_digest,
-            state=record.state,
-            selected_provider_id=record.selected_provider_id,
-            invocation_id=record.invocation_id,
-            trace_event_id=record.trace_event_id,
-            trace_event_sequence=record.trace_event_sequence,
-            failure_category=record.failure_category,
-            failure_reason=record.failure_reason,
-            created_at=record.created_at,
-            updated_at=record.updated_at,
-            expires_at=record.expires_at,
-        )
+        reconstructed_record = _rebuild_reservation_record(record, record.scope)
         reconstructed_reservation = CommandIdempotencyReservationResult(
             state=value.reservation.state,
             record=reconstructed_record,

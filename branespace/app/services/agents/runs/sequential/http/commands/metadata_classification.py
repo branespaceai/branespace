@@ -161,12 +161,6 @@ class SequentialHttpDurableMetadataAdapter:
                 value=exact,
                 purpose=exact_purpose,
             )
-        except SequentialInspectionUnavailable, SequentialInspectionStructuralInvalid:
-            return _start_absent(
-                value=exact,
-                purpose=exact_purpose,
-                state=SequentialHttpDurableMetadataState.READ_UNAVAILABLE,
-            )
         except Exception:
             return _start_absent(
                 value=exact,
@@ -202,11 +196,6 @@ class SequentialHttpDurableMetadataAdapter:
                 rows=rows,
                 value=exact,
                 purpose=exact_purpose,
-            )
-        except SequentialInspectionUnavailable, SequentialInspectionStructuralInvalid:
-            return _cancellation_absent(
-                purpose=exact_purpose,
-                state=SequentialHttpDurableMetadataState.READ_UNAVAILABLE,
             )
         except Exception:
             return _cancellation_absent(
@@ -248,8 +237,6 @@ class SequentialHttpDurableMetadataAdapter:
                 state=state,
                 idempotency_input=value,
             )
-        except SequentialInspectionUnavailable, SequentialInspectionStructuralInvalid:
-            return _unavailable_preflight()
         except Exception:
             return _unavailable_preflight()
 
