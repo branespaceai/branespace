@@ -80,55 +80,42 @@ _SUPPORTED_MODEL_INFER_REQUEST_SCHEMA_IDS = frozenset(
     )
 )
 
-MODEL_INVOCATION_STARTED_PAYLOAD_FIELDS = frozenset(
-    {
-        "schema_version",
-        "invocation_id",
-        "command_name",
-        "command_origin",
-        "caller_plugin_id",
-        "capability_name",
-        "selected_provider_id",
-        "selected_provider_plugin_id",
-        "selected_model_id",
-        "request_schema_id",
-        "response_schema_id",
-        "provider_class",
-        "data_egress_class",
-        "connection_type_id",
-        "authority_scope_schema_id",
-        "authority_scope_digest",
-        "payload_persisted",
-        "response_data_persisted",
-    }
+_IDENTITY_FIELDS = (
+    "caller_plugin_id",
+    "capability_name",
+    "selected_provider_id",
+    "selected_provider_plugin_id",
+    "selected_model_id",
+    "request_schema_id",
+    "response_schema_id",
+    "provider_class",
+    "data_egress_class",
+    "connection_type_id",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
 )
-MODEL_INVOCATION_TERMINAL_PAYLOAD_FIELDS = frozenset(
-    {
-        "schema_version",
-        "invocation_id",
-        "caller_plugin_id",
-        "capability_name",
-        "selected_provider_id",
-        "selected_provider_plugin_id",
-        "selected_model_id",
-        "request_schema_id",
-        "response_schema_id",
-        "provider_class",
-        "data_egress_class",
-        "connection_type_id",
-        "authority_scope_schema_id",
-        "authority_scope_digest",
-        "terminal_state",
-        "terminal_reason",
-        "provider_error_type",
-        "provider_error_reason",
-        "response_error",
-        "usage_summary",
-        "provider_trace_summary",
-        "payload_persisted",
-        "response_data_persisted",
-    }
+_PERSISTENCE_FIELDS = ("payload_persisted", "response_data_persisted")
+_STARTED_ARGUMENTS = (
+    "invocation_id",
+    "command_name",
+    "command_origin",
+    *_IDENTITY_FIELDS,
+    *_PERSISTENCE_FIELDS,
 )
+_TERMINAL_ARGUMENTS = (
+    "invocation_id",
+    *_IDENTITY_FIELDS,
+    "terminal_state",
+    "terminal_reason",
+    "provider_error_type",
+    "provider_error_reason",
+    "response_error",
+    "usage_summary",
+    "provider_trace_summary",
+    *_PERSISTENCE_FIELDS,
+)
+MODEL_INVOCATION_STARTED_PAYLOAD_FIELDS = frozenset(("schema_version", *_STARTED_ARGUMENTS))
+MODEL_INVOCATION_TERMINAL_PAYLOAD_FIELDS = frozenset(("schema_version", *_TERMINAL_ARGUMENTS))
 
 
 class ModelInvocationValidationError(ValueError):
@@ -276,25 +263,7 @@ def parse_model_invocation_started_payload(payload: Mapping[str, Any]) -> Mappin
     if frozenset(payload) != MODEL_INVOCATION_STARTED_PAYLOAD_FIELDS:
         raise ModelInvocationValidationError("started payload fields do not match schema.")
     _require_schema_version(payload["schema_version"])
-    return model_invocation_started_payload(
-        invocation_id=payload["invocation_id"],
-        command_name=payload["command_name"],
-        command_origin=payload["command_origin"],
-        caller_plugin_id=payload["caller_plugin_id"],
-        capability_name=payload["capability_name"],
-        selected_provider_id=payload["selected_provider_id"],
-        selected_provider_plugin_id=payload["selected_provider_plugin_id"],
-        selected_model_id=payload["selected_model_id"],
-        request_schema_id=payload["request_schema_id"],
-        response_schema_id=payload["response_schema_id"],
-        provider_class=payload["provider_class"],
-        data_egress_class=payload["data_egress_class"],
-        connection_type_id=payload["connection_type_id"],
-        authority_scope_schema_id=payload["authority_scope_schema_id"],
-        authority_scope_digest=payload["authority_scope_digest"],
-        payload_persisted=payload["payload_persisted"],
-        response_data_persisted=payload["response_data_persisted"],
-    )
+    return model_invocation_started_payload(**{key: payload[key] for key in _STARTED_ARGUMENTS})
 
 
 def parse_model_invocation_terminal_payload(payload: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -302,30 +271,13 @@ def parse_model_invocation_terminal_payload(payload: Mapping[str, Any]) -> Mappi
     if frozenset(payload) != MODEL_INVOCATION_TERMINAL_PAYLOAD_FIELDS:
         raise ModelInvocationValidationError("terminal payload fields do not match schema.")
     _require_schema_version(payload["schema_version"])
-    return model_invocation_terminal_payload(
-        invocation_id=payload["invocation_id"],
-        caller_plugin_id=payload["caller_plugin_id"],
-        capability_name=payload["capability_name"],
-        selected_provider_id=payload["selected_provider_id"],
-        selected_provider_plugin_id=payload["selected_provider_plugin_id"],
-        selected_model_id=payload["selected_model_id"],
-        request_schema_id=payload["request_schema_id"],
-        response_schema_id=payload["response_schema_id"],
-        provider_class=payload["provider_class"],
-        data_egress_class=payload["data_egress_class"],
-        connection_type_id=payload["connection_type_id"],
-        authority_scope_schema_id=payload["authority_scope_schema_id"],
-        authority_scope_digest=payload["authority_scope_digest"],
-        terminal_state=payload["terminal_state"],
-        terminal_reason=payload["terminal_reason"],
-        provider_error_type=payload["provider_error_type"],
-        provider_error_reason=_parsed_provider_failure_code(payload["provider_error_reason"]),
-        response_error=payload["response_error"],
-        usage_summary=payload["usage_summary"],
-        provider_trace_summary=payload["provider_trace_summary"],
-        payload_persisted=payload["payload_persisted"],
-        response_data_persisted=payload["response_data_persisted"],
-    )
+    arguments = {}
+    for key in _TERMINAL_ARGUMENTS:
+        value = payload[key]
+        if key == "provider_error_reason":
+            value = _parsed_provider_failure_code(value)
+        arguments[key] = value
+    return model_invocation_terminal_payload(**arguments)
 
 
 def _require_mapping_payload(value: Any, field_name: str) -> None:
