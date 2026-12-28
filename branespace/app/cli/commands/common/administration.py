@@ -66,22 +66,9 @@ _PLUGIN_STORAGE_ERRORS = (
 )
 
 
-def _add_connection_creation_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--connection-type-id",
-        required=True,
-        help="Activated source connection type id.",
-    )
-    parser.add_argument(
-        "--display-name",
-        required=True,
-        help="Local display name for the connection.",
-    )
-    parser.add_argument(
-        "--settings-json",
-        required=True,
-        help="JSON object containing non-secret connection settings.",
-    )
+def _add_required_text(parser: argparse.ArgumentParser, *options: tuple[str, str]) -> None:
+    for flag, help_text in options:
+        parser.add_argument(flag, required=True, help=help_text)
 
 
 def _add_connection_actor(parser: argparse.ArgumentParser, *, action: str) -> None:
@@ -270,125 +257,94 @@ def register_admin_parsers(
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
     )
 
-    connections_create_parser = connection_subcommands.add_parser(
-        "create",
-        help="Create a durable local connection from an activated connection type.",
-    )
-    add_home_argument(connections_create_parser)
-    add_plugin_source_roots_argument(connections_create_parser)
-    _add_connection_creation_arguments(connections_create_parser)
-    connections_create_parser.add_argument(
-        "--secret-refs-json",
-        required=True,
-        help="JSON object mapping required secret names to compact secret refs.",
-    )
-    _add_connection_actor(connections_create_parser, action="created")
-    connections_create_parser.set_defaults(func=run_connections_create)
+    def connection(verb: str, help_text: str, handler: Callable) -> argparse.ArgumentParser:
+        parser = connection_subcommands.add_parser(verb, help=help_text)
+        if verb in ("update", "disable", "delete", "inspect"):
+            parser.add_argument("connection_id", help=f"Connection id to {verb}.")
+        add_home_argument(parser)
+        if verb in ("create", "onboard", "update"):
+            add_plugin_source_roots_argument(parser)
+        parser.set_defaults(func=handler)
+        return parser
 
-    connections_onboard_parser = connection_subcommands.add_parser(
-        "onboard",
-        help="Store required secrets and create a durable local connection.",
+    creation_fields = (
+        ("--connection-type-id", "Activated source connection type id."),
+        ("--display-name", "Local display name for the connection."),
+        ("--settings-json", "JSON object containing non-secret connection settings."),
     )
-    add_home_argument(connections_onboard_parser)
-    add_plugin_source_roots_argument(connections_onboard_parser)
-    _add_connection_creation_arguments(connections_onboard_parser)
-    connections_onboard_parser.add_argument(
+    create = connection(
+        "create",
+        "Create a durable local connection from an activated connection type.",
+        run_connections_create,
+    )
+    _add_required_text(
+        create,
+        *creation_fields,
+        ("--secret-refs-json", "JSON object mapping required secret names to compact secret refs."),
+    )
+    _add_connection_actor(create, action="created")
+
+    onboard = connection(
+        "onboard",
+        "Store required secrets and create a durable local connection.",
+        run_connections_onboard,
+    )
+    _add_required_text(onboard, *creation_fields)
+    onboard.add_argument(
         "--secret-values-json-stdin",
         action="store_true",
         help="Read a JSON object of secret requirement values from stdin.",
     )
-    connections_onboard_parser.add_argument(
+    onboard.add_argument(
         "--secret-refs-json",
         default=None,
         help="JSON object mapping secret requirement names to compact refs.",
     )
-    connections_onboard_parser.add_argument(
+    onboard.add_argument(
         "--set-default",
         action="store_true",
         help="Set the created connection as the global default for its type.",
     )
-    _add_connection_actor(connections_onboard_parser, action="onboarded")
-    connections_onboard_parser.set_defaults(func=run_connections_onboard)
+    _add_connection_actor(onboard, action="onboarded")
 
-    connections_update_parser = connection_subcommands.add_parser(
-        "update",
-        help="Replace a durable local connection settings snapshot.",
+    update = connection(
+        "update", "Replace a durable local connection settings snapshot.", run_connections_update
     )
-    connections_update_parser.add_argument("connection_id", help="Connection id to update.")
-    add_home_argument(connections_update_parser)
-    add_plugin_source_roots_argument(connections_update_parser)
-    connections_update_parser.add_argument(
-        "--display-name",
-        required=True,
-        help="Replacement local display name for the connection.",
+    _add_required_text(
+        update,
+        ("--display-name", "Replacement local display name for the connection."),
+        ("--settings-json", "Replacement JSON object containing non-secret settings."),
+        ("--secret-refs-json", "Replacement JSON object mapping secret names to compact refs."),
     )
-    connections_update_parser.add_argument(
-        "--settings-json",
-        required=True,
-        help="Replacement JSON object containing non-secret settings.",
-    )
-    connections_update_parser.add_argument(
-        "--secret-refs-json",
-        required=True,
-        help="Replacement JSON object mapping secret names to compact refs.",
-    )
-    _add_connection_actor(connections_update_parser, action="updated")
-    connections_update_parser.set_defaults(func=run_connections_update)
+    _add_connection_actor(update, action="updated")
 
-    connections_disable_parser = connection_subcommands.add_parser(
-        "disable",
-        help="Disable an active durable local connection.",
+    disable = connection(
+        "disable", "Disable an active durable local connection.", run_connections_disable
     )
-    connections_disable_parser.add_argument("connection_id", help="Connection id to disable.")
-    add_home_argument(connections_disable_parser)
-    _add_connection_actor(connections_disable_parser, action="disabled")
-    connections_disable_parser.set_defaults(func=run_connections_disable)
-
-    connections_delete_parser = connection_subcommands.add_parser(
-        "delete",
-        help="Delete a durable local connection tombstone.",
+    _add_connection_actor(disable, action="disabled")
+    delete = connection(
+        "delete", "Delete a durable local connection tombstone.", run_connections_delete
     )
-    connections_delete_parser.add_argument("connection_id", help="Connection id to delete.")
-    add_home_argument(connections_delete_parser)
-    _add_connection_actor(connections_delete_parser, action="deleted")
-    connections_delete_parser.set_defaults(func=run_connections_delete)
+    _add_connection_actor(delete, action="deleted")
 
-    connections_default_set_parser = connection_subcommands.add_parser(
+    default_set = connection(
         "default-set",
-        help="Set the global default connection for a connection type.",
+        "Set the global default connection for a connection type.",
+        run_connections_default_set,
     )
-    add_home_argument(connections_default_set_parser)
-    connections_default_set_parser.add_argument(
-        "--connection-type-id",
-        required=True,
-        help="Connection type id for the default pointer.",
+    _add_required_text(
+        default_set,
+        ("--connection-type-id", "Connection type id for the default pointer."),
+        ("--connection-id", "Active connection id to make default."),
     )
-    connections_default_set_parser.add_argument(
-        "--connection-id",
-        required=True,
-        help="Active connection id to make default.",
-    )
-    connections_default_set_parser.add_argument(
+    default_set.add_argument(
         "--actor-id",
         default=None,
         help="Optional local actor id recording who set the default.",
     )
-    connections_default_set_parser.set_defaults(func=run_connections_default_set)
 
-    connections_list_parser = connection_subcommands.add_parser(
-        "list",
-        help="List durable local connections.",
-    )
-    add_home_argument(connections_list_parser)
-    connections_list_parser.set_defaults(func=run_connections_list)
-
-    connections_inspect_parser = connection_subcommands.add_parser(
-        "inspect",
-        help="Inspect one durable local connection.",
-    )
-    connections_inspect_parser.add_argument("connection_id", help="Connection id to inspect.")
-    add_home_argument(connections_inspect_parser)
-    connections_inspect_parser.set_defaults(func=run_connections_inspect)
+    connection("list", "List durable local connections.", run_connections_list)
+    connection("inspect", "Inspect one durable local connection.", run_connections_inspect)
 
 
 def plugin_source_roots_from_args(
