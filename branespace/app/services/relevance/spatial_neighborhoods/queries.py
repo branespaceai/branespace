@@ -15,7 +15,6 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _seal_exact_provider_runtime_route,
 )
 from branespace.app.services.governance.capabilities.invocation_preflights import (
-    CapabilityInvocationPreflightInspectionResult,
     inspect_capability_invocation_preflight,
 )
 from branespace.app.services.governance.capabilities.invocations import invoke_capability_provider
@@ -35,6 +34,7 @@ from branespace.app.services.relevance.spatial_neighborhoods.provider_invocation
     _ProviderRuntimeRouteRevalidator,
     _ProviderRuntimeRouteSealer,
     _ProviderSelection,
+    _select_rank_provider,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -45,7 +45,6 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
     MAX_SPATIAL_CANDIDATE_ITEMS,
     MAX_SPATIAL_CANDIDATE_TEXT_BYTES,
@@ -519,88 +518,19 @@ class SpatialSemanticNeighborhoodService:
     def _select_provider(self, command_origin: str) -> _ProviderSelection:
         """Admit and seal the exact activated provider artifact without invoking it."""
 
-        try:
-            supplied_runtime_snapshot = self._current_runtime_snapshot()
-            preflight = self._provider_preflight_inspector(
-                storage_provider=self._storage.provider,
-                home=self._app_home,
-                caller_plugin_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
-                capability_name=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
-                command_origin=command_origin,
-                provider_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
-                plugin_source_roots=self._plugin_source_roots,
-                runtime_loading_result=supplied_runtime_snapshot,
-            )
-        except Exception:
-            return _ProviderSelection(state="unavailable")
-        if type(preflight) is not CapabilityInvocationPreflightInspectionResult:
-            return _ProviderSelection(state="unavailable")
-        provider_plugin_id = preflight.selected_provider_plugin_id
-        provider = (
-            SpatialSemanticNeighborhoodProvider(
-                provider_id=preflight.selected_provider_id,
-                provider_plugin_id=provider_plugin_id,
-                capability_name=preflight.selected_capability_name,
-            )
-            if (
-                preflight.selected_provider_id
-                == SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID
-                and provider_plugin_id == SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID
-                and preflight.selected_capability_name
-                == SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME
-            )
-            else None
+        return _select_rank_provider(
+            self,
+            command_origin,
+            paged=False,
+            provider_type=SpatialSemanticNeighborhoodProvider,
+            selection_type=_ProviderSelection,
+            caller_plugin_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
+            capability_name=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
+            provider_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
+            contract_steward_plugin_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_STEWARD_PLUGIN_ID,
+            contract_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_ID,
+            contract_digest=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_DIGEST,
         )
-        if (
-            preflight.preflight_state == "ready"
-            and preflight.command_allowed is True
-            and preflight.caller_plugin_id == SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID
-            and preflight.capability_name == SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME
-            and preflight.requested_provider_id
-            == SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID
-            and preflight.permission_allowed is True
-            and preflight.selected_risk_class == RiskClass.LOW.value
-            and preflight.caller_active is True
-            and preflight.caller_declares_capability is True
-            and preflight.selected_provider_handler_registered is True
-            and preflight.handler_ready is True
-            and provider is not None
-        ):
-            runtime_snapshot = preflight.runtime_loading_result
-            if type(runtime_snapshot) is not PluginRuntimeLoadingResult or (
-                supplied_runtime_snapshot is not None
-                and runtime_snapshot is not supplied_runtime_snapshot
-            ):
-                return _ProviderSelection(state="unavailable", provider=provider)
-            try:
-                runtime_route = self._provider_runtime_route_sealer(
-                    runtime_snapshot=runtime_snapshot,
-                    provider_id=provider.provider_id,
-                    provider_plugin_id=provider.provider_plugin_id,
-                    capability_name=provider.capability_name,
-                    risk_class=RiskClass.LOW,
-                    contract_steward_plugin_id=(
-                        SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_STEWARD_PLUGIN_ID
-                    ),
-                    contract_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_ID,
-                    contract_digest=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_DIGEST,
-                    require_context=False,
-                )
-                self._provider_runtime_route_revalidator(
-                    runtime_snapshot=runtime_snapshot,
-                    seal=runtime_route,
-                )
-            except Exception:
-                return _ProviderSelection(state="unavailable", provider=provider)
-            return _ProviderSelection(
-                state="ready",
-                provider=provider,
-                runtime_snapshot=runtime_snapshot,
-                runtime_route=runtime_route,
-            )
-        if preflight.preflight_state in {"command_denied", "admission_denied"}:
-            return _ProviderSelection(state="denied", provider=provider)
-        return _ProviderSelection(state="unavailable", provider=provider)
 
     def _current_runtime_snapshot(self) -> PluginRuntimeLoadingResult | None:
         source = self._runtime_source

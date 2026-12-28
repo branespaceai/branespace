@@ -180,3 +180,95 @@ def _validate_deadline(value: float, field_name: str = "deadline_seconds") -> No
         or value <= 0
     ):
         raise ValueError(f"{field_name} must be a finite positive number.")
+
+
+def _select_rank_provider[Selection](
+    owner,
+    command_origin: str,
+    *,
+    paged: bool,
+    provider_type: type,
+    selection_type: type[Selection],
+    caller_plugin_id: str,
+    capability_name: str,
+    provider_id: str,
+    contract_steward_plugin_id: str,
+    contract_id: str,
+    contract_digest: str,
+) -> Selection:
+    """Preflight and seal the exact neighborhood rank contract without invoking the provider."""
+    try:
+        supplied = owner._current_runtime_snapshot()
+        preflight = owner._provider_preflight_inspector(
+            storage_provider=owner._storage_provider if paged else owner._storage.provider,
+            home=owner._app_home,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            command_origin=command_origin,
+            provider_id=provider_id,
+            plugin_source_roots=owner._plugin_source_roots,
+            runtime_loading_result=supplied,
+        )
+    except Exception:
+        return selection_type(state="unavailable")
+    if type(preflight) is not CapabilityInvocationPreflightInspectionResult:
+        return selection_type(state="unavailable")
+
+    # V1 captures plugin identity first. Paged queries check
+    # the provider ID first and read plugin identity again for the result.
+    plugin_id = None if paged else preflight.selected_provider_plugin_id
+    provider = (
+        provider_type(
+            provider_id=preflight.selected_provider_id,
+            provider_plugin_id=preflight.selected_provider_plugin_id if paged else plugin_id,
+            capability_name=preflight.selected_capability_name,
+        )
+        if (
+            preflight.selected_provider_id == provider_id
+            and (preflight.selected_provider_plugin_id if paged else plugin_id) == caller_plugin_id
+            and preflight.selected_capability_name == capability_name
+        )
+        else None
+    )
+    if (
+        preflight.preflight_state == "ready"
+        and preflight.command_allowed is True
+        and preflight.caller_plugin_id == caller_plugin_id
+        and preflight.capability_name == capability_name
+        and preflight.requested_provider_id == provider_id
+        and preflight.permission_allowed is True
+        # V1 checks risk before handler readiness. Paged queries check it afterward.
+        and (paged or preflight.selected_risk_class == RiskClass.LOW.value)
+        and preflight.caller_active is True
+        and preflight.caller_declares_capability is True
+        and preflight.selected_provider_handler_registered is True
+        and preflight.handler_ready is True
+        and (not paged or preflight.selected_risk_class == RiskClass.LOW.value)
+        and provider is not None
+    ):
+        snapshot = preflight.runtime_loading_result
+        if type(snapshot) is not PluginRuntimeLoadingResult or (
+            supplied is not None and snapshot is not supplied
+        ):
+            return selection_type(state="unavailable", provider=provider)
+        try:
+            route = owner._provider_runtime_route_sealer(
+                runtime_snapshot=snapshot,
+                provider_id=provider.provider_id,
+                provider_plugin_id=provider.provider_plugin_id,
+                capability_name=provider.capability_name,
+                risk_class=RiskClass.LOW,
+                contract_steward_plugin_id=contract_steward_plugin_id,
+                contract_id=contract_id,
+                contract_digest=contract_digest,
+                require_context=False,
+            )
+            owner._provider_runtime_route_revalidator(runtime_snapshot=snapshot, seal=route)
+        except Exception:
+            return selection_type(state="unavailable", provider=provider)
+        return selection_type(
+            state="ready", provider=provider, runtime_snapshot=snapshot, runtime_route=route
+        )
+    if preflight.preflight_state in {"command_denied", "admission_denied"}:
+        return selection_type(state="denied", provider=provider)
+    return selection_type(state="unavailable", provider=provider)
