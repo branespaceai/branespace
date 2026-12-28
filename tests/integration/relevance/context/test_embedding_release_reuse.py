@@ -46,11 +46,20 @@ from tests.integration.relevance.maintenance.test_service import _unknown_effect
 from tests.support.models import embedding_provider as embedding
 from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import sqlite_storage_provider
+from tests.support.substrate.home import pinned_sqlite_provider, sqlite_storage_provider
 
 VECTOR = "ai.branespace.relevance.local_vector"
 MESSAGES = "ai.branespace.core.conversations"
 API = "/api/v1/relevance-federations"
+
+
+def embedding_settings(model_id):
+    return {
+        "embedding_target": {
+            "provider_id": embedding.FIXTURE_PROVIDER_ID,
+            "model_id": model_id,
+        }
+    }
 
 
 class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
@@ -96,19 +105,8 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         )
         for plugin in (VECTOR, MESSAGES):
             install_enable_activate_plugin(self.home, plugin, self.catalog)
-        self.settings = replace_plugin_settings(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            plugin_source_roots=(self.catalog,),
-            plugin_id=VECTOR,
-            settings={
-                "embedding_target": {
-                    "provider_id": embedding.FIXTURE_PROVIDER_ID,
-                    "model_id": embedding.FIXTURE_MODEL_ID,
-                }
-            },
-            expected_revision=None,
-            command_origin="local.cli",
+        self.save_vector_settings(
+            embedding_settings(embedding.FIXTURE_MODEL_ID), expected_revision=None
         )
         sessions = AgentSessionService(app_home=self.home, plugin_source_roots=(self.catalog,))
         self.focus, self.other = (
@@ -196,6 +194,17 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
                 },
             )
         return identity
+
+    def save_vector_settings(self, settings, *, expected_revision):
+        self.settings = replace_plugin_settings(
+            storage_provider=pinned_sqlite_provider(self.home),
+            home=self.home,
+            plugin_source_roots=(self.catalog,),
+            plugin_id=VECTOR,
+            settings=settings,
+            expected_revision=expected_revision,
+            command_origin="local.cli",
+        )
 
     def mount(self):
         with patch(
@@ -383,19 +392,8 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         calls = self.fixture.provider_call_count
         self.upgrade(transform)
         if model_id is not None:
-            self.settings = replace_plugin_settings(
-                storage_provider=sqlite_storage_provider(self.home),
-                home=self.home,
-                plugin_source_roots=(self.catalog,),
-                plugin_id=VECTOR,
-                settings={
-                    "embedding_target": {
-                        "provider_id": embedding.FIXTURE_PROVIDER_ID,
-                        "model_id": model_id,
-                    }
-                },
-                expected_revision=self.settings.revision,
-                command_origin="local.cli",
+            self.save_vector_settings(
+                embedding_settings(model_id), expected_revision=self.settings.revision
             )
         self.authorize_maintenance()
         self.assertTrue(self.index()["needs_reindex"], self.index())
@@ -452,14 +450,8 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
             self.assertEqual(
                 self.route()["reason_code"], "relevance.maintenance.settings_release_stale"
             )
-            self.settings = replace_plugin_settings(
-                storage_provider=sqlite_storage_provider(self.home),
-                home=self.home,
-                plugin_source_roots=(self.catalog,),
-                plugin_id=VECTOR,
-                settings=self.settings.settings,
-                expected_revision=self.settings.revision,
-                command_origin="local.cli",
+            self.save_vector_settings(
+                self.settings.settings, expected_revision=self.settings.revision
             )
 
     def _upgrade_projection_participant(self, plugin_id, directory, *, runtime_path=None):

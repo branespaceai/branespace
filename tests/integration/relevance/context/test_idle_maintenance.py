@@ -6,7 +6,6 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.relevance.maintenance.worker_protocol import (
     validate_relevance_host_projection_worker_recovery,
 )
@@ -16,11 +15,9 @@ from tests.integration.relevance.context import test_embedding_release_reuse as 
 from tests.integration.relevance.context.test_embedding_release_reuse import (
     API,
     MESSAGES,
-    VECTOR,
 )
 from tests.integration.relevance.maintenance.test_service import _unknown_effect_outcome
 from tests.support.models import embedding_provider as embedding
-from tests.support.substrate.home import sqlite_storage_provider
 
 
 class IdleMaintenanceTests(unittest.TestCase):
@@ -71,19 +68,8 @@ class IdleMaintenanceTests(unittest.TestCase):
         host = self.host
         changed_model = "deterministic.embed.changed"
         host.upgrade(lambda source: source.replace(embedding.FIXTURE_MODEL_ID, changed_model))
-        host.settings = replace_plugin_settings(
-            storage_provider=sqlite_storage_provider(host.home),
-            home=host.home,
-            plugin_source_roots=(host.catalog,),
-            plugin_id=VECTOR,
-            settings={
-                "embedding_target": {
-                    "provider_id": embedding.FIXTURE_PROVIDER_ID,
-                    "model_id": changed_model,
-                }
-            },
-            expected_revision=host.settings.revision,
-            command_origin="local.cli",
+        host.save_vector_settings(
+            workflow.embedding_settings(changed_model), expected_revision=host.settings.revision
         )
         host.authorize_maintenance()
         before = self.event_count(), host.embedding_batches(), host.vectors()
@@ -171,7 +157,10 @@ class IdleMaintenanceTests(unittest.TestCase):
         before = self.event_count(), host.embedding_batches(), host.vectors()
         for _ in range(2):
             result, calls = self.reconcile()
-            self.assertEqual((result.created, result.unavailable, calls), (0, 1, 1))
+            self.assertEqual(
+                (result.created, result.coalesced, result.unavailable, calls), (0, 0, 1, 0)
+            )
+            self.assertEqual(host.maintenance.service._automatic_recovery_jobs, (frozen.job_id,))
             self.assertEqual(str(host.maintenance.run_once().state), "idle")
         self.assertEqual((self.event_count(), host.embedding_batches(), host.vectors()), before)
         self.assertEqual(
