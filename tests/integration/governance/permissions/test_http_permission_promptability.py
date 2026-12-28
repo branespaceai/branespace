@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -58,43 +58,6 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
             )
         )
 
-    def test_app_server_permission_promptability_reader_projects_query_result(self) -> None:
-        app_home = initialized_permission_gate_home(self.new_root())
-
-        result = AppPermissionPromptabilityReader(
-            app_home=app_home,
-            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-        ).inspect_system_gate()
-
-        self.assertEqual(result.app_home, str(app_home))
-        self.assertEqual(result.source_surface, "local_http")
-        self.assertEqual(result.diagnostic_source, "local_http_capability_invocation_preflight")
-        self.assertEqual(result.caller_plugin_id, PERMISSION_GATE_CALLER_PLUGIN_ID)
-        self.assertEqual(result.capability_name, PERMISSION_GATE_CAPABILITY_NAME)
-        self.assertIsNone(result.requested_provider_id)
-        self.assertEqual(result.selected_provider_id, PERMISSION_GATE_PROVIDER_ID)
-        self.assertEqual(result.selected_provider_plugin_id, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-        self.assertEqual(result.selected_capability_name, PERMISSION_GATE_CAPABILITY_NAME)
-        self.assertEqual(result.selected_risk_class, "high")
-        self.assertEqual(result.preflight_state, "admission_denied")
-        self.assertEqual(result.preflight_reason, HIGH_RISK_REASON)
-        self.assertEqual(result.admission_state, "denied")
-        self.assertEqual(result.admission_reason, HIGH_RISK_REASON)
-        self.assertFalse(result.permission_allowed)
-        self.assertEqual(result.permission_reason, HIGH_RISK_REASON)
-        self.assertTrue(result.caller_active)
-        self.assertTrue(result.caller_declares_capability)
-        self.assertFalse(result.handler_ready)
-        self.assertEqual(result.effective_grant_state, "absent")
-        self.assertEqual(result.promptability, "promptable")
-        self.assertEqual(
-            result.promptability_reason,
-            "permission grant required for selected high-risk provider",
-        )
-        self.assertEqual(result.missing_subject_facts, ())
-        self.assertIsNone(result.database_error)
-        self.assertIsNone(result.grant_read_error)
-
     def test_promptability_endpoint_requires_authority_before_storage_or_query_echo(
         self,
     ) -> None:
@@ -119,37 +82,41 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
                 self.assertNotIn("spoofed.capability", response.text)
                 self.assertNotIn("must-not-echo", response.text)
 
-    def _assert_promptable_before_grant(self, app_home: Path, body: dict) -> None:
-        self.assertEqual(body["app_home"], str(app_home))
-        self.assertEqual(body["source_surface"], "local_http")
-        self.assertEqual(body["diagnostic_source"], "local_http_capability_invocation_preflight")
-        self.assertIsNone(body["runtime_lifecycle_error"])
-        self.assertIsNone(body["runtime_activation_error"])
-        self.assertEqual(body["runtime_failed_import_count"], 0)
-        self.assertEqual(body["runtime_failed_entrypoint_count"], 0)
-        self.assertEqual(body["runtime_failed_provider_validation_count"], 0)
-        self.assertEqual(body["source_error_count"], 0)
-        self.assertEqual(body["source_conflict_count"], 0)
-        self.assertEqual(body["caller_plugin_id"], PERMISSION_GATE_CALLER_PLUGIN_ID)
-        self.assertEqual(body["capability_name"], PERMISSION_GATE_CAPABILITY_NAME)
-        self.assertIsNone(body["requested_provider_id"])
-        self.assertEqual(body["selected_provider_id"], PERMISSION_GATE_PROVIDER_ID)
-        self.assertEqual(body["selected_provider_plugin_id"], PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-        self.assertEqual(body["selected_capability_name"], PERMISSION_GATE_CAPABILITY_NAME)
-        self.assertEqual(body["selected_risk_class"], "high")
-        self.assertEqual(body["preflight_state"], "admission_denied")
-        self.assertEqual(body["admission_state"], "denied")
-        self.assertFalse(body["permission_allowed"])
-        self.assertFalse(body["handler_ready"])
-        self.assertEqual(body["effective_grant_state"], "absent")
-        self.assertEqual(body["promptability"], "promptable")
-        self.assertEqual(
-            body["promptability_reason"],
-            "permission grant required for selected high-risk provider",
-        )
-        self.assertEqual(body["missing_subject_facts"], [])
-        self.assertIsNone(body["database_error"])
-        self.assertIsNone(body["grant_read_error"])
+    def _promptable_before_grant(self, app_home: Path) -> dict:
+        return {
+            "app_home": str(app_home),
+            "source_surface": "local_http",
+            "diagnostic_source": "local_http_capability_invocation_preflight",
+            "caller_plugin_id": PERMISSION_GATE_CALLER_PLUGIN_ID,
+            "capability_name": PERMISSION_GATE_CAPABILITY_NAME,
+            "requested_provider_id": None,
+            "selected_provider_id": PERMISSION_GATE_PROVIDER_ID,
+            "selected_provider_plugin_id": PERMISSION_GATE_PROVIDER_PLUGIN_ID,
+            "selected_capability_name": PERMISSION_GATE_CAPABILITY_NAME,
+            "selected_risk_class": "high",
+            "preflight_state": "admission_denied",
+            "preflight_reason": HIGH_RISK_REASON,
+            "admission_state": "denied",
+            "admission_reason": HIGH_RISK_REASON,
+            "permission_allowed": False,
+            "permission_reason": HIGH_RISK_REASON,
+            "caller_active": True,
+            "caller_declares_capability": True,
+            "handler_ready": False,
+            "effective_grant_state": "absent",
+            "promptability": "promptable",
+            "promptability_reason": "permission grant required for selected high-risk provider",
+            "missing_subject_facts": (),
+            "database_error": None,
+            "grant_read_error": None,
+            "runtime_lifecycle_error": None,
+            "runtime_activation_error": None,
+            "runtime_failed_import_count": 0,
+            "runtime_failed_entrypoint_count": 0,
+            "runtime_failed_provider_validation_count": 0,
+            "source_error_count": 0,
+            "source_conflict_count": 0,
+        }
 
     def _assert_not_promptable_after_grant(self, body: dict) -> None:
         self.assertEqual(body["promptability"], "not_promptable")
@@ -314,6 +281,15 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
                 if grant_active:
                     grant_permission_gate(app_home)
                 before = snapshot(app_home)
+                if not grant_active:
+                    expected = self._promptable_before_grant(app_home)
+                    with self.subTest(query="direct reader"):
+                        result = AppPermissionPromptabilityReader(
+                            app_home=app_home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
+                        ).inspect_system_gate()
+                        self.assertEqual(asdict(result), expected)
+                        self.assertEqual(snapshot(app_home), before)
+
                 client = self._client(app_home)
                 response = client.get(PROMPTABILITY_PATH, headers=AUTHORIZATION)
 
@@ -328,7 +304,7 @@ class HttpPermissionPromptabilitySurfaceTests(LocalHttpTestCase):
                     self._assert_not_promptable_after_grant(body)
                 else:
                     with self.subTest(query="before grant"):
-                        self._assert_promptable_before_grant(app_home, body)
+                        self.assertEqual(body, expected | {"missing_subject_facts": []})
                     with self.subTest(query="spoofed subject and source"):
                         self._assert_ignores_spoofed_query(client, body)
                         self.assertEqual(snapshot(app_home), before)
