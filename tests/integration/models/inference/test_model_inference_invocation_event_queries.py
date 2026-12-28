@@ -59,6 +59,22 @@ from tests.support.models.inference_provider import (
 from tests.support.substrate.home import sqlite_storage_provider
 
 
+@contextmanager
+def _invocation():
+    with prepared_scoped_invocation() as (home, prepared):
+        context = model_invocation_context_from_prepared(prepared)
+        assert context is not None
+        yield home, prepared, context
+
+
+def _terminal_after(home, invocation_id, after_sequence):
+    return read_model_invocation_terminal_event_after(
+        storage_provider=sqlite_storage_provider(home),
+        invocation_id=invocation_id,
+        after_sequence=after_sequence,
+    )
+
+
 def _record_completed(app_home, prepared, context):
     return record_model_invocation_terminal_event(
         runtime_snapshot=prepared.runtime_loading_result,
@@ -74,9 +90,7 @@ def _record_completed(app_home, prepared, context):
 
 class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
     def test_completed_terminal_event_after_captured_sequence_returns_terminal_result(self) -> None:
-        with prepared_scoped_invocation() as (app_home, prepared):
-            context = model_invocation_context_from_prepared(prepared)
-            assert context is not None
+        with _invocation() as (app_home, prepared, context):
             db_path = database_path(app_home)
             after_sequence = read_latest_event_sequence(db_path)
 
@@ -86,11 +100,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
                 )
             completed = _record_completed(app_home, prepared, context)
 
-            result = read_model_invocation_terminal_event_after(
-                storage_provider=sqlite_storage_provider(app_home),
-                invocation_id=context.invocation_id,
-                after_sequence=after_sequence,
-            )
+            result = _terminal_after(app_home, context.invocation_id, after_sequence)
 
         self.assertIsNotNone(result)
         assert result is not None
@@ -103,9 +113,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
     def test_failed_terminal_query_projects_current_and_legacy_provider_failure_code(
         self,
     ) -> None:
-        with prepared_scoped_invocation() as (app_home, prepared):
-            context = model_invocation_context_from_prepared(prepared)
-            assert context is not None
+        with _invocation() as (app_home, prepared, context):
             db_path = database_path(app_home)
             after_sequence = read_latest_event_sequence(db_path)
 
@@ -119,11 +127,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
                 provider_error_reason="timeout",
                 response_error=None,
             )
-            current_result = read_model_invocation_terminal_event_after(
-                storage_provider=sqlite_storage_provider(app_home),
-                invocation_id=context.invocation_id,
-                after_sequence=after_sequence,
-            )
+            current_result = _terminal_after(app_home, context.invocation_id, after_sequence)
             legacy_payload = dict(current.payload)
             legacy_payload["provider_error_reason"] = MODEL_PROVIDER_FAILED_REASON
             with closing(connect_database(db_path)) as connection:
@@ -133,11 +137,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
                     source=MODEL_INVOCATION_EVENT_SOURCE,
                     payload=legacy_payload,
                 )
-            legacy_result = read_model_invocation_terminal_event_after(
-                storage_provider=sqlite_storage_provider(app_home),
-                invocation_id=context.invocation_id,
-                after_sequence=current.sequence,
-            )
+            legacy_result = _terminal_after(app_home, context.invocation_id, current.sequence)
 
         self.assertIsNotNone(current_result)
         assert current_result is not None
@@ -148,58 +148,37 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
         self.assertEqual(legacy_result.provider_failure_code, "provider_failed")
 
     def test_after_sequence_and_different_invocation_id_return_none(self) -> None:
-        with prepared_scoped_invocation() as (app_home, prepared):
-            context = model_invocation_context_from_prepared(prepared)
-            assert context is not None
+        with _invocation() as (app_home, prepared, context):
             completed = _record_completed(app_home, prepared, context)
 
-            after_result = read_model_invocation_terminal_event_after(
-                storage_provider=sqlite_storage_provider(app_home),
-                invocation_id=context.invocation_id,
-                after_sequence=completed.sequence,
-            )
-            different_invocation_result = read_model_invocation_terminal_event_after(
-                storage_provider=sqlite_storage_provider(app_home),
-                invocation_id="other-invocation",
-                after_sequence=0,
-            )
+            after_result = _terminal_after(app_home, context.invocation_id, completed.sequence)
+            different_invocation_result = _terminal_after(app_home, "other-invocation", 0)
 
         self.assertIsNone(after_result)
         self.assertIsNone(different_invocation_result)
 
     def test_malformed_terminal_event_payloads_are_ignored(self) -> None:
-        with prepared_scoped_invocation() as (app_home, prepared):
-            context = model_invocation_context_from_prepared(prepared)
-            assert context is not None
+        with _invocation() as (app_home, prepared, context):
             db_path = database_path(app_home)
             after_sequence = read_latest_event_sequence(db_path)
             with closing(connect_database(db_path)) as connection:
                 store = SQLiteEventStore(connection)
-                store.append(
-                    event_type=MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                    actor_id=context.caller_plugin_id,
-                    source="test",
-                    payload={
-                        "invocation_id": context.invocation_id,
-                        "terminal_state": "completed",
-                    },
-                )
-                store.append(
-                    event_type=MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                    actor_id=context.caller_plugin_id,
-                    source=MODEL_INVOCATION_EVENT_SOURCE,
-                    payload={
-                        "invocation_id": context.invocation_id,
-                        "terminal_state": "completed",
-                        "response_data_persisted": True,
-                    },
-                )
+                for source, extra in (
+                    ("test", {}),
+                    (MODEL_INVOCATION_EVENT_SOURCE, {"response_data_persisted": True}),
+                ):
+                    store.append(
+                        event_type=MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+                        actor_id=context.caller_plugin_id,
+                        source=source,
+                        payload={
+                            "invocation_id": context.invocation_id,
+                            "terminal_state": "completed",
+                            **extra,
+                        },
+                    )
 
-            result = read_model_invocation_terminal_event_after(
-                storage_provider=sqlite_storage_provider(app_home),
-                invocation_id=context.invocation_id,
-                after_sequence=after_sequence,
-            )
+            result = _terminal_after(app_home, context.invocation_id, after_sequence)
 
         self.assertIsNone(result)
 
@@ -226,12 +205,16 @@ def _inspect_child(home, event_id):
     )
 
 
+def _unsupported_event(store, event_type, actor_id="test-user"):
+    return store.append(event_type=event_type, actor_id=actor_id, source="test", payload={})
+
+
 def _link_events(
     connection,
-    *,
-    relation_id,
+    case,
     parent_id,
     child_id,
+    *,
     child_role="child_model_inference_trace_event",
     intent_id=None,
 ):
@@ -245,12 +228,14 @@ def _link_events(
         participants += (
             RelationParticipant("delegation_intent_event", RelationTargetType.EVENT, intent_id, 3),
         )
+    relation_id = f"{case}-delegated-model-relation"
     create_model_provenance_relation(
         connection,
         relation_id=relation_id,
         relation_type=CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE,
         participants=participants,
     )
+    return relation_id
 
 
 def _relation(result, relation_id):
@@ -342,57 +327,38 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
         )
 
     def test_parent_anchor_reports_malformed_relation_participants_without_crashing(self) -> None:
-        with _delegation("delegated malformed") as (
-            app_home,
-            parent_event_id,
-            child_trace_event_id,
-        ):
+        with _delegation("delegated malformed") as (app_home, parent_id, child_id):
             with closing(connect_database(database_path(app_home))) as connection:
-                _link_events(
-                    connection,
-                    relation_id="malformed-delegated-model-relation",
-                    parent_id=parent_event_id,
-                    child_id=child_trace_event_id,
-                    child_role="wrong_child_role",
+                link = _link_events(
+                    connection, "malformed", parent_id, child_id, child_role="wrong_child_role"
                 )
 
-            result = _inspect_parent(app_home, parent_event_id)
+            result = _inspect_parent(app_home, parent_id)
 
         self.assertEqual(result.relation_count, 2)
-        malformed = _relation(result, "malformed-delegated-model-relation")
+        malformed = _relation(result, link)
         self.assertEqual(
             malformed.relation_error,
             "child model inference trace event participant missing",
         )
-        self.assertEqual(malformed.parent_model_invocation_event_id, parent_event_id)
+        self.assertEqual(malformed.parent_model_invocation_event_id, parent_id)
         self.assertIsNone(malformed.child_model_inference_trace_event_id)
         self.assertFalse(malformed.child_trace_event.found)
 
     def test_parent_anchor_rejects_invalid_delegation_intent_endpoint(self) -> None:
-        with _delegation("delegated invalid intent") as (
-            app_home,
-            parent_event_id,
-            child_trace_event_id,
-        ):
+        with _delegation("delegated invalid intent") as (app_home, parent_id, child_id):
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteEventStore(connection)
-                invalid_intent = store.append(
-                    event_type="kernel.test.not_delegation_intent",
-                    actor_id=MODEL_CALLER_PLUGIN_ID,
-                    source="test",
-                    payload={},
+                invalid_intent = _unsupported_event(
+                    store, "kernel.test.not_delegation_intent", MODEL_CALLER_PLUGIN_ID
                 )
-                _link_events(
-                    connection,
-                    relation_id="invalid-intent-delegated-model-relation",
-                    parent_id=parent_event_id,
-                    child_id=child_trace_event_id,
-                    intent_id=invalid_intent.id,
+                link = _link_events(
+                    connection, "invalid-intent", parent_id, child_id, intent_id=invalid_intent.id
                 )
 
-            result = _inspect_parent(app_home, parent_event_id)
+            result = _inspect_parent(app_home, parent_id)
 
-        invalid = _relation(result, "invalid-intent-delegated-model-relation")
+        invalid = _relation(result, link)
         self.assertEqual(invalid.relation_error, "delegation intent event invalid")
         self.assertTrue(invalid.delegation_intent_event.found)
         self.assertEqual(
@@ -403,11 +369,7 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
     def test_parent_anchor_reports_non_model_infer_child_trace_as_relation_diagnostic(
         self,
     ) -> None:
-        with _delegation("delegated wrong capability") as (
-            app_home,
-            parent_event_id,
-            _child_trace_event_id,
-        ):
+        with _delegation("delegated wrong capability") as (app_home, parent_id, _):
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteEventStore(connection)
                 trace_event = store.append(
@@ -432,16 +394,11 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                         response_error=None,
                     ),
                 )
-                _link_events(
-                    connection,
-                    relation_id="wrong-capability-delegated-model-relation",
-                    parent_id=parent_event_id,
-                    child_id=trace_event.id,
-                )
+                link = _link_events(connection, "wrong-capability", parent_id, trace_event.id)
 
-            result = _inspect_parent(app_home, parent_event_id)
+            result = _inspect_parent(app_home, parent_id)
 
-        wrong_capability = _relation(result, "wrong-capability-delegated-model-relation")
+        wrong_capability = _relation(result, link)
         self.assertEqual(
             wrong_capability.relation_error,
             "child trace event capability unsupported",
@@ -452,22 +409,15 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
     def test_parent_anchor_reports_missing_child_trace_event_as_relation_diagnostic(
         self,
     ) -> None:
-        with _delegation("delegated missing child") as (
-            app_home,
-            parent_event_id,
-            _child_trace_event_id,
-        ):
+        with _delegation("delegated missing child") as (app_home, parent_id, _):
             with closing(connect_database(database_path(app_home))) as connection:
-                _link_events(
-                    connection,
-                    relation_id="missing-child-delegated-model-relation",
-                    parent_id=parent_event_id,
-                    child_id="missing-child-trace-event",
+                link = _link_events(
+                    connection, "missing-child", parent_id, "missing-child-trace-event"
                 )
 
-            result = _inspect_parent(app_home, parent_event_id)
+            result = _inspect_parent(app_home, parent_id)
 
-        missing_child = _relation(result, "missing-child-delegated-model-relation")
+        missing_child = _relation(result, link)
         self.assertEqual(missing_child.relation_error, "child trace event not found")
         self.assertFalse(missing_child.child_trace_event.found)
         self.assertEqual(
@@ -477,22 +427,15 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
     def test_child_anchor_reports_missing_parent_model_event_as_relation_diagnostic(
         self,
     ) -> None:
-        with _delegation("delegated missing parent") as (
-            app_home,
-            _parent_event_id,
-            child_trace_event_id,
-        ):
+        with _delegation("delegated missing parent") as (app_home, _, child_id):
             with closing(connect_database(database_path(app_home))) as connection:
-                _link_events(
-                    connection,
-                    relation_id="missing-parent-delegated-model-relation",
-                    parent_id="missing-parent-model-event",
-                    child_id=child_trace_event_id,
+                link = _link_events(
+                    connection, "missing-parent", "missing-parent-model-event", child_id
                 )
 
-            result = _inspect_child(app_home, child_trace_event_id)
+            result = _inspect_child(app_home, child_id)
 
-        missing_parent = _relation(result, "missing-parent-delegated-model-relation")
+        missing_parent = _relation(result, link)
         self.assertEqual(
             missing_parent.relation_error,
             "parent model invocation event not found",
@@ -504,45 +447,21 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
         )
 
     def test_relations_report_invalid_endpoint_events_as_diagnostics(self) -> None:
-        with _delegation("delegated invalid event endpoints") as (
-            app_home,
-            parent_event_id,
-            child_trace_event_id,
-        ):
+        with _delegation("delegated invalid event endpoints") as (app_home, parent_id, child_id):
             with closing(connect_database(database_path(app_home))) as connection:
                 store = SQLiteEventStore(connection)
-                invalid_parent = store.append(
-                    event_type="kernel.test.not_model_invocation",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
+                invalid_parent = _unsupported_event(store, "kernel.test.not_model_invocation")
+                invalid_child = _unsupported_event(store, "kernel.test.not_capability_trace")
+                parent_link = _link_events(
+                    connection, "invalid-parent", invalid_parent.id, child_id
                 )
-                invalid_child = store.append(
-                    event_type="kernel.test.not_capability_trace",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
-                )
-                _link_events(
-                    connection,
-                    relation_id="invalid-parent-delegated-model-relation",
-                    parent_id=invalid_parent.id,
-                    child_id=child_trace_event_id,
-                )
-                _link_events(
-                    connection,
-                    relation_id="invalid-child-delegated-model-relation",
-                    parent_id=parent_event_id,
-                    child_id=invalid_child.id,
-                )
+                child_link = _link_events(connection, "invalid-child", parent_id, invalid_child.id)
 
-            child_anchor = _inspect_child(app_home, child_trace_event_id)
+            child_anchor = _inspect_child(app_home, child_id)
             invalid_child_anchor = _inspect_child(app_home, invalid_child.id)
 
-        invalid_parent_relation = _relation(child_anchor, "invalid-parent-delegated-model-relation")
-        invalid_child_relation = _relation(
-            invalid_child_anchor, "invalid-child-delegated-model-relation"
-        )
+        invalid_parent_relation = _relation(child_anchor, parent_link)
+        invalid_child_relation = _relation(invalid_child_anchor, child_link)
         self.assertEqual(
             invalid_parent_relation.relation_error,
             "parent model invocation event invalid",
