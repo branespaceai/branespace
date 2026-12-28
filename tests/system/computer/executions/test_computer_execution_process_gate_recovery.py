@@ -20,10 +20,10 @@ from tests.support.computer.supervision.gates import (
     _PHYSICAL_LOCK_A,
     _PHYSICAL_LOCK_B,
     _THREAD_TIMEOUT_SECONDS,
+    _acquire_http,
     _acquire_physical,
     _operation_id,
     _record_thread_call,
-    _scope,
 )
 
 
@@ -35,10 +35,7 @@ def _http_waiter(gates: ComputerExecutionProcessGates, key: str):
     def wait_for_release() -> None:
         started.set()
         try:
-            replacement = gates.acquire_http_idempotency(
-                scope=_scope(),
-                idempotency_key=key,
-            )
+            replacement = _acquire_http(gates, key)
             outcomes.append(replacement)
             replacement.close()
         except BaseException as error:
@@ -80,9 +77,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         self.assertIsNone(unclaimed_ref())
 
         replacement, replacement_handoff = _acquire_physical(
-            unclaimed_gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
-            operation_id=_operation_id(),
+            unclaimed_gates, operation_id=_operation_id()
         )
         self.assertIs(replacement.state, PhysicalResourceGateAcquireState.ACQUIRED)
         self.assertIsNone(
@@ -92,11 +87,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
         claimed_gates = ComputerExecutionProcessGates()
         operation_id = _operation_id()
-        claimed_result, claimed = _acquire_physical(
-            claimed_gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
-            operation_id=operation_id,
-        )
+        claimed_result, claimed = _acquire_physical(claimed_gates, operation_id=operation_id)
         self.assertIs(claimed_result.state, PhysicalResourceGateAcquireState.ACQUIRED)
         claimed_ref = ref(claimed)
 
@@ -141,10 +132,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
             pass
 
         gates = ComputerExecutionProcessGates()
-        lease = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="dead-http-custody",
-        )
+        lease = _acquire_http(gates, "dead-http-custody")
         lease_ref = ref(lease)
 
         def abort_retain(_lease: object) -> None:
@@ -187,10 +175,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
             pass
 
         gates = ComputerExecutionProcessGates()
-        lease = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="orphan-wake",
-        )
+        lease = _acquire_http(gates, "orphan-wake")
         started = threading.Event()
         acquired = threading.Event()
         outcomes: list[object] = []
@@ -198,10 +183,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         def wait_for_orphan_release() -> None:
             started.set()
             try:
-                replacement = gates.acquire_http_idempotency(
-                    scope=_scope(),
-                    idempotency_key="orphan-wake",
-                )
+                replacement = _acquire_http(gates, "orphan-wake")
                 outcomes.append(replacement)
                 acquired.set()
                 replacement.close()
@@ -243,10 +225,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
             pass
 
         gates = ComputerExecutionProcessGates()
-        lease = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="close-after-delete",
-        )
+        lease = _acquire_http(gates, "close-after-delete")
         wait_for_release, started, acquired, outcomes = _http_waiter(gates, "close-after-delete")
 
         waiter = threading.Thread(target=wait_for_release, context=Context())
@@ -298,10 +277,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
             "_dead_slot_handle_collected",
             new=ignore_dead_callback,
         ):
-            lease = gates.acquire_http_idempotency(
-                scope=_scope(),
-                idempotency_key="heartbeat-orphan",
-            )
+            lease = _acquire_http(gates, "heartbeat-orphan")
         wait_for_release, started, acquired, outcomes = _http_waiter(gates, "heartbeat-orphan")
 
         waiter = threading.Thread(target=wait_for_release, context=Context())
@@ -341,10 +317,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
             "_dead_slot_handle_collected",
             new=ignore_dead_callback,
         ):
-            lease = gates.acquire_http_idempotency(
-                scope=_scope(),
-                idempotency_key="unrelated-sweep-orphan",
-            )
+            lease = _acquire_http(gates, "unrelated-sweep-orphan")
         wait_for_release, started, acquired, outcomes = _http_waiter(
             gates, "unrelated-sweep-orphan"
         )
@@ -366,11 +339,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
                 gc.collect()
             self.assertFalse(acquired.wait(0.05))
 
-            physical, physical_handoff = _acquire_physical(
-                gates,
-                physical_resource_lock_id=_PHYSICAL_LOCK_A,
-                operation_id=_operation_id(),
-            )
+            physical, physical_handoff = _acquire_physical(gates, operation_id=_operation_id())
             self.assertIs(physical.state, PhysicalResourceGateAcquireState.ACQUIRED)
             self.assertTrue(acquired.wait(_THREAD_TIMEOUT_SECONDS))
             physical_handoff.close_proven_pre_t1()
@@ -398,11 +367,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         self.assertIsNone(
             gates.quarantined_operation_id(physical_resource_lock_id=_PHYSICAL_LOCK_A)
         )
-        retried, retried_handoff = _acquire_physical(
-            gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
-            operation_id=_operation_id(),
-        )
+        retried, retried_handoff = _acquire_physical(gates, operation_id=_operation_id())
         self.assertIs(retried.state, PhysicalResourceGateAcquireState.ACQUIRED)
         retried_handoff.close_proven_pre_t1()
 
@@ -448,10 +413,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
     def test_copied_private_fields_cannot_forge_exact_slot_handle_identity(self) -> None:
         gates = ComputerExecutionProcessGates()
-        http = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="exact-handle-identity",
-        )
+        http = _acquire_http(gates, "exact-handle-identity")
         forged_http = HttpIdempotencyGateLease(
             _manager=object.__getattribute__(http, "_manager"),
             _key=object.__getattribute__(http, "_key"),
@@ -468,7 +430,6 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
         result, handoff = _acquire_physical(
             gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
             operation_id=_operation_id(),
             http_idempotency_lease=http,
         )

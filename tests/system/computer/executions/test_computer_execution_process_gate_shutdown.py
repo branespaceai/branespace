@@ -21,6 +21,7 @@ from branespace.app.services.computer_executions.custody.gates import (
 from tests.support.computer.supervision.gates import (
     _PHYSICAL_LOCK_A,
     _THREAD_TIMEOUT_SECONDS,
+    _acquire_http,
     _acquire_physical,
     _operation_id,
     _record_thread_call,
@@ -31,10 +32,7 @@ from tests.support.computer.supervision.gates import (
 class ComputerExecutionProcessGateTests(unittest.TestCase):
     def test_shutdown_wakes_http_waiters_and_fences_new_acquisitions(self) -> None:
         gates = ComputerExecutionProcessGates()
-        first = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="shutdown-key",
-        )
+        first = _acquire_http(gates, "shutdown-key")
         started = threading.Event()
         done = threading.Event()
         outcomes: list[object] = []
@@ -42,10 +40,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         def wait_for_same_key() -> None:
             started.set()
             _record_thread_call(
-                lambda: gates.acquire_http_idempotency(
-                    scope=_scope(),
-                    idempotency_key="shutdown-key",
-                ),
+                lambda: _acquire_http(gates, "shutdown-key"),
                 result=outcomes,
                 done=done,
             )
@@ -78,14 +73,10 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
     def test_finish_shutdown_is_bounded_idempotent_and_poisons_unresolved_physical(self) -> None:
         gates = ComputerExecutionProcessGates()
-        http = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="shutdown-active",
-        )
+        http = _acquire_http(gates, "shutdown-active")
         operation_id = _operation_id()
         physical, physical_handoff = _acquire_physical(
             gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
             operation_id=operation_id,
             http_idempotency_lease=http,
         )
@@ -146,11 +137,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
         def own_and_release() -> None:
             try:
-                result, handoff = _acquire_physical(
-                    gates,
-                    physical_resource_lock_id=_PHYSICAL_LOCK_A,
-                    operation_id=_operation_id(),
-                )
+                result, handoff = _acquire_physical(gates, operation_id=_operation_id())
                 self.assertIs(result.state, PhysicalResourceGateAcquireState.ACQUIRED)
                 ready.set()
                 release.wait(_THREAD_TIMEOUT_SECONDS)
@@ -185,13 +172,9 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
         def acquire_worker_custody() -> None:
             try:
-                http = gates.acquire_http_idempotency(
-                    scope=_scope(),
-                    idempotency_key="retained-worker-custody",
-                )
+                http = _acquire_http(gates, "retained-worker-custody")
                 result, handoff = _acquire_physical(
                     gates,
-                    physical_resource_lock_id=_PHYSICAL_LOCK_A,
                     operation_id=_operation_id(),
                     http_idempotency_lease=http,
                 )
@@ -253,11 +236,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
         def acquire_worker_custody() -> None:
             try:
-                result, handoff = _acquire_physical(
-                    gates,
-                    physical_resource_lock_id=_PHYSICAL_LOCK_A,
-                    operation_id=operation_id,
-                )
+                result, handoff = _acquire_physical(gates, operation_id=operation_id)
                 outcome.extend((result, handoff))
             except BaseException as error:
                 outcome.append(error)
@@ -312,13 +291,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
         def acquire_worker_custody() -> None:
             try:
-                outcome.extend(
-                    _acquire_physical(
-                        gates,
-                        physical_resource_lock_id=_PHYSICAL_LOCK_A,
-                        operation_id=_operation_id(),
-                    )
-                )
+                outcome.extend(_acquire_physical(gates, operation_id=_operation_id()))
             except BaseException as error:
                 outcome.append(error)
             finally:
@@ -344,13 +317,9 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
     def test_shutdown_finalizer_rejects_foreign_manager_custody(self) -> None:
         first = ComputerExecutionProcessGates()
         second = ComputerExecutionProcessGates()
-        first_http = first.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="foreign-shutdown-finalizer",
-        )
+        first_http = _acquire_http(first, "foreign-shutdown-finalizer")
         first_result, first_handoff = _acquire_physical(
             first,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
             operation_id=_operation_id(),
             http_idempotency_lease=first_http,
         )
@@ -374,11 +343,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
     def test_duplicate_and_foreign_close_are_strict_and_cannot_release(self) -> None:
         gates = ComputerExecutionProcessGates()
-        acquired, handoff = _acquire_physical(
-            gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
-            operation_id=_operation_id(),
-        )
+        acquired, handoff = _acquire_physical(gates, operation_id=_operation_id())
         self.assertIs(acquired.state, PhysicalResourceGateAcquireState.ACQUIRED)
         outcomes: list[object] = []
         done = threading.Event()
@@ -436,11 +401,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
             return_value=77,
         ):
             acquired, handoff = original_context.run(
-                lambda: _acquire_physical(
-                    gates,
-                    physical_resource_lock_id=_PHYSICAL_LOCK_A,
-                    operation_id=_operation_id(),
-                )
+                lambda: _acquire_physical(gates, operation_id=_operation_id())
             )
             self.assertIs(acquired.state, PhysicalResourceGateAcquireState.ACQUIRED)
             with self.assertRaises(ComputerExecutionProcessGateError) as captured:
@@ -455,10 +416,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
     def test_http_lease_from_another_manager_is_rejected(self) -> None:
         first_manager = ComputerExecutionProcessGates()
         second_manager = ComputerExecutionProcessGates()
-        http = first_manager.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="foreign-manager",
-        )
+        http = _acquire_http(first_manager, "foreign-manager")
         with self.assertRaises(ComputerExecutionProcessGateError) as captured:
             second_manager.try_acquire_physical_resource(
                 physical_resource_lock_id=_PHYSICAL_LOCK_A,
@@ -552,11 +510,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         self,
     ) -> None:
         gates = ComputerExecutionProcessGates()
-        result, handoff = _acquire_physical(
-            gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
-            operation_id=_operation_id(),
-        )
+        result, handoff = _acquire_physical(gates, operation_id=_operation_id())
         self.assertIs(result.state, PhysicalResourceGateAcquireState.ACQUIRED)
         finalizer = gates.begin_shutdown()
         child_pid = os.fork()
@@ -601,7 +555,6 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         )
         physical, handoff = _acquire_physical(
             gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
             operation_id=operation_marker,
             http_idempotency_lease=http,
         )

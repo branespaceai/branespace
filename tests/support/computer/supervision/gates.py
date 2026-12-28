@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
+    HttpIdempotencyGateLease,
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
 )
@@ -30,10 +31,14 @@ def _operation_id() -> str:
     return str(uuid4())
 
 
+def _acquire_http(gates: ComputerExecutionProcessGates, key: str) -> HttpIdempotencyGateLease:
+    return gates.acquire_http_idempotency(scope=_scope(), idempotency_key=key)
+
+
 def _acquire_physical(
     gates: ComputerExecutionProcessGates,
     *,
-    physical_resource_lock_id: str,
+    physical_resource_lock_id: str = _PHYSICAL_LOCK_A,
     operation_id: str,
     http_idempotency_lease: object | None = None,
     claim: bool = True,

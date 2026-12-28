@@ -15,6 +15,7 @@ from tests.support.computer.supervision.gates import (
     _PHYSICAL_LOCK_A,
     _PHYSICAL_LOCK_B,
     _THREAD_TIMEOUT_SECONDS,
+    _acquire_http,
     _acquire_physical,
     _operation_id,
     _record_thread_call,
@@ -26,12 +27,11 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
     def test_update_busy_probe_observes_leases_without_shutdown_or_quarantine(self):
         gates = ComputerExecutionProcessGates()
         self.assertFalse(gates.has_active_work())
-        http = gates.acquire_http_idempotency(scope=_scope(), idempotency_key="update-probe")
+        http = _acquire_http(gates, "update-probe")
         self.addCleanup(lambda: http.close() if http.active else None)
         self.assertTrue(gates.has_active_work())
         physical, handoff = _acquire_physical(
             gates,
-            physical_resource_lock_id=_PHYSICAL_LOCK_A,
             operation_id=_operation_id(),
             http_idempotency_lease=http,
         )
@@ -50,7 +50,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         http.close()
         self.assertFalse(gates.has_active_work())
         # The observation has not withdrawn admission for the next operation.
-        with gates.acquire_http_idempotency(scope=_scope(), idempotency_key="after-update-probe"):
+        with _acquire_http(gates, "after-update-probe"):
             self.assertTrue(gates.has_active_work())
         self.assertFalse(gates.has_active_work())
 
@@ -67,10 +67,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
     def test_same_http_key_waits_and_serializes_admission(self) -> None:
         gates = ComputerExecutionProcessGates()
-        first = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="same-key",
-        )
+        first = _acquire_http(gates, "same-key")
         started = threading.Event()
         acquired = threading.Event()
         release = threading.Event()
@@ -145,10 +142,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
     def test_http_wait_timeout_is_a_fixed_non_echoing_error(self) -> None:
         gates = ComputerExecutionProcessGates()
         secret_marker = "wait-key-marker"
-        first = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key=secret_marker,
-        )
+        first = _acquire_http(gates, secret_marker)
         outcomes: list[object] = []
         done = threading.Event()
         thread = threading.Thread(
@@ -298,15 +292,9 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
     def test_reentrant_http_acquisition_is_rejected_without_deadlock(self) -> None:
         gates = ComputerExecutionProcessGates()
-        lease = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="reentrant",
-        )
+        lease = _acquire_http(gates, "reentrant")
         with self.assertRaises(ComputerExecutionProcessGateError) as captured:
-            gates.acquire_http_idempotency(
-                scope=_scope(),
-                idempotency_key="reentrant",
-            )
+            _acquire_http(gates, "reentrant")
         self.assertEqual(
             captured.exception.code,
             ComputerExecutionProcessGateErrorCode.REENTRANT_ACQUISITION,
@@ -315,10 +303,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
 
     def test_same_thread_fresh_context_is_reentrant_without_waiting(self) -> None:
         gates = ComputerExecutionProcessGates()
-        lease = gates.acquire_http_idempotency(
-            scope=_scope(),
-            idempotency_key="same-thread-fresh-context",
-        )
+        lease = _acquire_http(gates, "same-thread-fresh-context")
         condition = object.__getattribute__(gates, "_condition")
         fresh_context = Context()
 
@@ -348,11 +333,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         gates = ComputerExecutionProcessGates()
         context = Context()
         physical, physical_handoff = context.run(
-            lambda: _acquire_physical(
-                gates,
-                physical_resource_lock_id=_PHYSICAL_LOCK_A,
-                operation_id=_operation_id(),
-            )
+            lambda: _acquire_physical(gates, operation_id=_operation_id())
         )
         self.assertIs(physical.state, PhysicalResourceGateAcquireState.ACQUIRED)
         outcomes: list[object] = []
@@ -361,10 +342,7 @@ class ComputerExecutionProcessGateTests(unittest.TestCase):
         thread = threading.Thread(
             target=lambda: context.run(
                 _record_thread_call,
-                lambda: gates.acquire_http_idempotency(
-                    scope=_scope(),
-                    idempotency_key="moved-context",
-                ),
+                lambda: _acquire_http(gates, "moved-context"),
                 result=outcomes,
                 done=done,
             )
