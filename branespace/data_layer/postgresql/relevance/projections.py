@@ -3,7 +3,7 @@ from __future__ import annotations
 from psycopg import Connection, IntegrityError
 
 from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
-from branespace.data_layer.common.relevance.current import projection_reads
+from branespace.data_layer.common.relevance.current import projection_reads, projection_transitions
 from branespace.data_layer.common.relevance.current.projection_checks import (
     _authorization,
     _positive_revision,
@@ -45,12 +45,8 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQ
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
-    RelevanceHostProjectionCoverageState,
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionLifecycleState,
-    RelevanceHostProjectionOperation,
-    RelevanceHostProjectionOperationKind,
-    RelevanceHostProjectionRankingDescriptor,
     RelevanceHostProjectionValidationError,
     validate_relevance_host_projection_lifecycle_state,
 )
@@ -350,79 +346,12 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
             )
         return record_from_row(row)
 
-    @projection_write
-    def begin_operation(
-        self,
-        *,
-        job_id: str,
-        authorization_digest: str,
-        expected_acquisition_generation: int,
-        expected_checkpoint_revision: int,
-        expected_target_revision: int,
-        operation_id: str,
-        operation_kind: RelevanceHostProjectionOperationKind,
-        from_revision: int,
-        through_revision: int,
-        batch_digest: str | None,
-        now: str,
-    ) -> RelevanceHostProjectionCoordinationRecord:
-        try:
-            return _operations.begin_operation(
-                self._connection,
-                current=self._exact_record(job_id, authorization_digest),
-                expected_acquisition_generation=expected_acquisition_generation,
-                expected_checkpoint_revision=expected_checkpoint_revision,
-                expected_target_revision=expected_target_revision,
-                operation_id=operation_id,
-                operation_kind=operation_kind,
-                from_revision=from_revision,
-                through_revision=through_revision,
-                batch_digest=batch_digest,
-                now=now,
-            )
-        except IntegrityError as exc:
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection operation violated durable coordination."
-            ) from exc
+    @staticmethod
+    def _projection_writer():
+        return _operations, IntegrityError, False
 
-    @projection_write
-    def advance_checkpoint(
-        self,
-        *,
-        job_id: str,
-        authorization_digest: str,
-        expected_acquisition_generation: int,
-        expected_checkpoint_revision: int,
-        expected_target_revision: int,
-        operation_id: str,
-        operation_kind: RelevanceHostProjectionOperationKind,
-        batch_digest: str | None,
-        indexed_through_revision: int,
-        coverage: RelevanceHostProjectionCoverageState,
-        ranking_descriptor: RelevanceHostProjectionRankingDescriptor,
-        provider_receipt_digest: str,
-        now: str,
-    ) -> RelevanceHostProjectionCoordinationRecord:
-        try:
-            return _operations.advance_checkpoint(
-                self._connection,
-                current=self._exact_record(job_id, authorization_digest),
-                expected_acquisition_generation=expected_acquisition_generation,
-                expected_checkpoint_revision=expected_checkpoint_revision,
-                expected_target_revision=expected_target_revision,
-                operation_id=operation_id,
-                operation_kind=operation_kind,
-                batch_digest=batch_digest,
-                indexed_through_revision=indexed_through_revision,
-                coverage=coverage,
-                ranking_descriptor=ranking_descriptor,
-                provider_receipt_digest=provider_receipt_digest,
-                now=now,
-            )
-        except IntegrityError as exc:
-            raise RelevanceHostProjectionValidationError(
-                "host relevance projection settlement violated durable coordination."
-            ) from exc
+    begin_operation = projection_write(projection_transitions.begin_operation)
+    advance_checkpoint = projection_write(projection_transitions.advance_checkpoint)
 
     @projection_write
     def reserve_promotion(
@@ -629,60 +558,12 @@ class PostgreSQLRelevanceHostProjectionCoordinationStore:
             )
         return record_from_row(row)
 
-    @projection_write
-    def invalidate_after_terminal_provider_outcome(
-        self,
-        *,
-        job_id: str,
-        authorization_digest: str,
-        expected_lifecycle_state: RelevanceHostProjectionLifecycleState,
-        expected_acquisition_generation: int,
-        expected_checkpoint_revision: int,
-        expected_target_revision: int,
-        expected_inflight_operation: RelevanceHostProjectionOperation,
-        terminal_provider_outcome: str,
-        terminal_provider_outcome_digest: str,
-        now: str,
-    ) -> RelevanceHostProjectionCoordinationRecord:
-        return _operations.record_terminal_provider_recovery_outcome(
-            self._connection,
-            current=self._exact_record(job_id, authorization_digest),
-            expected_lifecycle_state=expected_lifecycle_state,
-            expected_acquisition_generation=expected_acquisition_generation,
-            expected_checkpoint_revision=expected_checkpoint_revision,
-            expected_target_revision=expected_target_revision,
-            expected_inflight_operation=expected_inflight_operation,
-            terminal_provider_outcome=terminal_provider_outcome,
-            terminal_provider_outcome_digest=terminal_provider_outcome_digest,
-            now=now,
-        )
-
-    @projection_write
-    def freeze_after_unknown_provider_effect(
-        self,
-        *,
-        job_id: str,
-        authorization_digest: str,
-        expected_lifecycle_state: RelevanceHostProjectionLifecycleState,
-        expected_acquisition_generation: int,
-        expected_checkpoint_revision: int,
-        expected_target_revision: int,
-        expected_inflight_operation: RelevanceHostProjectionOperation,
-        terminal_provider_outcome_digest: str,
-        now: str,
-    ) -> RelevanceHostProjectionCoordinationRecord:
-        return _operations.record_terminal_provider_recovery_outcome(
-            self._connection,
-            current=self._exact_record(job_id, authorization_digest),
-            expected_lifecycle_state=expected_lifecycle_state,
-            expected_acquisition_generation=expected_acquisition_generation,
-            expected_checkpoint_revision=expected_checkpoint_revision,
-            expected_target_revision=expected_target_revision,
-            expected_inflight_operation=expected_inflight_operation,
-            terminal_provider_outcome="outcome_unknown",
-            terminal_provider_outcome_digest=terminal_provider_outcome_digest,
-            now=now,
-        )
+    invalidate_after_terminal_provider_outcome = projection_write(
+        projection_transitions.invalidate_after_terminal_provider_outcome
+    )
+    freeze_after_unknown_provider_effect = projection_write(
+        projection_transitions.freeze_after_unknown_provider_effect
+    )
 
     def _exact_record(
         self,
