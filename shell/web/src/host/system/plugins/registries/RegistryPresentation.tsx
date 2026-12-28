@@ -71,6 +71,36 @@ export function RegistryPriorityField(props: {
   </NumberField>;
 }
 
+export function RegistryEditFields(props: { manager: RegistryManagerController }) {
+  const {
+    busy, editDisplayName, setEditDisplayName, editPriority, setEditPriority, editEnabled, setEditEnabled,
+  } = props.manager;
+  return (
+    <>
+      <label>
+        <span>Display name</span>
+        <input class="br-input"
+          aria-label="Registry display name"
+          value={editDisplayName()}
+          disabled={busy()}
+          onInput={(event) => setEditDisplayName(event.currentTarget.value)}
+        />
+      </label>
+      <RegistryPriorityField value={editPriority()} onChange={setEditPriority} disabled={busy()} />
+      <label class="registry-checkbox registry-source-edit__wide">
+        <input class="br-native-choice"
+          aria-label="Registry enabled"
+          type="checkbox"
+          checked={editEnabled()}
+          disabled={busy()}
+          onChange={(event) => setEditEnabled(event.currentTarget.checked)}
+        />
+        Enabled for catalog browsing
+      </label>
+    </>
+  );
+}
+
 export function RegistryRootReview(props: { manager: RegistryManagerController; source: PluginRegistrySource }) {
   return <Show when={!props.source.acquisitionAvailable}>
     <p>Confirm this registry’s signing root before installing its plugins.</p>

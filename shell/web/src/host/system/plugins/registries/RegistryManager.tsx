@@ -13,7 +13,7 @@ import {
   RegistryIcon,
   RegistrySubdialog,
   RegistryCatalogDialog,
-  RegistryPriorityField,
+  RegistryEditFields,
 } from "./RegistryPresentation";
 
 import { OnboardingRegistryTable } from "./OnboardingRegistryTable";
@@ -54,12 +54,6 @@ export function RegistryManager(props: RegistryManagerProps) {
     localOnly,
     error,
     status,
-    editDisplayName,
-    setEditDisplayName,
-    editPriority,
-    setEditPriority,
-    editEnabled,
-    setEditEnabled,
     dialogKind,
     recommendedUrl,
     candidateUrl,
@@ -472,26 +466,7 @@ export function RegistryManager(props: RegistryManagerProps) {
               onClose={closeDialog}
             >
               <div class="registry-source-edit" aria-label={`Edit ${source().displayName}`}>
-                <label>
-                  <span>Display name</span>
-                  <input class="br-input"
-                    aria-label="Registry display name"
-                    value={editDisplayName()}
-                    disabled={busy()}
-                    onInput={(event) => setEditDisplayName(event.currentTarget.value)}
-                  />
-                </label>
-                <RegistryPriorityField value={editPriority()} onChange={setEditPriority} disabled={busy()} />
-                <label class="registry-checkbox registry-source-edit__wide">
-                  <input class="br-native-choice"
-                    aria-label="Registry enabled"
-                    type="checkbox"
-                    checked={editEnabled()}
-                    disabled={busy()}
-                    onChange={(event) => setEditEnabled(event.currentTarget.checked)}
-                  />
-                  Enabled for catalog browsing
-                </label>
+                <RegistryEditFields manager={manager} />
               </div>
               <Show when={error()}>
                 {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}

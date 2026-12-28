@@ -1,14 +1,12 @@
 import { Button, DropdownMenu, Icon } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId, onMount } from "solid-js";
 import type { PluginRegistrySource } from "../../../../contracts/plugins/pluginRegistry";
-import { RegistryPriorityField } from "./RegistryPresentation";
+import { RegistryEditFields } from "./RegistryPresentation";
 import type { RegistryManagerController } from "./registryManagerController";
 
 export function OnboardingRegistryTable(props: { manager: RegistryManagerController }) {
   const {
-    sources, busy, editSourceId, editDisplayName, setEditDisplayName,
-    editPriority, setEditPriority, editEnabled, setEditEnabled,
-    cancelSourceEdit, saveSourceEdit,
+    sources, busy, editSourceId, cancelSourceEdit, saveSourceEdit,
   } = props.manager;
   return (
     <Show when={sources().length > 0}>
@@ -35,26 +33,7 @@ export function OnboardingRegistryTable(props: { manager: RegistryManagerControl
                 </tr>
                 <Show when={editSourceId() === source.sourceId}>
                   <tr><td colSpan={5}><div class="registry-source-edit" aria-label={`Edit ${source.displayName}`}>
-                    <label>
-                      <span>Display name</span>
-                      <input class="br-input"
-                        aria-label="Registry display name"
-                        value={editDisplayName()}
-                        disabled={busy()}
-                        onInput={(event) => setEditDisplayName(event.currentTarget.value)}
-                      />
-                    </label>
-                    <RegistryPriorityField value={editPriority()} onChange={setEditPriority} disabled={busy()} />
-                    <label class="registry-checkbox registry-source-edit__wide">
-                      <input class="br-native-choice"
-                        aria-label="Registry enabled"
-                        type="checkbox"
-                        checked={editEnabled()}
-                        disabled={busy()}
-                        onChange={(event) => setEditEnabled(event.currentTarget.checked)}
-                      />
-                      Enabled for catalog browsing
-                    </label>
+                    <RegistryEditFields manager={props.manager} />
                     <div class="registry-source-edit__actions">
                       <Button variant="secondary" class="system-action" type="button" disabled={busy()} onClick={() => void saveSourceEdit(source)}>
                         Save source revision
