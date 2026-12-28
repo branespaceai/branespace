@@ -14,6 +14,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
+from httpx2 import Response
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import (
@@ -39,6 +40,8 @@ from tests.support.http.fakes import StaticStatusService
 SHELL_ORIGIN = "http://127.0.0.1:5173"
 PRESENTER_HANDOFF_CODE = base64.urlsafe_b64encode(b"p" * 32).rstrip(b"=").decode("ascii")
 PRESENTER_SESSION_KEY = base64.urlsafe_b64encode(b"k" * 32).rstrip(b"=").decode("ascii")
+PRESENTER_PATH = "/api/v1/shell/presenter-sessions"
+PRESENTER_HEADERS = {"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN}
 PRESENTER_BOOTSTRAP_BODY = {
     "schema_id": "agent.run.web_shell_presenter_bootstrap.v1",
     "schema_version": 1,
@@ -83,18 +86,25 @@ class StubWebShellPresenterBootstrapCommand:
         return self.projection
 
 
+def _post_bootstrap(client: TestClient) -> Response:
+    return client.post(PRESENTER_PATH, headers=PRESENTER_HEADERS, json=PRESENTER_BOOTSTRAP_BODY)
+
+
 class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
+    def _assert_rejected(self, response: Response, status: int) -> None:
+        self.assertEqual(response.status_code, status, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
+        self.assertNotIn(PRESENTER_SESSION_KEY, response.text)
+        self.assertNotIn("PRIVATE_MALFORMED_BODY", response.text)
+
     def test_authenticated_exact_origin_bootstrap_returns_only_no_store_session(
         self,
     ) -> None:
         command = StubWebShellPresenterBootstrapCommand(_presenter_session_projection())
         client = TestClient(app_for_presenter_command(command))
 
-        response = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers={"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN},
-            json=PRESENTER_BOOTSTRAP_BODY,
-        )
+        response = _post_bootstrap(client)
 
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -147,21 +157,11 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
                 command.projection = malformed
                 command.redemptions.clear()
                 command.origin_checks.clear()
-                response = client.post(
-                    "/api/v1/shell/presenter-sessions",
-                    headers={
-                        "Authorization": "Bearer local-secret",
-                        "Origin": SHELL_ORIGIN,
-                    },
-                    json=PRESENTER_BOOTSTRAP_BODY,
-                )
+                response = _post_bootstrap(client)
 
-                self.assertEqual(response.status_code, 503, response.text)
-                self.assertEqual(response.headers["cache-control"], "no-store")
+                self._assert_rejected(response, 503)
                 self.assertEqual(command.origin_checks, [SHELL_ORIGIN])
                 self.assertEqual(len(command.redemptions), 1)
-                self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
-                self.assertNotIn(PRESENTER_SESSION_KEY, response.text)
                 self.assertNotIn("PRIVATE_SESSION_KEY", response.text)
 
     def test_authority_and_exact_origin_reject_before_redemption(self) -> None:
@@ -171,54 +171,20 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
         )
         client = TestClient(app_for_presenter_command(command))
 
-        missing_authority = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers={"Origin": SHELL_ORIGIN},
-            content="PRIVATE_MALFORMED_BODY",
-        )
-        duplicate_authority = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers=[
-                ("Authorization", "Bearer local-secret"),
-                ("Authorization", "Bearer other"),
-                ("Origin", SHELL_ORIGIN),
-            ],
-            json=PRESENTER_BOOTSTRAP_BODY,
-        )
-        missing_origin = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers={"Authorization": "Bearer local-secret"},
-            content="PRIVATE_MALFORMED_BODY",
-        )
-        duplicate_origin = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers=[
-                ("Authorization", "Bearer local-secret"),
-                ("Origin", SHELL_ORIGIN),
-                ("Origin", "http://localhost:5173"),
-            ],
-            json=PRESENTER_BOOTSTRAP_BODY,
-        )
-        wrong_origin = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers={
-                "Authorization": "Bearer local-secret",
-                "Origin": "http://localhost:5173",
-            },
-            content="PRIVATE_MALFORMED_BODY",
-        )
-
-        for response in (
-            missing_authority,
-            duplicate_authority,
-            missing_origin,
-            duplicate_origin,
-            wrong_origin,
+        auth = ("Authorization", "Bearer local-secret")
+        origin = ("Origin", SHELL_ORIGIN)
+        wrong = ("Origin", "http://localhost:5173")
+        malformed = {"content": "PRIVATE_MALFORMED_BODY"}
+        valid = {"json": PRESENTER_BOOTSTRAP_BODY}
+        for label, headers, body in (
+            ("missing authority", [origin], malformed),
+            ("duplicate authority", [auth, ("Authorization", "Bearer other"), origin], valid),
+            ("missing origin", [auth], malformed),
+            ("duplicate origin", [auth, origin, wrong], valid),
+            ("wrong origin", [auth, wrong], malformed),
         ):
-            self.assertEqual(response.status_code, 401, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn("PRIVATE_MALFORMED_BODY", response.text)
-            self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
+            with self.subTest(case=label):
+                self._assert_rejected(client.post(PRESENTER_PATH, headers=headers, **body), 401)
         self.assertEqual(command.origin_checks, ["http://localhost:5173"])
         self.assertEqual(command.redemptions, [])
 
@@ -228,109 +194,53 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
             failure=AssertionError("must not redeem"),
         )
         client = TestClient(app_for_presenter_command(command))
-        headers = {"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN}
-
-        malformed = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers=headers,
-            content="PRIVATE_MALFORMED_BODY",
+        body = PRESENTER_BOOTSTRAP_BODY
+        duplicate_key = (
+            '{"schema_id":"agent.run.web_shell_presenter_bootstrap.v1","schema_version":1,'
+            f'"handoff_code":"{PRESENTER_HANDOFF_CODE}","handoff_code":"{PRESENTER_HANDOFF_CODE}"}}'
         )
-        duplicate_key = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers={**headers, "Content-Type": "application/json"},
-            content=(
-                '{"schema_id":"agent.run.web_shell_presenter_bootstrap.v1",'
-                '"schema_version":1,"handoff_code":"'
-                + PRESENTER_HANDOFF_CODE
-                + '","handoff_code":"'
-                + PRESENTER_HANDOFF_CODE
-                + '"}'
+        for label, status, options in (
+            ("malformed", 400, {"content": "PRIVATE_MALFORMED_BODY"}),
+            (
+                "duplicate key",
+                422,
+                {
+                    "headers": {**PRESENTER_HEADERS, "Content-Type": "application/json"},
+                    "content": duplicate_key,
+                },
             ),
-        )
-        extra = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers=headers,
-            json={**PRESENTER_BOOTSTRAP_BODY, "approved": True},
-        )
-        wrong_schema = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers=headers,
-            json={**PRESENTER_BOOTSTRAP_BODY, "schema_version": True},
-        )
-        malformed_code = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers=headers,
-            json={**PRESENTER_BOOTSTRAP_BODY, "handoff_code": "p" * 43},
-        )
-        oversized = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers=headers,
-            content=json.dumps({**PRESENTER_BOOTSTRAP_BODY, "padding": "x" * 16_384}),
-        )
-
-        self.assertEqual(malformed.status_code, 400)
-        for response in (duplicate_key, extra, wrong_schema, malformed_code):
-            self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(oversized.status_code, 413, oversized.text)
-        for response in (
-            malformed,
-            duplicate_key,
-            extra,
-            wrong_schema,
-            malformed_code,
-            oversized,
+            ("extra", 422, {"json": {**body, "approved": True}}),
+            ("boolean version", 422, {"json": {**body, "schema_version": True}}),
+            ("noncanonical", 422, {"json": {**body, "handoff_code": "p" * 43}}),
+            ("oversized", 413, {"content": json.dumps({**body, "padding": "x" * 16_384})}),
         ):
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn("PRIVATE_MALFORMED_BODY", response.text)
-            self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
+            with self.subTest(case=label):
+                request = {"headers": PRESENTER_HEADERS, **options}
+                self._assert_rejected(client.post(PRESENTER_PATH, **request), status)
         self.assertEqual(command.redemptions, [])
 
     def test_stale_or_reused_handoff_is_a_bounded_non_oracular_rejection(self) -> None:
         command = StubWebShellPresenterBootstrapCommand(None)
         client = TestClient(app_for_presenter_command(command))
 
-        response = client.post(
-            "/api/v1/shell/presenter-sessions",
-            headers={"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN},
-            json=PRESENTER_BOOTSTRAP_BODY,
-        )
+        response = _post_bootstrap(client)
 
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(response.headers["cache-control"], "no-store")
+        self._assert_rejected(response, 401)
         self.assertEqual(
             response.json(),
             {"detail": "Web Shell presenter bootstrap was rejected."},
         )
-        self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
-        self.assertNotIn(PRESENTER_SESSION_KEY, response.text)
         self.assertEqual(len(command.redemptions), 1)
 
     def test_unconfigured_or_failed_bootstrap_is_no_store_and_non_disclosing(self) -> None:
-        unconfigured = TestClient(app_for_presenter_command(None)).post(
-            "/api/v1/shell/presenter-sessions",
-            headers={"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN},
-            json=PRESENTER_BOOTSTRAP_BODY,
+        failed = StubWebShellPresenterBootstrapCommand(
+            _presenter_session_projection(),
+            failure=RuntimeError(f"handoff={PRESENTER_HANDOFF_CODE} key={PRESENTER_SESSION_KEY}"),
         )
-        failed = TestClient(
-            app_for_presenter_command(
-                StubWebShellPresenterBootstrapCommand(
-                    _presenter_session_projection(),
-                    failure=RuntimeError(
-                        f"handoff={PRESENTER_HANDOFF_CODE} key={PRESENTER_SESSION_KEY}"
-                    ),
-                )
-            )
-        ).post(
-            "/api/v1/shell/presenter-sessions",
-            headers={"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN},
-            json=PRESENTER_BOOTSTRAP_BODY,
-        )
-
-        for response in (unconfigured, failed):
-            self.assertEqual(response.status_code, 503, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
-            self.assertNotIn(PRESENTER_SESSION_KEY, response.text)
+        for command in (None, failed):
+            with self.subTest(configured=command is not None):
+                client = TestClient(app_for_presenter_command(command))
+                self._assert_rejected(_post_bootstrap(client), 503)
 
     def test_presenter_session_has_no_list_recovery_or_refresh_route(self) -> None:
         client = TestClient(
@@ -339,26 +249,16 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
             )
         )
 
-        listed = client.get(
-            "/api/v1/shell/presenter-sessions",
-            headers={"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN},
-        )
-        recovered = client.get(
-            "/api/v1/shell/presenter-sessions/20000000-0000-4000-8000-000000000002",
-            headers={"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN},
-        )
-        refreshed = client.post(
-            "/api/v1/shell/presenter-sessions/20000000-0000-4000-8000-000000000002/refresh",
-            headers={"Authorization": "Bearer local-secret", "Origin": SHELL_ORIGIN},
-        )
-
-        self.assertEqual(listed.status_code, 405)
-        self.assertEqual(recovered.status_code, 404)
-        self.assertEqual(refreshed.status_code, 404)
-        for response in (listed, recovered, refreshed):
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn(PRESENTER_HANDOFF_CODE, response.text)
-            self.assertNotIn(PRESENTER_SESSION_KEY, response.text)
+        session = f"{PRESENTER_PATH}/20000000-0000-4000-8000-000000000002"
+        for method, path, status in (
+            ("GET", PRESENTER_PATH, 405),
+            ("GET", session, 404),
+            ("POST", f"{session}/refresh", 404),
+        ):
+            with self.subTest(method=method, path=path):
+                self._assert_rejected(
+                    client.request(method, path, headers=PRESENTER_HEADERS), status
+                )
 
     def test_trusted_launch_real_server_bootstrap_and_reload_reattachment(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
