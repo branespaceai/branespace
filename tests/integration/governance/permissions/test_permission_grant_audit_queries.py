@@ -191,58 +191,21 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             _grant_both(app_home)
 
-            result = list_permission_grant_audit_entries(
-                home=app_home,
-                caller_plugin_id="core.mail",
-                capability_name="network.send",
-            )
-
-        self.assertEqual(result.caller_plugin_id, "core.mail")
-        self.assertEqual(result.capability_name, "network.send")
-        self.assertEqual(result.returned_count, 1)
-        self.assertEqual(result.entries[0].caller_plugin_id, "core.mail")
-        self.assertEqual(result.entries[0].capability_name, "network.send")
-
-    def test_audit_query_applies_limit_after_valid_entry_filters(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            _grant_both(app_home)
-
-            result = list_permission_grant_audit_entries(
-                home=app_home,
-                caller_plugin_id="core.mail",
-                capability_name="network.send",
-                limit=1,
-            )
-
-        self.assertEqual(result.returned_count, 1)
-        self.assertEqual(result.invalid_entry_count, 0)
-        self.assertEqual(len(result.entries), 1)
-        self.assertEqual(result.entries[0].caller_plugin_id, "core.mail")
-        self.assertEqual(result.entries[0].capability_name, "network.send")
-
-    def test_audit_query_keeps_invalid_diagnostics_when_filters_exclude_valid_entries(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            with closing(connect_database(database_path(app_home))) as connection:
-                event_store = SQLiteEventStore(connection)
-                _append_grant(event_store)
-                _append_invalid_revocation(event_store)
-
-            result = list_permission_grant_audit_entries(
-                home=app_home,
-                caller_plugin_id="core.mail",
-                capability_name="network.send",
-            )
-
-        self.assertEqual(result.entries, ())
-        self.assertEqual(result.invalid_entry_count, 1)
-        self.assertEqual(len(result.invalid_entries), 1)
-        self.assertEqual(result.returned_count, 1)
-        self.assertNotIn("never-print-this", repr(result))
-        self.assertNotIn("note", repr(result))
+            for options in ({}, {"limit": 1}):
+                with self.subTest(options=options):
+                    result = list_permission_grant_audit_entries(
+                        home=app_home,
+                        caller_plugin_id="core.mail",
+                        capability_name="network.send",
+                        **options,
+                    )
+                    self.assertEqual(result.caller_plugin_id, "core.mail")
+                    self.assertEqual(result.capability_name, "network.send")
+                    self.assertEqual(result.returned_count, 1)
+                    self.assertEqual(result.invalid_entry_count, 0)
+                    self.assertEqual(len(result.entries), 1)
+                    self.assertEqual(result.entries[0].caller_plugin_id, "core.mail")
+                    self.assertEqual(result.entries[0].capability_name, "network.send")
 
     def test_audit_query_applies_after_sequence_and_limit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -327,36 +290,30 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
-                valid = _append_grant(SQLiteEventStore(connection))
-                invalid = _append_invalid_revocation(SQLiteEventStore(connection))
+                events = SQLiteEventStore(connection)
+                valid = _append_grant(events)
+                invalid = _append_invalid_revocation(events)
 
-            result = list_permission_grant_audit_entries(home=app_home)
+            unfiltered = list_permission_grant_audit_entries(home=app_home)
+            filtered = list_permission_grant_audit_entries(
+                home=app_home, caller_plugin_id="core.mail", capability_name="network.send"
+            )
 
-        self.assertEqual(result.returned_count, 2)
-        self.assertEqual(len(result.entries), 1)
-        self.assertEqual(result.entries[0].sequence, valid.sequence)
-        self.assertEqual(result.invalid_entry_count, 1)
-        self.assertEqual(result.invalid_entries[0].sequence, invalid.sequence)
-        self.assertEqual(result.invalid_entries[0].event_type, PERMISSION_REVOKED_EVENT_TYPE)
-        self.assertEqual(result.invalid_entries[0].error, "Permission audit event is invalid.")
-        self.assertNotIn("never-print-this", repr(result))
-        self.assertNotIn("note", repr(result))
-
-    def test_malformed_latest_event_blocks_audit_without_exposing_payload(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            with closing(connect_database(database_path(app_home))) as connection:
-                insert_malformed_audit_row(
-                    connection, event_id="invalid-permission-audit-row", actor_id="grant-user"
-                )
-            result = list_permission_grant_audit_entries(home=app_home)
-
-        self.assertEqual(result.database_error, "Permission persistence is unavailable.")
-        self.assertEqual(result.returned_count, 0)
-        self.assertEqual(result.entries, ())
-        self.assertEqual(result.invalid_entries, ())
-        self.assertNotIn("never-print-this", repr(result))
-        self.assertNotIn("token", repr(result))
+        self.assertEqual(unfiltered.returned_count, 2)
+        self.assertEqual(len(unfiltered.entries), 1)
+        self.assertEqual(unfiltered.entries[0].sequence, valid.sequence)
+        self.assertEqual(filtered.returned_count, 1)
+        self.assertEqual(filtered.entries, ())
+        for result in (unfiltered, filtered):
+            with self.subTest(caller=result.caller_plugin_id):
+                self.assertEqual(result.invalid_entry_count, 1)
+                self.assertEqual(len(result.invalid_entries), 1)
+                entry = result.invalid_entries[0]
+                self.assertEqual(entry.sequence, invalid.sequence)
+                self.assertEqual(entry.event_type, PERMISSION_REVOKED_EVENT_TYPE)
+                self.assertEqual(entry.error, "Permission audit event is invalid.")
+                self.assertNotIn("never-print-this", repr(result))
+                self.assertNotIn("note", repr(result))
 
     def test_audit_query_reports_row_level_invalid_payload_without_raw_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -366,8 +323,17 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
                 row = insert_malformed_audit_row(
                     connection, event_id=event_id, actor_id="grant-user"
                 )
-                append_audit_marker(connection)
 
+            latest = list_permission_grant_audit_entries(home=app_home)
+            self.assertEqual(latest.database_error, "Permission persistence is unavailable.")
+            self.assertEqual(latest.returned_count, 0)
+            self.assertEqual(latest.entries, ())
+            self.assertEqual(latest.invalid_entries, ())
+            self.assertNotIn("never-print-this", repr(latest))
+            self.assertNotIn("token", repr(latest))
+
+            with closing(connect_database(database_path(app_home))) as connection:
+                append_audit_marker(connection)
             result = list_permission_grant_audit_entries(home=app_home)
 
         self.assertIsNone(result.database_error)
