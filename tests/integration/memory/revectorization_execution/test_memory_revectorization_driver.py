@@ -241,57 +241,39 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             },
         )
 
-    def test_build_to_cutover_transition_is_followed_immediately_once(self) -> None:
-        job, authorization, parts = self._create_live_job(index=1)
+    def _assert_transition_once(self, job, advance, next_lane, *, unknown=False):
+        active = _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH
 
         def behavior(**kwargs: Any) -> _MemoryRevectorizationRunnerResult:
-            if kwargs["lane"] is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH:
-                self._reserve_cutover(job, authorization, parts)
+            if kwargs["lane"] is active:
+                advance()
+                if unknown:
+                    return _runner_result(_MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN)
                 return _runner_result(
-                    _MemoryRevectorizationRunnerResultState.REACQUIRE_REQUIRED,
-                    next_lane=(
-                        _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION
-                    ),
+                    _MemoryRevectorizationRunnerResultState.REACQUIRE_REQUIRED, next_lane=next_lane
                 )
             return _runner_result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
 
         runner = _RecordingRunner(behavior)
         result = self._driver(runner).wake_job(job_id=job.id)
-
         self.assertIs(result.state, _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE)
         self.assertEqual(result.runner_attempt_count, 2)
-        self.assertEqual(
-            tuple(lane for _job_id, lane in runner.calls),
-            (
-                _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
-                _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION,
-            ),
+        self.assertEqual(runner.calls, [(job.id, active), (job.id, next_lane)])
+
+    def test_build_to_cutover_transition_is_followed_immediately_once(self) -> None:
+        job, authorization, parts = self._create_live_job(index=1)
+        self._assert_transition_once(
+            job,
+            lambda: self._reserve_cutover(job, authorization, parts),
+            _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION,
         )
 
     def test_active_to_cancel_transition_is_followed_immediately_once(self) -> None:
         job, authorization, _ = self._create_live_job(index=1)
-
-        def behavior(**kwargs: Any) -> _MemoryRevectorizationRunnerResult:
-            if kwargs["lane"] is _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH:
-                self._request_cancel(job, authorization)
-                return _runner_result(
-                    _MemoryRevectorizationRunnerResultState.REACQUIRE_REQUIRED,
-                    next_lane=(
-                        _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION
-                    ),
-                )
-            return _runner_result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
-
-        runner = _RecordingRunner(behavior)
-        result = self._driver(runner).wake_job(job_id=job.id)
-
-        self.assertIs(result.state, _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE)
-        self.assertEqual(
-            tuple(lane for _job_id, lane in runner.calls),
-            (
-                _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
-                _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION,
-            ),
+        self._assert_transition_once(
+            job,
+            lambda: self._request_cancel(job, authorization),
+            _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION,
         )
 
     def test_unknown_outcome_in_active_batch_stops_without_retrying(self) -> None:
@@ -313,23 +295,11 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
 
     def test_unknown_outcome_uses_fresh_monotonic_cancel_decision(self) -> None:
         job, authorization, _ = self._create_live_job(index=1)
-
-        def behavior(**kwargs: Any) -> _MemoryRevectorizationRunnerResult:
-            if len(runner.calls) == 1:
-                self._request_cancel(job, authorization)
-                return _runner_result(_MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN)
-            return _runner_result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
-
-        runner = _RecordingRunner(behavior)
-        result = self._driver(runner).wake_job(job_id=job.id)
-
-        self.assertIs(result.state, _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE)
-        self.assertEqual(
-            tuple(lane for _job_id, lane in runner.calls),
-            (
-                _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
-                _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION,
-            ),
+        self._assert_transition_once(
+            job,
+            lambda: self._request_cancel(job, authorization),
+            _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION,
+            unknown=True,
         )
 
     def test_terminal_result_is_confirmed_from_core_and_stops(self) -> None:
