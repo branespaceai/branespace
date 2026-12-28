@@ -1,25 +1,28 @@
 """Native saved sequential Agent profiles; configuration grants no execution authority."""
 
 from contextlib import contextmanager
-from dataclasses import fields
 
 from branespace.data_layer.common.sequential.preset_fields import (
     DOCUMENT_COLUMNS as _DOCUMENT_COLUMNS,
 )
 from branespace.data_layer.common.sequential.preset_fields import (
-    binding_mismatch,
     creation_parameters,
     default_parameters,
     deletion_parameters,
-    document_arguments,
-    preset_record,
     replacement_parameters,
 )
 from branespace.data_layer.common.sequential.preset_records import (
     _active,
+    binding_parameters,
+    binding_set,
     deleted_record,
     document_types,
+    document_values,
+    projection_from_row,
     require_default_record,
+    require_family_change,
+    require_same_family,
+    required_projection,
 )
 from branespace.data_layer.sqlserver.database.statements import execute, row, rows
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -27,20 +30,9 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
-    SequentialAgentRunCompositionPresetDocumentV5,
-    SequentialAgentRunCompositionPresetRecord,
     SequentialAgentRunCompositionPresetValidationError,
     SequentialAgentRunFunctionToolPresetDocument,
-    sequential_preset_family,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.computer.resources.resource_selections import ComputerSelectionId
-from branespace.kernel.domain.tools.agent.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 
 _TABLE = "agent_run_sequential_composition_presets"
 _DEFAULT = "agent_run_sequential_composition_preset_default"
@@ -79,33 +71,10 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
         return self._projection_from_row(value)
 
     def _projection_from_row(self, value, *, binding_rows=None):
-        constructor = _DOCUMENT_TYPES.get(value["family"])
-        if constructor is None:
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "Stored sequential preset family is invalid."
-            )
-        values = document_arguments(value, fields(constructor))
-        if constructor in {
-            SequentialAgentRunCompositionPresetDocumentV5,
-            SequentialAgentRunFunctionToolPresetDocument,
-        }:
-            values["computer_selection_id"] = ComputerSelectionId(value["computer_selection_id"])
-        if constructor is SequentialAgentRunFunctionToolPresetDocument:
-            values["function_tool_bindings"] = self._bindings(value, binding_rows=binding_rows)
-            values["execution_profile"] = value["function_tool_execution_profile"]
-        return preset_record(value, constructor, values, SequentialAgentRunCompositionPresetRecord)
+        return projection_from_row(self, value, _DOCUMENT_TYPES, binding_rows)
 
     def _required(self, preset_id):
-        record = self._get_projection(preset_id)
-        if record is None or (
-            self._legacy_only
-            and sequential_preset_family(record.document)
-            == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
-        ):
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "Sequential preset projection is unavailable in this view."
-            )
-        return record
+        return required_projection(self, preset_id)
 
     def _bindings(self, value, *, binding_rows=None):
         if binding_rows is None:
@@ -119,24 +88,7 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
                 ),
                 {"preset_id": value["preset_id"]},
             )
-        bindings = []
-        for child in binding_rows:
-            binding = SavedToolBinding(
-                parse_bounded_json(
-                    child["binding_json"], maximum_bytes=65_536, require_canonical=True
-                )
-            )
-            if binding_mismatch(value, child, binding):
-                raise SequentialAgentRunCompositionPresetValidationError(
-                    "Stored function tool binding is invalid."
-                )
-            bindings.append(binding)
-        result = SavedToolBindingSet(tuple(bindings))
-        if result.digest != value["function_tool_binding_set_digest"]:
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "Stored function tool binding set is invalid."
-            )
-        return result
+        return binding_set(value, binding_rows)
 
     def _clear_bindings(self, preset_id):
         execute(
@@ -159,17 +111,7 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
                     f"reset_family)s,%(ordinal)s,%(binding_id)s,%(source_class)s,%(binding_diges"
                     f"t)s,%(binding_json)s)"
                 ),
-                {
-                    "preset_id": record.preset_id,
-                    "preset_revision": record.revision,
-                    "preset_family": SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
-                    **{
-                        key: binding.payload[key]
-                        for key in ("ordinal", "binding_id", "source_class")
-                    },
-                    "binding_digest": binding.digest,
-                    "binding_json": canonical_json_bytes(binding.payload).decode("utf-8"),
-                },
+                binding_parameters(record, binding),
             )
 
     def create(self, *, preset_id, document, revision, timestamp):
@@ -194,21 +136,13 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
     def replace(self, *, preset_id, document, revision, timestamp):
         with self._write():
             current = self._required(preset_id)
-            if sequential_preset_family(current.document) != sequential_preset_family(document):
-                raise SequentialAgentRunCompositionPresetValidationError(
-                    "Sequential preset family cannot change during replace."
-                )
+            require_same_family(current, document)
             return self._replace(current, document, revision, timestamp)
 
     def replace_family(self, *, preset_id, expected_revision, document, revision, timestamp):
         with self._write():
             current = self._required(preset_id)
-            if current.revision != expected_revision or sequential_preset_family(
-                current.document
-            ) == sequential_preset_family(document):
-                raise SequentialAgentRunCompositionPresetValidationError(
-                    "Sequential preset family revision changed."
-                )
+            require_family_change(current, expected_revision, document)
             return self._replace(current, document, revision, timestamp)
 
     def _replace(self, current, document, revision, timestamp):
@@ -323,12 +257,5 @@ class SQLServerSequentialAgentRunCompositionPresetStore:
 
 
 def _document_values(document):
-    values = {field.name: getattr(document, field.name) for field in fields(document)}
-    values["family"] = sequential_preset_family(document)
-    values["memory_mode"] = document.memory_mode.value
-    if "computer_selection_id" in values:
-        values["computer_selection_id"] = values["computer_selection_id"].value
-    if type(document) is SequentialAgentRunFunctionToolPresetDocument:
-        values["function_tool_binding_set_digest"] = document.function_tool_bindings.digest
-        values["function_tool_execution_profile"] = document.execution_profile
+    values = document_values(document)
     return {name: values.get(name) for name in _DOCUMENT_COLUMNS}

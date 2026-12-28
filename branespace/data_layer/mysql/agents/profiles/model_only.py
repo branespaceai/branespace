@@ -4,6 +4,16 @@ from contextlib import contextmanager
 from dataclasses import asdict
 
 from branespace.data_layer.common.sequential.preset_fields import preset_metadata, preset_parameters
+from branespace.data_layer.common.sequential.preset_records import (
+    active_model_record as _active,
+)
+from branespace.data_layer.common.sequential.preset_records import (
+    require_active_model_default,
+    require_model_default,
+)
+from branespace.data_layer.common.sequential.preset_records import (
+    require_model_limit as _limit,
+)
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.substrate.events import _event
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -13,7 +23,6 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetDocument,
     AgentRunCompositionPresetRecord,
-    AgentRunCompositionPresetStatus,
     AgentRunCompositionPresetValidationError,
     validate_preset_id,
     validate_preset_revision,
@@ -213,14 +222,7 @@ class MySQLAgentRunCompositionPresetStore:
     def set_default(self, *, preset_id, preset_revision, timestamp):
         self._transactions.require_writable(self._connection)
         value = AgentRunCompositionPresetDefault(preset_id, preset_revision, timestamp)
-        current = self._required(value.preset_id)
-        if (
-            current.status is not AgentRunCompositionPresetStatus.ACTIVE
-            or current.revision != value.preset_revision
-        ):
-            raise AgentRunCompositionPresetValidationError(
-                "Default composition preset is not current and active."
-            )
+        require_model_default(self._required(value.preset_id), value)
         values = asdict(value)
         if (
             execute(
@@ -256,13 +258,7 @@ class MySQLAgentRunCompositionPresetStore:
             if value is None:
                 return None
             result = AgentRunCompositionPresetDefault(**value)
-            if (
-                self._required(result.preset_id).status
-                is not AgentRunCompositionPresetStatus.ACTIVE
-            ):
-                raise AgentRunCompositionPresetValidationError(
-                    "Default references a deleted preset."
-                )
+            require_active_model_default(self._required(result.preset_id))
             return result
 
     def clear_default(self):
@@ -276,27 +272,11 @@ class MySQLAgentRunCompositionPresetStore:
         return value
 
 
-def _active(preset_id, document, revision, created_at, updated_at):
-    return AgentRunCompositionPresetRecord(
-        preset_id,
-        document,
-        revision,
-        AgentRunCompositionPresetStatus.ACTIVE,
-        created_at,
-        updated_at,
-    )
-
-
 def _record(value):
     return AgentRunCompositionPresetRecord(
         **preset_metadata(value),
         document=AgentRunCompositionPresetDocument(**{name: value[name] for name in _COLUMNS}),
     )
-
-
-def _limit(value):
-    if type(value) is not int or not 1 <= value <= 101:
-        raise AgentRunCompositionPresetValidationError("Limit must be between 1 and 101.")
 
 
 _MODEL_PRESET_READERS = (

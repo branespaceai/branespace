@@ -1,21 +1,21 @@
 """Native saved sequential profile configuration; this adapter grants no execution authority."""
 
 from contextlib import contextmanager
-from dataclasses import fields
 
 from branespace.data_layer.common.sequential.preset_fields import (
     DOCUMENT_COLUMNS as _DOCUMENT_COLUMNS,
 )
-from branespace.data_layer.common.sequential.preset_fields import (
-    binding_mismatch,
-    document_arguments,
-    preset_record,
-)
 from branespace.data_layer.common.sequential.preset_records import (
     _active,
+    binding_set,
     deleted_record,
     document_types,
+    document_values,
+    projection_from_row,
     require_default_record,
+    require_family_change,
+    require_same_family,
+    required_projection,
 )
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
@@ -23,19 +23,10 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
-    SequentialAgentRunCompositionPresetDocumentV5,
-    SequentialAgentRunCompositionPresetRecord,
     SequentialAgentRunCompositionPresetValidationError,
     SequentialAgentRunFunctionToolPresetDocument,
-    sequential_preset_family,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.computer.resources.resource_selections import ComputerSelectionId
-from branespace.kernel.domain.tools.agent.declarations.bindings import (
-    SavedToolBinding,
-    SavedToolBindingSet,
-)
-from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 
 _DOCUMENT_TYPES = document_types()
 
@@ -70,33 +61,10 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
         return self._projection_from_row(row)
 
     def _projection_from_row(self, row, *, binding_rows=None):
-        constructor = _DOCUMENT_TYPES.get(row["family"])
-        if constructor is None:
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "Stored sequential preset family is invalid."
-            )
-        values = document_arguments(row, fields(constructor))
-        if constructor in {
-            SequentialAgentRunCompositionPresetDocumentV5,
-            SequentialAgentRunFunctionToolPresetDocument,
-        }:
-            values["computer_selection_id"] = ComputerSelectionId(row["computer_selection_id"])
-        if constructor is SequentialAgentRunFunctionToolPresetDocument:
-            values["function_tool_bindings"] = self._bindings(row, binding_rows=binding_rows)
-            values["execution_profile"] = row["function_tool_execution_profile"]
-        return preset_record(row, constructor, values, SequentialAgentRunCompositionPresetRecord)
+        return projection_from_row(self, row, _DOCUMENT_TYPES, binding_rows)
 
     def _required(self, preset_id):
-        record = self._get_projection(preset_id)
-        if record is None or (
-            self._legacy_only
-            and sequential_preset_family(record.document)
-            == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
-        ):
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "Sequential preset projection is unavailable in this view."
-            )
-        return record
+        return required_projection(self, preset_id)
 
     def _bindings(self, row, *, binding_rows=None):
         rows = binding_rows
@@ -105,24 +73,7 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
                 "SELECT * FROM agent_run_function_tool_preset_bindings WHERE preset_id=%s ORDER BY ordinal LIMIT 33",
                 (row["preset_id"],),
             ).fetchall()
-        bindings = []
-        for child in rows:
-            binding = SavedToolBinding(
-                parse_bounded_json(
-                    child["binding_json"], maximum_bytes=65_536, require_canonical=True
-                )
-            )
-            if binding_mismatch(row, child, binding):
-                raise SequentialAgentRunCompositionPresetValidationError(
-                    "Stored function tool binding is invalid."
-                )
-            bindings.append(binding)
-        value = SavedToolBindingSet(tuple(bindings))
-        if value.digest != row["function_tool_binding_set_digest"]:
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "Stored function tool binding set is invalid."
-            )
-        return value
+        return binding_set(row, rows)
 
     def _write_bindings(self, record):
         self._connection.execute(
@@ -170,21 +121,13 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
     def replace(self, *, preset_id, document, revision, timestamp):
         with self._write():
             current = self._required(preset_id)
-            if sequential_preset_family(current.document) != sequential_preset_family(document):
-                raise SequentialAgentRunCompositionPresetValidationError(
-                    "Sequential preset family cannot change during replace."
-                )
+            require_same_family(current, document)
             return self._replace(current, document, revision, timestamp)
 
     def replace_family(self, *, preset_id, expected_revision, document, revision, timestamp):
         with self._write():
             current = self._required(preset_id)
-            if current.revision != expected_revision or sequential_preset_family(
-                current.document
-            ) == sequential_preset_family(document):
-                raise SequentialAgentRunCompositionPresetValidationError(
-                    "Sequential preset family revision changed."
-                )
+            require_family_change(current, expected_revision, document)
             return self._replace(current, document, revision, timestamp)
 
     def _replace(self, current, document, revision, timestamp):
@@ -273,12 +216,5 @@ class PostgreSQLSequentialAgentRunCompositionPresetStore:
 
 
 def _document_values(document):
-    values = {field.name: getattr(document, field.name) for field in fields(document)}
-    values["family"] = sequential_preset_family(document)
-    values["memory_mode"] = document.memory_mode.value
-    if "computer_selection_id" in values:
-        values["computer_selection_id"] = values["computer_selection_id"].value
-    if type(document) is SequentialAgentRunFunctionToolPresetDocument:
-        values["function_tool_binding_set_digest"] = document.function_tool_bindings.digest
-        values["function_tool_execution_profile"] = document.execution_profile
+    values = document_values(document)
     return tuple(values.get(name) for name in _DOCUMENT_COLUMNS)
