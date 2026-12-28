@@ -51,3 +51,14 @@ def reserved_record(result: CommandIdempotencyReservationResult) -> CommandIdemp
     if result.state is not CommandIdempotencyReservationState.RESERVED or result.record is None:
         raise AssertionError("expected an exact reserved idempotency record")
     return result.record
+
+
+def command_idempotency_count(connection) -> int:
+    row = connection.execute("SELECT COUNT(*) FROM command_idempotency").fetchone()
+    return int(row[0])
+
+
+def table_columns(connection) -> frozenset[str]:
+    return frozenset(
+        row["name"] for row in connection.execute("PRAGMA table_info(command_idempotency)")
+    )

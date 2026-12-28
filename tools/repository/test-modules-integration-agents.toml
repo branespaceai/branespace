@@ -217,6 +217,7 @@
 "tests.integration.agents.runs.invocation.test_conversation_history_egress_authority" = { category = "integration", parallel = true }
 "tests.integration.agents.runs.invocation.test_external_conversation_history" = { category = "integration", parallel = true }
 "tests.integration.agents.runs.invocation.test_invocation" = "integration"
+"tests.integration.agents.runs.invocation.test_native_tool_model_authority" = { category = "integration", parallel = true }
 "tests.integration.agents.runs.invocation.test_public_text_link_filter_provider_runtime" = { category = "integration", parallel = true }
 "tests.integration.agents.runs.invocation.test_selected_model_child" = "integration"
 "tests.integration.agents.runs.invocation.test_strict_model_child" = { category = "integration", parallel = true }
@@ -341,6 +342,8 @@
 "tests.integration.agents.session_workers.test_selected_response_review" = "integration"
 "tests.integration.agents.session_workers.test_selected_sequential_intake" = "integration"
 "tests.integration.agents.session_workers.test_selected_storage" = "integration"
+"tests.integration.agents.session_workers.test_sequential_publication" = "integration"
+"tests.integration.agents.session_workers.test_worker_lifecycle" = "integration"
 "tests.integration.agents.sessions.test_agent_sessions" = "integration"
 "tests.integration.agents.sessions.test_captured_run_limits" = "integration"
 "tests.integration.agents.sessions.test_cli_agent_sessions" = "integration"

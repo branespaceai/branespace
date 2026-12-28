@@ -15,6 +15,7 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_TURN_SUBMIT_COMMAND,
 )
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.personal import function_tools as intake
 from branespace.app.services.agents.sessions.personal import submission_owner as owners
 from branespace.app.services.agents.tools.preparation import snapshot
 from branespace.app.services.governance.connections.lifecycle.commands import update_connection
@@ -156,11 +157,47 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         self.assertEqual(self.source.requests(), [])
         self.assertFalse(self.source.computer_calls.exists())
 
+    def test_owned_duplicate_preserves_an_ordinary_writer_receipt(self):
+        self.arrange_submission()
+        with patch.object(intake, "prepare_submission_owner", return_value=None):
+            first, claimed = self.submit()
+        before = self.events()
+        duplicate, second = self.count_submission()
+        self.assertTrue(duplicate.duplicate)
+        self.assertEqual(duplicate.turn, first.turn)
+        self.assertIsNone(second)
+        self.assertEqual(self.events(), before)
+        self.require_receipt(claimed)
+
     def test_uncached_consumer_metadata_uses_the_same_single_writer(self):
         self.arrange_submission(cold=True)
         result, claimed = self.count_submission()
         self.assertFalse(result.duplicate)
         self.require_receipt(claimed)
+
+    def test_archived_receipt_replays_on_both_submission_owners(self):
+        self.arrange_submission()
+        first, claimed = self.count_submission()
+        archived = self.sessions.archive_session(
+            session_id=self.request["session_id"],
+            command_origin="local.cli",
+            authority_scope=f"app_home:{self.home}",
+            idempotency_key=str(uuid4()),
+        )
+        self.assertTrue(archived.session.archived)
+        committed = self.events()
+        for owned in (True, False):
+            with self.subTest(owned=owned):
+                if owned:
+                    duplicate, second = self.count_submission()
+                else:
+                    with patch.object(intake, "prepare_submission_owner", return_value=None):
+                        duplicate, second = self.submit()
+                self.assertTrue(duplicate.duplicate)
+                self.assertEqual(duplicate.turn, first.turn)
+                self.assertIsNone(second)
+                self.assertEqual(self.events(), committed)
+                self.require_receipt(claimed)
 
     def before_acquisition_refusal(self, *, change_back, archive):
         self.arrange_submission()

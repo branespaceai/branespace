@@ -20,6 +20,7 @@ from branespace.kernel.domain.extensions.runtime import RunState
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
+    TransactionScopeError,
 )
 from tests.integration.agents.function_tool_approval.worker import (
     test_remote_worker as worker_fixture,
@@ -116,6 +117,33 @@ class SelectedLaunchContract(
         self.assertEqual(len(self.source.requests()), 1)
         self.assertTrue(self.custody._closed)
 
+    def test_initialization_shares_one_phase_and_closes_before_presenter(self):
+        from branespace.app.services.agents.runs.function_tools.execution import coordinator
+
+        custody = self.consume()
+        original, present, phases = RunStorage.read, coordinator._operation_presenter, []
+
+        @contextmanager
+        def read(owner, operation):
+            with original(owner, operation) as phase:
+                phases.append(phase)
+                yield phase
+
+        def presenter(**kwargs):
+            self.assertEqual([item.operation for item in phases], ["run.initialize"])
+            self.assertIsNone(phases[-1]._owner._phase)
+            with self.assertRaises(TransactionScopeError):
+                phases[-1].require()
+            return present(**kwargs)
+
+        with (
+            patch.object(RunStorage, "read", read),
+            patch.object(coordinator, "_operation_presenter", presenter),
+        ):
+            result = execute_function_tool_cli_launch(custody)
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(len(self.source.requests()), 1)
+
     def test_public_launch_denies_grant_revoked_between_model_observations(self):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,
@@ -153,6 +181,45 @@ class SelectedLaunchContract(
 
         with patch.object(
             SelectedFunctionToolCurrentness, "_require_participant_callbacks", revoke
+        ):
+            result = execute_function_tool_cli_launch(custody)
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertEqual(revoked, [True])
+        self.assertEqual(self.source.requests(), [])
+        self.assertTrue(custody._closed)
+
+    def test_public_launch_denies_compaction_revoked_between_context_observations(self):
+        from dataclasses import asdict
+
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+
+        custody = self.consume()
+        self.addCleanup(self.sessions.close)
+        acquire = type(self.provider).function_tool_currentness_facts
+        requests, revoked = [], []
+
+        def revoke_before_acquisition(provider, request):
+            if request.context is not None:
+                requests.append(request.context)
+            if request.context is not None and len(requests) == 2:
+                selector = next(
+                    value
+                    for value in request.context.authority.scoped_grants
+                    if value.capability_name == "context.compact"
+                )
+                with provider.session() as writer:
+                    ScopedPermissionGrantService(
+                        grants=writer.scoped_permissions,
+                        events=writer.events,
+                        transactions=writer.transactions,
+                    ).revoke(**asdict(selector), actor_id="fixture.operator")
+                revoked.append(True)
+            return acquire(provider, request)
+
+        with patch.object(
+            type(self.provider), "function_tool_currentness_facts", revoke_before_acquisition
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
@@ -339,6 +406,32 @@ class SQLiteReviewedModelLaunchTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(set(observed), {self.reviewed_digest})
         self.assertEqual(len(self.source.requests()), 1)
+
+    def test_missing_reviewed_receipt_refuses_first_send_without_model_dispatch(self):
+        from branespace.data_layer.sqlite.agents.native_tools.checks import (
+            SQLiteNativeToolCheckStore,
+        )
+
+        custody = self.consume()
+        self.addCleanup(self.sessions.close)
+        acquire = RunStorage.currentness_facts
+        missing = []
+
+        def read(storage, request):
+            if getattr(request, "reviewed_model_scope", None) is None:
+                return acquire(storage, request)
+            with patch.object(
+                SQLiteNativeToolCheckStore, "supported_models", return_value=frozenset()
+            ):
+                result = acquire(storage, request)
+            missing.append(result.reviewed_model_digest)
+            return result
+
+        with patch.object(RunStorage, "currentness_facts", read):
+            result = execute_function_tool_cli_launch(custody)
+        self.assertEqual(result.state, "failed")
+        self.assertEqual(set(missing), {None})
+        self.assertEqual(self.source.requests(), [])
 
 
 class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):

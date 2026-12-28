@@ -1,13 +1,15 @@
 """Summary-candidate scenarios shared by the existing native journal fixtures."""
 
 import json
+from contextlib import closing
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.models.context import readback
-from branespace.app.services.models.context.journal import _brane
+from branespace.app.services.models.context.journal import ContextJournal, _brane, _link
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.compaction import (
     ContextSourceSpan,
@@ -300,6 +302,46 @@ def duplicate_summary_members(case, journal, unit):
                     case.assertIsNone(session.events.get_event(parameters["event_id"]))
 
 
+def lookup_work_stays_bounded(case):
+    from dataclasses import replace
+
+    from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+    from tests.integration.relevance.performance.meter import SQLiteMeter
+
+    _, summary = case._publish_summary()
+    meter = SQLiteMeter(progress_interval=10)
+    with meter.enabled(), closing(SQLiteConnectionOwner(case.provider.path)) as owner:
+        case.provider = replace(case.provider, connection_owner=owner)
+        case.assertEqual(case._reusable_summary()[0], (summary,))
+        with meter.measure("before"):
+            case.assertEqual(case._reusable_summary()[0], (summary,))
+        for index in range(64):
+            ContextJournal.begin(
+                storage_provider=case.provider,
+                principal=case.principal,
+                conversation_id=case.conversation,
+                actor_id="fixture",
+                require_authority=lambda session, **_: session.require_coherent_read(),
+                model_target=case.target,
+                compaction_provider_id="other.compactor",
+                profile_revision="other-profile",
+                turn_id=f"unrelated-{index}",
+                process_generation="process",
+            )
+        with meter.measure("after"):
+            case.assertEqual(case._reusable_summary()[0], (summary,))
+    report = meter.report()
+    case.assertTrue(report["valid"])
+    case.assertEqual(report["lifecycle"]["live"], 0)
+    before, after = report["windows"]
+
+    def reads(window):
+        return sum(window["statements"].get(kind, 0) for kind in ("SELECT", "WITH"))
+
+    case.assertEqual(reads(before), reads(after))
+    case.assertLessEqual(after["vm_steps_approx"], before["vm_steps_approx"] + 256)
+
+
 def _operation_start(session, journal):
     return session.events.list_events_by_type(
         event_types=(CONTEXT_OPERATION_STARTED,), operation_id=journal.operation_id
@@ -325,6 +367,24 @@ def _other_units(case, message):
     original = ContextUnit("other", case.text, "user", (other_source,), True, True)
     summary = ContextUnit("other-summary", "Other facts.", "summary", (other_source,), True, False)
     return other_source, original, summary
+
+
+def _selected_reuse_inputs(case, read_source):
+    owner = SimpleNamespace(
+        storage_provider=case.provider,
+        principal=case.principal,
+        conversation_id=case.conversation,
+        require_current=lambda: None,
+        require_in_session=lambda session: session.require_coherent_read(),
+        read_source=read_source,
+    )
+    compactor = SimpleNamespace(
+        provider_id="compaction.provider",
+        configuration_revision=None,
+        _selection=object(),
+        require_in_session=lambda session, **_: owner.require_in_session(session),
+    )
+    return owner, compactor
 
 
 class SummaryCandidateContract:
@@ -355,6 +415,63 @@ class SummaryCandidateContract:
         journal, summary, _ = _publish_summary_record(self)
         return journal, summary
 
+    def test_candidate_lookup_excludes_unrelated_corrupt_graph_but_rejects_matching_graph(self):
+        from branespace.kernel.domain.model_context.persistence import (
+            CONVERSATION_CONTEXT_OPERATION,
+        )
+
+        selected, summary = self._publish_summary()
+        other = ContextJournal.begin(
+            storage_provider=self.provider,
+            principal=self.principal,
+            conversation_id=self.conversation,
+            actor_id="fixture",
+            require_authority=lambda session, **_: session.require_coherent_read(),
+            model_target=self.target,
+            compaction_provider_id="other.compactor",
+            profile_revision="profile-r1",
+            turn_id="other",
+            process_generation="process",
+        )
+
+        def attach_wrong_role(journal):
+            with self.provider.session() as session, session.transaction() as scope:
+                _link(
+                    session,
+                    scope,
+                    CONVERSATION_CONTEXT_OPERATION,
+                    None,
+                    ("wrong-role", "brane", self.conversation),
+                    ("operation", "brane", journal.operation_id),
+                )
+
+        attach_wrong_role(other)
+        self.assertEqual(self._reusable_summary()[0], (summary,))
+        attach_wrong_role(selected)
+        with self.assertRaises(ResourceAuthorityError):
+            self._reusable_summary()
+
+    def test_matching_candidate_missing_nullable_field_is_not_filtered_out(self):
+        selected, _ = self._publish_summary()
+        with self.provider.session() as session, session.transaction():
+            original = _operation_start(session, selected)
+            payload = dict(original.payload) | {"operation_id": str(uuid4())}
+            del payload["compaction_revision"]
+            malformed = session.events.append(
+                event_type=CONTEXT_OPERATION_STARTED,
+                actor_id="fixture",
+                source=original.source,
+                payload=payload,
+            )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            candidates = session.conversations.read_context_operation_candidates(
+                **_selectors(self),
+                limit=1,
+            )
+            self.assertEqual(candidates, (malformed,))
+        with self.assertRaises(ContextBudgetError):
+            self._reusable_summary()
+
     def test_duplicate_start_with_other_binding_cannot_hide_outside_candidate_page(self):
         selected, _ = self._publish_summary()
         with self.provider.session() as session, session.transaction():
@@ -367,6 +484,69 @@ class SummaryCandidateContract:
             )
         with self.assertRaises(ContextBudgetError):
             self._reusable_summary()
+
+    def test_candidate_coordinates_preserve_long_unicode_and_null_values(self):
+        from dataclasses import asdict, replace
+
+        selected = self.begin()
+        long_value = "fixture-" + "雪🧭" * 2200 + "-end"
+        target = replace(
+            self.target,
+            provider_id=long_value + "provider",
+            connection_id=long_value + "connection",
+            model_id=long_value + "model",
+            revision=long_value + "revision",
+        )
+        values = dict(
+            conversation_id=self.conversation,
+            model_target=target,
+            compaction_provider_id=long_value + "compactor",
+            compaction_revision=long_value + "configuration",
+            profile_revision=long_value + "profile",
+        )
+        with self.provider.session() as session, session.transaction():
+            original = _operation_start(session, selected)
+            records = []
+            for nullable in (False, True):
+                payload = dict(original.payload) | {
+                    "operation_id": str(uuid4()),
+                    "model_target": asdict(
+                        replace(target, connection_id=None) if nullable else target
+                    ),
+                    "compaction_provider_id": values["compaction_provider_id"],
+                    "compaction_revision": None if nullable else values["compaction_revision"],
+                    "profile_revision": values["profile_revision"],
+                }
+                records.append(
+                    session.events.append(
+                        event_type=CONTEXT_OPERATION_STARTED,
+                        source=original.source,
+                        actor_id="fixture",
+                        payload=payload,
+                    )
+                )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            read = session.conversations.read_context_operation_candidates
+            self.assertEqual(read(**values), (records[0],))
+            self.assertEqual(
+                read(
+                    **(
+                        values
+                        | {
+                            "model_target": replace(target, connection_id=None),
+                            "compaction_revision": None,
+                        }
+                    )
+                ),
+                (records[1],),
+            )
+            self.assertEqual(
+                read(**(values | {"profile_revision": long_value + "profile-other"})), ()
+            )
+            self.assertEqual(
+                read(**(values | {"model_target": replace(target, model_id=long_value + "other")})),
+                (),
+            )
 
     def test_candidate_paging_keeps_older_compatible_coverage(self):
         _, selected = self._publish_summary()
@@ -404,3 +584,13 @@ class SummaryCandidateContract:
         self.assertEqual(len(cursors), 2)
         self.assertIsNone(cursors[0])
         self.assertGreater(cursors[1], 0)
+
+    def _publish_candidate(self, units, derivations=()):
+        self.begin().publish(
+            units,
+            derivations,
+            self.measurement,
+            budget=self.budget,
+            validate_source=lambda session, scope, _: session.require_participants(scope),
+            require_authority=lambda session, **_: None,
+        )

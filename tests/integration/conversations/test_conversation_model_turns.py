@@ -9,6 +9,9 @@ from branespace.app.services.agents.conversations import (
     window_conversation_messages,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.models.model_invocations import (
+    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
+)
 from tests.integration.conversations.fixtures import (
     content_window,
     model_turn_home,
@@ -169,8 +172,90 @@ class SelectedModelTurnContract:
             args += ["--reveal-output"]
         return self.run_cli(args)
 
+    def test_duplicate_canonical_terminal_facts_withhold_output_without_reexecution(self):
+        from json import loads
+
+        from branespace.app.services.agents.conversations.turns import (
+            context_model_turns as service,
+        )
+
+        self.configure_model()
+        created = self.seed()
+        invoke = service.invoke_prepared_model_inference_provider
+
+        def duplicate_terminal(prepared):
+            result = invoke(prepared)
+            with self.provider.session() as session, session.transaction() as scope:
+                session.require_participants(scope)
+                events = session.events.list_events_by_type(
+                    event_types=(MODEL_INVOCATION_COMPLETED_EVENT_TYPE,),
+                    invocation_id=result.request_envelope.invocation_id,
+                )
+                self.assertEqual(len(events), 1)
+                event = events[0]
+                session.events.append(
+                    event_type=event.event_type,
+                    actor_id=event.actor_id,
+                    source=event.source,
+                    payload=event.payload,
+                )
+            return result
+
+        with (
+            patch.object(
+                service, "invoke_prepared_model_inference_provider", side_effect=duplicate_terminal
+            ),
+            patch.object(
+                self, "run_cli", side_effect=lambda args: LocalCliTestCase.run_cli(self, args)
+            ),
+        ):
+            code, output, error = self.model_command(
+                created["conversation_id"], context=True, reveal=True
+            )
+        self.assertEqual(code, 1)
+        result = loads(output)
+        self.assertEqual(result["state"], "failed")
+        self.assertIsNone(result["model_output_message_id"])
+        self.assertIsNone(result["terminal_event_id"])
+        self.assertEqual(result["output_text_blocks"], [])
+        self.assertNotIn("private question", output + error)
+        self.assertEqual(self.calls.read_text(), "called\n")
+        window = window_conversation_messages(
+            home=self.home,
+            storage_provider=self.provider,
+            conversation_id=created["conversation_id"],
+            include_content=True,
+        )
+        self.assertEqual(message_text_blocks(window), ("private seed", "private question"))
+
     def selected_provider(self):
         return self.provider
+
+    def test_missing_grant_denies_both_modes_without_message_or_model_call(self):
+        self.configure_model(grant=False)
+        created = self.seed()
+        for context in (False, True):
+            code, output, error = self.model_command(created["conversation_id"], context=context)
+            self.assertEqual(code, 1)
+            self.assertNotIn("private question", output + error)
+        self.assertFalse(self.calls.exists())
+        window = window_conversation_messages(
+            home=self.home,
+            storage_provider=self.provider,
+            conversation_id=created["conversation_id"],
+            include_content=True,
+        )
+        self.assertEqual(message_text_blocks(window), ("private seed",))
+
+    def test_foreign_conversation_denies_before_context_or_model_dispatch(self):
+        self.configure_model()
+        _, conversation, _ = cli_fixture.SelectedConversationCliContract.foreign_conversation(self)
+        for context in (False, True):
+            code, output, error = self.model_command(conversation, context=context, reveal=True)
+            self.assertEqual(code, 1)
+            self.assertEqual(output, "")
+            self.assertNotIn("foreign private content", error)
+        self.assertFalse(self.calls.exists())
 
     def faulted_command(self, *, fault, context=False):
         from contextlib import contextmanager
@@ -266,8 +351,17 @@ class SelectedModelTurnContract:
             self.assertEqual(window.returned_count, 3 if fault == "output_ack" else 2)
         self.assertEqual(len(writes), 2 if fault == "output_ack" else 1)
 
+    def test_confirmed_input_rollback_prevents_model_dispatch(self):
+        self.faulted_command(fault="rollback")
+
+    def test_lost_input_commit_acknowledgement_prevents_model_dispatch(self):
+        self.faulted_command(fault="input_ack")
+
     def test_lost_output_commit_acknowledgement_never_repeats_model_or_discloses_output(self):
         self.faulted_command(fault="output_ack", context=True)
+
+    def test_terminal_read_failure_preserves_one_model_call_without_output(self):
+        self.faulted_command(fault="terminal_read", context=True)
 
 
 class SQLiteSelectedModelTurnTests(SelectedModelTurnContract, LocalCliTestCase):

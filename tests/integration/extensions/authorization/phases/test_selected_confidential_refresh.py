@@ -110,6 +110,144 @@ class ConfidentialRefreshContract(CallbackRecoveryFixture):
             client.read_secret.assert_called_once_with(SecretRef.parse(self.client_secret_ref))
             self.assert_durable_current(current)
 
+    def test_fixed_receipt_commit_then_revocation_preserves_reservation_before_cancellation(self):
+        from branespace.app.services.governance.authorizations.lifecycle import (
+            refresh,
+            refresh_receipts,
+        )
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
+            ReserveRefresh,
+        )
+
+        with self.client_vault(), self.initial() as (previous, vault):
+            authority = maintenance_scope(
+                binding=previous.binding, approval=self.binding_approval(previous)
+            )
+            adopted, original = [], refresh_receipts._adopt
+
+            def revoke_after_adoption(attempt, command, result):
+                original(attempt, command, result)
+                if type(command) is ReserveRefresh and result.reservation is not None:
+                    adopted.append(attempt._effect)
+                    self._revoke_refresh_grant(authority)
+
+            with (
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
+                patch.object(refresh_receipts, "_adopt", revoke_after_adoption),
+                self.network(()),
+            ):
+                current = self.refresh(previous, vault)
+            self.assertEqual(len(adopted), 1)
+            self.assertEqual(adopted[0].state.stage, "reserved")
+            self.assertEqual(self.sockets, [])
+            self.assertEqual(self.latest_operation(current).state.outcome, "no_effect")
+            self.assertEqual(current.pointer, previous.pointer)
+            self.assert_durable_current(current)
+
+    def test_fixed_receipt_publication_then_denial_does_not_resettle_committed_state(self):
+        from branespace.app.services.governance.authorizations.lifecycle import (
+            refresh,
+            refresh_receipts,
+        )
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
+            PublishRefreshCandidate,
+        )
+
+        with self.client_vault(), self.initial() as (previous, vault):
+            authority = maintenance_scope(
+                binding=previous.binding, approval=self.binding_approval(previous)
+            )
+            published, original = [], refresh_receipts._adopt
+
+            def deny_after_publication(attempt, command, result):
+                original(attempt, command, result)
+                if type(command) is PublishRefreshCandidate:
+                    published.append(result.value)
+                    self._revoke_refresh_grant(authority)
+                    raise refresh.OAuthRefreshUnavailable
+
+            with (
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
+                patch.object(refresh_receipts, "_adopt", deny_after_publication),
+                self.network(
+                    (
+                        dict(
+                            access_token="disposable-receipt-publication",
+                            token_type="Bearer",
+                            expires_in=110,
+                        ),
+                    )
+                ),
+                self.assertRaises(refresh.OAuthRefreshUnavailable),
+            ):
+                self.refresh(previous, vault)
+            self.assertEqual(len(published), 1)
+            self.assertEqual(published[0].lifecycle.state, "ready")
+            self.assertEqual(self.latest_operation(published[0]).state.outcome, "succeeded")
+            self.assertEqual(published[0].pointer_revision, previous.pointer_revision + 1)
+            self.assert_durable_current(published[0])
+
+    def test_fixed_receipt_missing_acknowledgement_never_retries_committed_reservation(self):
+        from branespace.app.services.governance.authorizations.lifecycle import (
+            refresh,
+            refresh_receipts,
+        )
+        from branespace.data_layer.common.authorization_journal.phase.ownership import (
+            LogicalRefreshSession,
+        )
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+        from branespace.kernel.services.connections.oauth._authorization.refresh_commands import (
+            ReadRefreshReceipt,
+        )
+
+        with self.client_vault(), self.initial() as (previous, vault):
+            original, attempts = LogicalRefreshSession.read_oauth_refresh_current, []
+
+            def lose_receipt(owner, request):
+                if type(request) is ReadRefreshReceipt:
+                    attempts.append(request.expected_event)
+                    raise AuthorizationCeremonyUnavailable
+                return original(owner, request)
+
+            with (
+                patch.object(
+                    refresh._RefreshAttempt, "_transition", refresh_receipts.execute_transition
+                ),
+                patch.object(LogicalRefreshSession, "read_oauth_refresh_current", lose_receipt),
+                self.network(()),
+                self.assertRaises(refresh.OAuthRefreshOutcomeUnknown),
+            ):
+                self.refresh(previous, vault)
+            current = self.inspect()
+            self.assertEqual(len(attempts), 1)
+            self.assertEqual(current.lifecycle.state, "refreshing")
+            (effect,) = (
+                e
+                for e in current.effects
+                if e.record.payload["operation_id"] == attempts[0].payload["operation_id"]
+            )
+            self.assertEqual(effect.state.stage, "reserved")
+            self.assertEqual(current.pointer, previous.pointer)
+            self.assertEqual(self.sockets, [])
+            with self.reopen().session(readonly=True) as session, session.read_snapshot():
+                actual = session.authorization_ceremony_store(
+                    require_parents_current=lambda *args: self.fail("Readback attempted authority"),
+                    require_presenter_decision=lambda *args: self.fail(
+                        "Readback attempted authority"
+                    ),
+                    require_coordinator_start=lambda *args: self.fail(
+                        "Readback attempted authority"
+                    ),
+                ).get_current_operation(attempts[0].payload["operation_id"])
+            self.assertIsNotNone(actual)
+            self.assertEqual(actual.pointer, previous.pointer)
+
 
 class SQLiteConfidentialRefreshTests(ConfidentialRefreshContract, unittest.TestCase):
     setUp = selection_fixture.SelectionFixture.sqlite_setup

@@ -3,7 +3,8 @@ from __future__ import annotations
 import io
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import ANY, patch
 
 from branespace.app.cli.main import main
 from branespace.app.services.agents.runs.core import AgentRunInvocationResult
@@ -59,6 +60,41 @@ EXPECTED_PROFILE = MemoryAwareAgentRunProfilePlan(
 
 
 class MemoryAwareCliSurfaceTests(unittest.TestCase):
+    def test_memory_aware_invoke_reads_only_stdin_and_preserves_selector_order(self) -> None:
+        result = agent_run_result(
+            response_envelope=SimpleNamespace(text_outputs=("safe model output",)),
+        )
+
+        with (
+            patch("sys.stdin", io.StringIO(PRIVATE_PROMPT)),
+            patch(
+                "branespace.app.cli.main.invoke_memory_aware_agent_run_in_foreground_from_local_operator",
+                return_value=result,
+            ) as invoke_service,
+        ):
+            code, stdout, stderr = self.run_cli(memory_aware_invoke_args())
+
+        self.assertEqual(code, 0)
+        self.assertEqual(stderr, "")
+        self.assertIn("safe model output", stdout)
+        self.assertNotIn(PRIVATE_PROMPT, stdout)
+        invoke_service.assert_called_once_with(
+            storage_provider=ANY,
+            native_stats_repository=None,
+            memory_native_vector_layouts=None,
+            home=APP_HOME,
+            request_payload={
+                "schema_version": 1,
+                "goal": [{"type": "text", "text": PRIVATE_PROMPT}],
+                "metadata": {},
+            },
+            profile_plan=EXPECTED_PROFILE,
+            agent_provider_id=AGENT_PROVIDER_ID,
+            model_provider_id=MODEL_PROVIDER_ID,
+            model_id=MODEL_ID,
+            plugin_source_roots=(SOURCE_ROOT,),
+        )
+
     def test_memory_aware_invoke_never_echoes_prompt_on_foreground_failure(self) -> None:
         with (
             patch("sys.stdin", io.StringIO(PRIVATE_PROMPT)),
