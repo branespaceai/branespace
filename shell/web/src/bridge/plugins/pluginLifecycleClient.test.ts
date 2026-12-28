@@ -123,15 +123,8 @@ describe("plugin lifecycle trusted route client", () => {
   });
 
   test("echoes the exact catalog identity to the dedicated operation route", async () => {
-    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "1.0.0",
-      state: "enabled",
-      enabled: true,
-      changed: true,
-      runtime_reconciliation: "managed_reconnect",
-    });
+    const post = vi.fn<TrustedRouteClient["post"]>()
+      .mockResolvedValue(enableResponse(true, "managed_reconnect"));
     const operations = createPluginLifecycleOperations(routeClient(post));
 
     const result = await operations.enablePlugin({ plugin: projection() });
@@ -174,20 +167,7 @@ describe("plugin lifecycle trusted route client", () => {
 
   test("retains and binds the exact activation identity", async () => {
     const artifactDigest = `sha256:${"b".repeat(64)}`;
-    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "1.0.0",
-      activated: true,
-      already_activated: false,
-      event_appended: true,
-      manifest_path: "/plugins/example/plugin.json",
-      manifest_digest: DIGEST,
-      runtime_artifact_revision: artifactDigest,
-      failure_code: null,
-      failure_detail: null,
-      runtime_reconciliation: "managed_reconnect",
-    });
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(activationResponse());
     const operations = createPluginLifecycleOperations(routeClient(post));
 
     await expect(
@@ -200,41 +180,13 @@ describe("plugin lifecycle trusted route client", () => {
       runtimeReconciliation: "managed_reconnect",
     });
 
-    post.mockResolvedValueOnce({
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "2.0.0",
-      activated: true,
-      already_activated: false,
-      event_appended: true,
-      manifest_path: "/plugins/example/plugin.json",
-      manifest_digest: DIGEST,
-      runtime_artifact_revision: artifactDigest,
-      failure_code: null,
-      failure_detail: null,
-      runtime_reconciliation: "managed_reconnect",
-    });
-    await expect(
-      operations.activatePlugin({ plugin: projection() }),
-    ).rejects.toThrow("source version is inconsistent");
-
-    post.mockResolvedValueOnce({
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "1.0.0",
-      activated: true,
-      already_activated: false,
-      event_appended: true,
-      manifest_path: "/plugins/example/plugin.json",
-      manifest_digest: `sha256:${"c".repeat(64)}`,
-      runtime_artifact_revision: artifactDigest,
-      failure_code: null,
-      failure_detail: null,
-      runtime_reconciliation: "managed_reconnect",
-    });
-    await expect(
-      operations.activatePlugin({ plugin: projection() }),
-    ).rejects.toThrow("source identity is inconsistent");
+    for (const [mismatch, error] of [
+      [{ version: "2.0.0" }, "source version is inconsistent"],
+      [{ manifest_digest: `sha256:${"c".repeat(64)}` }, "source identity is inconsistent"],
+    ] as const) {
+      post.mockResolvedValueOnce({ ...activationResponse(), ...mismatch });
+      await expect(operations.activatePlugin({ plugin: projection() })).rejects.toThrow(error);
+    }
   });
 
   test("accepts the exact already-activated and failed activation variants", async () => {
@@ -282,16 +234,11 @@ describe("plugin lifecycle trusted route client", () => {
   test.each([
     {
       label: "successful activation with a failure",
-      response: {
-        ...activationResponse(),
-        failure_code: "activation_failed",
-        failure_detail: "Activation failed.",
-      },
+      changes: { failure_code: "activation_failed", failure_detail: "Activation failed." },
     },
     {
       label: "failed activation without a failure",
-      response: {
-        ...activationResponse(),
+      changes: {
         activated: false,
         runtime_artifact_revision: null,
         runtime_reconciliation: "not_required",
@@ -299,28 +246,25 @@ describe("plugin lifecycle trusted route client", () => {
     },
     {
       label: "new activation without its durable event",
-      response: { ...activationResponse(), event_appended: false },
+      changes: { event_appended: false },
     },
     {
       label: "already-active result with a new event",
-      response: {
-        ...activationResponse(),
-        already_activated: true,
-        runtime_reconciliation: "not_required",
-      },
+      changes: { already_activated: true, runtime_reconciliation: "not_required" },
     },
     {
       label: "failed activation with a staged runtime revision",
-      response: {
-        ...activationResponse(),
+      changes: {
         activated: false,
         failure_code: "activation_failed",
         failure_detail: "Activation failed.",
         runtime_reconciliation: "not_required",
       },
     },
-  ])("rejects $label", async ({ response }) => {
-    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(response);
+  ])("rejects $label", async ({ changes }) => {
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
+      ...activationResponse(), ...changes,
+    });
     const operations = createPluginLifecycleOperations(routeClient(post));
 
     await expect(
@@ -343,14 +287,8 @@ describe("plugin lifecycle trusted route client", () => {
 
   test("accepts managed replacement install and rejects reconciliation for a plain install", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "1.0.0",
-      state: "installed",
-      enabled: false,
-      already_installed: false,
+      ...firstInstallResponse(),
       release_replaced: true,
-      runtime_loaded: false,
       runtime_reconciliation: "managed_reconnect",
     });
     const operations = createPluginLifecycleOperations(routeClient(post));
@@ -365,65 +303,30 @@ describe("plugin lifecycle trusted route client", () => {
     });
 
     post.mockResolvedValueOnce({
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "1.0.0",
-      state: "installed",
-      enabled: false,
-      already_installed: false,
-      release_replaced: false,
-      runtime_loaded: false,
+      ...firstInstallResponse(),
       runtime_reconciliation: "managed_reconnect",
     });
     await expect(
       operations.installPlugin({
-        plugin: projection({
-          installed: false,
-          lifecycleVersion: null,
-          lifecycleState: null,
-        }),
+        plugin: uninstalledProjection(),
       }),
     ).rejects.toThrow("reconciliation response is inconsistent");
   });
 
   test("rejects an install response that is enabled or not in installed state", async () => {
-    const response = {
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "1.0.0",
-      state: "enabled",
-      enabled: false,
-      already_installed: false,
-      release_replaced: false,
-      runtime_loaded: false,
-      runtime_reconciliation: "not_required",
-    };
-    const post = vi
-      .fn<TrustedRouteClient["post"]>()
-      .mockResolvedValueOnce(response)
-      .mockResolvedValueOnce({ ...response, state: "installed", enabled: true });
+    const post = vi.fn<TrustedRouteClient["post"]>();
     const operations = createPluginLifecycleOperations(routeClient(post));
 
-    await expect(
-      operations.installPlugin({ plugin: projection() }),
-    ).rejects.toThrow("install response state is invalid");
-    await expect(
-      operations.installPlugin({ plugin: projection() }),
-    ).rejects.toThrow("install response state is invalid");
+    for (const invalid of [{ state: "enabled" }, { enabled: true }]) {
+      post.mockResolvedValueOnce({ ...firstInstallResponse(), ...invalid });
+      await expect(operations.installPlugin({ plugin: projection() }))
+        .rejects.toThrow("install response state is invalid");
+    }
+    expect(post).toHaveBeenCalledTimes(2);
   });
 
   test("binds install disposition to the submitted installed state", async () => {
-    const firstInstall = {
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "1.0.0",
-      state: "installed",
-      enabled: false,
-      already_installed: false,
-      release_replaced: false,
-      runtime_loaded: false,
-      runtime_reconciliation: "not_required",
-    };
+    const firstInstall = firstInstallResponse();
     const post = vi
       .fn<TrustedRouteClient["post"]>()
       .mockResolvedValueOnce(firstInstall)
@@ -434,11 +337,7 @@ describe("plugin lifecycle trusted route client", () => {
       })
       .mockResolvedValueOnce(firstInstall);
     const operations = createPluginLifecycleOperations(routeClient(post));
-    const uninstalled = projection({
-      installed: false,
-      lifecycleVersion: null,
-      lifecycleState: null,
-    });
+    const uninstalled = uninstalledProjection();
 
     await expect(
       operations.installPlugin({ plugin: uninstalled }),
@@ -452,15 +351,8 @@ describe("plugin lifecycle trusted route client", () => {
   });
 
   test("rejects a no-op transition that claims managed reconciliation", async () => {
-    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
-      plugin_id: "ai.branespace.example",
-      name: "Example",
-      version: "1.0.0",
-      state: "enabled",
-      enabled: true,
-      changed: false,
-      runtime_reconciliation: "managed_reconnect",
-    });
+    const post = vi.fn<TrustedRouteClient["post"]>()
+      .mockResolvedValue(enableResponse(false, "managed_reconnect"));
     const operations = createPluginLifecycleOperations(routeClient(post));
 
     await expect(
@@ -473,24 +365,8 @@ describe("plugin lifecycle trusted route client", () => {
   test("binds the changed claim to the submitted lifecycle state", async () => {
     const post = vi
       .fn<TrustedRouteClient["post"]>()
-      .mockResolvedValueOnce({
-        plugin_id: "ai.branespace.example",
-        name: "Example",
-        version: "1.0.0",
-        state: "enabled",
-        enabled: true,
-        changed: false,
-        runtime_reconciliation: "not_required",
-      })
-      .mockResolvedValueOnce({
-        plugin_id: "ai.branespace.example",
-        name: "Example",
-        version: "1.0.0",
-        state: "enabled",
-        enabled: true,
-        changed: false,
-        runtime_reconciliation: "not_required",
-      });
+      .mockResolvedValueOnce(enableResponse(false, "not_required"))
+      .mockResolvedValueOnce(enableResponse(false, "not_required"));
     const operations = createPluginLifecycleOperations(routeClient(post));
 
     await expect(
@@ -503,6 +379,36 @@ describe("plugin lifecycle trusted route client", () => {
     ).resolves.toMatchObject({ alreadyApplied: true });
   });
 });
+
+function enableResponse(changed: boolean, reconciliation: "managed_reconnect" | "not_required") {
+  return {
+    plugin_id: "ai.branespace.example",
+    name: "Example",
+    version: "1.0.0",
+    state: "enabled",
+    enabled: true,
+    changed,
+    runtime_reconciliation: reconciliation,
+  };
+}
+
+function firstInstallResponse() {
+  return {
+    plugin_id: "ai.branespace.example",
+    name: "Example",
+    version: "1.0.0",
+    state: "installed",
+    enabled: false,
+    already_installed: false,
+    release_replaced: false,
+    runtime_loaded: false,
+    runtime_reconciliation: "not_required",
+  };
+}
+
+function uninstalledProjection() {
+  return projection({ installed: false, lifecycleVersion: null, lifecycleState: null });
+}
 
 function preparationResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
