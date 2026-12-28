@@ -19,6 +19,7 @@ from branespace.app.services.governance.local_access.http_command_authority impo
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.app.services.models.context.journal import ContextJournal
+from branespace.app.services.models.context.preparation import PreparedContextRequest
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )
@@ -137,7 +138,30 @@ class SelectedStandardDebuggerContract(SelectedStandardAgentFixture):
                 self.assertEqual(len(links), 1)
 
     def test_http_history_before_and_after_turn_settlement_joins_actual_capture(self):
-        result, model, capture = self.execute_standard()
+        prepare = model_facts.capture_model_input
+        dispatch = PreparedContextRequest.require_dispatch
+        pending = None
+        visible_at_dispatch = []
+
+        def observe(*args, **kwargs):
+            nonlocal pending
+            pending = prepare(*args, **kwargs)
+            return pending
+
+        def check(request, **kwargs):
+            nonlocal pending
+            admitted = dispatch(request, **kwargs)
+            if pending is not None and admitted is True:
+                visible_at_dispatch.append(pending.store.snapshot(pending.move_id) is not None)
+                pending = None
+            return admitted
+
+        with (
+            patch.object(model_facts, "capture_model_input", observe),
+            patch.object(PreparedContextRequest, "require_dispatch", check),
+        ):
+            result, model, capture = self.execute_standard()
+        self.assertEqual(visible_at_dispatch, [False])
         self.assertEqual(result.state, "succeeded", result)
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             history = storage.history.current()
