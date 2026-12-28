@@ -70,8 +70,10 @@ def _terminal_access(
         ),
         patch.object(presenter, "read_durable_challenge", return_value=prepared),
         patch.object(presenter, "access_durable_challenge", return_value=accessed) as access,
+        patch.object(presenter, "apply_presenter_decision") as apply,
+        patch.object(presenter, "_current_utc_timestamp", return_value=ACCESS_AT) as clock,
     ):
-        yield access
+        yield access, apply, clock
 
 
 class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
@@ -359,30 +361,16 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             with self.subTest(origin=origin):
                 packet_bytes, _, _, prepared = _fixture(command_origin=origin)
                 terminal = _FakeTerminal(packet_bytes=packet_bytes)
-                with (
-                    _terminal_access(terminal, prepared, prepared),
-                    patch.object(
-                        presenter,
-                        "_current_utc_timestamp",
-                        side_effect=(ACCESS_AT, DECIDED_AT),
-                    ),
-                    patch.object(
-                        presenter,
-                        "apply_presenter_decision",
-                        return_value=_decision_result(
-                            state=ComputerChallengePresenterDecisionState.APPROVED,
-                            expected=prepared,
-                            presenter_approved=True,
-                            transitioned_at=DECIDED_AT,
-                        ),
-                    ),
-                ):
-                    state = _present()
-
-                self.assertIs(
-                    state,
-                    LocalComputerExecutionPresenterState.APPROVED,
-                )
+                with _terminal_access(terminal, prepared, prepared) as (_, apply, clock):
+                    clock.side_effect = (ACCESS_AT, DECIDED_AT)
+                    apply.return_value = _decision_result(
+                        state=ComputerChallengePresenterDecisionState.APPROVED,
+                        expected=prepared,
+                        presenter_approved=True,
+                        transitioned_at=DECIDED_AT,
+                    )
+                    self.assertIs(_present(), LocalComputerExecutionPresenterState.APPROVED)
+                    apply.assert_called_once()
 
     def test_packet_mac_or_access_snapshot_drift_denies_before_display_or_decision(
         self,
@@ -408,24 +396,15 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             terminal = _FakeTerminal(packet_bytes=presented_packet)
             with (
                 self.subTest(packet=presented_packet[:40]),
-                _terminal_access(terminal, immutable, accessed) as access,
-                patch.object(presenter, "apply_presenter_decision") as apply,
-                patch.object(
-                    presenter,
-                    "_current_utc_timestamp",
-                    return_value=ACCESS_AT,
-                ),
+                _terminal_access(terminal, immutable, accessed) as (access, apply, _),
             ):
-                state = _present()
-
-            self.assertIs(
-                state,
-                LocalComputerExecutionPresenterState.APPROVAL_DENIED,
-            )
-            self.assertIsNone(terminal.display_bytes)
-            apply.assert_not_called()
-            if presented_packet != packet_bytes:
-                access.assert_not_called()
+                self.assertIs(_present(), LocalComputerExecutionPresenterState.APPROVAL_DENIED)
+                self.assertIsNone(terminal.display_bytes)
+                apply.assert_not_called()
+                if presented_packet != packet_bytes:
+                    access.assert_not_called()
+                else:
+                    access.assert_called_once()
 
     def test_access_expiry_and_nonprepared_state_never_display(self) -> None:
         packet_bytes, _, _, prepared = _fixture()
@@ -445,67 +424,40 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             terminal = _FakeTerminal(packet_bytes=packet_bytes)
             with (
                 self.subTest(state=accessed.state),
-                _terminal_access(terminal, prepared, accessed),
-                patch.object(
-                    presenter,
-                    "_current_utc_timestamp",
-                    return_value=ACCESS_AT,
-                ),
-                patch.object(presenter, "apply_presenter_decision") as apply,
+                _terminal_access(terminal, prepared, accessed) as (access, apply, _),
             ):
-                state = _present()
-
-            self.assertIs(state, expected_state)
-            self.assertIsNone(terminal.display_bytes)
-            apply.assert_not_called()
+                self.assertIs(_present(), expected_state)
+                self.assertIsNone(terminal.display_bytes)
+                access.assert_called_once()
+                apply.assert_not_called()
 
     def test_terminal_failures_never_apply_a_presenter_decision(self) -> None:
         packet_bytes, _, _, prepared = _fixture()
-        cases = (
+        for error, expected in (
             (
-                ComputerExecutionControllingTerminalInputError(),
-                None,
+                ComputerExecutionControllingTerminalInputError,
                 LocalComputerExecutionPresenterState.APPROVAL_DENIED,
             ),
             (
-                None,
-                ComputerExecutionControllingTerminalInputError(),
-                LocalComputerExecutionPresenterState.APPROVAL_DENIED,
-            ),
-            (
-                ComputerExecutionControllingTerminalUnavailableError(),
-                None,
+                ComputerExecutionControllingTerminalUnavailableError,
                 LocalComputerExecutionPresenterState.UNAVAILABLE,
             ),
-            (
-                None,
-                ComputerExecutionControllingTerminalUnavailableError(),
-                LocalComputerExecutionPresenterState.UNAVAILABLE,
-            ),
-        )
-        for read_error, present_error, expected_state in cases:
-            terminal = _FakeTerminal(
-                packet_bytes=packet_bytes,
-                read_error=read_error,
-                present_error=present_error,
-            )
-            with (
-                self.subTest(
-                    read_error=type(read_error).__name__,
-                    present_error=type(present_error).__name__,
-                ),
-                _terminal_access(terminal, prepared, prepared),
-                patch.object(
-                    presenter,
-                    "_current_utc_timestamp",
-                    return_value=ACCESS_AT,
-                ),
-                patch.object(presenter, "apply_presenter_decision") as apply,
-            ):
-                state = _present()
-
-            self.assertIs(state, expected_state)
-            apply.assert_not_called()
+        ):
+            for read_error, present_error in ((error(), None), (None, error())):
+                terminal = _FakeTerminal(
+                    packet_bytes=packet_bytes,
+                    read_error=read_error,
+                    present_error=present_error,
+                )
+                with (
+                    self.subTest(
+                        read_error=type(read_error).__name__,
+                        present_error=type(present_error).__name__,
+                    ),
+                    _terminal_access(terminal, prepared, prepared) as (_, apply, _),
+                ):
+                    self.assertIs(_present(), expected)
+                    apply.assert_not_called()
 
     def test_terminal_open_failure_and_invalid_home_stop_before_packet_or_durability(
         self,
@@ -564,77 +516,26 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             packet_bytes=packet_bytes,
             close_error=ComputerExecutionControllingTerminalUnavailableError(),
         )
-        with (
-            patch.object(
-                presenter,
-                "open_local_computer_execution_controlling_terminal",
-                side_effect=_open_fake_terminal(terminal),
-            ),
-            patch.object(
-                presenter,
-                "read_durable_challenge",
-                return_value=prepared,
-            ),
-            patch.object(
-                presenter,
-                "access_durable_challenge",
-                side_effect=ComputerExecutionPersistenceOutcomeUnknownError(quarantine_hint=None),
-            ),
-            patch.object(
-                presenter,
-                "_current_utc_timestamp",
-                return_value=ACCESS_AT,
-            ),
-            patch.object(presenter, "apply_presenter_decision") as apply,
-        ):
-            state = _present()
-
-        self.assertIs(
-            state,
-            LocalComputerExecutionPresenterState.OUTCOME_UNKNOWN,
-        )
-        self.assertTrue(terminal.closed)
-        apply.assert_not_called()
+        with _terminal_access(terminal, prepared, prepared) as (access, apply, _):
+            access.side_effect = ComputerExecutionPersistenceOutcomeUnknownError(
+                quarantine_hint=None
+            )
+            self.assertIs(_present(), LocalComputerExecutionPresenterState.OUTCOME_UNKNOWN)
+            self.assertTrue(terminal.closed)
+            access.assert_called_once()
+            apply.assert_not_called()
 
     def test_persistence_results_have_one_finite_non_sensitive_mapping(self) -> None:
         _, _, _, prepared = _fixture()
+        saved = ComputerChallengePresenterDecisionState
+        shown = LocalComputerExecutionPresenterState
         cases = (
-            (
-                ComputerChallengePresenterDecisionState.APPROVED,
-                True,
-                DECIDED_AT,
-                LocalComputerExecutionPresenterState.APPROVED,
-            ),
-            (
-                ComputerChallengePresenterDecisionState.PRESENTER_DENIED,
-                False,
-                DECIDED_AT,
-                LocalComputerExecutionPresenterState.PRESENTER_DENIED,
-            ),
-            (
-                ComputerChallengePresenterDecisionState.EXPIRED,
-                True,
-                EXPIRES_AT,
-                LocalComputerExecutionPresenterState.CHALLENGE_EXPIRED,
-            ),
-            (
-                ComputerChallengePresenterDecisionState.MISSING,
-                True,
-                DECIDED_AT,
-                LocalComputerExecutionPresenterState.APPROVAL_DENIED,
-            ),
-            (
-                ComputerChallengePresenterDecisionState.NOT_PREPARED,
-                True,
-                DECIDED_AT,
-                LocalComputerExecutionPresenterState.APPROVAL_DENIED,
-            ),
-            (
-                ComputerChallengePresenterDecisionState.CAS_LOST,
-                True,
-                DECIDED_AT,
-                LocalComputerExecutionPresenterState.APPROVAL_DENIED,
-            ),
+            (saved.APPROVED, True, DECIDED_AT, shown.APPROVED),
+            (saved.PRESENTER_DENIED, False, DECIDED_AT, shown.PRESENTER_DENIED),
+            (saved.EXPIRED, True, EXPIRES_AT, shown.CHALLENGE_EXPIRED),
+            (saved.MISSING, True, DECIDED_AT, shown.APPROVAL_DENIED),
+            (saved.NOT_PREPARED, True, DECIDED_AT, shown.APPROVAL_DENIED),
+            (saved.CAS_LOST, True, DECIDED_AT, shown.APPROVAL_DENIED),
         )
         for persisted, approved, transitioned_at, presented in cases:
             decision = _decision_result(
@@ -743,75 +644,34 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
 
     def test_persistence_failure_and_uncertainty_are_not_misreported(self) -> None:
         packet_bytes, _, _, prepared = _fixture()
-        cases = (
-            (
-                "access_durable_challenge",
-                ComputerExecutionPersistenceUnavailableError(),
-                LocalComputerExecutionPresenterState.UNAVAILABLE,
-            ),
-            (
-                "access_durable_challenge",
-                ComputerExecutionPersistenceOutcomeUnknownError(quarantine_hint=None),
-                LocalComputerExecutionPresenterState.OUTCOME_UNKNOWN,
-            ),
-            (
-                "apply_presenter_decision",
-                ComputerExecutionPersistenceUnavailableError(),
-                LocalComputerExecutionPresenterState.UNAVAILABLE,
-            ),
-            (
-                "apply_presenter_decision",
-                ComputerExecutionPersistenceOutcomeUnknownError(quarantine_hint=None),
-                LocalComputerExecutionPresenterState.OUTCOME_UNKNOWN,
-            ),
-        )
-        for target, error, expected_state in cases:
-            terminal = _FakeTerminal(packet_bytes=packet_bytes)
-            patches = {
-                "open_local_computer_execution_controlling_terminal": (
-                    _open_fake_terminal(terminal)
+        for target in ("access_durable_challenge", "apply_presenter_decision"):
+            for error, expected in (
+                (
+                    ComputerExecutionPersistenceUnavailableError(),
+                    LocalComputerExecutionPresenterState.UNAVAILABLE,
                 ),
-                "read_durable_challenge": lambda **kwargs: prepared,
-                "access_durable_challenge": lambda **kwargs: prepared,
-                "apply_presenter_decision": lambda **kwargs: _decision_result(
-                    state=ComputerChallengePresenterDecisionState.APPROVED,
-                    expected=kwargs["expected"],
-                    presenter_approved=kwargs["presenter_approved"],
-                    transitioned_at=kwargs["transitioned_at"],
+                (
+                    ComputerExecutionPersistenceOutcomeUnknownError(quarantine_hint=None),
+                    LocalComputerExecutionPresenterState.OUTCOME_UNKNOWN,
                 ),
-                "_current_utc_timestamp": lambda: ACCESS_AT,
-            }
-            patches[target] = Mock(side_effect=error)
-            with self.subTest(target=target):
+            ):
+                terminal = _FakeTerminal(packet_bytes=packet_bytes)
                 with (
-                    patch.object(
-                        presenter,
-                        "open_local_computer_execution_controlling_terminal",
-                        side_effect=patches["open_local_computer_execution_controlling_terminal"],
-                    ),
-                    patch.object(
-                        presenter,
-                        "read_durable_challenge",
-                        side_effect=patches["read_durable_challenge"],
-                    ),
-                    patch.object(
-                        presenter,
-                        "access_durable_challenge",
-                        side_effect=patches["access_durable_challenge"],
-                    ),
-                    patch.object(
-                        presenter,
-                        "apply_presenter_decision",
-                        side_effect=patches["apply_presenter_decision"],
-                    ),
-                    patch.object(
-                        presenter,
-                        "_current_utc_timestamp",
-                        side_effect=patches["_current_utc_timestamp"],
-                    ),
+                    self.subTest(target=target, error=type(error).__name__),
+                    _terminal_access(terminal, prepared, prepared) as (access, apply, _),
                 ):
-                    state = _present()
-                self.assertIs(state, expected_state)
+                    if target == "access_durable_challenge":
+                        access.side_effect = error
+                    else:
+                        apply.side_effect = error
+                    self.assertIs(_present(), expected)
+                    access.assert_called_once()
+                    if target == "access_durable_challenge":
+                        apply.assert_not_called()
+                        self.assertIsNone(terminal.display_bytes)
+                    else:
+                        apply.assert_called_once()
+                    self.assertTrue(terminal.closed)
 
 
 if __name__ == "__main__":
