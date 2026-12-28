@@ -212,6 +212,7 @@ def archive_entries(objects):
                 ["TABLE DATA", "<core>", table],
                 ["CONSTRAINT", "<core>", table, table + "_p"],
                 ["FK CONSTRAINT", "<core>", table, table + "_f"],
+                ["TRIGGER", "<core>", table, "core_storage_changed"],
             ]
         )
         if obj["family"] == "message":
