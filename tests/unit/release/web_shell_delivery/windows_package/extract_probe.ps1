@@ -262,6 +262,25 @@ try {
         [IO.Directory]::Exists($commandApp+'.branespace-worker.'+$busyId) -or
         [IO.File]::Exists((Join-Path $commandRoot '.Branespace.branespace-update-pending'))) {throw 'Busy inventory changed the installation.'}
     Installer 'repair-installed-without-reservation' (@('repair',$commandApp,$commandId)+$coordinates) 75 'phase=inventory. The installer could not confirm the expected pending-update state.'
+    # Match the interactive launcher's inherited read lease, without starting a GUI.
+    $launcher=Join-Path $commandApp 'bin\Branespace.exe'
+    $launcherId=[guid]::NewGuid().ToString()
+    $reader=[IO.File]::OpenRead($launcher)
+    try {
+        $busy="Branespace installation did not complete: request=$launcherId phase=launcher-busy. Close the Branespace Launcher and open Setup again. No update was reserved."
+        Installer 'busy-launcher' (@('update',$commandApp,$launcherId)+$coordinates) 75 $busy
+        if ([IO.File]::ReadAllText((Join-Path $work 'busy-launcher.log')).TrimEnd() -cne $busy) {throw 'Unexpected launcher refusal.'}
+    } finally {$reader.Dispose()}
+    $missingId=[guid]::NewGuid().ToString()
+    [IO.File]::Move($launcher,$launcher+'.saved')
+    try {
+        Installer 'missing-launcher' (@('update',$commandApp,$missingId)+$coordinates) 75 'phase=launcher-check.'
+    } finally {[IO.File]::Move($launcher+'.saved',$launcher)}
+    foreach ($refused in @($launcherId,$missingId)) {
+        if ([IO.Directory]::Exists($commandApp+'.branespace-worker.'+$refused) -or
+            [IO.File]::Exists((Join-Path $commandRoot '.Branespace.branespace-update-pending')) -or
+            [IO.File]::ReadAllText($commandReceipt,$utf8) -cne $commandIntent) {throw 'Launcher check changed the installation.'}
+    }
     $commandNext=[guid]::NewGuid().ToString()
     Installer 'empty-inventory-update-command' (@('update',$commandApp,$commandNext)+$coordinates) 0 'update-complete'
     if (-not [IO.File]::Exists($commandApp+'.branespace-completed.'+$commandNext) -or

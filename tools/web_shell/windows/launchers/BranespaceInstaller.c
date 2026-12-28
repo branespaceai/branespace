@@ -119,6 +119,37 @@ static const char *inventory_failure(int status) {
     }
 }
 
+/* The launcher is interactive. Unlike the service, it has no coordinated stop.
+ * Probe for its read lease without write/delete access or a durable reservation.
+ * A later start is still caught by the normal one-shot image claim after stop. */
+static int check_launcher(const wchar_t *application) {
+    struct bw_principals identities = {0};
+    struct bw_namespace space = {0};
+    wchar_t path[PATH_CAPACITY];
+    HANDLE bin = INVALID_HANDLE_VALUE, image = INVALID_HANDLE_VALUE;
+    int result = BRANESPACE_GUARD_INVALID;
+    if (!bw_principals(&identities) || !bw_namespace_open(application, &identities, &space, 0) ||
+        FAILED(StringCchPrintfW(path, PATH_CAPACITY, L"%s\\bin", space.application))) goto done;
+    bin = bw_open_path(path, 1);
+    if (bin == INVALID_HANDLE_VALUE || bw_access_profile(bin, &identities, 2, 1) != 2 ||
+        FAILED(StringCchCatW(path, PATH_CAPACITY, L"\\Branespace.exe"))) goto done;
+    image = bw_guard_open(path, GENERIC_READ, 0, OPEN_EXISTING, NULL);
+    if (image == INVALID_HANDLE_VALUE) {
+        DWORD error = GetLastError();
+        if (error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION) result = BRANESPACE_GUARD_BUSY;
+    } else {
+        LARGE_INTEGER size;
+        if (bw_facts(image, 0) && bw_access_profile(image, &identities, 2, 0) == 2 &&
+            GetFileSizeEx(image, &size) && size.QuadPart > 0) result = BRANESPACE_GUARD_OK;
+    }
+done:
+    if (image != INVALID_HANDLE_VALUE && !CloseHandle(image)) result = BRANESPACE_GUARD_INVALID;
+    if (bin != INVALID_HANDLE_VALUE && !CloseHandle(bin)) result = BRANESPACE_GUARD_INVALID;
+    if (!bw_namespace_close(&space)) result = BRANESPACE_GUARD_INVALID;
+    bw_free_principals(&identities);
+    return result;
+}
+
 static int remove_application(const wchar_t *application, const wchar_t *operation) {
     char id[37];
     BwConsumerSnapshot *inventory = NULL;
@@ -170,6 +201,7 @@ int wmain(int count, wchar_t **args) {
     BwOwnerGroup *group = NULL;
     int result = 75;
     int inventory_status;
+    int launcher = BRANESPACE_GUARD_OK;
     const char *phase = "initial-installation";
     const char *detail = NULL;
     char transport[37];
@@ -186,6 +218,13 @@ int wmain(int count, wchar_t **args) {
     if (inventory_status != BW_CONSUMERS_OK) {
         detail = inventory_failure(inventory_status);
         goto done;
+    }
+    if (!request.repair) {
+        launcher = check_launcher(application);
+        if (launcher != BRANESPACE_GUARD_OK) {
+            phase = launcher == BRANESPACE_GUARD_BUSY ? "launcher-busy" : "launcher-check";
+            goto done;
+        }
     }
     phase = "candidate";
     if (FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.branespace-worker.%hs", application, transport)) ||
@@ -228,7 +267,10 @@ done:
     if (result) {
         fprintf(stderr, "Branespace installation did not complete: request=%s phase=%s.", request.id, phase);
         if (detail) fprintf(stderr, " %s", detail);
-        fputs(" Retain the installer payload and application files for inspection; do not retry an uncertain operation.\n", stderr);
+        if (launcher == BRANESPACE_GUARD_BUSY)
+            fputs(" Close the Branespace Launcher and open Setup again. No update was reserved.\n", stderr);
+        else
+            fputs(" Retain the installer payload and application files for inspection; do not retry an uncertain operation.\n", stderr);
     }
     return result;
 }
