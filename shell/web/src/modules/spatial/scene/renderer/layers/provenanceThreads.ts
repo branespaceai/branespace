@@ -13,6 +13,7 @@ import {
   additiveLineMaterial,
   createBillboard,
   createRadialFalloffTexture,
+  disposeLayer,
   glowMaterial,
   toolSlots,
   ARC_SEGMENTS,
@@ -313,9 +314,7 @@ export function createSpatialProvenanceThreads(scene: THREE.Scene) {
   }
 
   function dispose(): void {
-    let cleanupFailed = false;
-    let cleanupError: unknown;
-    for (const cleanup of [
+    disposeLayer([
       () => root.removeFromParent(),
       () => lineGeometry.dispose(),
       () => lineMaterial.dispose(),
@@ -324,17 +323,7 @@ export function createSpatialProvenanceThreads(scene: THREE.Scene) {
       () => completedBeadMaterial.dispose(),
       () => failedBeadMaterial.dispose(),
       () => glowTexture.dispose(),
-    ]) {
-      try {
-        cleanup();
-      } catch (error) {
-        if (!cleanupFailed) {
-          cleanupFailed = true;
-          cleanupError = error;
-        }
-      }
-    }
-    if (cleanupFailed) throw cleanupError;
+    ]);
   }
 
   return {

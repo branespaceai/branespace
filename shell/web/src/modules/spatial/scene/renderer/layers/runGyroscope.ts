@@ -14,6 +14,7 @@ import {
   additiveLineMaterial,
   createBillboard,
   createRadialFalloffTexture,
+  disposeLayer,
   createTickRingGeometry,
   createUnitCircleGeometry,
   formatElapsed,
@@ -470,9 +471,7 @@ export function createSpatialRunGyroscopes(scene: THREE.Scene) {
   }
 
   function dispose(): void {
-    let cleanupFailed = false;
-    let cleanupError: unknown;
-    for (const cleanup of [
+    disposeLayer([
       () => {
         for (const record of records.values()) {
           record.group.removeFromParent();
@@ -502,17 +501,7 @@ export function createSpatialRunGyroscopes(scene: THREE.Scene) {
       () => completedBeadMaterial.dispose(),
       () => failedBeadMaterial.dispose(),
       () => glowTexture.dispose(),
-    ]) {
-      try {
-        cleanup();
-      } catch (error) {
-        if (!cleanupFailed) {
-          cleanupFailed = true;
-          cleanupError = error;
-        }
-      }
-    }
-    if (cleanupFailed) throw cleanupError;
+    ]);
   }
 
   return { sync, setMode, setPalette, update, dispose };

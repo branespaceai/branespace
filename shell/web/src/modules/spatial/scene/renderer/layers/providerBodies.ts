@@ -15,6 +15,7 @@ import {
   HOT_LIGHT,
   createBillboard,
   createRadialFalloffTexture,
+  disposeLayer,
   glowMaterial,
   additiveLineMaterial,
 } from "./sceneGeometry";
@@ -411,9 +412,7 @@ export function createSpatialProviderBodies(scene: THREE.Scene) {
   }
 
   function dispose(): void {
-    let cleanupFailed = false;
-    let cleanupError: unknown;
-    for (const cleanup of [
+    disposeLayer([
       ...[...records.values()].map((record) => () => disposeRecord(record)),
       () => records.clear(),
       () => root.removeFromParent(),
@@ -427,17 +426,7 @@ export function createSpatialProviderBodies(scene: THREE.Scene) {
       () => tetherMaterial.dispose(),
       () => pulseMaterial.dispose(),
       () => glowTexture.dispose(),
-    ]) {
-      try {
-        cleanup();
-      } catch (error) {
-        if (!cleanupFailed) {
-          cleanupFailed = true;
-          cleanupError = error;
-        }
-      }
-    }
-    if (cleanupFailed) throw cleanupError;
+    ]);
   }
 
   void scratch;

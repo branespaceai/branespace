@@ -182,6 +182,23 @@ export function createUnitCircleGeometry(segments: number): THREE.BufferGeometry
   );
 }
 
+/** Attempt every layer cleanup in order, even when the first thrown value is undefined. */
+export function disposeLayer(cleanups: readonly (() => void)[]): void {
+  let failed = false;
+  let firstError: unknown;
+  for (const cleanup of cleanups) {
+    try {
+      cleanup();
+    } catch (error) {
+      if (!failed) {
+        failed = true;
+        firstError = error;
+      }
+    }
+  }
+  if (failed) throw firstError;
+}
+
 export function additiveLineMaterial(
   opacity: number,
   depthTest = true,

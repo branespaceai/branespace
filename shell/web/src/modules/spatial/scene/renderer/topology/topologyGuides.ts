@@ -17,6 +17,7 @@ import {
   additiveMeshMaterial as discMaterial,
   createBillboard as billboard,
   createRadialFalloffTexture,
+  disposeLayer,
   createUnitCircleGeometry,
   glowMaterial,
 } from "../layers/sceneGeometry";
@@ -429,9 +430,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene, routeLayer?: THR
   }
 
   function dispose(): void {
-    let cleanupFailed = false;
-    let cleanupError: unknown;
-    for (const cleanup of [
+    disposeLayer([
       ...hoverRoute.cleanup,
       ...selectedRoute.cleanup,
       () => topologyGuideGroup.removeFromParent(),
@@ -457,17 +456,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene, routeLayer?: THR
       () => clusterDiscSelectedMaterial.dispose(),
       () => glowTexture.dispose(),
       () => dotTexture.dispose(),
-    ]) {
-      try {
-        cleanup();
-      } catch (error) {
-        if (!cleanupFailed) {
-          cleanupFailed = true;
-          cleanupError = error;
-        }
-      }
-    }
-    if (cleanupFailed) throw cleanupError;
+    ]);
   }
 
   return { setPalette, updateLayout, setRoutes, updateConnector, update, dispose };
