@@ -158,6 +158,9 @@ class HttpStatusSurfaceTests(unittest.TestCase):
         self.assertIsInstance(app.state.services, HttpServices)
         self.assertEqual(startup.http_services_locals, [])
 
+    def _assert_pass(self, body: dict, name: str, detail: str) -> None:
+        self.assertIn({"name": name, "state": "pass", "detail": detail}, body["checks"])
+
     def test_server_status_endpoint_is_healthy_after_init(self) -> None:
         from branespace.app.server.application.main import create_server_app
 
@@ -169,25 +172,11 @@ class HttpStatusSurfaceTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             body = response.json()
             self.assertTrue(body["healthy"])
-            self.assertIn(
-                {"name": "database", "state": "pass", "detail": "selected store reachable"},
-                body["checks"],
-            )
-            self.assertIn(
-                {"name": "brane registry", "state": "pass", "detail": "selected graph readable"},
-                body["checks"],
-            )
-            self.assertIn(
-                {"name": "permission grants", "state": "pass", "detail": "0 active grants"},
-                body["checks"],
-            )
-            self.assertIn(
-                {
-                    "name": "source plugin manifests",
-                    "state": "pass",
-                    "detail": "0 discovered, 0 invalid, 0 conflicts",
-                },
-                body["checks"],
+            self._assert_pass(body, "database", "selected store reachable")
+            self._assert_pass(body, "brane registry", "selected graph readable")
+            self._assert_pass(body, "permission grants", "0 active grants")
+            self._assert_pass(
+                body, "source plugin manifests", "0 discovered, 0 invalid, 0 conflicts"
             )
 
     def assert_storage_unavailable(self, app_home: Path) -> None:
@@ -245,38 +234,12 @@ class HttpStatusSurfaceTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             body = response.json()
             self.assertTrue(body["healthy"])
-            self.assertIn(
-                {
-                    "name": "source plugin manifests",
-                    "state": "pass",
-                    "detail": "1 discovered, 0 invalid, 0 conflicts",
-                },
-                body["checks"],
+            self._assert_pass(
+                body, "source plugin manifests", "1 discovered, 0 invalid, 0 conflicts"
             )
-            self.assertIn(
-                {
-                    "name": "declared capabilities",
-                    "state": "pass",
-                    "detail": "1 declared (1 provides, 0 requires)",
-                },
-                body["checks"],
-            )
-            self.assertIn(
-                {
-                    "name": "declared settings schemas",
-                    "state": "pass",
-                    "detail": "1 declared",
-                },
-                body["checks"],
-            )
-            self.assertIn(
-                {
-                    "name": "active capability providers",
-                    "state": "pass",
-                    "detail": "0 active providers",
-                },
-                body["checks"],
-            )
+            self._assert_pass(body, "declared capabilities", "1 declared (1 provides, 0 requires)")
+            self._assert_pass(body, "declared settings schemas", "1 declared")
+            self._assert_pass(body, "active capability providers", "0 active providers")
 
     def test_server_status_endpoint_reports_runtime_loading_snapshot(self) -> None:
         from branespace.app.server.application.main import create_server_app
@@ -345,29 +308,19 @@ class HttpStatusSurfaceTests(unittest.TestCase):
             body = first_response.json()
             self.assertEqual(second_response.status_code, 200)
             self.assertEqual(runtime_register_count(runtime_marker), 1)
-            self.assertIn(
-                {
-                    "name": "runtime-loaded plugins",
-                    "state": "pass",
-                    "detail": (
-                        "1 loaded, "
-                        "0 skipped not activated, "
-                        "0 skipped no runtime entrypoint, "
-                        "0 failed import, "
-                        "0 failed entrypoint, "
-                        "0 failed provider validation"
-                    ),
-                },
-                body["checks"],
+            self._assert_pass(
+                body,
+                "runtime-loaded plugins",
+                (
+                    "1 loaded, "
+                    "0 skipped not activated, "
+                    "0 skipped no runtime entrypoint, "
+                    "0 failed import, "
+                    "0 failed entrypoint, "
+                    "0 failed provider validation"
+                ),
             )
-            self.assertIn(
-                {
-                    "name": "active capability providers",
-                    "state": "pass",
-                    "detail": "1 active provider",
-                },
-                body["checks"],
-            )
+            self._assert_pass(body, "active capability providers", "1 active provider")
 
     def test_server_rejects_missing_home_without_creating_data(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
