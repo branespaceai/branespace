@@ -78,7 +78,9 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         )
         return self.enterContext(closing(TestClient(app)))
 
-    def _rejected_handoff(self, state: str, reason: str, code: str = "handoff-secret"):
+    def _assert_rejected_handoff(
+        self, state: str, reason: str, status: int, detail: str, code: str = "handoff-secret"
+    ) -> None:
         projection = ShellAuthorityHandoffProjection(
             result_state=state,
             result_reason=(
@@ -87,7 +89,13 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             ),
         )
         command = StubShellAuthorityHandoffCommand(projection)
-        return _post_handoff(self._stub_client(shell_authority_handoff_command=command), code)
+        response = _post_handoff(self._stub_client(shell_authority_handoff_command=command), code)
+        self.assertEqual(response.status_code, status)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(response.json(), {"detail": detail})
+        self.assertNotIn(code, response.text)
+        self.assertNotIn("local-secret", response.text)
+        self.assertNotIn("app_home:/secret", response.text)
 
     def test_route_returns_bounded_success_projection(self) -> None:
         command = _redeemed_command()
@@ -106,37 +114,17 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("handoff-secret", response.text)
 
     def test_invalid_handoff_projection_maps_to_401_without_secret_echo(self) -> None:
-        response = self._rejected_handoff("invalid", "rejected", "wrong-secret")
-
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(response.json(), {"detail": "Shell authority handoff was rejected."})
-        self.assertNotIn("wrong-secret", response.text)
-        self.assertNotIn("local-secret", response.text)
-        self.assertNotIn("app_home:/secret", response.text)
+        self._assert_rejected_handoff(
+            "invalid", "rejected", 401, "Shell authority handoff was rejected.", code="wrong-secret"
+        )
 
     def test_expired_handoff_projection_maps_to_410_without_secret_echo(self) -> None:
-        response = self._rejected_handoff("expired", "expired")
-
-        self.assertEqual(response.status_code, 410)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(response.json(), {"detail": "Shell authority handoff expired."})
-        self.assertNotIn("handoff-secret", response.text)
-        self.assertNotIn("local-secret", response.text)
-        self.assertNotIn("app_home:/secret", response.text)
+        self._assert_rejected_handoff("expired", "expired", 410, "Shell authority handoff expired.")
 
     def test_consumed_handoff_projection_maps_to_410_without_token_echo(self) -> None:
-        response = self._rejected_handoff("consumed", "consumed")
-
-        self.assertEqual(response.status_code, 410)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            response.json(),
-            {"detail": "Shell authority handoff was already consumed."},
+        self._assert_rejected_handoff(
+            "consumed", "consumed", 410, "Shell authority handoff was already consumed."
         )
-        self.assertNotIn("handoff-secret", response.text)
-        self.assertNotIn("local-secret", response.text)
-        self.assertNotIn("app_home:/secret", response.text)
 
     def test_authority_token_in_request_body_is_not_accepted(self) -> None:
         command = _redeemed_command()
@@ -181,24 +169,21 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         ):
             recursive_parser_failure = _post_handoff(client)
 
-        self.assertEqual(malformed.status_code, 400)
-        self.assertEqual(malformed.headers["cache-control"], "no-store")
-        self.assertEqual(invalid_shape.status_code, 400)
-        self.assertEqual(invalid_shape.headers["cache-control"], "no-store")
-        self.assertEqual(oversized.status_code, 413)
-        self.assertEqual(oversized.headers["cache-control"], "no-store")
+        for case, response, status in (
+            ("malformed", malformed, 400),
+            ("invalid_shape", invalid_shape, 400),
+            ("oversized", oversized, 413),
+            ("deeply_nested", deeply_nested, 400),
+            ("recursive_parser_failure", recursive_parser_failure, 400),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(
             oversized.json(),
             {"detail": "Shell authority handoff body is too large."},
         )
-        self.assertEqual(deeply_nested.status_code, 400)
-        self.assertEqual(deeply_nested.headers["cache-control"], "no-store")
         self.assertLess(len(deeply_nested.content), 512)
-        self.assertEqual(recursive_parser_failure.status_code, 400)
-        self.assertEqual(
-            recursive_parser_failure.headers["cache-control"],
-            "no-store",
-        )
         self.assertEqual(
             recursive_parser_failure.json(),
             {"detail": "Malformed JSON request body."},
@@ -382,61 +367,26 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotIn("handoff-secret", message)
         self.assertNotIn("local-secret", message)
 
+    def _assert_launch(self, base: str, fragment: str = "") -> None:
+        shell_url = base + fragment
+        with self.subTest(shell_url=shell_url):
+            launch_url = shell_authority_handoff_launch_url(
+                shell_url=shell_url, handoff_code="handoff-secret"
+            )
+            self.assertEqual(launch_url, base + "#branespace_handoff=handoff-secret")
+            self.assertNotIn("local-secret", launch_url)
+
     def test_shell_launch_url_preserves_path_and_query_while_replacing_fragment(
         self,
     ) -> None:
-        cases = (
-            (
-                "http://127.0.0.1:5173/#old",
-                "http://127.0.0.1:5173/#branespace_handoff=handoff-secret",
-            ),
-            (
-                "http://127.0.0.1:5173?dev=1#old",
-                "http://127.0.0.1:5173?dev=1#branespace_handoff=handoff-secret",
-            ),
-            (
-                "http://127.0.0.1:5173/shell/index.html?dev=1&mode=test#old",
-                (
-                    "http://127.0.0.1:5173/shell/index.html?dev=1&mode=test"
-                    "#branespace_handoff=handoff-secret"
-                ),
-            ),
-            (
-                "http://127.0.0.1:5173/path?",
-                "http://127.0.0.1:5173/path?#branespace_handoff=handoff-secret",
-            ),
-        )
-
-        for shell_url, expected in cases:
-            with self.subTest(shell_url=shell_url):
-                launch_url = shell_authority_handoff_launch_url(
-                    shell_url=shell_url,
-                    handoff_code="handoff-secret",
-                )
-
-                self.assertEqual(launch_url, expected)
-                self.assertNotIn("local-secret", launch_url)
+        self._assert_launch("http://127.0.0.1:5173/", "#old")
+        self._assert_launch("http://127.0.0.1:5173?dev=1", "#old")
+        self._assert_launch("http://127.0.0.1:5173/shell/index.html?dev=1&mode=test", "#old")
+        self._assert_launch("http://127.0.0.1:5173/path?")
 
     def test_shell_launch_url_accepts_loopback_shell_hosts(self) -> None:
-        cases = (
-            (
-                "http://localhost:5173/",
-                "http://localhost:5173/#branespace_handoff=handoff-secret",
-            ),
-            (
-                "http://[::1]:5173/path?dev=1#old",
-                "http://[::1]:5173/path?dev=1#branespace_handoff=handoff-secret",
-            ),
-        )
-
-        for shell_url, expected in cases:
-            with self.subTest(shell_url=shell_url):
-                launch_url = shell_authority_handoff_launch_url(
-                    shell_url=shell_url,
-                    handoff_code="handoff-secret",
-                )
-
-                self.assertEqual(launch_url, expected)
+        self._assert_launch("http://localhost:5173/")
+        self._assert_launch("http://[::1]:5173/path?dev=1", "#old")
 
     def test_shell_launch_url_rejects_remote_shell_hosts_without_leaks(self) -> None:
         cases = (
