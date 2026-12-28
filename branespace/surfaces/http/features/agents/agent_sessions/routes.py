@@ -19,7 +19,6 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionEndpointBusy,
     AgentSessionEndpointCreationDeleted,
     AgentSessionEndpointNotFound,
-    AgentSessionEndpointOutcomeUnknown,
     AgentSessionEndpointRejected,
     AgentSessionEndpointUnavailable,
 )
@@ -76,10 +75,8 @@ async def list_agent_sessions(
             limit=limit,
             include_archived=include_archived,
         )
-    except AgentSessionEndpointRejected as exc:
-        raise_error(422, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=422)
     response = AgentSessionListResponse(
         sessions=[AgentSessionSummaryResponse.from_projection(value) for value in catalog.sessions],
         corpus_revision=catalog.corpus_revision,
@@ -195,12 +192,8 @@ async def create_agent_session(
             authority_scope=authority_scope,
             idempotency_key=key,
         )
-    except AgentSessionEndpointRejected as exc:
-        raise_error(409, str(exc))
-    except AgentSessionEndpointOutcomeUnknown as exc:
-        raise_error(503, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=409)
     response = AgentSessionCreateResponse.from_projection(projection)
     return json_response(response, status_code=(200 if projection.duplicate else 201))
 
@@ -230,14 +223,8 @@ async def rename_agent_session(
             authority_scope=authority_scope,
             idempotency_key=key,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(409, str(exc))
-    except AgentSessionEndpointOutcomeUnknown as exc:
-        raise_error(503, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=409, not_found=404)
     return json_response(AgentSessionMutationResponse.from_projection(projection))
 
 
@@ -293,16 +280,8 @@ async def delete_agent_session_permanently(
             authority_scope=authority_scope,
             idempotency_key=key,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointBusy as exc:
-        raise_error(409, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(409, str(exc))
-    except AgentSessionEndpointOutcomeUnknown as exc:
-        raise_error(503, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=409, not_found=404, busy=409)
     return json_response(AgentSessionDeletionResponse.from_projection(projection))
 
 
@@ -331,12 +310,8 @@ async def get_agent_session(
             limit=limit,
             after_sequence=after_sequence,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(422, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=422, not_found=404)
     return json_response(AgentSessionResponse.from_projection(projection))
 
 
@@ -370,12 +345,8 @@ async def stream_agent_session(
                 after_sequence=None,
             ),
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(422, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=422, not_found=404)
 
     return StreamingResponse(
         _session_stream(
@@ -412,12 +383,8 @@ async def get_agent_session_turn(
             session_id=session_id,
             turn_id=turn_id,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(422, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=422, not_found=404)
     return json_response(AgentSessionTurnResponse.from_projection(projection))
 
 
@@ -439,12 +406,8 @@ async def get_agent_session_sequential_challenge(
             session_id=session_id,
             turn_id=turn_id,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(422, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=422, not_found=404)
     return json_response(AgentSessionSequentialChallengeResponse.from_projection(projection))
 
 
@@ -465,12 +428,8 @@ async def get_agent_session_artifact_content(
             turn_id=turn_id,
             artifact_version_id=artifact_version_id,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(422, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=422, not_found=404)
     return Response(
         content=projection.content,
         media_type=projection.media_type,
@@ -503,10 +462,8 @@ async def read_agent_session_turn_submission(
             agent_provider_id=providers[0],
             idempotency_key=key,
         )
-    except AgentSessionEndpointRejected as exc:
-        raise_error(422, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=422)
     return JSONResponse({"turn_id": turn_id}, headers=NO_STORE_HEADERS)
 
 
@@ -579,16 +536,8 @@ async def submit_agent_session_turn(
             authority_scope=authority_scope,
             idempotency_key=key,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointBusy as exc:
-        raise_error(409, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(422, str(exc))
-    except AgentSessionEndpointOutcomeUnknown as exc:
-        raise_error(503, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=422, not_found=404, busy=409)
     return json_response(
         AgentSessionTurnSubmissionResponse.from_projection(projection),
         status_code=202,
@@ -618,14 +567,8 @@ async def cancel_agent_session_turn(
             authority_scope=authority_scope,
             idempotency_key=key,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(409, str(exc))
-    except AgentSessionEndpointOutcomeUnknown as exc:
-        raise_error(503, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=409, not_found=404)
     return json_response(
         AgentSessionTurnCancellationResponse.from_projection(projection),
         status_code=202,
@@ -651,15 +594,26 @@ async def mutate_archive_state(
             authority_scope=authority_scope,
             idempotency_key=key,
         )
-    except AgentSessionEndpointNotFound as exc:
-        raise_error(404, str(exc))
-    except AgentSessionEndpointRejected as exc:
-        raise_error(409, str(exc))
-    except AgentSessionEndpointOutcomeUnknown as exc:
-        raise_error(503, str(exc))
-    except AgentSessionEndpointUnavailable as exc:
-        raise_error(503, str(exc))
+    except (AgentSessionEndpointRejected, AgentSessionEndpointUnavailable) as exc:
+        _raise_session_error(exc, rejected=409, not_found=404)
     return json_response(AgentSessionMutationResponse.from_projection(projection))
+
+
+def _raise_session_error(
+    exc: AgentSessionEndpointRejected | AgentSessionEndpointUnavailable,
+    *,
+    rejected: int,
+    not_found: int | None = None,
+    busy: int | None = None,
+) -> NoReturn:
+    if isinstance(exc, AgentSessionEndpointUnavailable):
+        # Includes unknown outcomes. Keep their distinct detail for the caller.
+        raise_error(503, str(exc))
+    if isinstance(exc, AgentSessionEndpointNotFound) and not_found is not None:
+        raise_error(not_found, str(exc))
+    if isinstance(exc, AgentSessionEndpointBusy) and busy is not None:
+        raise_error(busy, str(exc))
+    raise_error(rejected, str(exc))
 
 
 def require_endpoint(services: HttpServices) -> AgentSessionEndpoint:
