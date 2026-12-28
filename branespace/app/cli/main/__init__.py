@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
 
@@ -361,32 +361,38 @@ def is_plugin_settings_replace_command_argv(argv: Sequence[str]) -> bool:
     return len(argv) >= 2 and argv[0] == "plugin-settings" and argv[1] == "replace"
 
 
-def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
-    if not is_model_inference_authority_command_argv(argv) or len(argv) < 3:
+_HELP = ("-h", "--help")
+_GRANT_REVOKE = ("grant", "revoke")
+_SEQUENTIAL_PRESET_LEAVES = ("list", "show", "delete", "set-default", "clear-default")
+_PRESET_LEAVES = (*_SEQUENTIAL_PRESET_LEAVES, "create", "replace")
+
+
+def _malformed_leaf(argv: Sequence[str], leaves: tuple[str, ...]) -> bool:
+    return len(argv) >= 3 and argv[2] not in _HELP and argv[2] not in leaves
+
+
+def _malformed_subcommand(
+    argv: Sequence[str],
+    direct: tuple[str, ...],
+    groups: Mapping[str, tuple[str, ...]],
+) -> bool:
+    # Let argparse handle help and missing arguments. Reject unknown names before it echoes them.
+    if len(argv) < 2 or argv[1] in _HELP or argv[1] in direct:
         return False
-    return argv[2] not in {"grant", "revoke", "-h", "--help"}
+    leaves = groups.get(argv[1])
+    return leaves is None or _malformed_leaf(argv, leaves)
+
+
+def has_malformed_model_inference_authority_leaf(argv: Sequence[str]) -> bool:
+    return is_model_inference_authority_command_argv(argv) and _malformed_leaf(argv, _GRANT_REVOKE)
 
 
 def has_malformed_model_embedding_authority_leaf(argv: Sequence[str]) -> bool:
-    if not is_model_embedding_authority_command_argv(argv) or len(argv) < 3:
-        return False
-    return argv[2] not in {"grant", "revoke", "-h", "--help"}
+    return is_model_embedding_authority_command_argv(argv) and _malformed_leaf(argv, _GRANT_REVOKE)
 
 
 def has_malformed_model_embedding_preset_leaf(argv: Sequence[str]) -> bool:
-    if not is_model_embedding_preset_command_argv(argv) or len(argv) < 3:
-        return False
-    return argv[2] not in {
-        "list",
-        "show",
-        "create",
-        "replace",
-        "delete",
-        "set-default",
-        "clear-default",
-        "-h",
-        "--help",
-    }
+    return is_model_embedding_preset_command_argv(argv) and _malformed_leaf(argv, _PRESET_LEAVES)
 
 
 def has_malformed_plugin_registry_leaf(argv: Sequence[str]) -> bool:
@@ -410,53 +416,30 @@ def has_malformed_plugin_registry_leaf(argv: Sequence[str]) -> bool:
 
 
 def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
-    if not is_agent_runs_command_argv(argv) or len(argv) < 2:
-        return False
-    if argv[1] not in {
-        "invoke",
-        "sequential-invoke",
-        "sequential-approve",
-        "inspect",
-        "authority",
-        "memory-aware-invoke",
-        "memory-authority",
-        "presets",
-        "sequential-presets",
-        "function-tool-presets",
-        "function-tool-inspect",
-        "-h",
-        "--help",
-    }:
-        return True
-    if argv[1] == "function-tool-presets":
-        return len(argv) >= 3 and argv[2] not in {"list", "show", "delete", "-h", "--help"}
-    if argv[1] in {"presets", "sequential-presets"}:
-        if len(argv) < 3:
-            return False
-        if argv[1] == "presets" and argv[2] in {"create", "replace"}:
-            return False
-        return argv[2] not in {
-            "list",
-            "show",
-            "delete",
-            "set-default",
-            "clear-default",
-            "-h",
-            "--help",
-        }
-    if argv[1] not in {"authority", "memory-authority"} or len(argv) < 3:
-        return False
-    return argv[2] not in {"grant", "revoke", "-h", "--help"}
+    return is_agent_runs_command_argv(argv) and _malformed_subcommand(
+        argv,
+        direct=(
+            "invoke",
+            "sequential-invoke",
+            "sequential-approve",
+            "inspect",
+            "memory-aware-invoke",
+            "function-tool-inspect",
+        ),
+        groups={
+            "authority": _GRANT_REVOKE,
+            "memory-authority": _GRANT_REVOKE,
+            "presets": _PRESET_LEAVES,
+            "sequential-presets": _SEQUENTIAL_PRESET_LEAVES,
+            "function-tool-presets": ("list", "show", "delete"),
+        },
+    )
 
 
 def has_malformed_memory_leaf(argv: Sequence[str]) -> bool:
-    if not is_memory_command_argv(argv) or len(argv) < 2:
-        return False
-    if argv[1] not in {"revectorize", "-h", "--help"}:
-        return True
-    if argv[1] != "revectorize" or len(argv) < 3:
-        return False
-    return argv[2] not in {"start", "cancel", "status", "-h", "--help"}
+    return is_memory_command_argv(argv) and _malformed_subcommand(
+        argv, direct=(), groups={"revectorize": ("start", "cancel", "status")}
+    )
 
 
 def is_agent_session_command_argv(argv: Sequence[str]) -> bool:
@@ -485,59 +468,33 @@ def has_malformed_agent_session_leaf(argv: Sequence[str]) -> bool:
 
 
 def has_malformed_conversation_leaf(argv: Sequence[str]) -> bool:
-    if not is_conversation_command_argv(argv) or len(argv) < 2:
-        return False
-    if argv[1] not in {
-        "list",
-        "inspect",
-        "messages",
-        "provenance",
-        "causality",
-        "turn-step",
-        "main",
-        "context",
-        "create-text-message",
-        "append-text-message",
-        "append-capability-result-message",
-        "record-model-capability-request",
-        "model-turn",
-        "context-model-turn",
-        "window",
-        "-h",
-        "--help",
-    }:
-        return True
-    if (
-        argv[1]
-        not in {
-            "messages",
-            "provenance",
-            "causality",
-            "turn-step",
-            "main",
-            "context",
-        }
-        or len(argv) < 3
-    ):
-        return False
-    if argv[1] == "messages":
-        return argv[2] not in {"inspect", "-h", "--help"}
-    if argv[1] == "provenance":
-        return argv[2] not in {
-            "capability-invocation",
-            "capability-result-message",
-            "invocation",
-            "message",
-            "-h",
-            "--help",
-        }
-    if argv[1] == "causality":
-        return argv[2] not in {"capability-request", "model-request", "-h", "--help"}
-    if argv[1] == "turn-step":
-        return argv[2] not in {"inspect", "-h", "--help"}
-    if argv[1] == "context":
-        return argv[2] not in {"preview", "-h", "--help"}
-    return argv[2] not in {"ensure", "inspect", "window", "-h", "--help"}
+    return is_conversation_command_argv(argv) and _malformed_subcommand(
+        argv,
+        direct=(
+            "list",
+            "inspect",
+            "create-text-message",
+            "append-text-message",
+            "append-capability-result-message",
+            "record-model-capability-request",
+            "model-turn",
+            "context-model-turn",
+            "window",
+        ),
+        groups={
+            "messages": ("inspect",),
+            "provenance": (
+                "capability-invocation",
+                "capability-result-message",
+                "invocation",
+                "message",
+            ),
+            "causality": ("capability-request", "model-request"),
+            "turn-step": ("inspect",),
+            "context": ("preview",),
+            "main": ("ensure", "inspect", "window"),
+        },
+    )
 
 
 def requires_sanitized_parse_errors(argv: Sequence[str]) -> bool:
@@ -581,27 +538,19 @@ def raise_sanitized_parse_error() -> None:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = build_parser()
     if requires_sanitized_parse_errors(argv):
-        if has_malformed_computer_execution_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_malformed_agent_runs_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_malformed_agent_session_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_malformed_memory_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_malformed_model_inference_authority_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_malformed_model_embedding_authority_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_malformed_model_embedding_preset_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_malformed_plugin_registry_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_malformed_conversation_leaf(argv):
-            raise_sanitized_parse_error()
-        if construction.has_malformed_construction_leaf(argv):
-            raise_sanitized_parse_error()
-        if has_inline_secret_stdin_value(argv):
+        if (
+            has_malformed_computer_execution_leaf(argv)
+            or has_malformed_agent_runs_leaf(argv)
+            or has_malformed_agent_session_leaf(argv)
+            or has_malformed_memory_leaf(argv)
+            or has_malformed_model_inference_authority_leaf(argv)
+            or has_malformed_model_embedding_authority_leaf(argv)
+            or has_malformed_model_embedding_preset_leaf(argv)
+            or has_malformed_plugin_registry_leaf(argv)
+            or has_malformed_conversation_leaf(argv)
+            or construction.has_malformed_construction_leaf(argv)
+            or has_inline_secret_stdin_value(argv)
+        ):
             raise_sanitized_parse_error()
         args, unknown = parser.parse_known_args(argv)
         if unknown:
