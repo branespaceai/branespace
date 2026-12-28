@@ -56,6 +56,21 @@ class _DeclarationSubclass(ComputerResourceDescriptorDeclaration):
     pass
 
 
+def _counted_resolver(calls: list[str], name: str = PROVIDER_ID, resolve=_valid_resolver):
+    def resolver() -> object:
+        calls.append(name)
+        return resolve()
+
+    return resolver
+
+
+def _resource_references(*references):
+    return patch(
+        "branespace.app.services.extensions.runtime.computer.computer_mount_state.uuid4",
+        side_effect=references,
+    )
+
+
 class MountedComputerResourceCatalogTests(unittest.TestCase):
     def test_linux_host_mounts_only_matching_platform_and_posix_contract(self) -> None:
         catalog = _mount(
@@ -107,19 +122,13 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
     def test_first_inspection_resolves_once_and_later_listing_is_projection_only(
         self,
     ) -> None:
-        calls = 0
-
-        def resolver() -> ComputerResourceDescriptorDeclaration:
-            nonlocal calls
-            calls += 1
-            return _declaration()
-
-        catalog = _mount((_facet(resolver=resolver),))
+        calls: list[str] = []
+        catalog = _mount((_facet(resolver=_counted_resolver(calls)),))
         with _patched_host_facts() as host_facts:
             first = _inspect(catalog)
             second = _inspect(catalog)
         self.assertEqual(first, second)
-        self.assertEqual(calls, 1)
+        self.assertEqual(len(calls), 1)
         self.assertEqual(host_facts.call_count, 2)
 
     def test_inspection_restarts_only_a_dead_unused_ready_worker(self) -> None:
@@ -140,14 +149,8 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
     def test_runtime_mount_and_loader_composition_do_not_eagerly_resolve_resources(
         self,
     ) -> None:
-        calls = 0
-
-        def resolver() -> ComputerResourceDescriptorDeclaration:
-            nonlocal calls
-            calls += 1
-            return _declaration()
-
-        facet = _facet(resolver=resolver)
+        calls: list[str] = []
+        facet = _facet(resolver=_counted_resolver(calls))
         loading_result = _loading_result(facet)
         with (
             _patched_host_facts() as host_facts,
@@ -165,7 +168,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 home=Path("/fixture/.branespace"),
                 plugin_source_roots=(),
             )
-            self.assertEqual(calls, 0)
+            self.assertEqual(len(calls), 0)
             host_facts.assert_not_called()
             loader.assert_called_once()
             self.assertEqual(len(_inspect(mounted.computer_resources)), 1)
@@ -173,7 +176,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 len(_inspect(loaded_and_mounted.computer_resources)),
                 1,
             )
-        self.assertEqual(calls, 2)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(host_facts.call_count, 4)
 
     def test_safe_inspection_omits_provider_plugin_and_private_binding_identity(
@@ -293,52 +296,33 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
     def test_invalid_resolver_contributions_are_omitted_without_hiding_valid_resource(
         self,
     ) -> None:
-        resolver_calls: dict[str, int] = {}
+        calls: list[str] = []
 
-        def counted(name: str, result: object = None, *, raises: bool = False):
-            def resolver() -> object:
-                resolver_calls[name] = resolver_calls.get(name, 0) + 1
-                if raises:
-                    raise RuntimeError("private provider failure")
-                return result
-
-            return resolver
+        def fail() -> object:
+            raise RuntimeError("private provider failure")
 
         good = _declaration(display_label="Valid local computer")
         subclass = _declaration(
             display_label="Subclass declaration",
             declaration_type=_DeclarationSubclass,
         )
-        linux = _declaration(
-            display_label="Wrong host platform",
-            platform_family="linux",
-        )
-        facets = (
+        linux = _declaration(display_label="Wrong host platform", platform_family="linux")
+        sidecar = _declaration()
+        arbitrary = object()
+        facets = tuple(
             _facet(
-                provider_id=_provider_id("good"),
-                resolver=counted("good", good),
-            ),
-            _facet(
-                provider_id=_provider_id("object"),
-                resolver=counted("object", object()),
-            ),
-            _facet(
-                provider_id=_provider_id("subclass"),
-                resolver=counted("subclass", subclass),
-            ),
-            _facet(
-                provider_id=_provider_id("exception"),
-                resolver=counted("exception", raises=True),
-            ),
-            _facet(
-                provider_id=_provider_id("platform"),
-                resolver=counted("platform", linux),
-            ),
-            _facet(
-                provider_id=_provider_id("sidecar"),
-                resolver=counted("sidecar", _declaration()),
-                windows_contract=True,
-            ),
+                provider_id=_provider_id(name),
+                resolver=_counted_resolver(calls, name, resolve),
+                windows_contract=windows,
+            )
+            for name, resolve, windows in (
+                ("good", lambda: good, False),
+                ("object", lambda: arbitrary, False),
+                ("subclass", lambda: subclass, False),
+                ("exception", fail, False),
+                ("platform", lambda: linux, False),
+                ("sidecar", lambda: sidecar, True),
+            )
         )
 
         catalog = _mount(facets)
@@ -347,16 +331,8 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
 
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].descriptor.display_label, "Valid local computer")
-        self.assertEqual(
-            resolver_calls,
-            {
-                "good": 1,
-                "object": 1,
-                "subclass": 1,
-                "exception": 1,
-                "platform": 1,
-                "sidecar": 1,
-            },
+        self.assertCountEqual(
+            calls, ("good", "object", "subclass", "exception", "platform", "sidecar")
         )
 
     def test_descriptor_ceiling_is_checked_before_host_or_provider_callbacks(self) -> None:
@@ -392,22 +368,10 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         host_facts.assert_not_called()
 
     def test_records_are_stable_per_catalog_and_rotate_across_mounts(self) -> None:
-        resolver_calls = 0
-
-        def resolver() -> ComputerResourceDescriptorDeclaration:
-            nonlocal resolver_calls
-            resolver_calls += 1
-            return _declaration()
-
-        facet = _facet(resolver=resolver)
+        calls: list[str] = []
+        facet = _facet(resolver=_counted_resolver(calls))
         with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state.uuid4",
-                side_effect=(
-                    RESOURCE_REFERENCE_ONE,
-                    RESOURCE_REFERENCE_TWO,
-                ),
-            ),
+            _resource_references(RESOURCE_REFERENCE_ONE, RESOURCE_REFERENCE_TWO),
             _patched_host_facts(),
         ):
             first_catalog = _mount((facet,))
@@ -430,7 +394,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             second_catalog.host_generation_id,
         )
         self.assertNotEqual(first_record, second_record)
-        self.assertEqual(resolver_calls, 2)
+        self.assertEqual(len(calls), 2)
 
     def test_selection_is_stable_across_mounts_and_resolves_each_fresh_reference(
         self,
@@ -443,13 +407,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 "ComputerProviderSupervisorManager",
                 return_value=manager,
             ),
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state.uuid4",
-                side_effect=(
-                    RESOURCE_REFERENCE_ONE,
-                    RESOURCE_REFERENCE_TWO,
-                ),
-            ),
+            _resource_references(RESOURCE_REFERENCE_ONE, RESOURCE_REFERENCE_TWO),
             _patched_host_facts(),
         ):
             first_catalog = _mount((facet,))
@@ -611,39 +569,26 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                     )
 
     def test_duplicate_generated_resource_reference_omits_the_later_alias(self) -> None:
-        first_calls = 0
-        second_calls = 0
-
-        def first_resolver() -> ComputerResourceDescriptorDeclaration:
-            nonlocal first_calls
-            first_calls += 1
-            return _declaration(display_label="First local computer")
-
-        def second_resolver() -> ComputerResourceDescriptorDeclaration:
-            nonlocal second_calls
-            second_calls += 1
-            return _declaration(display_label="Second local computer")
-
-        facets = (
-            _facet(provider_id=_provider_id("a"), resolver=first_resolver),
-            _facet(provider_id=_provider_id("b"), resolver=second_resolver),
+        calls: list[str] = []
+        facets = tuple(
+            _facet(
+                provider_id=_provider_id(name),
+                resolver=_counted_resolver(calls, name, resolve),
+            )
+            for name, resolve in (
+                ("a", lambda: _declaration(display_label="First local computer")),
+                ("b", lambda: _declaration(display_label="Second local computer")),
+            )
         )
         with (
-            patch(
-                "branespace.app.services.extensions.runtime.computer.computer_mount_state.uuid4",
-                side_effect=(
-                    RESOURCE_REFERENCE_ONE,
-                    RESOURCE_REFERENCE_ONE,
-                ),
-            ),
+            _resource_references(RESOURCE_REFERENCE_ONE, RESOURCE_REFERENCE_ONE),
             _patched_host_facts(),
         ):
             records = _inspect(_mount(facets))
 
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0].descriptor.display_label, "First local computer")
-        self.assertEqual(first_calls, 1)
-        self.assertEqual(second_calls, 1)
+        self.assertCountEqual(calls, ("a", "b"))
 
     def test_noncanonical_resource_references_and_quarantine_ids_fail_closed(self) -> None:
         catalog = _mount(())
