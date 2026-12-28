@@ -357,6 +357,8 @@ function parsePagedSpatialSemanticNeighborhood(
   };
 }
 
+type GraphPage = "first" | "continuation" | null;
+
 function parseGraph(
   record: Record<string, unknown>,
   query: {
@@ -364,7 +366,7 @@ function parseGraph(
     focusSessionId: string;
     focusTurnId: string | null;
     maxNeighbors: number;
-    page: "first" | "continuation" | null;
+    page: GraphPage;
   },
 ) {
   const { state, focusSessionId, focusTurnId, maxNeighbors, page } = query;
@@ -380,9 +382,7 @@ function parseGraph(
   if (nodeById.size !== nodes.length) {
     throw new TypeError(`${prefix} neighborhood node identities are not unique.`);
   }
-  const edges = paged
-    ? parsePagedEdges(record.edges, maxNeighbors, nodeById, page === "first")
-    : parseEdges(record.edges, maxNeighbors, nodeById);
+  const edges = parseEdges(record.edges, maxNeighbors, nodeById, page);
 
   const focusNodes = nodes.filter((node) => node.isFocus);
   const targetNodes = nodes.filter((node) => !node.isFocus);
@@ -483,28 +483,31 @@ function parseNode(candidate: unknown): SpatialSemanticNeighborhoodNode {
   };
 }
 
-function parsePagedEdges(
+function parseEdges(
   value: unknown,
-  maximumPageItems: number,
+  maxNeighbors: number,
   nodeById: ReadonlyMap<string, SpatialSemanticNeighborhoodNode>,
-  firstPage: boolean,
+  page: GraphPage,
 ): readonly SpatialSemanticNeighborhoodEdge[] {
-  const raw = requireArray(value, "Spatial paged neighborhood edges");
-  if (raw.length > maximumPageItems) {
-    throw new TypeError("Spatial paged neighborhood edge bound is invalid.");
+  const paged = page !== null;
+  const label = paged ? "Spatial paged neighborhood" : "Spatial neighborhood";
+  const raw = requireArray(value, `${label} edges`);
+  if (raw.length > maxNeighbors) {
+    throw new TypeError(`${label} edge bound is invalid.`);
   }
+  const fields = ["source_brane_id", "target_brane_id", "kind", "score", "rank"];
   const edgeKeys = new Set<string>();
-  let firstRank: number | undefined;
+  const minimumScore = paged ? -1 : 0;
+  const maximumRank = paged ? MAX_PAGED_RESULTS : maxNeighbors;
+  // Ranks are consecutive and unique. Only a continuation may start above one.
+  let firstRank: number | undefined = page === "continuation" ? undefined : 1;
+
   return raw.map((candidate, index) => {
-    const record = requireRecord(candidate, "Spatial paged neighborhood edge");
-    const edge = requireExactRecord(record, [
-      ...(Object.hasOwn(record, "score_details") ? ["score_details"] : []),
-      "source_brane_id",
-      "target_brane_id",
-      "kind",
-      "score",
-      "rank",
-    ]);
+    const hasDetails = paged && Object.hasOwn(
+      requireRecord(candidate, "Spatial paged neighborhood edge"),
+      "score_details",
+    );
+    const edge = requireExactRecord(candidate, hasDetails ? ["score_details", ...fields] : fields);
     const sourceBraneId = requireIdentity(
       edge.source_brane_id,
       "Spatial edge source identity",
@@ -518,38 +521,30 @@ function parsePagedEdges(
       !nodeById.has(sourceBraneId) ||
       !nodeById.has(targetBraneId)
     ) {
-      throw new TypeError("Spatial paged neighborhood edge reference is invalid.");
+      throw new TypeError(`${label} edge reference is invalid.`);
     }
     if (edge.kind !== "semantic_similarity") {
-      throw new TypeError("Spatial paged neighborhood edge kind is invalid.");
+      throw new TypeError(`${label} edge kind is invalid.`);
     }
     if (
       typeof edge.score !== "number" ||
       !Number.isFinite(edge.score) ||
-      edge.score < -1 ||
+      edge.score < minimumScore ||
       edge.score > 1
     ) {
-      throw new TypeError("Spatial paged neighborhood edge score is invalid.");
+      throw new TypeError(`${label} edge score is invalid.`);
     }
-    const rank = requireSequence(
-      edge.rank,
-      "Spatial paged neighborhood edge rank",
-    );
+    const rank = requireSequence(edge.rank, `${label} edge rank`);
     firstRank ??= rank;
-    if (
-      rank < 1 ||
-      rank > MAX_PAGED_RESULTS ||
-      rank !== firstRank + index ||
-      (firstPage && firstRank !== 1)
-    ) {
-      throw new TypeError("Spatial paged neighborhood edge rank is invalid.");
+    if (rank < 1 || rank > maximumRank || rank !== firstRank + index) {
+      throw new TypeError(`${label} edge rank is invalid.`);
     }
     const key = `${sourceBraneId}\0${targetBraneId}`;
     if (edgeKeys.has(key)) {
-      throw new TypeError("Spatial paged neighborhood edges are not unique.");
+      throw new TypeError(`${label} edges are not unique.`);
     }
     edgeKeys.add(key);
-    const scoreDetails = parseRelevanceScore(edge.score_details);
+    const scoreDetails = paged ? parseRelevanceScore(edge.score_details) : undefined;
     return {
       sourceBraneId,
       targetBraneId,
@@ -572,74 +567,4 @@ function requireSpatialCapability(
     throw new TypeError("Spatial provider capability identity is invalid.");
   }
   return capability;
-}
-
-function parseEdges(
-  value: unknown,
-  maxNeighbors: number,
-  nodeById: ReadonlyMap<string, SpatialSemanticNeighborhoodNode>,
-): readonly SpatialSemanticNeighborhoodEdge[] {
-  const raw = requireArray(value, "Spatial neighborhood edges");
-  if (raw.length > maxNeighbors) {
-    throw new TypeError("Spatial neighborhood edge bound is invalid.");
-  }
-  const edgeKeys = new Set<string>();
-  const edgeRanks = new Set<number>();
-  return raw.map((candidate, index) => {
-    const edge = requireExactRecord(candidate, [
-      "source_brane_id",
-      "target_brane_id",
-      "kind",
-      "score",
-      "rank",
-    ]);
-    const sourceBraneId = requireIdentity(
-      edge.source_brane_id,
-      "Spatial edge source identity",
-    );
-    const targetBraneId = requireIdentity(
-      edge.target_brane_id,
-      "Spatial edge target identity",
-    );
-    if (
-      sourceBraneId === targetBraneId ||
-      !nodeById.has(sourceBraneId) ||
-      !nodeById.has(targetBraneId)
-    ) {
-      throw new TypeError("Spatial neighborhood edge reference is invalid.");
-    }
-    if (edge.kind !== "semantic_similarity") {
-      throw new TypeError("Spatial neighborhood edge kind is invalid.");
-    }
-    if (
-      typeof edge.score !== "number" ||
-      !Number.isFinite(edge.score) ||
-      edge.score < 0 ||
-      edge.score > 1
-    ) {
-      throw new TypeError("Spatial neighborhood edge score is invalid.");
-    }
-    const rank = requireSequence(edge.rank, "Spatial neighborhood edge rank");
-    if (
-      rank < 1 ||
-      rank > maxNeighbors ||
-      rank !== index + 1 ||
-      edgeRanks.has(rank)
-    ) {
-      throw new TypeError("Spatial neighborhood edge rank is invalid.");
-    }
-    const key = `${sourceBraneId}\0${targetBraneId}`;
-    if (edgeKeys.has(key)) {
-      throw new TypeError("Spatial neighborhood edges are not unique.");
-    }
-    edgeKeys.add(key);
-    edgeRanks.add(rank);
-    return {
-      sourceBraneId,
-      targetBraneId,
-      kind: "semantic_similarity",
-      score: edge.score,
-      rank,
-    };
-  });
 }
