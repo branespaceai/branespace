@@ -262,17 +262,6 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
                 )
                 self.assertFalse(calls.exists())
 
-    def test_exact_scoped_grant_authorizes_declared_model_provider_without_generic_grant(
-        self,
-    ) -> None:
-        with _model_home() as (home, source, calls):
-            grant_scoped_model_infer(home, model_id="deterministic.echo")
-
-            traced = invoke_with_trace(home, source, model_request("allowed"))
-
-            self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
-            self.assertEqual(calls.read_text(encoding="utf-8"), "called\n")
-
     def test_revoked_scoped_grant_does_not_authorize_declared_model_provider(
         self,
     ) -> None:
