@@ -2,13 +2,9 @@ from __future__ import annotations
 
 import inspect
 import os
-import select
-import signal
 import sys
 import tempfile
 import unittest
-import warnings
-from contextlib import suppress
 from copy import copy, deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -42,6 +38,11 @@ from tests.integration.agents.runs.response_construction.sessions.test_initializ
     _approved,
     _interrupt_handoff,
     _postapproval_clock,
+)
+from tests.integration.agents.runs.response_construction.sessions.test_lineage import (
+    _fork_rejects_before_inherited_lock,
+    _interrupt_at_line,
+    _source_line,
 )
 
 
@@ -189,16 +190,6 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
                 index for index, line in enumerate(lines) if line.strip() == "return True"
             )
 
-            def interrupt_after_publication(frame: object, event: str, _arg: object):
-                if (
-                    event == "line"
-                    and frame.f_code is publish.__code__  # type: ignore[attr-defined]
-                    and frame.f_lineno == target_line  # type: ignore[attr-defined]
-                ):
-                    sys.settrace(None)
-                    raise KeyboardInterrupt
-                return interrupt_after_publication
-
             with (
                 _postapproval_clock(arranged),
                 _interrupt_handoff("_mark_lifecycle_committed"),
@@ -207,14 +198,9 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
                     "_deposit_pre_live_session_cleanup",
                     side_effect=KeyboardInterrupt,
                 ),
+                _interrupt_at_line(self, publish, target_line),
             ):
-                sys.settrace(interrupt_after_publication)
-                try:
-                    result = _initialize_approved_session(
-                        approved=_approved(arranged), handoff=handoff
-                    )
-                finally:
-                    sys.settrace(None)
+                result = _initialize_approved_session(approved=_approved(arranged), handoff=handoff)
 
             self.assertEqual(result.state, "cleanup_required")
             self.assertEqual(handoff._state, "published_cleanup_recovery_required")
@@ -436,27 +422,12 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
             cleanup = handoff.claim_cleanup_required()
             handoff.acknowledge_cleanup_required(cleanup)
             retained_currentness = cleanup._currentness
-            lines, first_line = inspect.getsourcelines(type(cleanup)._settle)
-            target_line = first_line + next(
-                index for index, line in enumerate(lines) if "self._currentness = None" in line
-            )
-
-            def interrupt_before_currentness_clear(frame: object, event: str, _arg: object):
-                if (
-                    event == "line"
-                    and frame.f_code is type(cleanup)._settle.__code__  # type: ignore[attr-defined]
-                    and frame.f_lineno == target_line  # type: ignore[attr-defined]
-                ):
-                    sys.settrace(None)
-                    raise KeyboardInterrupt
-                return interrupt_before_currentness_clear
-
-            sys.settrace(interrupt_before_currentness_clear)
-            try:
-                with self.assertRaises(KeyboardInterrupt):
-                    _settle_sequential_response_construction_session_cleanup(cleanup)
-            finally:
-                sys.settrace(None)
+            settle = type(cleanup)._settle
+            with (
+                _interrupt_at_line(self, settle, _source_line(settle, "self._currentness = None")),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                _settle_sequential_response_construction_session_cleanup(cleanup)
             self.assertIsNone(cleanup._live)
             self.assertIs(cleanup._currentness, retained_currentness)
             self.assertTrue(cleanup._registry_owned)
@@ -569,35 +540,9 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
             live = handoff.claim_initialized()
             handoff.acknowledge_initialized(live)
             cleanup = live._session_tail_cleanup_backstop
-            read_fd, write_fd = os.pipe()
-            cleanup._lock.acquire()
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", DeprecationWarning)
-                child_pid = os.fork()
-            if child_pid == 0:
-                os.close(read_fd)
-                try:
-                    cleanup._scrub_completed_handoff_aliases()
-                except RuntimeError:
-                    outcome = b"rejected"
-                except BaseException:
-                    outcome = b"wrong-error"
-                else:
-                    outcome = b"mutated"
-                with suppress(BaseException):
-                    os.write(write_fd, outcome)
-                os._exit(0)
-            os.close(write_fd)
-            try:
-                ready, _, _ = select.select([read_fd], [], [], 2.0)
-                if not ready:
-                    os.kill(child_pid, signal.SIGKILL)
-                    self.fail("forked cleanup scrub blocked on an inherited lock")
-                self.assertEqual(os.read(read_fd, 64), b"rejected")
-            finally:
-                cleanup._lock.release()
-                os.close(read_fd)
-                os.waitpid(child_pid, 0)
+            _fork_rejects_before_inherited_lock(
+                self, owner=cleanup, operation=lambda: cleanup._scrub_completed_handoff_aliases()
+            )
             self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
 
 

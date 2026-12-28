@@ -118,6 +118,27 @@ def _source_line(function, fragment: str) -> int:
     return first + next(index for index, line in enumerate(lines) if fragment in line)
 
 
+@contextmanager
+def _interrupt_at_line(case, function, line):
+    interrupted = False
+
+    def trace(frame, event, _arg):
+        nonlocal interrupted
+        if event == "line" and frame.f_code is function.__code__ and frame.f_lineno == line:
+            interrupted = True
+            sys.settrace(None)
+            raise KeyboardInterrupt
+        return trace
+
+    previous = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        yield
+    finally:
+        sys.settrace(previous)
+    case.assertTrue(interrupted, f"missed interruption in {function.__name__} at line {line}")
+
+
 class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
     def _claim_interrupted_cleanup(self, arranged, method):
         handoff = SequentialResponseConstructionSessionInitializationHandoff()
@@ -126,26 +147,6 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             result = _initialize_approved_session(approved=approved, handoff=handoff)
         self.assertEqual(result.state, "cleanup_required")
         return handoff, approved, handoff.claim_cleanup_required()
-
-    @contextmanager
-    def _interrupt_at_line(self, function, line):
-        interrupted = False
-
-        def trace(frame, event, _arg):
-            nonlocal interrupted
-            if event == "line" and frame.f_code is function.__code__ and frame.f_lineno == line:
-                interrupted = True
-                sys.settrace(None)
-                raise KeyboardInterrupt
-            return trace
-
-        previous = sys.gettrace()
-        sys.settrace(trace)
-        try:
-            yield
-        finally:
-            sys.settrace(previous)
-        self.assertTrue(interrupted)
 
     def test_pre_lifecycle_classifier_rejects_orphan_lineage_receipt(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
@@ -201,7 +202,7 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             deposit = failure_cleanup_service._deposit_pre_live_session_cleanup
             target = _source_line(deposit, "handoff._cleanup = cleanup")
             with (
-                self._interrupt_at_line(deposit, target),
+                _interrupt_at_line(self, deposit, target),
                 _postapproval_clock(arranged),
                 _interrupt_handoff("_mark_lifecycle_committed"),
             ):
@@ -326,7 +327,7 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
 
                 def interrupt_at(function, line, cleanup_owner=cleanup):
                     with (
-                        self._interrupt_at_line(function, line),
+                        _interrupt_at_line(self, function, line),
                         self.assertRaises(KeyboardInterrupt),
                     ):
                         _settle_sequential_response_construction_session_cleanup(cleanup_owner)
@@ -464,7 +465,7 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 projected = handoff.claim_cleanup_terminal_projection()
                 lifecycle_counts = _lifecycle_counts(arranged.base.app_home)
                 with (
-                    self._interrupt_at_line(acknowledge, target),
+                    _interrupt_at_line(self, acknowledge, target),
                     self.assertRaises(KeyboardInterrupt),
                 ):
                     handoff.acknowledge_cleanup_terminal_projection(projected)
@@ -598,7 +599,7 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             )
             complete = terminal_type._complete_uncommitted_cleanup
             target = _source_line(complete, 'self._state = "cleanup_settled"')
-            with self._interrupt_at_line(complete, target), self.assertRaises(KeyboardInterrupt):
+            with _interrupt_at_line(self, complete, target), self.assertRaises(KeyboardInterrupt):
                 _settle_sequential_response_construction_session_cleanup(cleanup)
             self.assertEqual(terminal._state, "commit_unknown")
             self.assertIsNone(terminal._identity)

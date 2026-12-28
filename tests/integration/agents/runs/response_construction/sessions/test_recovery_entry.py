@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import inspect
 import sys
 import tempfile
 import unittest
@@ -39,6 +38,10 @@ from tests.integration.agents.runs.response_construction.sessions.test_initializ
     _approved,
     _interrupt_handoff,
     _postapproval_clock,
+)
+from tests.integration.agents.runs.response_construction.sessions.test_lineage import (
+    _interrupt_at_line,
+    _source_line,
 )
 
 
@@ -255,28 +258,11 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
                 handoff, approved, cleanup, arranged.base.app_home, after_first
             )
             claim = terminal_projection._claim_session_cleanup_terminal_projection
-            lines, first_line = inspect.getsourcelines(claim)
-            target_line = first_line + next(
-                index for index, line in enumerate(lines) if "handoff._state =" in line
-            )
-
-            def interrupt_before_claim_state(frame: object, event: str, _arg: object):
-                if (
-                    event == "line"
-                    and frame.f_code is claim.__code__  # type: ignore[attr-defined]
-                    and frame.f_lineno == target_line  # type: ignore[attr-defined]
-                ):
-                    sys.settrace(None)
-                    raise KeyboardInterrupt
-                return interrupt_before_claim_state
-
-            previous = sys.gettrace()
-            sys.settrace(interrupt_before_claim_state)
-            try:
-                with self.assertRaises(KeyboardInterrupt):
-                    handoff.claim_cleanup_terminal_projection()
-            finally:
-                sys.settrace(previous)
+            with (
+                _interrupt_at_line(self, claim, _source_line(claim, "handoff._state =")),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                handoff.claim_cleanup_terminal_projection()
             self.assertEqual(handoff._state, "cleanup_adopted")
             projected = handoff._terminal_result
             self.assertIs(handoff.claim_cleanup_terminal_projection(), projected)
@@ -421,21 +407,7 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
         with _arranged_handoff() as (arranged, handoff, approved):
             before = _lifecycle_counts(arranged.base.app_home)
             deposit = terminal_projection._deposit_session_live_cleanup
-            lines, first_line = inspect.getsourcelines(deposit)
-            target_line = first_line + next(
-                index for index, line in enumerate(lines) if "handoff._cleanup = cleanup" in line
-            )
-
-            def interrupt_before_cleanup_alias(frame: object, event: str, _arg: object):
-                if (
-                    event == "line"
-                    and frame.f_code is deposit.__code__  # type: ignore[attr-defined]
-                    and frame.f_lineno == target_line  # type: ignore[attr-defined]
-                ):
-                    sys.settrace(None)
-                    raise KeyboardInterrupt
-                return interrupt_before_cleanup_alias
-
+            target = _source_line(deposit, "handoff._cleanup = cleanup")
             with (
                 _postapproval_clock(arranged),
                 patch.object(
@@ -443,13 +415,9 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
                     "_publish_tail_cleanup",
                     return_value=None,
                 ),
+                _interrupt_at_line(self, deposit, target),
             ):
-                previous = sys.gettrace()
-                sys.settrace(interrupt_before_cleanup_alias)
-                try:
-                    first = _initialize_approved_session(approved=approved, handoff=handoff)
-                finally:
-                    sys.settrace(previous)
+                first = _initialize_approved_session(approved=approved, handoff=handoff)
 
             self.assertEqual(first.state, "cleanup_required")
             self.assertEqual(handoff._state, "published_cleanup_required")
