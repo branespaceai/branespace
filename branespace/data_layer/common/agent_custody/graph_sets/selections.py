@@ -151,9 +151,9 @@ def _selection_query(identity, dialect, *, catalog_parts=None):
             join += f" AND {alias}.{position}=k.record_position"
         owners.append((keys, selected, join))
         columns.extend(selected)
-    if dialect == "mysql":
-        # Read each component directly. Rejoining the shared lineage CTE
-        # produced a server crash in the admitted MySQL 8.4 fixture.
+    if dialect in ("mysql", "oracle"):
+        # Read each component once. Rejoining the same CTE by its own key
+        # adds Oracle parse work and crashed the admitted MySQL 8.4 fixture.
         branches = []
         for kind in queries:
             name = "cs_" + kind
@@ -168,7 +168,7 @@ def _selection_query(identity, dialect, *, catalog_parts=None):
                 f"{position} AS record_position," + projection + " FROM " + name + " v"
             )
         result = "SELECT * FROM (" + " UNION ALL ".join(branches) + ") cs_rows"
-    elif dialect in ("oracle", "sqlserver"):
+    elif dialect == "sqlserver":
         # Independent owner branches avoid expanding native CLOB join plans.
         branches = []
         for index, (keys, selected, join) in enumerate(owners):
