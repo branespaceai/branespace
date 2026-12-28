@@ -1,17 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.models.model_invocations import (
-    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-    MODEL_INVOCATION_EVENT_SOURCE,
-    MODEL_INVOCATION_FAILED_EVENT_TYPE,
-    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
-    ModelInvocationValidationError,
-    parse_model_invocation_terminal_payload,
+from branespace.app.services.models.inference import (
+    _invocation_event_inspection as invocation_events,
 )
+from branespace.app.services.models.inference import (
+    dtos as inference_dtos,
+)
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import EventValidationError, require_non_empty
 from branespace.kernel.ports.agents.conversation_storage import (
@@ -45,11 +42,6 @@ from .relation_shapes import (
 PROVENANCE_RELATION_TYPES = (
     CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
     CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
-)
-TERMINAL_MODEL_INVOCATION_EVENT_TYPES = (
-    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-    MODEL_INVOCATION_FAILED_EVENT_TYPE,
-    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
 )
 PROVENANCE_READ_ERRORS = (*QUERY_ERRORS, EventReadError, EventValidationError, TransactionError)
 
@@ -275,67 +267,11 @@ def invocation_anchor_provenance_relation(
 def terminal_event_from_read_result(
     result: EventReadResult,
 ) -> TerminalModelInvocationEventInspectResult:
-    event = result.event
-    if event is None:
-        return terminal_event_error(
-            event_id=result.event_id,
-            found=True,
-            event_type=result.event_type,
-            sequence=result.sequence,
-            created_at=result.created_at,
-            event_error="terminal event invalid",
-        )
-
-    def invalid(reason: str) -> TerminalModelInvocationEventInspectResult:
-        return terminal_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
-            event_error=reason,
-        )
-
-    if event.event_type not in TERMINAL_MODEL_INVOCATION_EVENT_TYPES:
-        return invalid("terminal event type unsupported")
-    if event.source != MODEL_INVOCATION_EVENT_SOURCE:
-        return invalid("terminal event source unsupported")
-    try:
-        payload = parse_model_invocation_terminal_payload(event.payload)
-        if event.event_type != f"kernel.model.invocation.{payload['terminal_state']}":
-            raise ModelInvocationValidationError("terminal event state is inconsistent.")
-    except ModelInvocationValidationError:
-        return invalid("terminal event payload invalid")
-
-    return TerminalModelInvocationEventInspectResult(
-        event_id=event.id,
-        found=True,
-        event_type=event.event_type,
-        sequence=event.sequence,
-        created_at=event.created_at,
-        terminal_state=text_or_none(payload["terminal_state"]),
-        caller_plugin_id=text_or_none(payload["caller_plugin_id"]),
-        selected_provider_id=text_or_none(payload["selected_provider_id"]),
-        selected_provider_plugin_id=text_or_none(payload["selected_provider_plugin_id"]),
-        selected_model_id=text_or_none(payload["selected_model_id"]),
-        request_schema_id=text_or_none(payload["request_schema_id"]),
-        response_schema_id=text_or_none(payload["response_schema_id"]),
-        provider_class=text_or_none(payload["provider_class"]),
-        data_egress_class=text_or_none(payload["data_egress_class"]),
-        connection_type_id=text_or_none(payload["connection_type_id"]),
-        authority_scope_schema_id=text_or_none(payload["authority_scope_schema_id"]),
-        authority_scope_digest=text_or_none(payload["authority_scope_digest"]),
-        terminal_reason=text_or_none(payload["terminal_reason"]),
-        event_error=None,
-    )
+    return _conversation_terminal_event(invocation_events.terminal_event_from_read_result(result))
 
 
 def terminal_event_not_found(event_id: str) -> TerminalModelInvocationEventInspectResult:
-    return terminal_event_error(
-        event_id=event_id,
-        found=False,
-        event_error="terminal event not found",
-    )
+    return _conversation_terminal_event(invocation_events.terminal_event_not_found(event_id))
 
 
 def terminal_event_error(
@@ -347,26 +283,42 @@ def terminal_event_error(
     sequence: int | None = None,
     created_at: str | None = None,
 ) -> TerminalModelInvocationEventInspectResult:
+    return _conversation_terminal_event(
+        invocation_events.terminal_event_error(
+            event_id=event_id,
+            found=found,
+            event_error=event_error,
+            event_type=event_type,
+            sequence=sequence,
+            created_at=created_at,
+        )
+    )
+
+
+def _conversation_terminal_event(
+    inspected: inference_dtos.TerminalModelInvocationEventInspectResult,
+) -> TerminalModelInvocationEventInspectResult:
+    # The conversation view intentionally omits the model invocation ID.
     return TerminalModelInvocationEventInspectResult(
-        event_id=event_id,
-        found=found,
-        event_type=event_type,
-        sequence=sequence,
-        created_at=created_at,
-        terminal_state=None,
-        caller_plugin_id=None,
-        selected_provider_id=None,
-        selected_provider_plugin_id=None,
-        selected_model_id=None,
-        request_schema_id=None,
-        response_schema_id=None,
-        provider_class=None,
-        data_egress_class=None,
-        connection_type_id=None,
-        authority_scope_schema_id=None,
-        authority_scope_digest=None,
-        terminal_reason=None,
-        event_error=event_error,
+        event_id=inspected.event_id,
+        found=inspected.found,
+        event_type=inspected.event_type,
+        sequence=inspected.sequence,
+        created_at=inspected.created_at,
+        terminal_state=inspected.terminal_state,
+        caller_plugin_id=inspected.caller_plugin_id,
+        selected_provider_id=inspected.selected_provider_id,
+        selected_provider_plugin_id=inspected.selected_provider_plugin_id,
+        selected_model_id=inspected.selected_model_id,
+        request_schema_id=inspected.request_schema_id,
+        response_schema_id=inspected.response_schema_id,
+        provider_class=inspected.provider_class,
+        data_egress_class=inspected.data_egress_class,
+        connection_type_id=inspected.connection_type_id,
+        authority_scope_schema_id=inspected.authority_scope_schema_id,
+        authority_scope_digest=inspected.authority_scope_digest,
+        terminal_reason=inspected.terminal_reason,
+        event_error=inspected.event_error,
     )
 
 
@@ -388,7 +340,3 @@ def empty_message_model_provenance(
         relation_count=0,
         relations=(),
     )
-
-
-def text_or_none(value: Any) -> str | None:
-    return value if isinstance(value, str) else None

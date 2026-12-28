@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-    CapabilityInvocationTraceValidationError,
-    parse_capability_invocation_trace_payload,
+from branespace.app.services.models.inference import (
+    _invocation_event_inspection as invocation_events,
 )
+from branespace.app.services.models.inference import (
+    dtos as inference_dtos,
+)
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import EventValidationError, require_non_empty
 from branespace.kernel.ports.agents.conversation_storage import (
@@ -255,69 +254,11 @@ def inspect_capability_invocation_trace_event(
 def capability_trace_event_from_read_result(
     result: EventReadResult,
 ) -> CapabilityInvocationTraceInspectResult:
-    event = result.event
-    if event is None:
-        return capability_trace_event_error(
-            event_id=result.event_id,
-            found=True,
-            event_type=result.event_type,
-            sequence=result.sequence,
-            created_at=result.created_at,
-            event_error="trace event invalid",
-        )
-
-    def invalid(reason: str) -> CapabilityInvocationTraceInspectResult:
-        return capability_trace_event_error(
-            event_id=event.id,
-            found=True,
-            event_type=event.event_type,
-            sequence=event.sequence,
-            created_at=event.created_at,
-            event_error=reason,
-        )
-
-    if event.event_type != CAPABILITY_INVOCATION_TRACED_EVENT_TYPE:
-        return invalid("trace event type unsupported")
-    if event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE:
-        return invalid("trace event source unsupported")
-    try:
-        payload = parse_capability_invocation_trace_payload(event.payload)
-    except CapabilityInvocationTraceValidationError:
-        return invalid("trace event payload invalid")
-
-    return CapabilityInvocationTraceInspectResult(
-        event_id=event.id,
-        found=True,
-        event_type=event.event_type,
-        sequence=event.sequence,
-        created_at=event.created_at,
-        invocation_id=text_or_none(payload["invocation_id"]),
-        command_name=text_or_none(payload["command_name"]),
-        command_origin=text_or_none(payload["command_origin"]),
-        caller_plugin_id=text_or_none(payload["caller_plugin_id"]),
-        capability_name=text_or_none(payload["capability_name"]),
-        requested_provider_id=text_or_none(payload["requested_provider_id"]),
-        selected_provider_id=text_or_none(payload["selected_provider_id"]),
-        selected_provider_plugin_id=text_or_none(payload["selected_provider_plugin_id"]),
-        selected_capability_name=text_or_none(payload["selected_capability_name"]),
-        selected_risk_class=text_or_none(payload["selected_risk_class"]),
-        invocation_state=text_or_none(payload["invocation_state"]),
-        invocation_reason=text_or_none(payload["invocation_reason"]),
-        provider_error_type=text_or_none(payload["provider_error_type"]),
-        provider_error_reason=text_or_none(payload["provider_error_reason"]),
-        response_error=text_or_none(payload["response_error"]),
-        payload_persisted=bool_or_none(payload["payload_persisted"]),
-        response_data_persisted=bool_or_none(payload["response_data_persisted"]),
-        event_error=None,
-    )
+    return _conversation_trace(invocation_events.capability_trace_event_from_read_result(result))
 
 
 def capability_trace_event_not_found(event_id: str) -> CapabilityInvocationTraceInspectResult:
-    return capability_trace_event_error(
-        event_id=event_id,
-        found=False,
-        event_error="trace event not found",
-    )
+    return _conversation_trace(invocation_events.capability_trace_event_not_found(event_id))
 
 
 def capability_trace_event_error(
@@ -329,30 +270,45 @@ def capability_trace_event_error(
     sequence: int | None = None,
     created_at: str | None = None,
 ) -> CapabilityInvocationTraceInspectResult:
+    return _conversation_trace(
+        invocation_events.capability_trace_event_error(
+            event_id=event_id,
+            found=found,
+            event_error=event_error,
+            event_type=event_type,
+            sequence=sequence,
+            created_at=created_at,
+        )
+    )
+
+
+def _conversation_trace(
+    inspected: inference_dtos.CapabilityInvocationTraceInspectResult,
+) -> CapabilityInvocationTraceInspectResult:
     return CapabilityInvocationTraceInspectResult(
-        event_id=event_id,
-        found=found,
-        event_type=event_type,
-        sequence=sequence,
-        created_at=created_at,
-        invocation_id=None,
-        command_name=None,
-        command_origin=None,
-        caller_plugin_id=None,
-        capability_name=None,
-        requested_provider_id=None,
-        selected_provider_id=None,
-        selected_provider_plugin_id=None,
-        selected_capability_name=None,
-        selected_risk_class=None,
-        invocation_state=None,
-        invocation_reason=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-        payload_persisted=None,
-        response_data_persisted=None,
-        event_error=event_error,
+        event_id=inspected.event_id,
+        found=inspected.found,
+        event_type=inspected.event_type,
+        sequence=inspected.sequence,
+        created_at=inspected.created_at,
+        invocation_id=inspected.invocation_id,
+        command_name=inspected.command_name,
+        command_origin=inspected.command_origin,
+        caller_plugin_id=inspected.caller_plugin_id,
+        capability_name=inspected.capability_name,
+        requested_provider_id=inspected.requested_provider_id,
+        selected_provider_id=inspected.selected_provider_id,
+        selected_provider_plugin_id=inspected.selected_provider_plugin_id,
+        selected_capability_name=inspected.selected_capability_name,
+        selected_risk_class=inspected.selected_risk_class,
+        invocation_state=inspected.invocation_state,
+        invocation_reason=inspected.invocation_reason,
+        provider_error_type=inspected.provider_error_type,
+        provider_error_reason=inspected.provider_error_reason,
+        response_error=inspected.response_error,
+        payload_persisted=inspected.payload_persisted,
+        response_data_persisted=inspected.response_data_persisted,
+        event_error=inspected.event_error,
     )
 
 
@@ -374,11 +330,3 @@ def empty_message_capability_result_provenance(
         relation_count=0,
         relations=(),
     )
-
-
-def text_or_none(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
-
-
-def bool_or_none(value: Any) -> bool | None:
-    return value if isinstance(value, bool) else None
