@@ -82,7 +82,77 @@ export function RegistryManager(props: RegistryManagerProps) {
     openCatalog,
   } = manager;
 
-  if (props.context === "system") {
+  const system = props.context === "system";
+
+  function RegistryChoice() {
+    const radioName = () => system ? "registry-kind-system-dialog" : `registry-kind-${props.context}`;
+    return (
+      <>
+        <fieldset class="registry-choice" disabled={busy() || props.operations === undefined}>
+          <legend>Registry source</legend>
+          <label>
+            <input class="br-native-choice"
+              type="radio"
+              name={radioName()}
+              value="recommended"
+              checked={(system || !localOnly()) && selection() === "recommended"}
+              onChange={() => chooseSelection("recommended")}
+            />
+            <span>
+              <strong>{listing()?.recommended.displayName ?? "Official Branespace Registry"}</strong>
+              <Show
+                when={recommendedUrl()}
+                fallback={<small>{system
+                  ? "Waiting for Core's recommendation…"
+                  : "Waiting for Core's local recommendation…"}</small>}
+              >
+                {(url) => <code>{url()}</code>}
+              </Show>
+            </span>
+          </label>
+          <label>
+            <input class="br-native-choice"
+              type="radio"
+              name={radioName()}
+              value="custom"
+              checked={(system || !localOnly()) && selection() === "custom"}
+              onChange={() => chooseSelection("custom")}
+            />
+            <span>
+              <strong>Custom registry</strong>
+              <small>Corporate LAN, private network, or another compatible source</small>
+            </span>
+          </label>
+        </fieldset>
+
+        <Show when={selection() === "custom"}>
+          <div class="registry-custom-fields">
+            <label>
+              <span>Custom registry base URL</span>
+              <input class="br-input"
+                type="url"
+                placeholder="https://registry.company.example"
+                value={customUrl()}
+                disabled={busy()}
+                onInput={(event) => editCustomUrl(event.currentTarget.value)}
+              />
+            </label>
+            <label class="registry-checkbox">
+              <input class="br-native-choice"
+                type="checkbox"
+                checked={allowInsecureHttp()}
+                disabled={busy()}
+                onChange={(event) => editInsecure(event.currentTarget.checked)}
+              />
+              Allow insecure HTTP for this private or local registry
+            </label>
+          </div>
+        </Show>
+      </>
+    );
+  }
+
+  if (system) {
     return (
       <section
         class="registry-agenda"
@@ -244,64 +314,7 @@ export function RegistryManager(props: RegistryManagerProps) {
             description="Choose a Core-recommended source or enter a private registry, then verify its exact identity before saving it."
             onClose={closeDialog}
           >
-            <fieldset class="registry-choice" disabled={busy() || props.operations === undefined}>
-              <legend>Registry source</legend>
-              <label>
-                <input class="br-native-choice"
-                  type="radio"
-                  name="registry-kind-system-dialog"
-                  value="recommended"
-                  checked={selection() === "recommended"}
-                  onChange={() => chooseSelection("recommended")}
-                />
-                <span>
-                  <strong>{listing()?.recommended.displayName ?? "Official Branespace Registry"}</strong>
-                  <Show
-                    when={recommendedUrl()}
-                    fallback={<small>Waiting for Core's recommendation…</small>}
-                  >
-                    {(url) => <code>{url()}</code>}
-                  </Show>
-                </span>
-              </label>
-              <label>
-                <input class="br-native-choice"
-                  type="radio"
-                  name="registry-kind-system-dialog"
-                  value="custom"
-                  checked={selection() === "custom"}
-                  onChange={() => chooseSelection("custom")}
-                />
-                <span>
-                  <strong>Custom registry</strong>
-                  <small>Corporate LAN, private network, or another compatible source</small>
-                </span>
-              </label>
-            </fieldset>
-
-            <Show when={selection() === "custom"}>
-              <div class="registry-custom-fields">
-                <label>
-                  <span>Custom registry base URL</span>
-                  <input class="br-input"
-                    type="url"
-                    placeholder="https://registry.company.example"
-                    value={customUrl()}
-                    disabled={busy()}
-                    onInput={(event) => editCustomUrl(event.currentTarget.value)}
-                  />
-                </label>
-                <label class="registry-checkbox">
-                  <input class="br-native-choice"
-                    type="checkbox"
-                    checked={allowInsecureHttp()}
-                    disabled={busy()}
-                    onChange={(event) => editInsecure(event.currentTarget.checked)}
-                  />
-                  Allow insecure HTTP for this private or local registry
-                </label>
-              </div>
-            </Show>
+            <RegistryChoice />
 
             <Show when={error()}>
               {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
@@ -524,64 +537,7 @@ export function RegistryManager(props: RegistryManagerProps) {
         />
       </Show>
 
-      <fieldset class="registry-choice" disabled={busy() || props.operations === undefined}>
-        <legend>Registry source</legend>
-        <label>
-          <input class="br-native-choice"
-            type="radio"
-            name={`registry-kind-${props.context}`}
-            value="recommended"
-            checked={!localOnly() && selection() === "recommended"}
-            onChange={() => chooseSelection("recommended")}
-          />
-          <span>
-            <strong>{listing()?.recommended.displayName ?? "Official Branespace Registry"}</strong>
-            <Show
-              when={recommendedUrl()}
-              fallback={<small>Waiting for Core's local recommendation…</small>}
-            >
-              {(url) => <code>{url()}</code>}
-            </Show>
-          </span>
-        </label>
-        <label>
-          <input class="br-native-choice"
-            type="radio"
-            name={`registry-kind-${props.context}`}
-            value="custom"
-            checked={!localOnly() && selection() === "custom"}
-            onChange={() => chooseSelection("custom")}
-          />
-          <span>
-            <strong>Custom registry</strong>
-            <small>Corporate LAN, private network, or another compatible source</small>
-          </span>
-        </label>
-      </fieldset>
-
-      <Show when={selection() === "custom"}>
-        <div class="registry-custom-fields">
-          <label>
-            <span>Custom registry base URL</span>
-            <input class="br-input"
-              type="url"
-              placeholder="https://registry.company.example"
-              value={customUrl()}
-              disabled={busy()}
-              onInput={(event) => editCustomUrl(event.currentTarget.value)}
-            />
-          </label>
-          <label class="registry-checkbox">
-            <input class="br-native-choice"
-              type="checkbox"
-              checked={allowInsecureHttp()}
-              disabled={busy()}
-              onChange={(event) => editInsecure(event.currentTarget.checked)}
-            />
-            Allow insecure HTTP for this private or local registry
-          </label>
-        </div>
-      </Show>
+      <RegistryChoice />
 
       <div class="registry-manager__actions">
         <Show when={props.onContinueActionChange === undefined}>
