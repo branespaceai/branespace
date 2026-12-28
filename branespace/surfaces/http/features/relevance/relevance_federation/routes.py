@@ -13,7 +13,7 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.transport.no_store import raise_http_error
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
-    sanitized_validation_errors,
+    validate_request_model,
 )
 
 from .contracts import (
@@ -357,14 +357,9 @@ async def parse_request(request: Request) -> RelevanceFederationQueryRequest:
         reject_duplicate_keys=True,
         headers=NO_STORE_HEADERS,
     )
-    try:
-        return RelevanceFederationQueryRequest.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    return validate_request_model(
+        RelevanceFederationQueryRequest, payload, headers=NO_STORE_HEADERS
+    )
 
 
 def _validate_inspection_request(
@@ -375,14 +370,9 @@ def _validate_inspection_request(
     payload = {"focus_session_id": focus_session_id}
     if focus_turn_id is not None:
         payload["focus_turn_id"] = focus_turn_id
-    try:
-        return RelevanceAuthorizationInspectRequest.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    return validate_request_model(
+        RelevanceAuthorizationInspectRequest, payload, headers=NO_STORE_HEADERS
+    )
 
 
 async def _parse_authorization_request(
@@ -402,14 +392,7 @@ async def _parse_authorization_request(
         reject_duplicate_keys=True,
         headers=NO_STORE_HEADERS,
     )
-    try:
-        parsed = model.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    parsed = validate_request_model(model, payload, headers=NO_STORE_HEADERS)
     if type(parsed) not in {
         RelevanceReindexRequest,
         RelevanceAuthorizationGrantRequest,

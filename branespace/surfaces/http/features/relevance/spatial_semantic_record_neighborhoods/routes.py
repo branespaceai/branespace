@@ -2,9 +2,8 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from branespace.surfaces.http.application.dependencies import get_http_services
@@ -15,7 +14,7 @@ from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.transport.no_store import raise_http_error as _raise_http_error
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
-    sanitized_validation_errors,
+    validate_request_model,
 )
 
 from .contracts import (
@@ -118,14 +117,9 @@ async def _parse_request(
         request,
         maximum_bytes=MAX_SPATIAL_RECORD_QUERY_REQUEST_BYTES,
     )
-    try:
-        return SpatialSemanticRecordNeighborhoodQueryRequest.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    return validate_request_model(
+        SpatialSemanticRecordNeighborhoodQueryRequest, payload, headers=NO_STORE_HEADERS
+    )
 
 
 async def _parse_page_request(
@@ -137,14 +131,9 @@ async def _parse_page_request(
         reject_duplicate_keys=True,
         headers=NO_STORE_HEADERS,
     )
-    try:
-        return SpatialSemanticRecordNeighborhoodPageQueryRequest.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    return validate_request_model(
+        SpatialSemanticRecordNeighborhoodPageQueryRequest, payload, headers=NO_STORE_HEADERS
+    )
 
 
 def _require_endpoint(
