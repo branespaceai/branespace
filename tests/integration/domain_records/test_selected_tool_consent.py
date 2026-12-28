@@ -335,5 +335,10 @@ class SQLiteSelectedConsentTests(SelectedConsentContract, unittest.TestCase):
 class PostgreSQLSelectedConsentTests(SelectedConsentContract, unittest.TestCase):
     reopen = test_profile.PostgreSQLProfileTests.reopen
 
+    @property
+    def native_records(self):
+        # Record preparation must use this profile's managed namespace.
+        return self.profile_native
+
     def setUp(self):
         self.setup_records(test_profile.PostgreSQLProfileTests.setUp)

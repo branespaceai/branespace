@@ -11,7 +11,7 @@ import unittest
 from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.cli import main as cli
@@ -48,7 +48,6 @@ from branespace.kernel.domain.models.model_inference_authority import ModelInfer
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
 from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
@@ -73,6 +72,15 @@ from tests.system.agents.runs.response_construction.test_cli_runtime import (
 )
 
 _RESPONSE = "before https://private.example/selected-cli-canary after"
+
+
+def _selected_storage(provider):
+    return SimpleNamespace(
+        conversation_storage=lambda: provider,
+        native_statistics_repository=lambda: None,
+        memory_native_vector_layouts=lambda: None,
+        close=Mock(),
+    )
 
 
 class SelectedCliContract:
@@ -142,7 +150,7 @@ class SelectedCliContract:
     def invoke(self, *, constructed=False, operator=False, approved=True):
         output = _BinaryStdout()
         errors = io.StringIO()
-        selected = SimpleNamespace(conversation_storage=lambda: self.provider)
+        selected = _selected_storage(self.provider)
         arguments = _cli_arguments(self.home, self.source_root)
         if constructed:
             arguments.append("--response-construction")
@@ -166,6 +174,7 @@ class SelectedCliContract:
             patch("sys.stderr", errors),
         ):
             code = cli.main(arguments)
+        selected.close.assert_called_once_with()
         raw = output.buffer.getvalue().decode() if constructed else output.text.getvalue()
         self.assertEqual(errors.getvalue(), "", errors.getvalue())
         result = json.loads(raw)
@@ -201,12 +210,9 @@ class SelectedCliContract:
         with provider.session(readonly=True) as storage, storage.read_snapshot():
             before = storage.events.list_events()
         output, errors = io.StringIO(), io.StringIO()
+        selected = _selected_storage(provider)
         with (
-            patch.object(
-                cli,
-                "select_core_storage",
-                return_value=SimpleNamespace(conversation_storage=lambda: provider),
-            ),
+            patch.object(cli, "select_core_storage", return_value=selected),
             patch("sys.stdout", output),
             patch("sys.stderr", errors),
         ):
@@ -221,6 +227,7 @@ class SelectedCliContract:
                     "1",
                 ]
             )
+        selected.close.assert_called_once_with()
         self.assertEqual((inspected_code, errors.getvalue()), (0, ""), output.getvalue())
         inspected = json.loads(output.getvalue())
         self.assertEqual(inspected["classification"], "completed")
@@ -363,12 +370,12 @@ class SelectedCliContract:
 
 class SQLiteSelectedCliTests(SelectedCliContract, unittest.TestCase):
     setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
-    reopen = native.SQLiteConversationStorageTests.reopen
+    reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
 )
 class PostgreSQLSelectedCliTests(SelectedCliContract, unittest.TestCase):
-    setUp = native.PostgreSQLConversationStorageTests.setUp
-    reopen = native.PostgreSQLConversationStorageTests.reopen
+    setUp = runtime_fixture.PostgreSQLRuntimeStorageTests.setUp
+    reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen
