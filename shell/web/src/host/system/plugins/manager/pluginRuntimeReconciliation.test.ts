@@ -109,98 +109,26 @@ describe("plugin runtime reconciliation proof", () => {
 
   test("binds activation to the returned identity and exact loaded state", () => {
     const plugin = projection();
-    const inventory = runtimeInventory(plugin);
+    const verified = (inventory: PluginInventory) =>
+      pluginRuntimeReconciliationVerified(inventory, plugin, "activate", mutationResult());
 
-    expect(
-      pluginRuntimeReconciliationVerified(
-        inventory,
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(true);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(plugin, {
-          activatedRuntimeIdentities: [
-            {
-              pluginId: plugin.pluginId,
-              manifestDigest: MANIFEST_DIGEST,
-              runtimeArtifactRevision: `sha256:${"c".repeat(64)}`,
-            },
-          ],
-        }),
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory({ ...plugin, enabled: false }),
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory({ ...plugin, sourceVersion: "2.0.0" }),
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(false);
+    expect(verified(runtimeInventory(plugin))).toBe(true);
+    expect(verified(withIdentity(plugin, `sha256:${"c".repeat(64)}`))).toBe(false);
+    expect(verified(runtimeInventory({ ...plugin, enabled: false }))).toBe(false);
+    expect(verified(runtimeInventory({ ...plugin, sourceVersion: "2.0.0" }))).toBe(false);
   });
 
   test("requires inventory observation from the exact candidate generation", () => {
     const plugin = projection();
     const inventory = runtimeInventory(plugin);
-    expect(
-      pluginRuntimeInventoryMatchesCandidate(
-        inventory,
-        inventory.runtimeGenerationId,
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(true);
-    expect(
-      pluginRuntimeInventoryMatchesCandidate(
-        inventory,
-        "22222222-2222-4222-8222-222222222222",
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeInventoryMatchesCandidate(
-        runtimeInventory({ ...plugin, installed: false }),
-        inventory.runtimeGenerationId,
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeInventoryMatchesCandidate(
-        runtimeInventory(plugin, { activationError: "activation unavailable" }),
-        inventory.runtimeGenerationId,
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeInventoryMatchesCandidate(
-        runtimeInventory(plugin, { lifecycleError: "lifecycle unavailable" }),
-        inventory.runtimeGenerationId,
-        plugin,
-        "activate",
-        mutationResult(),
-      ),
-    ).toBe(false);
+    const matches = (observed: PluginInventory, generation = inventory.runtimeGenerationId) =>
+      pluginRuntimeInventoryMatchesCandidate(observed, generation, plugin, "activate", mutationResult());
+
+    expect(matches(inventory)).toBe(true);
+    expect(matches(inventory, "22222222-2222-4222-8222-222222222222")).toBe(false);
+    expect(matches(runtimeInventory({ ...plugin, installed: false }))).toBe(false);
+    expect(matches(runtimeInventory(plugin, { activationError: "activation unavailable" }))).toBe(false);
+    expect(matches(runtimeInventory(plugin, { lifecycleError: "lifecycle unavailable" }))).toBe(false);
   });
 
   test.each([
@@ -236,145 +164,34 @@ describe("plugin runtime reconciliation proof", () => {
   });
 
   test("accepts an exact no-entrypoint activation but no failed runtime state", () => {
-    const plugin = projection({
-      runtimeLoaded: false,
-      runtimeState: "skipped_no_runtime_entrypoint",
-    });
-    const inventory = runtimeInventory(plugin, {
-      activatedRuntimeIdentities: [
-        {
-          pluginId: plugin.pluginId,
-          manifestDigest: MANIFEST_DIGEST,
-          runtimeArtifactRevision: null,
-        },
-      ],
-    });
+    const plugin = projection({ runtimeLoaded: false, runtimeState: "skipped_no_runtime_entrypoint" });
+    const inventory = withIdentity(plugin, null);
     const result = mutationResult({ runtimeArtifactRevision: null });
+    const verified = (observed: PluginInventory, receipt: PluginLifecycleMutationResult | undefined) =>
+      pluginRuntimeReconciliationVerified(observed, plugin, "activate", receipt);
 
-    expect(
-      pluginRuntimeReconciliationVerified(inventory, plugin, "activate", result),
-    ).toBe(true);
-    expect(
-      pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined),
-    ).toBe(true);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        inventory,
-        plugin,
-        "activate",
-        mutationResult({ runtimeArtifactRevision: ARTIFACT_DIGEST }),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory({ ...plugin, runtimeState: "failed_import" }, {
-          activatedRuntimeIdentities: inventory.activatedRuntimeIdentities,
-        }),
-        plugin,
-        "activate",
-        result,
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(
-          {
-            ...plugin,
-            runtimeLoaded: true,
-            runtimeState: "loaded",
-          },
-          {
-            activatedRuntimeIdentities: [
-              {
-                pluginId: plugin.pluginId,
-                manifestDigest: MANIFEST_DIGEST,
-                runtimeArtifactRevision: ARTIFACT_DIGEST,
-              },
-            ],
-          },
-        ),
-        plugin,
-        "activate",
-        result,
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(
-          {
-            ...plugin,
-            runtimeLoaded: true,
-            runtimeState: "loaded",
-          },
-          {
-            activatedRuntimeIdentities: inventory.activatedRuntimeIdentities,
-          },
-        ),
-        plugin,
-        "activate",
-        result,
-      ),
-    ).toBe(false);
+    expect(verified(inventory, result)).toBe(true);
+    expect(verified(inventory, undefined)).toBe(true);
+    expect(verified(inventory, mutationResult({ runtimeArtifactRevision: ARTIFACT_DIGEST }))).toBe(false);
+    expect(verified(withIdentity({ ...plugin, runtimeState: "failed_import" }, null), result)).toBe(false);
+    const loaded = { ...plugin, runtimeLoaded: true, runtimeState: "loaded" };
+    expect(verified(withIdentity(loaded, ARTIFACT_DIGEST), result)).toBe(false);
+    expect(verified(withIdentity(loaded, null), result)).toBe(false);
   });
 
   test("accepts no-entrypoint activation with its exact non-null artifact identity", () => {
-    const plugin = projection({
-      runtimeLoaded: false,
-      runtimeState: "skipped_no_runtime_entrypoint",
-    });
-    const inventory = runtimeInventory(plugin, {
-      activatedRuntimeIdentities: [
-        {
-          pluginId: plugin.pluginId,
-          manifestDigest: MANIFEST_DIGEST,
-          runtimeArtifactRevision: ARTIFACT_DIGEST,
-        },
-      ],
-    });
-    const result = mutationResult({
-      runtimeArtifactRevision: ARTIFACT_DIGEST,
-    });
+    const plugin = projection({ runtimeLoaded: false, runtimeState: "skipped_no_runtime_entrypoint" });
+    const inventory = withIdentity(plugin, ARTIFACT_DIGEST);
+    const result = mutationResult({ runtimeArtifactRevision: ARTIFACT_DIGEST });
+    const verified = (observed: PluginInventory, receipt: PluginLifecycleMutationResult | undefined) =>
+      pluginRuntimeReconciliationVerified(observed, plugin, "activate", receipt);
 
-    expect(
-      pluginRuntimeReconciliationVerified(inventory, plugin, "activate", result),
-    ).toBe(true);
-    expect(
-      pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined),
-    ).toBe(true);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        inventory,
-        plugin,
-        "activate",
-        mutationResult({ runtimeArtifactRevision: null }),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        inventory,
-        plugin,
-        "activate",
-        mutationResult({
-          runtimeArtifactRevision: `sha256:${"d".repeat(64)}`,
-        }),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(plugin, {
-          activatedRuntimeIdentities: [
-            {
-              pluginId: plugin.pluginId,
-              manifestDigest: REPLACEMENT_MANIFEST_DIGEST,
-              runtimeArtifactRevision: ARTIFACT_DIGEST,
-            },
-          ],
-        }),
-        plugin,
-        "activate",
-        result,
-      ),
-    ).toBe(false);
+    expect(verified(inventory, result)).toBe(true);
+    expect(verified(inventory, undefined)).toBe(true);
+    expect(verified(inventory, mutationResult({ runtimeArtifactRevision: null }))).toBe(false);
+    const wrongArtifact = mutationResult({ runtimeArtifactRevision: `sha256:${"d".repeat(64)}` });
+    expect(verified(inventory, wrongArtifact)).toBe(false);
+    expect(verified(withIdentity(plugin, ARTIFACT_DIGEST, REPLACEMENT_MANIFEST_DIGEST), result)).toBe(false);
   });
 
   test("allows positive identity proof with unrelated omissions", () => {
@@ -404,78 +221,32 @@ describe("plugin runtime reconciliation proof", () => {
       manifestDigest: null,
       runtimeArtifactRevision: null,
     });
-    expect(
+    const disableVerified = (observed: PluginLifecycleProjection, omitted = 0) =>
       pluginRuntimeReconciliationVerified(
-        runtimeInventory(disabled, { activatedRuntimeIdentities: [] }),
+        runtimeInventory(observed, { activatedRuntimeIdentities: [], activatedRuntimeIdentityOmittedCount: omitted }),
         disabled,
         "disable",
         disabledResult,
-      ),
-    ).toBe(true);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(disabled, {
-          activatedRuntimeIdentities: [],
-          activatedRuntimeIdentityOmittedCount: 1,
-        }),
-        disabled,
-        "disable",
-        disabledResult,
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(
-          { ...disabled, sourceManifestDigest: REPLACEMENT_MANIFEST_DIGEST },
-          { activatedRuntimeIdentities: [] },
-        ),
-        disabled,
-        "disable",
-        disabledResult,
-      ),
-    ).toBe(false);
+      );
+    expect(disableVerified(disabled)).toBe(true);
+    expect(disableVerified(disabled, 1)).toBe(false);
+    expect(disableVerified({ ...disabled, sourceManifestDigest: REPLACEMENT_MANIFEST_DIGEST })).toBe(false);
 
     const enabled = projection({
       activated: false,
       runtimeLoaded: false,
       runtimeState: "skipped_not_activated",
     });
-    expect(
+    const enableVerified = (observed: PluginLifecycleProjection, result: PluginLifecycleMutationResult) =>
       pluginRuntimeReconciliationVerified(
-        runtimeInventory(enabled, { activatedRuntimeIdentities: [] }),
-        enabled,
-        "enable",
-        mutationResult({
-          operation: "enable",
-          state: "enabled",
-          activated: null,
-          manifestDigest: null,
-          runtimeArtifactRevision: null,
-        }),
-      ),
-    ).toBe(true);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(
-          { ...enabled, runtimeLoaded: true, runtimeState: "loaded" },
-          { activatedRuntimeIdentities: [] },
-        ),
-        enabled,
-        "enable",
-        mutationResult({ operation: "enable", state: "enabled" }),
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(
-          { ...enabled, sourceVersion: "2.0.0" },
-          { activatedRuntimeIdentities: [] },
-        ),
-        enabled,
-        "enable",
-        mutationResult({ operation: "enable", state: "enabled" }),
-      ),
-    ).toBe(false);
+        runtimeInventory(observed, { activatedRuntimeIdentities: [] }), enabled, "enable", result,
+      );
+    const enabledResult = mutationResult({ operation: "enable", state: "enabled" });
+    expect(enableVerified(enabled, {
+      ...enabledResult, activated: null, manifestDigest: null, runtimeArtifactRevision: null,
+    })).toBe(true);
+    expect(enableVerified({ ...enabled, runtimeLoaded: true, runtimeState: "loaded" }, enabledResult)).toBe(false);
+    expect(enableVerified({ ...enabled, sourceVersion: "2.0.0" }, enabledResult)).toBe(false);
   });
 
   test.each([
@@ -506,16 +277,7 @@ describe("plugin runtime reconciliation proof", () => {
         runtimeLoaded: false,
         runtimeState: null,
       });
-      const refreshed = projection({
-        sourceDiscovered: false,
-        sourceVersion: null,
-        sourceManifestDigest: null,
-        lifecycleState: refreshedState,
-        enabled: refreshedEnabled,
-        activated: false,
-        runtimeLoaded: false,
-        runtimeState: null,
-      });
+      const refreshed = { ...requested, lifecycleState: refreshedState, enabled: refreshedEnabled };
       const knownResult = mutationResult({
         operation,
         state: refreshedState,
@@ -523,95 +285,26 @@ describe("plugin runtime reconciliation proof", () => {
         manifestDigest: null,
         runtimeArtifactRevision: null,
       });
-      const exactInventory = runtimeInventory(refreshed, {
-        sourceDiscoveredCount: 0,
-        activatedRuntimeIdentities: [],
-      });
+      const absent = (observed: PluginLifecycleProjection) =>
+        runtimeInventory(observed, { sourceDiscoveredCount: 0, activatedRuntimeIdentities: [] });
+      const exactInventory = absent(refreshed);
+      const verified = (inventory: PluginInventory, submitted = requested) =>
+        pluginRuntimeReconciliationVerified(inventory, submitted, operation, knownResult);
 
-      expect(
-        pluginRuntimeReconciliationVerified(
-          exactInventory,
-          requested,
-          operation,
-          knownResult,
-        ),
-      ).toBe(true);
-      expect(
-        pluginRuntimeReconciliationVerified(
-          exactInventory,
-          requested,
-          operation,
-          undefined,
-        ),
-      ).toBe(true);
-      expect(
-        pluginRuntimeReconciliationVerified(
-          runtimeInventory(
-            {
-              ...refreshed,
-              sourceDiscovered: true,
-              sourceVersion: "1.0.0",
-              sourceManifestDigest: MANIFEST_DIGEST,
-              runtimeState: "skipped_not_activated",
-            },
-            { activatedRuntimeIdentities: [] },
-          ),
-          requested,
-          operation,
-          knownResult,
-        ),
-      ).toBe(false);
-      expect(
-        pluginRuntimeReconciliationVerified(
-          exactInventory,
-          { ...requested, sourceVersion: "1.0.0" },
-          operation,
-          knownResult,
-        ),
-      ).toBe(false);
-      expect(
-        pluginRuntimeReconciliationVerified(
-          { ...exactInventory, activatedRuntimeIdentityOmittedCount: 1 },
-          requested,
-          operation,
-          knownResult,
-        ),
-      ).toBe(false);
-      expect(
-        pluginRuntimeReconciliationVerified(
-          runtimeInventory(
-            {
-              ...refreshed,
-              lifecycleVersion: "2.0.0",
-            },
-            {
-              sourceDiscoveredCount: 0,
-              activatedRuntimeIdentities: [],
-            },
-          ),
-          requested,
-          operation,
-          knownResult,
-        ),
-      ).toBe(false);
-      expect(
-        pluginRuntimeReconciliationVerified(
-          runtimeInventory(
-            {
-              ...refreshed,
-              runtimeLoaded: true,
-              runtimeState: "loaded",
-            },
-            {
-              sourceDiscoveredCount: 0,
-              activatedRuntimeIdentities: [],
-            },
-          ),
-          requested,
-          operation,
-          knownResult,
-        ),
-      ).toBe(false);
+      expect(verified(exactInventory)).toBe(true);
+      expect(pluginRuntimeReconciliationVerified(exactInventory, requested, operation, undefined)).toBe(true);
+      const reappeared = runtimeInventory({
+        ...refreshed,
+        sourceDiscovered: true,
+        sourceVersion: "1.0.0",
+        sourceManifestDigest: MANIFEST_DIGEST,
+        runtimeState: "skipped_not_activated",
+      }, { activatedRuntimeIdentities: [] });
+      expect(verified(reappeared)).toBe(false);
+      expect(verified(exactInventory, { ...requested, sourceVersion: "1.0.0" })).toBe(false);
+      expect(verified({ ...exactInventory, activatedRuntimeIdentityOmittedCount: 1 })).toBe(false);
+      expect(verified(absent({ ...refreshed, lifecycleVersion: "2.0.0" }))).toBe(false);
+      expect(verified(absent({ ...refreshed, runtimeLoaded: true, runtimeState: "loaded" }))).toBe(false);
     },
   );
 
@@ -664,44 +357,15 @@ describe("plugin runtime reconciliation proof", () => {
       runtimeArtifactRevision: null,
     });
 
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(installed, { activatedRuntimeIdentities: [] }),
-        requested,
-        "install",
-        result,
-      ),
-    ).toBe(true);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(
-          { ...installed, lifecycleVersion: "1.0.0" },
-          { activatedRuntimeIdentities: [] },
-        ),
-        requested,
-        "install",
-        result,
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(
-          { ...installed, sourceManifestDigest: MANIFEST_DIGEST },
-          { activatedRuntimeIdentities: [] },
-        ),
-        requested,
-        "install",
-        result,
-      ),
-    ).toBe(false);
-    expect(
-      pluginRuntimeReconciliationVerified(
-        runtimeInventory(installed),
-        requested,
-        "install",
-        result,
-      ),
-    ).toBe(false);
+    const verified = (inventory: PluginInventory) =>
+      pluginRuntimeReconciliationVerified(inventory, requested, "install", result);
+    const unmounted = (observed: PluginLifecycleProjection) =>
+      runtimeInventory(observed, { activatedRuntimeIdentities: [] });
+
+    expect(verified(unmounted(installed))).toBe(true);
+    expect(verified(unmounted({ ...installed, lifecycleVersion: "1.0.0" }))).toBe(false);
+    expect(verified(unmounted({ ...installed, sourceManifestDigest: MANIFEST_DIGEST }))).toBe(false);
+    expect(verified(runtimeInventory(installed))).toBe(false);
   });
 
   test("uses the submitted source identity when the command response was lost", () => {
@@ -777,30 +441,10 @@ describe("plugin runtime reconciliation proof", () => {
       });
       const refreshed = projection();
 
-      expect(
-        pluginRuntimeReconciliationVerified(
-          runtimeInventory(refreshed),
-          requested,
-          "enable",
-          result,
-        ),
-      ).toBe(true);
-      expect(
-        pluginRuntimeReconciliationVerified(
-          runtimeInventory(refreshed, {
-            activatedRuntimeIdentities: [
-              {
-                pluginId: refreshed.pluginId,
-                manifestDigest: REPLACEMENT_MANIFEST_DIGEST,
-                runtimeArtifactRevision: ARTIFACT_DIGEST,
-              },
-            ],
-          }),
-          requested,
-          "enable",
-          result,
-        ),
-      ).toBe(false);
+      const verified = (observed: PluginInventory) =>
+        pluginRuntimeReconciliationVerified(observed, requested, "enable", result);
+      expect(verified(runtimeInventory(refreshed))).toBe(true);
+      expect(verified(withIdentity(refreshed, ARTIFACT_DIGEST, REPLACEMENT_MANIFEST_DIGEST))).toBe(false);
     },
   );
 
@@ -829,6 +473,16 @@ function projection(
     runtimeDetail: "runtime loaded",
     ...overrides,
   };
+}
+
+function withIdentity(
+  plugin: PluginLifecycleProjection,
+  runtimeArtifactRevision: string | null,
+  manifestDigest = MANIFEST_DIGEST,
+): PluginInventory {
+  return runtimeInventory(plugin, {
+    activatedRuntimeIdentities: [{ pluginId: plugin.pluginId, manifestDigest, runtimeArtifactRevision }],
+  });
 }
 
 function runtimeInventory(
