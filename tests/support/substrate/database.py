@@ -59,6 +59,28 @@ def capture_connection_statements(connection):
         yield statements
 
 
+def assert_postgresql_event_indexes(test, connection, query, params, expected):
+    """Require each event identity and type in the same index condition."""
+    row = connection.execute("EXPLAIN (FORMAT JSON) " + query, params).fetchone()
+    nodes = [row["QUERY PLAN"][0]["Plan"]]
+    scans = []
+    while nodes:
+        node = nodes.pop()
+        nodes.extend(node.get("Plans", ()))
+        if "Index Name" in node:
+            scans.append((node["Index Name"], node.get("Index Cond", "")))
+
+    for field, names in expected.items():
+        with test.subTest(field=field):
+            test.assertTrue(
+                any(
+                    name in names and f"'{field}'" in cond and "event_type" in cond
+                    for name, cond in scans
+                ),
+                [name for name, _ in scans],
+            )
+
+
 def bind_preparation_test_store(test, home, connection):
     """Admit only an intentionally mutable event-reader fixture, never Core startup."""
     from contextlib import nullcontext

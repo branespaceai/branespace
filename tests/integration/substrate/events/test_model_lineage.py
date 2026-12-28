@@ -1,6 +1,5 @@
 """Bounded model-fact acknowledgement on both actual storage adapters."""
 
-import json
 import os
 import unittest
 from contextlib import closing, contextmanager
@@ -13,7 +12,10 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.ledger impor
     SequentialAgentModelFactLedgerAdapter,
 )
 from tests.integration.agents.function_tools.storage import test_journal as fixture
-from tests.support.substrate.database import capture_connection_statements
+from tests.support.substrate.database import (
+    assert_postgresql_event_indexes,
+    capture_connection_statements,
+)
 
 TYPES = ("fixture.model.started", "fixture.model.completed")
 CORRELATIONS = (
@@ -230,14 +232,20 @@ class PostgreSQLModelLineageTests(ModelLineageContract, unittest.TestCase):
                     for row in observed
                     if row[0].startswith("SELECT * FROM events WHERE event_type = ANY")
                 ]
-                rows = connection.execute("EXPLAIN (FORMAT JSON) " + query, arguments).fetchall()
-                expected = {
+                original = {
                     "move_id": "events_model_move_lineage",
                     "invocation_id": "events_model_invocation_lineage",
                     "job_id": "computer_quarantine_job_event",
                     "run_id": "events_runtime_run_lineage",
                 }[field]
-                self.assertIn(expected, json.dumps(rows))
+                # Migration 0039 adds the corresponding typed correlation indexes.
+                assert_postgresql_event_indexes(
+                    self,
+                    connection,
+                    query,
+                    arguments,
+                    {field: (original, f"events_correlation_{field}")},
+                )
 
     def test_native_query_never_opens_sqlite(self):
         with patch("sqlite3.connect", side_effect=AssertionError("unselected SQLite")):

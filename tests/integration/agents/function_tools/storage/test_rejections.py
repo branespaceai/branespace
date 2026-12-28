@@ -26,6 +26,10 @@ from tests.integration.agents.function_tools.storage.test_currentness_facts impo
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.database import (
+    assert_postgresql_event_indexes,
+    capture_connection_statements,
+)
 
 
 class SelectedRejectionContract(fixture.SelectedModelFixture):
@@ -172,27 +176,24 @@ class PostgreSQLRejectionTests(SelectedRejectionContract, unittest.TestCase):
         self.record()
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             connection = reader._connection
-            execute, statements = connection.execute, []
-
-            def capture(query, params=None):
-                if "payload_json::jsonb" in query:
-                    statements.append((query, params))
-                return execute(query, params)
-
-            with patch.object(connection, "execute", capture):
+            with capture_connection_statements(connection) as observed:
                 reader.tool_rejections.list_for_run(self.claim.run.id)
             connection.execute("SET LOCAL enable_seqscan=off")
+            statements = [item for item in observed if "payload_json::jsonb" in item[0]]
             self.assertEqual(len(statements), 3)
-            for query, params in statements:
-                plan = json.dumps(
-                    connection.execute("EXPLAIN (FORMAT JSON) " + query, params).fetchall()
-                )
-                expected_indexes = (
+            for (query, params), field in zip(
+                statements, ("run_id", "source_model_move_id", "source_model_move_id"), strict=True
+            ):
+                indexes = (
                     ("events_source_model_type_sequence",)
-                    if "source_model_move_id" in query
-                    else ("events_run_type_sequence", "events_runtime_run_lineage")
+                    if field == "source_model_move_id"
+                    else (
+                        "events_run_type_sequence",
+                        "events_runtime_run_lineage",
+                        "events_correlation_run_id",
+                    )
                 )
-                self.assertTrue(any(index in plan for index in expected_indexes), plan)
+                assert_postgresql_event_indexes(self, connection, query, params, {field: indexes})
 
 
 class _NativeRejectionFixture(_NativeFactsFixture):

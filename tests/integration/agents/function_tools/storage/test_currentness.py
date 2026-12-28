@@ -1,6 +1,5 @@
 """Selected persistence joined to actual worker, Profile and initial Run custody."""
 
-import json
 import os
 import unittest
 from dataclasses import asdict, replace
@@ -40,6 +39,10 @@ from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.database import (
+    assert_postgresql_event_indexes,
+    capture_connection_statements,
+)
 
 
 class ModelEnvelope(RecordingHostCallbacks):
@@ -328,37 +331,31 @@ class PostgreSQLWorkerCurrentnessTests(SelectedWorkerContract, unittest.TestCase
 
     def test_native_run_join_uses_job_and_run_correlation_indexes(self):
         self.arrange()
-        statements = []
-
-        def record(query, params=None):
-            if query.startswith("SELECT DISTINCT (payload_json"):
-                statements.append((query, params))
-            return original(query, params)
-
         with self.storage.read("fixture_correlation_indexes") as phase:
             connection = phase.session._connection
-            original = connection.execute
-            with patch.object(connection, "execute", side_effect=record):
+            with capture_connection_statements(connection) as observed:
                 phase.session.function_tool_turns.for_run(
                     job_id=self.claim.job.id, run_id=self.claim.run.id
                 )
-            # Index eligibility only; no production-scale plan claim.
+            # One statement now contains both independent event lookups.
             connection.execute("SET LOCAL enable_seqscan=off")
-            self.assertEqual(len(statements), 2)
-            for (query, params), indexes in zip(
-                statements,
-                (
-                    ("computer_quarantine_job_event",),
-                    ("events_run_type_sequence", "events_runtime_run_lineage"),
-                ),
-                strict=True,
-            ):
-                plan = json.dumps(
-                    connection.execute("EXPLAIN (FORMAT JSON) " + query, params).fetchall()
-                )
-                # Migration 0030 adds an explicit-C Run correlation index;
-                # either applicable Run index is a valid access path here.
-                self.assertTrue(any(f'"Index Name": "{index}"' in plan for index in indexes), plan)
+            ((query, params),) = [
+                item for item in observed if item[0].startswith("WITH run_turn_source0")
+            ]
+            assert_postgresql_event_indexes(
+                self,
+                connection,
+                query,
+                params,
+                {
+                    "job_id": ("computer_quarantine_job_event", "events_correlation_job_id"),
+                    "run_id": (
+                        "events_run_type_sequence",
+                        "events_runtime_run_lineage",
+                        "events_correlation_run_id",
+                    ),
+                },
+            )
 
 
 class _NativeWorkerFixture:
