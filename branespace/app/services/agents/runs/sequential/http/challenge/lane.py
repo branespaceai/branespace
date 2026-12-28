@@ -458,23 +458,13 @@ class _SequentialHttpChallengeLane(
                     reason=SequentialHttpChallengeAbandonReason.HOST_SHUTDOWN,
                 )
                 return
-            if type(command) is _InitialApprovalEnvelope:
-                self._handle_initial_approval(owner, command)
-                if self._lane_state() is SequentialHttpChallengeLaneState.CLOSED:
-                    return
-                continue
-            if type(command) is _InitialApprovalClassificationEnvelope:
-                self._handle_initial_approval_classification(owner, command)
-                if self._lane_state() is SequentialHttpChallengeLaneState.CLOSED:
-                    return
-                continue
-            if type(command) is _ResponseConstructionInitialApprovalEnvelope:
-                self._handle_response_construction_initial_approval(owner, command)
-                if self._lane_state() is SequentialHttpChallengeLaneState.CLOSED:
-                    return
-                continue
-            if type(command) is _ResponseConstructionInitialApprovalClassificationEnvelope:
-                self._handle_response_construction_initial_approval_classification(owner, command)
+            if (
+                type(command) is _InitialApprovalEnvelope
+                or type(command) is _InitialApprovalClassificationEnvelope
+                or type(command) is _ResponseConstructionInitialApprovalEnvelope
+                or type(command) is _ResponseConstructionInitialApprovalClassificationEnvelope
+            ):
+                self._handle_approval(owner, command)
                 if self._lane_state() is SequentialHttpChallengeLaneState.CLOSED:
                     return
                 continue
@@ -563,77 +553,29 @@ class _SequentialHttpChallengeLane(
                 SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
             )
 
-    def _handle_initial_approval(
+    def _handle_approval(
         self,
         owner: SequentialHttpChallengeOwner,
-        envelope: _InitialApprovalEnvelope,
+        envelope: (
+            _InitialApprovalEnvelope
+            | _InitialApprovalClassificationEnvelope
+            | _ResponseConstructionInitialApprovalEnvelope
+            | _ResponseConstructionInitialApprovalClassificationEnvelope
+        ),
     ) -> None:
         try:
-            self._apply_initial_approval_outcome(
-                owner,
-                outcome=owner.decide_initial_approval(envelope.command),
-                reply=envelope.reply,
-            )
-        except BaseException:
-            envelope.reply.set_exception(
-                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            )
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.APPROVAL_TERMINAL,
-            )
-
-    def _handle_initial_approval_classification(
-        self,
-        owner: SequentialHttpChallengeOwner,
-        envelope: _InitialApprovalClassificationEnvelope,
-    ) -> None:
-        try:
-            self._apply_initial_approval_outcome(
-                owner,
-                outcome=owner.classify_initial_approval(),
-                reply=envelope.reply,
-            )
-        except BaseException:
-            envelope.reply.set_exception(
-                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            )
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.APPROVAL_TERMINAL,
-            )
-
-    def _handle_response_construction_initial_approval(
-        self,
-        owner: SequentialHttpChallengeOwner,
-        envelope: _ResponseConstructionInitialApprovalEnvelope,
-    ) -> None:
-        try:
-            self._apply_initial_approval_outcome(
-                owner,
-                outcome=owner.decide_response_construction_initial_approval(envelope.command),
-                reply=envelope.reply,
-            )
-        except BaseException:
-            envelope.reply.set_exception(
-                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            )
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.APPROVAL_TERMINAL,
-            )
-
-    def _handle_response_construction_initial_approval_classification(
-        self,
-        owner: SequentialHttpChallengeOwner,
-        envelope: _ResponseConstructionInitialApprovalClassificationEnvelope,
-    ) -> None:
-        try:
-            self._apply_initial_approval_outcome(
-                owner,
-                outcome=owner.classify_response_construction_initial_approval(),
-                reply=envelope.reply,
-            )
+            apply_outcome = self._apply_initial_approval_outcome
+            if type(envelope) is _InitialApprovalEnvelope:
+                outcome = owner.decide_initial_approval(envelope.command)
+            elif type(envelope) is _InitialApprovalClassificationEnvelope:
+                outcome = owner.classify_initial_approval()
+            elif type(envelope) is _ResponseConstructionInitialApprovalEnvelope:
+                outcome = owner.decide_response_construction_initial_approval(envelope.command)
+            elif type(envelope) is _ResponseConstructionInitialApprovalClassificationEnvelope:
+                outcome = owner.classify_response_construction_initial_approval()
+            else:
+                raise TypeError(HTTP_OWNER_UNAVAILABLE)
+            apply_outcome(owner, outcome=outcome, reply=envelope.reply)
         except BaseException:
             envelope.reply.set_exception(
                 SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
@@ -673,13 +615,7 @@ class _SequentialHttpChallengeLane(
     ) -> None:
         command = envelope.preflight._command_for_owner()
         if command.challenge_packet.challenge_id != self._challenge_id:
-            envelope.reply.set_exception(
-                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            )
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
-            )
+            self._fail_start(owner, envelope)
             return
         with self._lock:
             self._state = SequentialHttpChallengeLaneState.CLAIMED
@@ -700,26 +636,9 @@ class _SequentialHttpChallengeLane(
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
             envelope.reply.set_result(result)
         except SequentialHttpChallengeStartError as exc:
-            if (
-                type(exc) is SequentialHttpChallengeStartError
-                and type(exc.disposition) is SequentialHttpChallengeStartDisposition
-            ):
-                error: BaseException = SequentialHttpChallengeStartError(exc.disposition)
-            else:
-                error = SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            envelope.reply.set_exception(error)
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
-            )
+            self._fail_start(owner, envelope, exc)
         except BaseException:
-            envelope.reply.set_exception(
-                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            )
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
-            )
+            self._fail_start(owner, envelope)
 
     def _handle_response_construction_start(
         self,
@@ -728,13 +647,7 @@ class _SequentialHttpChallengeLane(
     ) -> None:
         command = envelope.preflight._command_for_selected_owner()
         if command.challenge_packet.challenge_id != self._challenge_id:
-            envelope.reply.set_exception(
-                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            )
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
-            )
+            self._fail_start(owner, envelope)
             return
         try:
             result = owner.start_response_construction(
@@ -750,26 +663,27 @@ class _SequentialHttpChallengeLane(
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
             envelope.reply.set_result(True)
         except SequentialHttpChallengeStartError as exc:
-            if (
-                type(exc) is SequentialHttpChallengeStartError
-                and type(exc.disposition) is SequentialHttpChallengeStartDisposition
-            ):
-                error: BaseException = SequentialHttpChallengeStartError(exc.disposition)
-            else:
-                error = SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            envelope.reply.set_exception(error)
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
-            )
+            self._fail_start(owner, envelope, exc)
         except BaseException:
-            envelope.reply.set_exception(
-                SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
-            )
-            self._abandon_and_close(
-                owner,
-                reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN,
-            )
+            self._fail_start(owner, envelope)
+
+    def _fail_start(
+        self,
+        owner: SequentialHttpChallengeOwner,
+        envelope: _StartEnvelope | _ResponseConstructionStartEnvelope,
+        cause: SequentialHttpChallengeStartError | None = None,
+    ) -> None:
+        if (
+            type(cause) is SequentialHttpChallengeStartError
+            and type(cause.disposition) is SequentialHttpChallengeStartDisposition
+        ):
+            error: BaseException = SequentialHttpChallengeStartError(cause.disposition)
+        else:
+            error = SequentialHttpChallengeOwnerUnavailableError(HTTP_OWNER_UNAVAILABLE)
+        envelope.reply.set_exception(error)
+        self._abandon_and_close(
+            owner, reason=SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN
+        )
 
     def _abandon_and_close(
         self,
