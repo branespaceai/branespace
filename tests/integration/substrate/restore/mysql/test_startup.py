@@ -69,11 +69,11 @@ class MySQLFreshStartupTests(unittest.TestCase):
         scope = bootstrap.inspect_maintenance(before, after)
         scope.require_compatible_forward()
         self.assertEqual(scope.pending, plan.declaration.transformations)
-        self.assertEqual(bootstrap.maintain(before, after, scope.migration_digest), 2)
+        self.assertEqual(bootstrap.maintain(before, after, scope.migration_digest), 4)
         bootstrap.require_revision(after)
         with open_connection(self.operator) as connection:
             catalog.require_catalog(connection, runtime=self.runtime)
-        # DROP removes routine-specific grants. Exercise the replacement as the runtime.
+        # DROP removes routine-specific grants. Exercise both replacements as the runtime.
         event_id = str(uuid4())
         with open_connection(self.runtime) as connection:
             connection.begin()
@@ -96,6 +96,68 @@ class MySQLFreshStartupTests(unittest.TestCase):
             finally:
                 connection.rollback()
             self.assertIsNone(row(connection, "SELECT id FROM events WHERE id=%s", (event_id,)))
+
+        self._assert_reserved_queue_submission(after)
+
+    def _assert_reserved_queue_submission(self, revision):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        from branespace.app.server.application.local_storage import compose_agent_session_service
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.personal.acceptance import (
+            TurnSubmissionReceipt,
+        )
+        from branespace.bootstrap.home.paths import ensure_home
+        from branespace.data_layer.mysql.agents.composition.provider import (
+            MySQLConversationProofProvider,
+        )
+        from tests.integration.agents.pending_inputs.test_queue import PendingInputTests
+        from tests.support.agents.runs.session_service import (
+            AUTHORITY_SCOPE,
+            CORE_PLUGIN_SOURCE_ROOT,
+        )
+        from tests.support.substrate.structured_content import create_managed_command
+
+        provider = MySQLConversationProofProvider(
+            self.runtime, self.identity.store_id, expected_revision=revision
+        )
+        with provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+            profile = create_managed_command(session, scope)
+            history = session.history.current()
+        home = ensure_home(Path(self.enterContext(TemporaryDirectory())) / "home")
+        queue = PendingInputTests()
+        queue.profile, queue.revision = profile.preset_id, profile.preset_revision
+        queue.sessions = compose_agent_session_service(
+            home,
+            (CORE_PLUGIN_SOURCE_ROOT,),
+            provider,
+            full_personal=False,
+            native_statistics=None,
+            expected_history=history,
+        )
+        self.addCleanup(queue.sessions.close)
+        queue.session_id = queue.sessions.create_session(
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="queue-session",
+        ).session.session_id
+        queue.inputs = PendingInputs(home, execution=queue.sessions._execution)
+        item = queue.enqueue()
+        claimed = queue.inputs.claim(queue.session_id)
+        # Only the compound publication returns a receipt during acceptance.
+        with patch.object(
+            TurnSubmissionReceipt,
+            "acknowledge",
+            autospec=True,
+            side_effect=TurnSubmissionReceipt.acknowledge,
+        ) as acknowledge:
+            result = queue._submit_claim(claimed, input_id=item.input_id)
+        acknowledge.assert_called_once()
+        self.assertEqual(acknowledge.call_args.args[2].invocation_id, result.turn.turn_id)
+        (linked,) = queue.inputs.snapshot(queue.session_id)["items"]
+        self.assertEqual((linked["state"], linked["turn_id"]), ("running", result.turn.turn_id))
 
     def test_interrupted_ddl_requires_explicit_exact_repair_before_resume(self):
         from branespace.data_layer.mysql.database import migrations

@@ -319,7 +319,7 @@ class MySQLRecoverySource:
         )
 
 
-# Same table inventory as Hotfix 6. Only the procedure definition changes.
+# Same table inventory as Hotfix 6. Only the two procedure definitions change.
 TURN_COLLATION_MIGRATIONS = (
     CoreStorageMigration(
         "0068.0001",
@@ -330,6 +330,16 @@ TURN_COLLATION_MIGRATIONS = (
         "0068.0002",
         "commands/0068_personal_turn_collation",
         "d8fd75b87aa6d67b3e4b56dd6a3c4561c89f99404a13e13b3036248108428bf9",
+    ),
+    CoreStorageMigration(
+        "0068.0003",
+        "commands/0068_personal_turn_collation",
+        "361979fe8c9046a0e68257a5ab0f8cf5926184a91fced9be67ae0acbc2d2a861",
+    ),
+    CoreStorageMigration(
+        "0068.0004",
+        "commands/0068_personal_turn_collation",
+        "fe1297440a11d2952ef512d2efa64c664df20605ec343227901eaecbd83aa7f5",
     ),
 )
 APPROVED_RECOVERY_SOURCES = (
