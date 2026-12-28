@@ -14,25 +14,23 @@ const DECLARATION_DIGEST =
 const REQUEST_DIGEST = `sha256:${"c".repeat(64)}`;
 const AUTHORITY_SCOPE_DIGEST = `sha256:${"d".repeat(64)}`;
 
+const CREATE_THEN_INSPECT = [
+  "/api/v1/domain-records/create",
+  "/api/v1/domain-records/inspect-action",
+] as const;
+
 describe("trusted domain-record bridge", () => {
   test("fences host reads and replacements to the observed full authority coordinate", async () => {
-    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog());
     const post = vi.fn<TrustedRouteClient["post"]>()
       .mockResolvedValueOnce(record()).mockResolvedValueOnce(mutation("updated"));
-    const operations = createDomainRecordOperations({ get, post } as unknown as TrustedRouteClient);
-    await operations.listDomainRecordTypes();
-    const reference = {
-      declaringPluginId: PLUGIN_ID, recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST, recordId: RECORD_ID,
-      expectedAuthority: {
-        modeId: "local", settingsRevision: null, scopeDigest: AUTHORITY_SCOPE_DIGEST,
-      },
-    };
+    const operations = await observedOperations(post);
+    const reference = observedReference();
     await operations.readDomainRecord(reference);
     await operations.replaceDomainRecord({
       ...reference, actionId: ACTION_ID, expectedRevision: 1,
       document: { label: "Example", tags: ["alpha"], status: "open" },
     });
+    expect(post).toHaveBeenCalledTimes(2);
     for (const [, options] of post.mock.calls) {
       expect(options?.body).toMatchObject({ expected_authority: {
         mode_id: "local", settings_revision: null, scope_digest: AUTHORITY_SCOPE_DIGEST,
@@ -41,22 +39,15 @@ describe("trusted domain-record bridge", () => {
   });
 
   test("authority conflicts are proven refusals without recovery or retry", async () => {
-    const get = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog());
     const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
       detail: "Domain-record authority changed. Reopen the record.",
     });
-    const operations = createDomainRecordOperations({ get, post } as unknown as TrustedRouteClient);
-    await operations.listDomainRecordTypes();
-    await expect(operations.readDomainRecord({
-      declaringPluginId: PLUGIN_ID, recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST, recordId: RECORD_ID,
-      expectedAuthority: {
-        modeId: "local", settingsRevision: null, scopeDigest: AUTHORITY_SCOPE_DIGEST,
-      },
-    })).rejects.toMatchObject({ outcome: "conflict" });
+    const operations = await observedOperations(post);
+    await expect(operations.readDomainRecord(observedReference())).rejects.toMatchObject({
+      outcome: "conflict",
+    });
     await expect(operations.replaceDomainRecord({
-      declaringPluginId: PLUGIN_ID, recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST, recordId: RECORD_ID,
+      ...recordType(), recordId: RECORD_ID,
       actionId: ACTION_ID, expectedRevision: 1,
       document: { label: "Example", tags: ["alpha"], status: "open" },
     })).rejects.toMatchObject({ outcome: "conflict" });
@@ -103,35 +94,20 @@ describe("trusted domain-record bridge", () => {
       .mockResolvedValueOnce(mutation("created"))
       .mockResolvedValueOnce(mutation("updated"))
       .mockResolvedValueOnce(mutation("tombstoned"));
-    const operations = createDomainRecordOperations(
-      { get, post } as unknown as TrustedRouteClient,
-    );
-    await operations.listDomainRecordTypes();
+    const operations = await observedOperations(post, get);
 
     await expect(
-      operations.queryDomainRecords({
-        declaringPluginId: PLUGIN_ID,
-        recordTypeId: RECORD_TYPE_ID,
-        declarationDigest: DECLARATION_DIGEST,
-        limit: 10,
-      }),
+      operations.queryDomainRecords({ ...recordType(), limit: 10 }),
     ).resolves.toMatchObject({ records: [{ recordId: RECORD_ID }] });
     await expect(
-      operations.readDomainRecord({
-        declaringPluginId: PLUGIN_ID,
-        recordTypeId: RECORD_TYPE_ID,
-        declarationDigest: DECLARATION_DIGEST,
-        recordId: RECORD_ID,
-      }),
+      operations.readDomainRecord({ ...recordType(), recordId: RECORD_ID }),
     ).resolves.toMatchObject({
       recordId: RECORD_ID,
       versionBraneId: VERSION_ID,
       revision: 1,
     });
     await operations.createDomainRecord({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
+      ...recordType(),
       actionId: ACTION_ID,
       document: {
         label: "Example",
@@ -141,9 +117,7 @@ describe("trusted domain-record bridge", () => {
       },
     });
     await operations.replaceDomainRecord({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
+      ...recordType(),
       actionId: ACTION_ID,
       recordId: RECORD_ID,
       expectedRevision: 1,
@@ -155,9 +129,7 @@ describe("trusted domain-record bridge", () => {
       },
     });
     await operations.tombstoneDomainRecord({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
+      ...recordType(),
       actionId: ACTION_ID,
       recordId: RECORD_ID,
       expectedRevision: 2,
@@ -198,28 +170,19 @@ describe("trusted domain-record bridge", () => {
     );
 
     await expect(
-      operations.queryDomainRecords({
-        declaringPluginId: PLUGIN_ID,
-        recordTypeId: RECORD_TYPE_ID,
-        declarationDigest: DECLARATION_DIGEST,
-        limit: 1,
-      }),
+      operations.queryDomainRecords({ ...recordType(), limit: 1 }),
     ).rejects.toThrow("current activated catalog");
     await operations.listDomainRecordTypes();
     await expect(
       operations.createDomainRecord({
-        declaringPluginId: PLUGIN_ID,
-        recordTypeId: RECORD_TYPE_ID,
-        declarationDigest: DECLARATION_DIGEST,
+        ...recordType(),
         actionId: ACTION_ID,
         document: { status: "open" },
       }),
     ).rejects.toThrow("Label is missing");
     await expect(
       operations.createDomainRecord({
-        declaringPluginId: PLUGIN_ID,
-        recordTypeId: RECORD_TYPE_ID,
-        declarationDigest: DECLARATION_DIGEST,
+        ...recordType(),
         actionId: ACTION_ID,
         document: { label: "Example", status: "unsupported" },
       }),
@@ -251,22 +214,13 @@ describe("trusted domain-record bridge", () => {
   });
 
   test("accepts host-derived padded labels and newline-separated summaries", async () => {
-    const catalogValue = catalog();
     const pageValue = page();
     pageValue.records[0]!.label = " Padded printable label ";
     pageValue.records[0]!.summary = "first\nsecond";
-    const operations = createDomainRecordOperations({
-      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalogValue),
-      post: vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(pageValue),
-    } as unknown as TrustedRouteClient);
-    await operations.listDomainRecordTypes();
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(pageValue);
+    const operations = await observedOperations(post);
 
-    await expect(operations.queryDomainRecords({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
-      limit: 1,
-    })).resolves.toMatchObject({
+    await expect(operations.queryDomainRecords({ ...recordType(), limit: 1 })).resolves.toMatchObject({
       records: [{
         label: " Padded printable label ",
         summary: "first\nsecond",
@@ -277,18 +231,10 @@ describe("trusted domain-record bridge", () => {
   test("requires the canonical current version brane on every record read", async () => {
     const value = record() as Record<string, unknown>;
     delete value.version_brane_id;
-    const operations = createDomainRecordOperations({
-      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
-      post: vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(value),
-    } as unknown as TrustedRouteClient);
-    await operations.listDomainRecordTypes();
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(value);
+    const operations = await observedOperations(post);
 
-    await expect(operations.readDomainRecord({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
-      recordId: RECORD_ID,
-    })).rejects.toThrow();
+    await expect(operations.readDomainRecord({ ...recordType(), recordId: RECORD_ID })).rejects.toThrow();
   });
 
   test("retains exact historical paths without making them editable stable references", async () => {
@@ -393,23 +339,11 @@ describe("trusted domain-record bridge", () => {
   });
 
   test("inspects one exact Core-issued recovery custody without redispatching the mutation", async () => {
-    const post = vi
-      .fn<TrustedRouteClient["post"]>()
-      .mockResolvedValueOnce(outcomeUnknown())
+    const post = unknownMutationPost()
       .mockResolvedValueOnce(completedInspection());
-    const operations = createDomainRecordOperations({
-      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
-      post,
-    } as unknown as TrustedRouteClient);
-    await operations.listDomainRecordTypes();
+    const operations = await observedOperations(post);
 
-    const result = await operations.createDomainRecord({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
-      actionId: ACTION_ID,
-      document: { label: "Example", status: "open" },
-    });
+    const result = await operations.createDomainRecord(createInput());
 
     expect(result).toEqual({
       schemaVersion: 1,
@@ -426,10 +360,7 @@ describe("trusted domain-record bridge", () => {
     });
     expect(result).not.toHaveProperty("requestDigest");
     expect(result).not.toHaveProperty("authorityScopeDigest");
-    expect(post.mock.calls.map(([path]) => path)).toEqual([
-      "/api/v1/domain-records/create",
-      "/api/v1/domain-records/inspect-action",
-    ]);
+    expect(post.mock.calls.map(([path]) => path)).toEqual(CREATE_THEN_INSPECT);
     expect(post.mock.calls[1]?.[1]).toEqual({
       body: {
         declaring_plugin_id: PLUGIN_ID,
@@ -443,9 +374,7 @@ describe("trusted domain-record bridge", () => {
   });
 
   test("maps a proven recovered tombstone from minimal record identity", async () => {
-    const post = vi
-      .fn<TrustedRouteClient["post"]>()
-      .mockResolvedValueOnce(outcomeUnknown())
+    const post = unknownMutationPost()
       .mockResolvedValueOnce(completedInspection({
         original_operation: "tombstone",
         result_state: "tombstoned",
@@ -455,16 +384,10 @@ describe("trusted domain-record bridge", () => {
           lifecycle_state: "tombstoned",
         },
       }));
-    const operations = createDomainRecordOperations({
-      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
-      post,
-    } as unknown as TrustedRouteClient);
-    await operations.listDomainRecordTypes();
+    const operations = await observedOperations(post);
 
     await expect(operations.tombstoneDomainRecord({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
+      ...recordType(),
       actionId: ACTION_ID,
       recordId: RECORD_ID,
       expectedRevision: 2,
@@ -483,54 +406,29 @@ describe("trusted domain-record bridge", () => {
   test.each(["missing", "pending", "failed"] as const)(
     "keeps a %s one-shot inspection outcome unknown",
     async (inspectionState) => {
-      const post = vi
-        .fn<TrustedRouteClient["post"]>()
-        .mockResolvedValueOnce(outcomeUnknown())
+      const post = unknownMutationPost()
         .mockResolvedValueOnce(unresolvedInspection(inspectionState));
-      const operations = createDomainRecordOperations({
-        get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
-        post,
-      } as unknown as TrustedRouteClient);
-      await operations.listDomainRecordTypes();
+      const operations = await observedOperations(post);
 
-      const mutation = operations.createDomainRecord({
-        declaringPluginId: PLUGIN_ID,
-        recordTypeId: RECORD_TYPE_ID,
-        declarationDigest: DECLARATION_DIGEST,
-        actionId: ACTION_ID,
-        document: { label: "Example", status: "open" },
-      });
+      const mutation = operations.createDomainRecord(createInput());
 
       await expect(mutation).rejects.toMatchObject({
         name: "DomainRecordMutationOutcomeUnknownError",
         outcome: "outcome_unknown",
       });
-      expect(post).toHaveBeenCalledTimes(2);
-      expect(post.mock.calls.filter(([path]) =>
-        path === "/api/v1/domain-records/create"
-      )).toHaveLength(1);
+      expect(post.mock.calls.map(([path]) => path)).toEqual(CREATE_THEN_INSPECT);
     },
   );
 
   test("keeps an unavailable one-shot inspection outcome unknown", async () => {
-    const post = vi
-      .fn<TrustedRouteClient["post"]>()
-      .mockResolvedValueOnce(outcomeUnknown())
+    const post = unknownMutationPost()
       .mockRejectedValueOnce(new Error("unavailable"));
-    const operations = createDomainRecordOperations({
-      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
-      post,
-    } as unknown as TrustedRouteClient);
-    await operations.listDomainRecordTypes();
+    const operations = await observedOperations(post);
 
-    await expect(operations.createDomainRecord({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
-      actionId: ACTION_ID,
-      document: { label: "Example", status: "open" },
-    })).rejects.toBeInstanceOf(DomainRecordMutationOutcomeUnknownError);
-    expect(post).toHaveBeenCalledTimes(2);
+    await expect(operations.createDomainRecord(createInput())).rejects.toBeInstanceOf(
+      DomainRecordMutationOutcomeUnknownError,
+    );
+    expect(post.mock.calls.map(([path]) => path)).toEqual(CREATE_THEN_INSPECT);
   });
 
   test.each([
@@ -546,22 +444,51 @@ describe("trusted domain-record bridge", () => {
     { label: "ordinary 503", response: { detail: "Domain-record mutation is unavailable." } },
   ])("does not inspect $label", async ({ response }) => {
     const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(response);
-    const operations = createDomainRecordOperations({
-      get: vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
-      post,
-    } as unknown as TrustedRouteClient);
-    await operations.listDomainRecordTypes();
+    const operations = await observedOperations(post);
 
-    await expect(operations.createDomainRecord({
-      declaringPluginId: PLUGIN_ID,
-      recordTypeId: RECORD_TYPE_ID,
-      declarationDigest: DECLARATION_DIGEST,
-      actionId: ACTION_ID,
-      document: { label: "Example", status: "open" },
-    })).rejects.toThrow();
-    expect(post).toHaveBeenCalledTimes(1);
+    await expect(operations.createDomainRecord(createInput())).rejects.toThrow();
+    expect(post.mock.calls.map(([path]) => path)).toEqual(["/api/v1/domain-records/create"]);
   });
 });
+
+function recordType() {
+  return {
+    declaringPluginId: PLUGIN_ID,
+    recordTypeId: RECORD_TYPE_ID,
+    declarationDigest: DECLARATION_DIGEST,
+  };
+}
+
+function observedReference() {
+  return {
+    ...recordType(),
+    recordId: RECORD_ID,
+    expectedAuthority: {
+      modeId: "local", settingsRevision: null, scopeDigest: AUTHORITY_SCOPE_DIGEST,
+    },
+  };
+}
+
+function unknownMutationPost() {
+  return vi.fn<TrustedRouteClient["post"]>().mockResolvedValueOnce(outcomeUnknown());
+}
+
+function createInput() {
+  return {
+    ...recordType(),
+    actionId: ACTION_ID,
+    document: { label: "Example", status: "open" },
+  };
+}
+
+async function observedOperations(
+  post: TrustedRouteClient["post"],
+  get: TrustedRouteClient["get"] = vi.fn<TrustedRouteClient["get"]>().mockResolvedValue(catalog()),
+) {
+  const operations = createDomainRecordOperations({ get, post } as unknown as TrustedRouteClient);
+  await operations.listDomainRecordTypes();
+  return operations;
+}
 
 function relationalCatalog() {
   const value = catalog();
