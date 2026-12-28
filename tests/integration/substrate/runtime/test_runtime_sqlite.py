@@ -3,7 +3,6 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
-from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -312,32 +311,21 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual([move.id for move in moves], [first.id, second.id])
             self.assertEqual([move.sequence for move in moves], [1, 2])
 
-    def test_runtime_payloads_reject_non_string_mapping_keys(self) -> None:
-        with _runtime_home() as app_home:
-            with closing(connect_database(database_path(app_home))) as connection:
+    def test_create_job_rejects_invalid_payloads_without_writing(self) -> None:
+        for reason, payload in (
+            ("non-string key", {1: "integer key"}),
+            ("raw secret", {"auth": {"access_token": "raw-token"}}),
+        ):
+            with (
+                self.subTest(reason=reason),
+                _runtime_home() as app_home,
+                closing(connect_database(database_path(app_home))) as connection,
+            ):
                 store = SQLiteRuntimeStore(connection)
-
                 with self.assertRaises(RuntimeValidationError):
-                    store.create_job(job_type="user.request", payload={1: "integer key"})
-
-                row_count = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-
-            self.assertEqual(row_count, 0)
-
-    def test_runtime_store_rejects_raw_secret_job_payload_without_writing_row(self) -> None:
-        with _runtime_home() as app_home:
-            with closing(connect_database(database_path(app_home))) as connection:
-                store = SQLiteRuntimeStore(connection)
-
-                with self.assertRaises(RuntimeValidationError):
-                    store.create_job(
-                        job_type="user.request",
-                        payload={"auth": {"access_token": "raw-token"}},
-                    )
-
-                row_count = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-
-            self.assertEqual(row_count, 0)
+                    store.create_job(job_type="user.request", payload=payload)
+                self.assertEqual(connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
+                self.assertFalse(connection.in_transaction)
 
     def test_runtime_store_rejects_raw_secret_move_payload_without_writing_row(self) -> None:
         with _runtime_home() as app_home:
@@ -361,16 +349,25 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
             self.assertEqual(row_count, 0)
 
     def test_read_jobs_reports_invalid_persisted_payload_as_runtime_read_error(self) -> None:
-        with _runtime_home() as app_home:
-            self._assert_invalid_job(app_home, "job-with-raw-secret", '{"api_key":"raw-secret"}')
-
-    def test_read_jobs_rejects_duplicate_payload_members_before_secret_validation(self) -> None:
-        with _runtime_home() as app_home:
-            self._assert_invalid_job(
-                app_home,
+        depth = 990
+        for job_id, payload in (
+            ("job-with-raw-secret", '{"api_key":"raw-secret"}'),
+            (
                 "job-with-shadowed-raw-secret",
                 '{"api_key":"raw-secret","api_key":{"$secret_ref":"os:test"}}',
-            )
+            ),
+            ("job-with-deep-payload", '{"nested":' * depth + "null" + "}" * depth),
+        ):
+            with self.subTest(job_id=job_id), _runtime_home() as app_home:
+                path = database_path(app_home)
+                with closing(connect_database(path)) as connection:
+                    connection.execute(
+                        "INSERT INTO jobs (id, job_type, state, payload_json) VALUES (?, ?, ?, ?)",
+                        (job_id, "user.request", JobState.QUEUED.value, payload),
+                    )
+
+                with self.assertRaisesRegex(RuntimeReadError, "runtime jobs contain invalid data"):
+                    read_jobs(path, limit=50)
 
     def test_read_moves_reports_invalid_persisted_payload_as_runtime_read_error(self) -> None:
         with _runtime_home() as app_home:
@@ -398,25 +395,6 @@ class RuntimeSQLiteIntegrationTests(unittest.TestCase):
                 "runtime moves contain invalid data",
             ):
                 read_moves_for_run(database_path(app_home), run_id=run.id, limit=50)
-
-    def test_read_jobs_contains_excessively_nested_payload_as_runtime_read_error(self) -> None:
-        with _runtime_home() as app_home:
-            depth = 990
-            payload_json = '{"nested":' * depth + "null" + "}" * depth
-            self._assert_invalid_job(app_home, "job-with-deep-payload", payload_json)
-
-    def _assert_invalid_job(self, app_home: Path, job_id: str, payload_json: str) -> None:
-        with closing(connect_database(database_path(app_home))) as connection:
-            connection.execute(
-                """
-                INSERT INTO jobs (id, job_type, state, payload_json)
-                VALUES (?, ?, ?, ?)
-                """,
-                (job_id, "user.request", JobState.QUEUED.value, payload_json),
-            )
-
-        with self.assertRaisesRegex(RuntimeReadError, "runtime jobs contain invalid data"):
-            read_jobs(database_path(app_home), limit=50)
 
 
 if __name__ == "__main__":
