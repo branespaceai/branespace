@@ -18,9 +18,8 @@ from branespace.kernel.domain.substrate.events import (
     validate_payload,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
@@ -601,15 +600,7 @@ def _canonical_digest(payload: Mapping[str, Any]) -> str:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise AgentRunContractValidationError(f"{field_name} must be a JSON object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise AgentRunContractValidationError(f"{field_name} must be JSON-compatible.") from exc
-    if not isinstance(compatible, dict):
-        raise AgentRunContractValidationError(f"{field_name} must be a JSON object.")
-    return compatible
+    return require_json_object(value, field_name, AgentRunContractValidationError)
 
 
 def _require_allowed_fields(

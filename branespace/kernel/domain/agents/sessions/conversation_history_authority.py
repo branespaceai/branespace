@@ -33,9 +33,8 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityValidationError,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 CONVERSATION_HISTORY_EGRESS_AUTHORITY_SCOPE_SCHEMA_ID = (
@@ -255,21 +254,7 @@ def conversation_history_egress_authority_scope_digest(
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise ConversationHistoryEgressAuthorityValidationError(
-            f"{field_name} must be a JSON object."
-        )
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise ConversationHistoryEgressAuthorityValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise ConversationHistoryEgressAuthorityValidationError(
-            f"{field_name} must be a JSON object."
-        )
-    return compatible
+    return require_json_object(value, field_name, ConversationHistoryEgressAuthorityValidationError)
 
 
 def _require_exact_fields(

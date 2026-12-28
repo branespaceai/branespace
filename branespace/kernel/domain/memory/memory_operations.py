@@ -26,9 +26,8 @@ from branespace.kernel.domain.memory.memory_management import (
     MEMORY_ITEMS_QUERY_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 MEMORY_OBSERVE_CAPABILITY_NAME = "memory.observe"
@@ -758,17 +757,7 @@ def _validate_text_request(payload: Any, *, field_name: str) -> Mapping[str, Any
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise MemoryOperationContractValidationError(f"{field_name} must be a JSON object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise MemoryOperationContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise MemoryOperationContractValidationError(f"{field_name} must be a JSON object.")
-    return compatible
+    return require_json_object(value, field_name, MemoryOperationContractValidationError)
 
 
 def _require_exact_fields(

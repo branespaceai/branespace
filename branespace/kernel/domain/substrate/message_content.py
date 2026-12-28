@@ -5,9 +5,9 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
     json_object_without_duplicate_keys,
+    require_json_object,
     to_json_compatible,
 )
 
@@ -97,17 +97,7 @@ def validate_message_content_payload(payload: Any) -> Mapping[str, Any]:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise MessageContentValidationError(f"{field_name} must be a JSON object.")
-    try:
-        compatible_value = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise MessageContentValidationError(
-            f"{field_name} must be JSON-compatible.",
-        ) from exc
-    if not isinstance(compatible_value, dict):
-        raise MessageContentValidationError(f"{field_name} must be a JSON object.")
-    return compatible_value
+    return require_json_object(value, field_name, MessageContentValidationError)
 
 
 def _require_exact_fields(

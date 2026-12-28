@@ -9,9 +9,8 @@ from typing import Any
 
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 COMPUTER_EXECUTE_CAPABILITY_NAME = "computer.execute"
@@ -609,17 +608,7 @@ def _response_stream_bytes(payload: Mapping[str, Any], field_name: str) -> bytes
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise ComputerExecutionContractValidationError(f"{field_name} must be a JSON object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise ComputerExecutionContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise ComputerExecutionContractValidationError(f"{field_name} must be a JSON object.")
-    return compatible
+    return require_json_object(value, field_name, ComputerExecutionContractValidationError)
 
 
 def _require_supported_contract_id(value: Any) -> str:
