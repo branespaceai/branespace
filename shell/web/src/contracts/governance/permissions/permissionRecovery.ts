@@ -1,3 +1,10 @@
+import {
+  requireBoolean,
+  requireNullableString,
+  requireRecord,
+  requireString,
+} from "./permissionValues";
+
 export interface PermissionRecoveryResponse {
   recoveryState: string;
   recoveryReason: string;
@@ -53,38 +60,4 @@ export function parsePermissionRecoveryResponse(
     alreadyGranted: requireBoolean(record.already_granted, "already_granted"),
     reactivated: requireBoolean(record.reactivated, "reactivated"),
   };
-}
-
-function requireRecord(
-  value: unknown,
-  fieldName: string,
-): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${fieldName} must be a JSON object.`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireString(value: unknown, fieldName: string): string {
-  if (typeof value !== "string") {
-    throw new Error(`${fieldName} must be a string.`);
-  }
-  return value;
-}
-
-function requireNullableString(
-  value: unknown,
-  fieldName: string,
-): string | null {
-  if (value === null) {
-    return null;
-  }
-  return requireString(value, fieldName);
-}
-
-function requireBoolean(value: unknown, fieldName: string): boolean {
-  if (typeof value !== "boolean") {
-    throw new Error(`${fieldName} must be a boolean.`);
-  }
-  return value;
 }

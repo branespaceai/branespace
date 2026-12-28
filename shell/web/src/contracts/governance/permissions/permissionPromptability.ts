@@ -1,3 +1,13 @@
+import {
+  requireArray,
+  requireBoolean,
+  requireNullableBoolean,
+  requireNullableString,
+  requireNumber,
+  requireRecord,
+  requireString,
+} from "./permissionValues";
+
 export interface PermissionPromptabilityResponse {
   appHome: string | null;
   sourceSurface: string;
@@ -119,62 +129,4 @@ export function parsePermissionPromptabilityResponse(
     sourceErrorCount: requireNumber(record.source_error_count, "source_error_count"),
     sourceConflictCount: requireNumber(record.source_conflict_count, "source_conflict_count"),
   };
-}
-
-function requireRecord(
-  value: unknown,
-  fieldName: string,
-): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${fieldName} must be a JSON object.`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireString(value: unknown, fieldName: string): string {
-  if (typeof value !== "string") {
-    throw new Error(`${fieldName} must be a string.`);
-  }
-  return value;
-}
-
-function requireNullableString(
-  value: unknown,
-  fieldName: string,
-): string | null {
-  if (value === null) {
-    return null;
-  }
-  return requireString(value, fieldName);
-}
-
-function requireNumber(value: unknown, fieldName: string): number {
-  if (typeof value !== "number") {
-    throw new Error(`${fieldName} must be a number.`);
-  }
-  return value;
-}
-
-function requireBoolean(value: unknown, fieldName: string): boolean {
-  if (typeof value !== "boolean") {
-    throw new Error(`${fieldName} must be a boolean.`);
-  }
-  return value;
-}
-
-function requireNullableBoolean(
-  value: unknown,
-  fieldName: string,
-): boolean | null {
-  if (value === null) {
-    return null;
-  }
-  return requireBoolean(value, fieldName);
-}
-
-function requireArray(value: unknown, fieldName: string): unknown[] {
-  if (!Array.isArray(value)) {
-    throw new Error(`${fieldName} must be an array.`);
-  }
-  return value;
 }

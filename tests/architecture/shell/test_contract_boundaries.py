@@ -19,18 +19,37 @@ _VALIDATORS = {
 }
 
 
-def _function_source(contract_source: str, function_name: str, next_function_name: str) -> str:
-    export_marker = f"export function {function_name}("
-    function_marker = f"function {function_name}("
-    if export_marker in contract_source:
-        start = contract_source.index(export_marker)
-    else:
-        start = contract_source.index(function_marker)
-    end = contract_source.index(f"\n}}\n\nfunction {next_function_name}", start) + 3
+def _function_source(contract_source: str, function_name: str) -> str:
+    start = contract_source.index(f"function {function_name}(")
+    end = contract_source.index("\n}", start) + 2
     return contract_source[start:end]
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def read_contract(self, filename: str) -> str:
+        contract = (_PERMISSIONS / filename).read_text(encoding="utf-8")
+        values = (_PERMISSIONS / "permissionValues.ts").read_text(encoding="utf-8")
+        imported = re.search(r'import \{([^}]*)\} from "\./permissionValues";', contract)
+        self.assertIsNotNone(imported)
+        assert imported is not None
+        used = set(re.findall(r"\b(require\w+)\(", contract))
+        self.assertEqual({name.strip() for name in imported[1].split(",") if name.strip()}, used)
+        for name in used:
+            self.assertIn(f"export function {name}(", values)
+            if name.startswith("requireNullable"):
+                self.assertRegex(
+                    _function_source(values, name),
+                    r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
+                )
+
+        contract_source = contract + "\n" + values
+        self.assertNotIn("value === null || value === undefined", contract_source)
+        self.assertNotIn("value == null", contract_source)
+        self.assertNotIn("value === undefined", contract_source)
+        self.assertNotIn('typeof value === "undefined"', contract_source)
+        self.assertNotIn("typeof value === 'undefined'", contract_source)
+        return contract_source
+
     def interface_fields(self, source: str, name: str) -> dict[str, str]:
         interface = re.search(
             rf"export interface {name} \{{(?P<body>.*?)\n\}}", source, flags=re.DOTALL
@@ -82,23 +101,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 self.assertIn(f"{field_name}: {_VALIDATORS[field_type]}({argument},", parser)
 
     def test_web_shell_permission_audit_contract_is_bounded(self) -> None:
-        contract_source = (_PERMISSIONS / "permissionGrantAudit.ts").read_text(encoding="utf-8")
+        contract_source = self.read_contract("permissionGrantAudit.ts")
 
         self.assertIn("export function parsePermissionGrantAuditResponse(", contract_source)
         response_parser_source = _function_source(
-            contract_source,
-            "parsePermissionGrantAuditResponse",
-            "parsePermissionGrantAuditEntry",
+            contract_source, "parsePermissionGrantAuditResponse"
         )
-        entry_parser_source = _function_source(
-            contract_source,
-            "parsePermissionGrantAuditEntry",
-            "parseInvalidPermissionGrantAuditEntry",
-        )
+        entry_parser_source = _function_source(contract_source, "parsePermissionGrantAuditEntry")
         invalid_entry_parser_source = _function_source(
-            contract_source,
-            "parseInvalidPermissionGrantAuditEntry",
-            "requireRecord",
+            contract_source, "parseInvalidPermissionGrantAuditEntry"
         )
         self.assert_contract(
             contract_source,
@@ -145,30 +156,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "error": ("string", "record.error"),
             },
         )
-        self.assertNotIn("value === null || value === undefined", contract_source)
-        self.assertRegex(
-            contract_source,
-            r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
-        )
         self.assert_read_contract_symbols(contract_source)
 
     def test_web_shell_permission_recovery_contract_is_bounded(self) -> None:
-        contract_source = (_PERMISSIONS / "permissionRecovery.ts").read_text(encoding="utf-8")
+        contract_source = self.read_contract("permissionRecovery.ts")
 
         self.assertIn("export function parsePermissionRecoveryResponse(", contract_source)
-        export_marker = "export function parsePermissionRecoveryResponse("
-        function_marker = "function parsePermissionRecoveryResponse("
-        if export_marker in contract_source:
-            parser_start = contract_source.index(export_marker)
-        else:
-            parser_start = contract_source.index(function_marker)
-        parser_end_match = re.search(
-            r"\n\}\n\n(?:export\s+)?function ",
-            contract_source[parser_start:],
-        )
-        self.assertIsNotNone(parser_end_match)
-        assert parser_end_match is not None
-        parser_source = contract_source[parser_start : parser_start + parser_end_match.start() + 3]
+        parser_source = _function_source(contract_source, "parsePermissionRecoveryResponse")
         self.assert_contract(
             contract_source,
             "PermissionRecoveryResponse",
@@ -238,16 +232,14 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(payload_symbols, [])
 
     def test_web_shell_permission_promptability_contract_is_bounded(self) -> None:
-        contract_source = (_PERMISSIONS / "permissionPromptability.ts").read_text(encoding="utf-8")
+        contract_source = self.read_contract("permissionPromptability.ts")
 
         self.assertIn(
             "export function parsePermissionPromptabilityResponse(",
             contract_source,
         )
         response_parser_source = _function_source(
-            contract_source,
-            "parsePermissionPromptabilityResponse",
-            "requireRecord",
+            contract_source, "parsePermissionPromptabilityResponse"
         )
         self.assert_contract(
             contract_source,
@@ -316,15 +308,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ').map((fact) => requireString(fact, "missing_subject_facts"))',
             response_parser_source,
         )
-        self.assertNotIn("value === null || value === undefined", contract_source)
-        self.assertNotIn("value == null", contract_source)
-        self.assertNotIn("value === undefined", contract_source)
-        self.assertNotIn('typeof value === "undefined"', contract_source)
-        self.assertNotIn("typeof value === 'undefined'", contract_source)
-        self.assertRegex(
-            contract_source,
-            r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
-        )
         forbidden_symbols = (
             "raw_payload",
             "payload_json",
@@ -347,13 +330,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_web_shell_permission_decision_contract_is_bounded(self) -> None:
-        contract_source = (_PERMISSIONS / "permissionDecision.ts").read_text(encoding="utf-8")
+        contract_source = self.read_contract("permissionDecision.ts")
 
         self.assertIn("export function parsePermissionDecisionResponse(", contract_source)
         response_parser_source = _function_source(
-            contract_source,
-            "parsePermissionDecisionResponse",
-            "requireRecord",
+            contract_source, "parsePermissionDecisionResponse"
         )
         self.assert_contract(
             contract_source,
@@ -400,14 +381,5 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     "\n      record.caller_declares_capability",
                 ),
             },
-        )
-        self.assertNotIn("value === null || value === undefined", contract_source)
-        self.assertNotIn("value == null", contract_source)
-        self.assertNotIn("value === undefined", contract_source)
-        self.assertNotIn('typeof value === "undefined"', contract_source)
-        self.assertNotIn("typeof value === 'undefined'", contract_source)
-        self.assertRegex(
-            contract_source,
-            r"if\s*\(\s*value\s*===\s*null\s*\)\s*\{\s*return null;\s*\}",
         )
         self.assert_read_contract_symbols(contract_source)
