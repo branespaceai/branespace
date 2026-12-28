@@ -71,7 +71,8 @@ def prepare_memory_observe_participant(
     try:
         roots = _source_roots(plugin_source_roots)
         source = _source_evidence(home=home, source_roots=roots)
-        return _prepare_memory_observe_participant(
+        evidence = _participant_evidence(
+            selection_type=MemoryObserveParticipantSelection,
             _before_current_facts=_before_current_facts,
             _read_current_facts=_read_current_facts,
             home=home,
@@ -81,6 +82,7 @@ def prepare_memory_observe_participant(
             selection=selection,
             source=source,
         )
+        return _assemble_memory_observe_participant(selection=selection, evidence=evidence)
     except MemoryOperationPlanError:
         raise
     except Exception:
@@ -100,7 +102,8 @@ def prepare_memory_recall_participant(
     try:
         roots = _source_roots(plugin_source_roots)
         source = _source_evidence(home=home, source_roots=roots)
-        return _prepare_memory_recall_participant(
+        evidence = _participant_evidence(
+            selection_type=MemoryRecallParticipantSelection,
             _before_current_facts=_before_current_facts,
             _read_current_facts=_read_current_facts,
             home=home,
@@ -110,6 +113,7 @@ def prepare_memory_recall_participant(
             selection=selection,
             source=source,
         )
+        return _assemble_memory_recall_participant(selection=selection, evidence=evidence)
     except MemoryOperationPlanError:
         raise
     except Exception:
@@ -138,8 +142,10 @@ def prepare_memory_observe_plan(
             contract_identity=_observe_contract_identity(),
             source=source,
         )
-        participants = tuple(
-            _prepare_memory_observe_participant(
+        participants = []
+        for selection in selections:
+            evidence = _participant_evidence(
+                selection_type=MemoryObserveParticipantSelection,
                 home=home,
                 plugin_source_roots=roots,
                 runtime_snapshot=runtime_snapshot,
@@ -148,11 +154,12 @@ def prepare_memory_observe_plan(
                 source=source,
                 caller_activation=caller_activation,
             )
-            for selection in selections
-        )
+            participants.append(
+                _assemble_memory_observe_participant(selection=selection, evidence=evidence)
+            )
         return PreparedMemoryObservePlan(
             caller_activation=caller_activation,
-            participants=participants,
+            participants=tuple(participants),
         )
     except MemoryOperationPlanError:
         raise
@@ -182,8 +189,10 @@ def prepare_memory_recall_plan(
             contract_identity=_recall_contract_identity(),
             source=source,
         )
-        participants = tuple(
-            _prepare_memory_recall_participant(
+        participants = []
+        for selection in selections:
+            evidence = _participant_evidence(
+                selection_type=MemoryRecallParticipantSelection,
                 home=home,
                 plugin_source_roots=roots,
                 runtime_snapshot=runtime_snapshot,
@@ -192,11 +201,12 @@ def prepare_memory_recall_plan(
                 source=source,
                 caller_activation=caller_activation,
             )
-            for selection in selections
-        )
+            participants.append(
+                _assemble_memory_recall_participant(selection=selection, evidence=evidence)
+            )
         return PreparedMemoryRecallPlan(
             caller_activation=caller_activation,
-            participants=participants,
+            participants=tuple(participants),
         )
     except MemoryOperationPlanError:
         raise
@@ -364,39 +374,51 @@ def revalidate_prepared_memory_recall_plan(
     return current
 
 
-def _prepare_memory_observe_participant(
+def _participant_evidence(
     *,
+    selection_type: type[MemoryObserveParticipantSelection]
+    | type[MemoryRecallParticipantSelection],
     home: Path | None,
     plugin_source_roots: tuple[Path, ...],
     runtime_snapshot: PluginRuntimeLoadingResult,
     caller_plugin_id: str,
-    selection: MemoryObserveParticipantSelection,
+    selection: MemoryObserveParticipantSelection | MemoryRecallParticipantSelection,
     source: _MemorySourceEvidence,
     caller_activation: ActivatedPluginManifestDigest | None = None,
     _before_current_facts=None,
     _read_current_facts=None,
-) -> PreparedMemoryObserveParticipant:
-    if type(selection) is not MemoryObserveParticipantSelection:
+) -> _MemoryRuntimeEvidence:
+    if type(selection) is not selection_type:
+        raise _plan_unavailable()
+    if selection_type is MemoryObserveParticipantSelection:
+        capability_name = MEMORY_OBSERVE_CAPABILITY_NAME
+        contract_identity = _observe_contract_identity()
+    elif selection_type is MemoryRecallParticipantSelection:
+        capability_name = MEMORY_RECALL_CAPABILITY_NAME
+        contract_identity = _recall_contract_identity()
+    else:
         raise _plan_unavailable()
     evidence = _resolve_memory_runtime_evidence(
         runtime_snapshot=runtime_snapshot,
         caller_plugin_id=caller_plugin_id,
-        capability_name=MEMORY_OBSERVE_CAPABILITY_NAME,
-        contract_identity=_observe_contract_identity(),
+        capability_name=capability_name,
+        contract_identity=contract_identity,
         selection=selection,
         source=source,
         caller_activation=caller_activation,
     )
-    return _build_memory_observe_participant(
+    _require_participant_alignment(selection, evidence, selection_type)
+    _revalidate_dependencies(
         _before_current_facts=_before_current_facts,
         _read_current_facts=_read_current_facts,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
-        selection=selection,
         source=source,
-        evidence=evidence,
+        dependency=selection.dependency,
+        owner_activation=evidence.provider_activation,
     )
+    return evidence
 
 
 def _require_participant_alignment(
@@ -412,34 +434,6 @@ def _require_participant_alignment(
         or selection.dependency.owner_activation != evidence.provider_activation
     ):
         raise _plan_unavailable()
-
-
-def _build_memory_observe_participant(
-    *,
-    home: Path | None,
-    plugin_source_roots: tuple[Path, ...],
-    runtime_snapshot: PluginRuntimeLoadingResult,
-    selection: MemoryObserveParticipantSelection,
-    source: _MemorySourceEvidence,
-    evidence: _MemoryRuntimeEvidence,
-    _before_current_facts=None,
-    _read_current_facts=None,
-) -> PreparedMemoryObserveParticipant:
-    _require_participant_alignment(selection, evidence, MemoryObserveParticipantSelection)
-    _revalidate_dependencies(
-        _before_current_facts=_before_current_facts,
-        _read_current_facts=_read_current_facts,
-        home=home,
-        plugin_source_roots=plugin_source_roots,
-        runtime_snapshot=runtime_snapshot,
-        source=source,
-        dependency=selection.dependency,
-        owner_activation=evidence.provider_activation,
-    )
-    return _assemble_memory_observe_participant(
-        selection=selection,
-        evidence=evidence,
-    )
 
 
 def _assemble_memory_observe_participant(
@@ -473,69 +467,6 @@ def _assemble_memory_observe_participant(
         handler=evidence.handler,
         binding=binding,
         authority_scope=scope,
-    )
-
-
-def _prepare_memory_recall_participant(
-    *,
-    home: Path | None,
-    plugin_source_roots: tuple[Path, ...],
-    runtime_snapshot: PluginRuntimeLoadingResult,
-    caller_plugin_id: str,
-    selection: MemoryRecallParticipantSelection,
-    source: _MemorySourceEvidence,
-    caller_activation: ActivatedPluginManifestDigest | None = None,
-    _before_current_facts=None,
-    _read_current_facts=None,
-) -> PreparedMemoryRecallParticipant:
-    if type(selection) is not MemoryRecallParticipantSelection:
-        raise _plan_unavailable()
-    evidence = _resolve_memory_runtime_evidence(
-        runtime_snapshot=runtime_snapshot,
-        caller_plugin_id=caller_plugin_id,
-        capability_name=MEMORY_RECALL_CAPABILITY_NAME,
-        contract_identity=_recall_contract_identity(),
-        selection=selection,
-        source=source,
-        caller_activation=caller_activation,
-    )
-    return _build_memory_recall_participant(
-        _before_current_facts=_before_current_facts,
-        _read_current_facts=_read_current_facts,
-        home=home,
-        plugin_source_roots=plugin_source_roots,
-        runtime_snapshot=runtime_snapshot,
-        selection=selection,
-        source=source,
-        evidence=evidence,
-    )
-
-
-def _build_memory_recall_participant(
-    *,
-    home: Path | None,
-    plugin_source_roots: tuple[Path, ...],
-    runtime_snapshot: PluginRuntimeLoadingResult,
-    selection: MemoryRecallParticipantSelection,
-    source: _MemorySourceEvidence,
-    evidence: _MemoryRuntimeEvidence,
-    _before_current_facts=None,
-    _read_current_facts=None,
-) -> PreparedMemoryRecallParticipant:
-    _require_participant_alignment(selection, evidence, MemoryRecallParticipantSelection)
-    _revalidate_dependencies(
-        _before_current_facts=_before_current_facts,
-        _read_current_facts=_read_current_facts,
-        home=home,
-        plugin_source_roots=plugin_source_roots,
-        runtime_snapshot=runtime_snapshot,
-        source=source,
-        dependency=selection.dependency,
-        owner_activation=evidence.provider_activation,
-    )
-    return _assemble_memory_recall_participant(
-        selection=selection,
-        evidence=evidence,
     )
 
 
@@ -573,41 +504,6 @@ def _assemble_memory_recall_participant(
     )
 
 
-def _prepare_memory_observe_participant_from_exact_evidence(
-    *,
-    home: Path | None,
-    plugin_source_roots: tuple[Path, ...],
-    runtime_snapshot: PluginRuntimeLoadingResult,
-    source: _MemorySourceEvidence,
-    caller_activation: ActivatedPluginManifestDigest,
-    provider_evidence: _MemoryProviderRuntimeEvidence,
-    selection: MemoryObserveParticipantSelection,
-) -> PreparedMemoryObserveParticipant:
-    if type(selection) is not MemoryObserveParticipantSelection:
-        raise _plan_unavailable()
-    _require_current_activation_identity(
-        runtime_snapshot=runtime_snapshot,
-        activation=caller_activation,
-    )
-    current_provider = _revalidate_memory_provider_prebinding_runtime_evidence(
-        runtime_snapshot=runtime_snapshot,
-        source=source,
-        evidence=provider_evidence,
-    )
-    evidence = _compose_memory_runtime_evidence(
-        caller_activation=caller_activation,
-        provider_evidence=current_provider,
-    )
-    return _build_memory_observe_participant(
-        home=home,
-        plugin_source_roots=plugin_source_roots,
-        runtime_snapshot=runtime_snapshot,
-        selection=selection,
-        source=source,
-        evidence=evidence,
-    )
-
-
 def _prepare_memory_recall_participant_from_exact_evidence(
     *,
     home: Path | None,
@@ -633,12 +529,19 @@ def _prepare_memory_recall_participant_from_exact_evidence(
         caller_activation=caller_activation,
         provider_evidence=current_provider,
     )
-    return _build_memory_recall_participant(
+    _require_participant_alignment(selection, evidence, MemoryRecallParticipantSelection)
+    _revalidate_dependencies(
+        _before_current_facts=None,
+        _read_current_facts=None,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
-        selection=selection,
         source=source,
+        dependency=selection.dependency,
+        owner_activation=evidence.provider_activation,
+    )
+    return _assemble_memory_recall_participant(
+        selection=selection,
         evidence=evidence,
     )
 
