@@ -377,75 +377,66 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertIsNone(duplicate.child_model_invocation_id)
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "failed")
 
-    def test_failure_reason_must_match_durable_terminal_reason(self) -> None:
+    def _assert_inconsistent_result(self, fact_reader, **changes: Any) -> None:
         with self._host() as (app_home, submit, _, _):
 
-            def fail(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
-                return replace(
-                    self._succeed_for(app_home)(**kwargs),
-                    invocation_state="failed",
-                    invocation_reason="memory_recall_failed",
-                    response_envelope=None,
-                )
+            def inconsistent(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
+                return replace(self._succeed_for(app_home)(**kwargs), **changes)
 
-            with patch(PRIVATE_INVOKE, side_effect=fail) as invoke:
-                result = submit(
-                    prompt=PRIVATE_PROMPT_A, fact_reader=failed_facts_without_durable_child
-                )
+            with patch(PRIVATE_INVOKE, side_effect=inconsistent) as invoke:
+                result = submit(prompt=PRIVATE_PROMPT_A, fact_reader=fact_reader)
             invoke.assert_called_once()
             self.assertEqual(result.result_state, "outcome_unknown", result)
             self.assertEqual(result.invocation_state, "outcome_unknown")
             self.assertEqual(result.idempotency_record_state, "in_progress")
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
+
+    def test_failure_reason_must_match_durable_terminal_reason(self) -> None:
+        self._assert_inconsistent_result(
+            failed_facts_without_durable_child,
+            invocation_state="failed",
+            invocation_reason="memory_recall_failed",
+            response_envelope=None,
+        )
 
     def test_success_requires_canonical_durable_completion_reason(self) -> None:
-        with self._host() as (app_home, submit, _, _):
+        def facts_with_public_reason(
+            *, app_home: Path, job_id: str
+        ) -> AgentRunFactValidationResult:
+            return replace(
+                durable_agent_facts(app_home=app_home, job_id=job_id),
+                reason_code="agent run completed.",
+            )
 
-            def facts_with_public_reason(
-                *, app_home: Path, job_id: str
-            ) -> AgentRunFactValidationResult:
-                return replace(
-                    durable_agent_facts(app_home=app_home, job_id=job_id),
-                    reason_code="agent run completed.",
-                )
-
-            with patch(PRIVATE_INVOKE, side_effect=self._succeed_for(app_home)) as invoke:
-                result = submit(prompt=PRIVATE_PROMPT_A, fact_reader=facts_with_public_reason)
-            invoke.assert_called_once()
-            self.assertEqual(result.result_state, "outcome_unknown", result)
-            self.assertEqual(result.invocation_state, "outcome_unknown")
-            self.assertEqual(result.idempotency_record_state, "in_progress")
-            self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
+        self._assert_inconsistent_result(facts_with_public_reason)
 
     def test_terminal_failure_cannot_omit_a_durable_outer_trace(self) -> None:
-        with self._host() as (app_home, submit, _, _):
-
-            def fail(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
-                return replace(
-                    self._succeed_for(app_home)(**kwargs),
-                    invocation_state="failed",
-                    invocation_reason="agent_provider_failed",
-                    response_envelope=None,
-                    trace_event_id=None,
-                    trace_event_sequence=None,
-                )
-
-            with patch(PRIVATE_INVOKE, side_effect=fail) as invoke:
-                result = submit(
-                    prompt=PRIVATE_PROMPT_A, fact_reader=failed_facts_without_durable_child
-                )
-            invoke.assert_called_once()
-            self.assertEqual(result.result_state, "outcome_unknown", result)
-            self.assertEqual(result.invocation_state, "outcome_unknown")
-            self.assertEqual(result.idempotency_record_state, "in_progress")
+        self._assert_inconsistent_result(
+            failed_facts_without_durable_child,
+            invocation_state="failed",
+            invocation_reason="agent_provider_failed",
+            response_envelope=None,
+            trace_event_id=None,
+            trace_event_sequence=None,
+        )
 
     def test_malformed_success_stays_in_progress_and_suppresses_retry(self) -> None:
-        def with_job(result, job_id):
+        def with_job(job_id, result):
             return replace(
                 result,
                 job_id=job_id,
                 response_envelope=AgentRunResponse.from_payload(
                     {**result.response_envelope.payload, "job_id": job_id}
+                ),
+            )
+
+        def foreign_lane(result):
+            first, *rest = result.memory_recall_lanes
+            return replace(
+                result,
+                memory_recall_lanes=(
+                    replace(first, provider_plugin_id="plugin.memory.foreign"),
+                    *rest,
                 ),
             )
 
@@ -458,88 +449,61 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             trace_event_id=None,
             trace_event_sequence=None,
         )
+        failed = dict(invocation_state="failed", invocation_reason="agent run failed.")
         mutations = {
-            "wrong model selector": lambda result: replace(
-                result,
-                requested_model_provider_id="model.provider.substituted",
+            "wrong model selector": partial(
+                replace, requested_model_provider_id="model.provider.substituted"
             ),
-            "missing response": lambda result: replace(result, response_envelope=None),
-            "wrong admitted lanes": lambda result: replace(result, memory_recall_lanes=()),
-            "coherent private lifecycle id": lambda result: with_job(result, "PRIVATE_JOB"),
-            "canonical foreign lifecycle id": lambda result: with_job(result, FOREIGN_JOB_ID),
-            "canonical foreign trace id": lambda result: replace(
-                result,
-                trace_event_id=FOREIGN_TRACE_EVENT_ID,
+            "missing response": partial(replace, response_envelope=None),
+            "wrong admitted lanes": partial(replace, memory_recall_lanes=()),
+            "coherent private lifecycle id": partial(with_job, "PRIVATE_JOB"),
+            "canonical foreign lifecycle id": partial(with_job, FOREIGN_JOB_ID),
+            "canonical foreign trace id": partial(replace, trace_event_id=FOREIGN_TRACE_EVENT_ID),
+            "success with failure reason": partial(
+                replace, invocation_reason="memory_recall_failed"
             ),
-            "success with failure reason": lambda result: replace(
-                result,
-                invocation_reason="memory_recall_failed",
+            "success with durable reason code": partial(
+                replace, invocation_reason=AGENT_RUN_COMPLETED_REASON
             ),
-            "success with durable reason code": lambda result: replace(
-                result,
-                invocation_reason=AGENT_RUN_COMPLETED_REASON,
+            "foreign durable binding digest": partial(replace, binding_digest="sha256:" + "e" * 64),
+            "foreign durable agent plugin": partial(
+                replace, agent_provider_plugin_id="plugin.agent.foreign"
             ),
-            "foreign durable binding digest": lambda result: replace(
-                result,
-                binding_digest="sha256:" + "e" * 64,
+            "foreign durable recall lane plugin": foreign_lane,
+            "private failure trace": partial(
+                replace, **failed, response_envelope=None, trace_event_id="PRIVATE_TRACE_CONTENT"
             ),
-            "foreign durable agent plugin": lambda result: replace(
-                result,
-                agent_provider_plugin_id="plugin.agent.foreign",
-            ),
-            "foreign durable recall lane plugin": lambda result: replace(
-                result,
-                memory_recall_lanes=(
-                    replace(
-                        result.memory_recall_lanes[0],
-                        provider_plugin_id="plugin.memory.foreign",
-                    ),
-                    *result.memory_recall_lanes[1:],
-                ),
-            ),
-            "private failure trace": lambda result: replace(
-                result,
-                invocation_state="failed",
-                invocation_reason="agent run failed.",
-                response_envelope=None,
-                trace_event_id="PRIVATE_TRACE_CONTENT",
-            ),
-            "partial failure lifecycle": lambda result: replace(
-                result,
-                invocation_state="failed",
-                invocation_reason="agent run failed.",
+            "partial failure lifecycle": partial(
+                replace,
+                **failed,
                 run_id=None,
                 move_id=None,
                 child_model_invocation_id=None,
                 response_envelope=None,
             ),
-            "missing bound invocation id": lambda result: replace(
-                result,
-                invocation_state="failed",
-                invocation_reason="agent run failed.",
-                agent_run_invocation_id=None,
-                **without_lifecycle,
+            "missing bound invocation id": partial(
+                replace, **failed, agent_run_invocation_id=None, **without_lifecycle
             ),
-            "all-none terminal failure": lambda result: replace(
-                result,
+            "all-none terminal failure": partial(
+                replace,
                 invocation_state="failed",
                 invocation_reason="agent_provider_failed",
                 **without_lifecycle,
             ),
-            "nonterminal state with lifecycle": lambda result: replace(
-                result,
+            "nonterminal state with lifecycle": partial(
+                replace,
                 invocation_state="unavailable",
                 invocation_reason="agent run is unavailable.",
                 response_envelope=None,
             ),
-            "reserved command denial": lambda result: replace(
-                result,
+            "reserved command denial": partial(
+                replace,
                 invocation_state="command_denied",
                 invocation_reason="agent run command denied.",
                 **without_lifecycle,
             ),
-            "reserved payload invalid": lambda result: replace(
-                result,
+            "reserved payload invalid": partial(
+                replace,
                 invocation_state="payload_invalid",
                 invocation_reason="agent run request payload is invalid.",
                 **without_lifecycle,
