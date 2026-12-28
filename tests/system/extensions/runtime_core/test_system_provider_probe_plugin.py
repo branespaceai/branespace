@@ -23,17 +23,16 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 PLUGIN_DIR = PLUGIN_SOURCE_ROOT / "system.provider_probe"
@@ -332,12 +331,6 @@ class SystemProviderProbePluginTests(unittest.TestCase):
                 f"capability {CAPABILITY_NAME} is not declared",
                 probe_result.detail,
             )
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
-    return app_home
 
 
 def install_enable_activate_provider_probe(

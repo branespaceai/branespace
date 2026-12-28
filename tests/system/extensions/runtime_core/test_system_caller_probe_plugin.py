@@ -23,11 +23,9 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
@@ -37,6 +35,7 @@ from branespace.kernel.services.extensions.plugins.activation_preflight import (
     REQUIRED_CAPABILITY_UNAVAILABLE,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
@@ -369,12 +368,6 @@ class SystemCallerProbePluginTests(unittest.TestCase):
             )
             self.assertEqual(read_runtime_observation_event_types(app_home), ())
             self.assertNotIn(CALLER_RUNTIME_MODULE_NAME, sys.modules)
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
-    return app_home
 
 
 def install_enable_caller_probe(

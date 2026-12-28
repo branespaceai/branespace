@@ -16,12 +16,11 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.home import initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
@@ -261,12 +260,6 @@ class SystemPermissionGateProbePluginTests(unittest.TestCase):
             )
             self.assertNotIn(PROVIDER_RUNTIME_MODULE_NAME, sys.modules)
             self.assertNotIn(CALLER_RUNTIME_MODULE_NAME, sys.modules)
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
-    return app_home
 
 
 def install_enable_activate_plugin(app_home: Path, plugin_id: str) -> None:
