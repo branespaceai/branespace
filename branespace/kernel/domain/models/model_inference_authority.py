@@ -8,9 +8,8 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     scoped_authority_scope_digest,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID = "model.infer.authority_scope.v1"
@@ -134,17 +133,7 @@ def model_inference_authority_scope_digest(scope: ModelInferenceAuthorityScope) 
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise ModelInferenceAuthorityValidationError(f"{field_name} must be a JSON object.")
-    try:
-        compatible_value = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise ModelInferenceAuthorityValidationError(
-            f"{field_name} must be JSON-compatible.",
-        ) from exc
-    if not isinstance(compatible_value, dict):
-        raise ModelInferenceAuthorityValidationError(f"{field_name} must be a JSON object.")
-    return compatible_value
+    return require_json_object(value, field_name, ModelInferenceAuthorityValidationError)
 
 
 def _require_exact_fields(

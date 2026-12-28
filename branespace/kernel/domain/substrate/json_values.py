@@ -193,6 +193,25 @@ def detached_value(value, memo=None):
     return result
 
 
+def require_json_object(
+    value: Any,
+    field_name: str,
+    error_type: type[ValueError],
+    *,
+    expected: str = "a JSON object",
+) -> dict[str, Any]:
+    """Take a JSON snapshot of a mapping using the contract's validation error."""
+    if not isinstance(value, Mapping):
+        raise error_type(f"{field_name} must be {expected}.")
+    try:
+        compatible = to_json_compatible(value)
+    except JsonValueValidationError as exc:
+        raise error_type(f"{field_name} must be JSON-compatible.") from exc
+    if not isinstance(compatible, dict):
+        raise error_type(f"{field_name} must be {expected}.")
+    return compatible
+
+
 def validate_json_object(value: Any) -> None:
     if not isinstance(value, Mapping):
         raise JsonValueValidationError("value must be a JSON object.")

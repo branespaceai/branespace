@@ -15,9 +15,8 @@ from branespace.kernel.domain.capabilities.contract_encoding import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 MODEL_EMBED_CAPABILITY_NAME = "model.embed"
@@ -527,17 +526,7 @@ def _decode_float32_vector(value: Any, *, dimensions: int) -> tuple[float, ...]:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise ModelEmbeddingContractValidationError(f"{field_name} must be a JSON object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise ModelEmbeddingContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise ModelEmbeddingContractValidationError(f"{field_name} must be a JSON object.")
-    return compatible
+    return require_json_object(value, field_name, ModelEmbeddingContractValidationError)
 
 
 def _require_allowed_and_required_fields(

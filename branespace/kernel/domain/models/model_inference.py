@@ -12,9 +12,8 @@ from branespace.kernel.domain.capabilities.contract_primitives import (
     CapabilityContractDeclarationValidationError,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 MODEL_INFER_CAPABILITY_NAME = "model.infer"
@@ -141,17 +140,7 @@ def selected_model_id(payload: Any) -> str | None:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise ModelInferenceContractValidationError(f"{field_name} must be a JSON object.")
-    try:
-        compatible_value = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise ModelInferenceContractValidationError(
-            f"{field_name} must be JSON-compatible.",
-        ) from exc
-    if not isinstance(compatible_value, dict):
-        raise ModelInferenceContractValidationError(f"{field_name} must be a JSON object.")
-    return compatible_value
+    return require_json_object(value, field_name, ModelInferenceContractValidationError)
 
 
 def _require_exact_or_subset_fields(

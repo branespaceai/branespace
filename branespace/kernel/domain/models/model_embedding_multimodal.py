@@ -20,9 +20,8 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_VECTOR_ENCODING,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 MODEL_EMBED_MULTIMODAL_CONTRACT_ID = "model.embed.multimodal.v1"
@@ -728,21 +727,7 @@ def _decode_canonical_base64(
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise ModelMultimodalEmbeddingContractValidationError(
-            f"{field_name} must be a JSON object."
-        )
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise ModelMultimodalEmbeddingContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise ModelMultimodalEmbeddingContractValidationError(
-            f"{field_name} must be a JSON object."
-        )
-    return compatible
+    return require_json_object(value, field_name, ModelMultimodalEmbeddingContractValidationError)
 
 
 def _require_allowed_and_required_fields(
