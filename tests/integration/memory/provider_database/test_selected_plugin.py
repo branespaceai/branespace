@@ -52,8 +52,10 @@ def plugin_source():
 
 
 class GenerationAccess:
-    def __init__(self, test, generation, space):
+    def __init__(self, test, operation, generation, space):
         self.test, self.generation, self.space = test, generation, space
+        self.operation = operation
+        self.prepared = None
         self.state = "empty" if generation is None else "active"
         self.desired_embedding_settings_revision = "settings-1" if generation is None else None
         self.confirmations = 0
@@ -80,9 +82,19 @@ class GenerationAccess:
                 },
             )
 
+    def prepare_initial(self, *, generation):
+        self.operation.require_outside_transaction()
+        self.test.assertIsNone(self.generation)
+        self.test.assertIsNone(self.prepared)
+        self.test.assertEqual(generation.vector_space, self.space)
+        self.test.assertEqual(generation.desired_settings_revision, "settings-1")
+        self.prepared = generation
+
     def confirm_established(self, **values):
         self._confirm_once()
         self.test.assertIsNone(self.generation)
+        self.test.assertIsNotNone(self.prepared)
+        self.test.assertEqual(values["generation_pin"], self.prepared.generation_pin)
         self.test.assertEqual(values["vector_space_digest"], self.space.digest)
         self.test.assertEqual(values["desired_embedding_settings_revision"], "settings-1")
 
@@ -147,7 +159,7 @@ class SelectedPluginContract:
             )
 
         access = GenerationAccess(
-            self, generation, generation.vector_space if generation else space
+            self, operation, generation, generation.vector_space if generation else space
         )
 
         def transaction(work):
