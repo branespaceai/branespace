@@ -221,46 +221,24 @@ class MemoryProfileScopedCallerEvidenceSealCases:
             for node in tree.body
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         }
+        recall_claim = "_MemoryRecallProfileCallerConstructionClaim"
+        observe_claim = "_MemoryObserveProfileCallerConstructionClaim"
+        outer = ("outer_prebinding", "_AgentRunMemoryAwareOuterPrebinding")
+        recall_selections = "tuple[_MemoryRecallPrebindingSelection, ...]"
+        observe_selections = "tuple[_MemoryObservePrebindingSelection, ...]"
         expected_entrypoints = {
             "_begin_memory_recall_profile_caller_construction": (
-                "caller_operations.py",
-                (
-                    (
-                        "outer_prebinding",
-                        "_AgentRunMemoryAwareOuterPrebinding",
-                    ),
-                    (
-                        "selections",
-                        "tuple[_MemoryRecallPrebindingSelection, ...]",
-                    ),
-                ),
-                "_MemoryRecallProfileCallerConstructionClaim",
+                (outer, ("selections", recall_selections)),
+                recall_claim,
             ),
             "_begin_memory_observe_profile_caller_construction": (
-                "caller_operations.py",
-                (
-                    (
-                        "outer_prebinding",
-                        "_AgentRunMemoryAwareOuterPrebinding",
-                    ),
-                    (
-                        "selections",
-                        "tuple[_MemoryObservePrebindingSelection, ...]",
-                    ),
-                ),
-                "_MemoryObserveProfileCallerConstructionClaim",
+                (outer, ("selections", observe_selections)),
+                observe_claim,
             ),
             "_finalize_memory_profile_scoped_callers": (
-                "caller_operations.py",
                 (
-                    (
-                        "recall_claim",
-                        "_MemoryRecallProfileCallerConstructionClaim",
-                    ),
-                    (
-                        "observe_claim",
-                        "_MemoryObserveProfileCallerConstructionClaim",
-                    ),
+                    ("recall_claim", recall_claim),
+                    ("observe_claim", observe_claim),
                     ("binding", "AgentRunMemoryAwareBinding"),
                     ("authority_scope", "AgentRunMemoryAwareAuthorityScope"),
                     ("recall_plan", "PreparedMemoryRecallPlan"),
@@ -269,14 +247,10 @@ class MemoryProfileScopedCallerEvidenceSealCases:
                 "tuple[_FinalizedMemoryRecallCallerSeal, _FinalizedMemoryObserveCallerSeal]",
             ),
         }
-        for function_name, (
-            expected_owner,
-            expected_parameters,
-            expected_return,
-        ) in expected_entrypoints.items():
+        for function_name, (expected_parameters, expected_return) in expected_entrypoints.items():
             with self.subTest(function_name=function_name):
                 owner, function = functions[function_name]
-                self.assertEqual(owner, expected_owner)
+                self.assertEqual(owner, "caller_operations.py")
                 self.assertIs(type(function), ast.FunctionDef)
                 self.assertEqual(function.args.posonlyargs, [])
                 self.assertEqual(function.args.args, [])
@@ -300,124 +274,64 @@ class MemoryProfileScopedCallerEvidenceSealCases:
             for node in tree.body
             if isinstance(node, ast.ClassDef)
         }
+        lease = "_ProfilePlanAdmissionLease"
+        recall_lease = "_MemoryRecallProfilePlanAdmissionLease"
+        observe_lease = "_MemoryObserveProfilePlanAdmissionLease"
+        recall_selection = "_MemoryRecallPrebindingSelection"
+        observe_selection = "_MemoryObservePrebindingSelection"
+        observation = ("runtime_observation", None)
+
+        def with_observation(name: str, annotation: str, result: str):
+            # A missing AST default means required. "None" is an explicit default.
+            return ((name, annotation), observation), (None, "None"), result
+
+        activation = ((("caller_activation", "ActivatedPluginManifestDigest"),), (None,), "None")
+        mounted = (
+            (
+                ("mounted_runtime", "MountedPluginRuntime"),
+                ("app_home", "Path"),
+                ("source_roots", "tuple[Path, ...]"),
+                observation,
+            ),
+            (None, None, None, "None"),
+            "ActivatedPluginManifestDigest",
+        )
         expected_methods = {
-            ("_MemoryRecallProfileCallerConstructionClaim", "_begin_plan_admission"): (
-                "caller_owners.py",
-                (
-                    ("selections", "tuple[_MemoryRecallPrebindingSelection, ...]"),
-                    ("runtime_observation", None),
-                ),
-                (None, "None"),
-                "_MemoryRecallProfilePlanAdmissionLease",
+            (recall_claim, "_begin_plan_admission"): with_observation(
+                "selections", recall_selections, recall_lease
             ),
-            ("_MemoryObserveProfileCallerConstructionClaim", "_begin_plan_admission"): (
-                "caller_owners.py",
-                (
-                    ("selections", "tuple[_MemoryObservePrebindingSelection, ...]"),
-                    ("runtime_observation", None),
-                ),
-                (None, "None"),
-                "_MemoryObserveProfilePlanAdmissionLease",
+            (observe_claim, "_begin_plan_admission"): with_observation(
+                "selections", observe_selections, observe_lease
             ),
-            ("_ProfilePlanAdmissionLease", "_bind_caller_activation"): (
-                "caller_owners.py",
-                (("caller_activation", "ActivatedPluginManifestDigest"),),
-                (None,),
-                "None",
+            (lease, "_bind_caller_activation"): activation,
+            (lease, "_bind_exact_mounted_runtime"): mounted,
+            (lease, "_revalidate_bound_caller_activation"): activation,
+            (lease, "_revalidate_exact_mounted_runtime"): mounted,
+            (lease, "_revalidate_exact_selections"): with_observation(
+                "selections", f"{recall_selections} | {observe_selections}", "None"
             ),
-            ("_ProfilePlanAdmissionLease", "_bind_exact_mounted_runtime"): (
-                "caller_owners.py",
-                (
-                    ("mounted_runtime", "MountedPluginRuntime"),
-                    ("app_home", "Path"),
-                    ("source_roots", "tuple[Path, ...]"),
-                    ("runtime_observation", None),
-                ),
-                (None, None, None, "None"),
-                "ActivatedPluginManifestDigest",
+            (lease, "_revoke"): ((), (), "None"),
+            (recall_lease, "_claim_selection_once"): with_observation(
+                "selection", recall_selection, recall_selection
             ),
-            ("_ProfilePlanAdmissionLease", "_revalidate_bound_caller_activation"): (
-                "caller_owners.py",
-                (("caller_activation", "ActivatedPluginManifestDigest"),),
-                (None,),
-                "None",
+            (recall_lease, "_complete"): with_observation(
+                "plan", "PreparedMemoryRecallPlan", "None"
             ),
-            ("_ProfilePlanAdmissionLease", "_revalidate_exact_mounted_runtime"): (
-                "caller_owners.py",
-                (
-                    ("mounted_runtime", "MountedPluginRuntime"),
-                    ("app_home", "Path"),
-                    ("source_roots", "tuple[Path, ...]"),
-                    ("runtime_observation", None),
-                ),
-                (None, None, None, "None"),
-                "ActivatedPluginManifestDigest",
+            (observe_lease, "_claim_selection_once"): with_observation(
+                "selection", observe_selection, observe_selection
             ),
-            ("_ProfilePlanAdmissionLease", "_revalidate_exact_selections"): (
-                "caller_owners.py",
-                (
-                    (
-                        "selections",
-                        "tuple[_MemoryRecallPrebindingSelection, ...] | "
-                        "tuple[_MemoryObservePrebindingSelection, ...]",
-                    ),
-                    ("runtime_observation", None),
-                ),
-                (None, "None"),
-                "None",
-            ),
-            ("_ProfilePlanAdmissionLease", "_revoke"): (
-                "caller_owners.py",
-                (),
-                (),
-                "None",
-            ),
-            ("_MemoryRecallProfilePlanAdmissionLease", "_claim_selection_once"): (
-                "caller_owners.py",
-                (
-                    ("selection", "_MemoryRecallPrebindingSelection"),
-                    ("runtime_observation", None),
-                ),
-                (None, "None"),
-                "_MemoryRecallPrebindingSelection",
-            ),
-            ("_MemoryRecallProfilePlanAdmissionLease", "_complete"): (
-                "caller_owners.py",
-                (
-                    ("plan", "PreparedMemoryRecallPlan"),
-                    ("runtime_observation", None),
-                ),
-                (None, "None"),
-                "None",
-            ),
-            ("_MemoryObserveProfilePlanAdmissionLease", "_claim_selection_once"): (
-                "caller_owners.py",
-                (
-                    ("selection", "_MemoryObservePrebindingSelection"),
-                    ("runtime_observation", None),
-                ),
-                (None, "None"),
-                "_MemoryObservePrebindingSelection",
-            ),
-            ("_MemoryObserveProfilePlanAdmissionLease", "_complete"): (
-                "caller_owners.py",
-                (
-                    ("plan", "PreparedMemoryObservePlan"),
-                    ("runtime_observation", None),
-                ),
-                (None, "None"),
-                "None",
+            (observe_lease, "_complete"): with_observation(
+                "plan", "PreparedMemoryObservePlan", "None"
             ),
         }
         for (class_name, method_name), (
-            expected_owner,
             expected_parameters,
             expected_defaults,
             expected_return,
         ) in expected_methods.items():
             with self.subTest(class_name=class_name, method_name=method_name):
                 owner, class_definition = classes[class_name]
-                self.assertEqual(owner, expected_owner)
+                self.assertEqual(owner, "caller_owners.py")
                 method = next(
                     node
                     for node in class_definition.body
