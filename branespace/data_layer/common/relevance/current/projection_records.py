@@ -18,10 +18,7 @@ from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
 
-COLUMN_NAMES = (
-    "job_id",
-    "authorization_json",
-    "authorization_digest",
+_PAYLOAD_IDENTITY_COLUMNS = (
     "operation_route_digest",
     "maintenance_route_digest",
     "source_authority_id",
@@ -31,6 +28,26 @@ COLUMN_NAMES = (
     "provider_runtime_artifact_digest",
     "embedding_target_digest",
     "embedding_binding_digest",
+)
+_INFLIGHT_FIELDS = (
+    "operation_id",
+    "operation_kind",
+    "opening_acquisition_generation",
+    "opening_checkpoint_revision",
+    "opening_target_revision",
+    "target_generation_digest",
+    "base_generation_digest",
+    "target_corpus_revision",
+    "from_revision",
+    "through_revision",
+    "batch_digest",
+    "opened_at",
+)
+COLUMN_NAMES = (
+    "job_id",
+    "authorization_json",
+    "authorization_digest",
+    *_PAYLOAD_IDENTITY_COLUMNS,
     "target_generation",
     "target_generation_digest",
     "lifecycle_state",
@@ -47,18 +64,7 @@ COLUMN_NAMES = (
     "provider_receipt_digest",
     "terminal_provider_outcome",
     "terminal_provider_outcome_digest",
-    "inflight_operation_id",
-    "inflight_operation_kind",
-    "inflight_opening_acquisition_generation",
-    "inflight_opening_checkpoint_revision",
-    "inflight_opening_target_revision",
-    "inflight_target_generation_digest",
-    "inflight_base_generation_digest",
-    "inflight_target_corpus_revision",
-    "inflight_from_revision",
-    "inflight_through_revision",
-    "inflight_batch_digest",
-    "inflight_opened_at",
+    *(f"inflight_{field}" for field in _INFLIGHT_FIELDS),
     "promotion_checkpoint_digest",
     "promotion_ranking_descriptor_digest",
     "promotion_corpus_revision",
@@ -130,18 +136,11 @@ def initial_coordination_values(
         else RelevanceHostProjectionCoverageState.LAGGING
     )
     return {
+        **dict.fromkeys(COLUMN_NAMES),
         "job_id": authorization.job_id,
         "authorization_json": encode_json(dict(payload)),
         "authorization_digest": authorization.digest,
-        "operation_route_digest": payload["operation_route_digest"],
-        "maintenance_route_digest": payload["maintenance_route_digest"],
-        "source_authority_id": payload["source_authority_id"],
-        "source_corpus_id": payload["source_corpus_id"],
-        "provider_id": payload["provider_id"],
-        "provider_plugin_id": payload["provider_plugin_id"],
-        "provider_runtime_artifact_digest": payload["provider_runtime_artifact_digest"],
-        "embedding_target_digest": payload["embedding_target_digest"],
-        "embedding_binding_digest": payload["embedding_binding_digest"],
+        **{name: payload[name] for name in _PAYLOAD_IDENTITY_COLUMNS},
         "target_generation": target_generation.generation,
         "target_generation_digest": target_generation.digest,
         "lifecycle_state": RelevanceHostProjectionLifecycleState.ACTIVE.value,
@@ -152,33 +151,8 @@ def initial_coordination_values(
         "target_corpus_revision": target_corpus_revision,
         "indexed_through_revision": 0,
         "coverage_state": coverage.value,
-        "settled_operation_id": None,
-        "settled_operation_kind": None,
-        "settled_batch_digest": None,
-        "provider_receipt_digest": None,
-        "terminal_provider_outcome": None,
-        "terminal_provider_outcome_digest": None,
-        "inflight_operation_id": None,
-        "inflight_operation_kind": None,
-        "inflight_opening_acquisition_generation": None,
-        "inflight_opening_checkpoint_revision": None,
-        "inflight_opening_target_revision": None,
-        "inflight_target_generation_digest": None,
-        "inflight_base_generation_digest": None,
-        "inflight_target_corpus_revision": None,
-        "inflight_from_revision": None,
-        "inflight_through_revision": None,
-        "inflight_batch_digest": None,
-        "inflight_opened_at": None,
-        "promotion_checkpoint_digest": None,
-        "promotion_ranking_descriptor_digest": None,
-        "promotion_corpus_revision": None,
         "created_at": now,
         "updated_at": now,
-        "last_acquired_at": None,
-        "promotion_reserved_at": None,
-        "promoted_at": None,
-        "invalidated_at": None,
     }
 
 
@@ -410,18 +384,7 @@ def _operation_from_row(row: _CoordinationRow) -> RelevanceHostProjectionOperati
     if row["inflight_operation_id"] is None:
         return None
     return RelevanceHostProjectionOperation(
-        operation_id=row["inflight_operation_id"],
-        operation_kind=row["inflight_operation_kind"],
-        opening_acquisition_generation=row["inflight_opening_acquisition_generation"],
-        opening_checkpoint_revision=row["inflight_opening_checkpoint_revision"],
-        opening_target_revision=row["inflight_opening_target_revision"],
-        target_generation_digest=row["inflight_target_generation_digest"],
-        base_generation_digest=row["inflight_base_generation_digest"],
-        target_corpus_revision=row["inflight_target_corpus_revision"],
-        from_revision=row["inflight_from_revision"],
-        through_revision=row["inflight_through_revision"],
-        batch_digest=row["inflight_batch_digest"],
-        opened_at=row["inflight_opened_at"],
+        **{field: row[f"inflight_{field}"] for field in _INFLIGHT_FIELDS}
     )
 
 
@@ -447,15 +410,7 @@ def _require_row_identity(
     expected = (
         record.job_id,
         record.authorization.digest,
-        payload["operation_route_digest"],
-        payload["maintenance_route_digest"],
-        payload["source_authority_id"],
-        payload["source_corpus_id"],
-        payload["provider_id"],
-        payload["provider_plugin_id"],
-        payload["provider_runtime_artifact_digest"],
-        payload["embedding_target_digest"],
-        payload["embedding_binding_digest"],
+        *(payload[name] for name in _PAYLOAD_IDENTITY_COLUMNS),
         record.authorization.target_generation.generation,
         record.authorization.target_generation.digest,
     )
@@ -464,15 +419,7 @@ def _require_row_identity(
         for field in (
             "job_id",
             "authorization_digest",
-            "operation_route_digest",
-            "maintenance_route_digest",
-            "source_authority_id",
-            "source_corpus_id",
-            "provider_id",
-            "provider_plugin_id",
-            "provider_runtime_artifact_digest",
-            "embedding_target_digest",
-            "embedding_binding_digest",
+            *_PAYLOAD_IDENTITY_COLUMNS,
             "target_generation",
             "target_generation_digest",
         )
