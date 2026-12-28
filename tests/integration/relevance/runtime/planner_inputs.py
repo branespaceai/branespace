@@ -3,7 +3,7 @@
 import asyncio
 from contextlib import contextmanager
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.management.settings.commands import replace_plugin_settings
@@ -266,20 +266,52 @@ class PlannerStageInputsContract:
         self.assertIsNotNone(record)
         return authorization, record
 
-    def test_stage_preparation_shares_route_model_grant_and_count_observation(self):
-        _authorization, record = self._stage_record()
+    @contextmanager
+    def _track_planner_reads(self):
         storage_type = type(self.resolver._storage)
-        read, observations = storage_type.read, []
+        read, active, reads = storage_type.read, [], []
 
         @contextmanager
         def observed(owner):
+            self.assertFalse(active, "nested planning read")
             with read(owner) as storage:
-                observations.append(storage)
-                yield storage
+                reads.append(storage)
+                active.append(storage)
+                try:
+                    yield storage
+                finally:
+                    active.pop()
 
+        with patch.object(storage_type, "read", observed):
+            yield active, reads
+
+    @contextmanager
+    def _planning_and_grant_reads(self, authorization):
+        """One coherent plan, then a fresh grant check after the generic read closes."""
+        scope = authorization.maintenance_authority_scope
+        with (
+            self._track_planner_reads() as (active, reads),
+            patch.object(self, "require_maintenance", wraps=self.require_maintenance) as checks,
+            patch.object(
+                self.resolver,
+                "_source_item_upper_bound",
+                wraps=self.resolver._source_item_upper_bound,
+            ) as count,
+        ):
+            yield active
+        self.assertEqual(len(reads), 2)
+        self.assertIsNot(reads[0], reads[1])
+        self.assertEqual(
+            checks.call_args_list, [call(scope, storage=reads[0]), call(scope, storage=None)]
+        )
+        count.assert_called_once()
+        self.assertIs(count.call_args.kwargs["storage"], reads[0])
+
+    def test_stage_preparation_shares_route_model_grant_and_count_observation(self):
+        authorization, record = self._stage_record()
         with (
             self.resolver.planning_scope(),
-            patch.object(storage_type, "read", observed),
+            self._planning_and_grant_reads(authorization),
             patch.object(
                 self.resolver, "_invoke_planner", side_effect=AssertionError("planner called")
             ),
@@ -292,26 +324,13 @@ class PlannerStageInputsContract:
             prepared = self.planner.prepare_for_record(
                 record, require_maintenance_authorization=self.require_maintenance
             )
-        self.assertEqual(len(observations), 1)
         self.assertEqual(prepared.provider_plan.ranking_descriptor, record.ranking_descriptor)
         self.assertFalse(self.call_log.exists())
 
     def test_stage_preparation_recounts_growth_without_reopening_its_read(self):
-        _authorization, record = self._stage_record()
+        authorization, record = self._stage_record()
         self.message(self.focus, text="A newly committed source item")
-        storage_type = type(self.resolver._storage)
-        read, invoke = storage_type.read, self.resolver._invoke_planner
-        active, observations, requests = [], [], []
-
-        @contextmanager
-        def observed(owner):
-            with read(owner) as storage:
-                observations.append(storage)
-                active.append(storage)
-                try:
-                    yield storage
-                finally:
-                    active.pop()
+        invoke, requests = self.resolver._invoke_planner, []
 
         def describe(facet, request):
             self.assertFalse(active, "A provider callback inherited a Core read snapshot")
@@ -320,13 +339,12 @@ class PlannerStageInputsContract:
 
         with (
             self.resolver.planning_scope(),
-            patch.object(storage_type, "read", observed),
+            self._planning_and_grant_reads(authorization) as active,
             patch.object(self.resolver, "_invoke_planner", describe),
         ):
             self.planner.prepare_for_record(
                 record, require_maintenance_authorization=self.require_maintenance
             )
-        self.assertEqual(len(observations), 1)
         self.assertEqual([r.source_item_upper_bound for r in requests], [2])
         self.assertFalse(self.call_log.exists())
 
@@ -348,21 +366,11 @@ class PlannerStageInputsContract:
     def test_cold_stage_preparation_keeps_provider_callbacks_outside_reads(self):
         _authorization, record = self._stage_record()
         self.resolver._embedding_bindings._prepared = None
-        storage_type = type(self.resolver._storage)
-        read, active, callbacks = storage_type.read, [], []
+        callbacks = []
         invoke, metadata = (
             self.resolver._invoke_planner,
             embedding_plans.resolve_projection_embedding_binding,
         )
-
-        @contextmanager
-        def observed(owner):
-            with read(owner) as storage:
-                active.append(storage)
-                try:
-                    yield storage
-                finally:
-                    active.pop()
 
         def provider(*arguments, **keywords):
             self.assertFalse(active)
@@ -376,7 +384,7 @@ class PlannerStageInputsContract:
 
         with (
             self.resolver.planning_scope(),
-            patch.object(storage_type, "read", observed),
+            self._track_planner_reads() as (active, _),
             patch.object(self.resolver, "_invoke_planner", provider),
             patch.object(embedding_plans, "resolve_projection_embedding_binding", model),
         ):
@@ -442,22 +450,16 @@ class PlannerStageInputsContract:
         authorization = self.authorize()
         with self.resolver.planning_scope():
             self.complete(authorization)
-            with (
-                patch.object(self, "require_maintenance", wraps=self.require_maintenance) as checks,
-                patch.object(
-                    self.resolver._storage, "read", wraps=self.resolver._storage.read
-                ) as reads,
-            ):
+            with self._planning_and_grant_reads(authorization):
                 self.complete(authorization)
-            self.assertEqual(checks.call_count, 1)
-            self.assertIsNotNone(checks.call_args.kwargs["storage"])
-            self.assertEqual(reads.call_count, 1)
         with self.resolver._storage.read() as storage:
             receipt = observe_maintenance_authorization(
                 authority_scope=authorization.maintenance_authority_scope, storage=storage
             )
             self.assertFalse(storage.read_completed_unchanged())
-        self.assertTrue(receipt.confirmed_at_release())
+        # Only a closed operation that confirmed this exact grant can replace the recheck.
+        self.assertFalse(receipt.confirmed_at_release())
+        self.assertTrue(receipt.consumed)
         self.assertFalse(receipt.confirmed_at_release())
         self.assertFalse(self.call_log.exists())
 
