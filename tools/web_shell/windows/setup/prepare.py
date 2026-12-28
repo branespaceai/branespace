@@ -72,29 +72,47 @@ def _label(path: Path):
     return record, hashlib.sha256(raw).hexdigest()
 
 
-def _previous_source(directory: Path, publisher: str):
-    archive = directory / "payload/application.zip"
-    row, label = _label(archive)
+def _verified_payload(base: Path, row: dict, publisher: str, *, archive_only=False):
+    """Only complete, verified deliveries can supply a repair command."""
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", row["compatibility_sha256"]):
+        raise ValueError("Invalid selected compatibility digest")
+    pins = {}
+    for name, field, maximum in (
+        ("payload.json", "manifest", 4096),
+        ("payload.cat", "catalog", 16 * 1024**2),
+        ("BranespaceInstaller.exe", "installer", 64 * 1024**2),
+        ("application.zip", "archive", 2**31 - 1),
+    ):
+        if archive_only and field != "archive":
+            continue
+        file = base / "payload" / name
+        size = file.stat().st_size
+        if not 0 < size <= maximum:
+            raise ValueError("Unexpected Windows delivery size")
+        pins[field] = (size, _digest(file))
     _verify_report(
-        directory / "payload-verification.json",
+        base / "payload-verification.json",
         dict(
             schema="branespace.windows_download_observation.v1",
             scope="payload",
             version=row["version"],
             architecture="x86_64",
-            compatibility_sha256=row["compatibility_sha256"].removeprefix("sha256:"),
-            archive_sha256=_digest(archive),
-            archive_bytes=archive.stat().st_size,
+            compatibility_sha256=row["compatibility_sha256"][7:],
+            archive_bytes=pins["archive"][0],
             catalog_signer_sha256=publisher,
             installer_signer_sha256=publisher,
+            **{name + "_sha256": digest for name, (_, digest) in pins.items()},
         ),
     )
-    return row, label
+    return pins
 
 
 def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
-    records = [_label(base / "payload/application.zip") for base in (direct, chocolatey)]
-    (target, direct_hash), (managed, managed_hash) = records
+    records = [
+        (base, *_label(base / "payload/application.zip"))
+        for base in (direct, chocolatey, *previous)
+    ]
+    (_, target, _), (_, managed, managed_hash) = records[:2]
     expected = target | {"installation_owner": "chocolatey"}
     if target["installation_owner"] != "direct" or expected != managed:
         raise ValueError("The direct and Chocolatey releases must match")
@@ -104,55 +122,46 @@ def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
     if not re.fullmatch(r"[a-f0-9]{64}", publisher):
         raise ValueError("A Windows publisher fingerprint is required")
     entries = []
-    for row, digest in records + [_previous_source(directory, publisher) for directory in previous]:
+    pins = {}
+    direct_releases = []
+    seen = set()
+    for base, row, digest in records:
+        owner = row["installation_owner"]
+        identity = (owner, row["revision"])
         if (
             row["version"] != version
             or row["revision"] > revision
             or row["signer_sha256"] != target["signer_sha256"]
+            or identity in seen
         ):
             raise ValueError("Unrecognized update source")
-        entries.append(
-            f"{digest} {row['installation_owner']} {package_version(version, row['revision'])}"
-        )
+        seen.add(identity)
+        entries.append(f"{digest} {owner} {package_version(version, row['revision'])}")
+        # Historical managed releases are recognition-only. A direct repair
+        # needs the original signed payload, even when Setup itself is newer.
+        archive_only = base != chocolatey and owner == "chocolatey"
+        if owner == "direct" and base != direct:
+            parts = ("payload.json", "payload.cat", "BranespaceInstaller.exe")
+            count = sum((base / "payload" / name).is_file() for name in parts)
+            if count not in (0, len(parts)):
+                raise ValueError("Incomplete Windows repair payload")
+            archive_only = count == 0
+        payload = _verified_payload(base, row, publisher, archive_only=archive_only)
+        if archive_only:
+            continue
+        if owner == "direct":
+            values = [row["revision"], digest, row["compatibility_sha256"][7:]]
+            for file in ("manifest", "catalog", "installer", "archive"):
+                values.extend(payload[file])
+            direct_releases.append("new DirectRelease(" + ", ".join(map(json.dumps, values)) + ")")
+        else:
+            for field, (size, sha) in payload.items():
+                pins[f"MANAGED_{field.upper()}_SHA"] = sha
+                pins[f"MANAGED_{field.upper()}_BYTES"] = size
     script, recipe = direct / "install.ps1", chocolatey / f"branespace.{package}.nupkg"
     if not 0 < recipe.stat().st_size <= 16 * 1024**2 or not 0 < script.stat().st_size <= 262144:
         raise ValueError("Unexpected installer resource size")
-    if not re.fullmatch(r"sha256:[a-f0-9]{64}", target["compatibility_sha256"]):
-        raise ValueError("Invalid selected compatibility digest")
     compatibility = target["compatibility_sha256"][7:]
-    payload_inputs = (
-        ("payload.json", "manifest", 4096),
-        ("payload.cat", "catalog", 16 * 1024**2),
-        ("BranespaceInstaller.exe", "installer", 64 * 1024**2),
-        ("application.zip", "archive", 2**31 - 1),
-    )
-    pins = {}
-    for base in (direct, chocolatey):
-        digests = {}
-        for name, field, maximum in payload_inputs:
-            file = base / "payload" / name
-            size = file.stat().st_size
-            if not 0 < size <= maximum:
-                raise ValueError("Unexpected Windows delivery size")
-            digest = _digest(file)
-            digests[field + "_sha256"] = digest
-            prefix = "" if base == direct else "MANAGED_"
-            pins[prefix + field.upper() + "_SHA"] = digest
-            pins[prefix + field.upper() + "_BYTES"] = size
-        _verify_report(
-            base / "payload-verification.json",
-            dict(
-                schema="branespace.windows_download_observation.v1",
-                scope="payload",
-                version=version,
-                architecture="x86_64",
-                compatibility_sha256=compatibility,
-                archive_bytes=(base / "payload/application.zip").stat().st_size,
-                catalog_signer_sha256=publisher,
-                installer_signer_sha256=publisher,
-                **digests,
-            ),
-        )
     script_sha, recipe_sha = _digest(script), _digest(recipe)
     _verify_report(
         direct / "owner-verification.json",
@@ -193,7 +202,7 @@ def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
             "DIRECT_ORIGIN": f"https://branespace.ai/downloads/windows/production/{version}/x86_64/{revision}",
             "PACKAGE_SHA256": recipe_sha,
             "PACKAGE_BYTES": recipe.stat().st_size,
-            "DIRECT_LABEL": direct_hash,
+            "DIRECT_RELEASES": ",\n        ".join(direct_releases),
             "MANAGED_LABEL": managed_hash,
             "PUBLISHER": publisher,
             "COMPATIBILITY": compatibility,

@@ -62,6 +62,10 @@ internal static partial class Setup {
             if (!Directory.Exists(App)) return null;
             throw;
         }
+        return KnownRelease(digest);
+    }
+
+    static string[] KnownRelease(string digest) {
         using (var f = Assembly.GetExecutingAssembly().GetManifestResourceStream("owners"))
         using (var r = new StreamReader(f, Encoding.ASCII)) {
             string line;
@@ -250,26 +254,65 @@ internal static partial class Setup {
         Run(start, "Windows could not verify the Branespace publisher and timestamp.");
     }
 
-    static void DirectInstall(BootstrapStagingV3 stage, string[] previous) {
-        if (previous == null && !File.Exists(Path.Combine(SystemDir, "msvcp140.dll")))
+    sealed class DirectRelease {
+        internal readonly int Revision, ManifestBytes, CatalogBytes, InstallerBytes, ArchiveBytes;
+        internal readonly string Label, Compatibility, Manifest, Catalog, Installer, Archive;
+        internal DirectRelease(int revision, string label, string compatibility, int manifestBytes, string manifest,
+                               int catalogBytes, string catalog, int installerBytes, string installer, int archiveBytes, string archive) {
+            Revision = revision; Label = label; Compatibility = compatibility;
+            ManifestBytes = manifestBytes; Manifest = manifest; CatalogBytes = catalogBytes; Catalog = catalog;
+            InstallerBytes = installerBytes; Installer = installer; ArchiveBytes = archiveBytes; Archive = archive;
+        }
+    }
+
+    // The signed Setup owns these coordinates. A retained worker can only select
+    // an exact label. It cannot provide a URL, a command, or new trust roots.
+    static readonly DirectRelease[] DirectReleases = {
+        @DIRECT_RELEASES@
+    };
+
+    static DirectRelease DirectTarget(string worker, string[] installed, Recovery recovery) {
+        foreach (var release in DirectReleases) {
+            if (worker != release.Label) continue;
+            // After the first native rename the original owner is in the retained tree.
+            string retained = App + ".branespace-previous." + recovery.Id;
+            if (installed == null || installed[0] == worker) installed = KnownRelease(DigestLabel(retained));
+            else if (Exists(retained)) throw new IOException(Unconfirmed);
+            if (installed[1] != "direct" || new System.Version(installed[2]).Revision >= release.Revision ||
+                (recovery.OriginalLabel != null && recovery.OriginalLabel != installed[0]))
+                throw new IOException(Unconfirmed);
+            recovery.OriginalLabel = installed[0];
+            return release;
+        }
+        throw new IOException(Unconfirmed);
+    }
+
+    static void DirectInstall(BootstrapStagingV3 stage, string[] previous, DirectRelease release, Recovery recovery) {
+        if (recovery == null && previous == null && !File.Exists(Path.Combine(SystemDir, "msvcp140.dll")))
             throw new IOException("Install the Microsoft Visual C++ v14 Redistributable (x64), then open Branespace Setup again.");
-        using (var manifest = Download(stage, Origin, "payload.json", @MANIFEST_BYTES@, "@MANIFEST_SHA@"))
-        using (var catalog = Download(stage, Origin, "payload.cat", @CATALOG_BYTES@, "@CATALOG_SHA@"))
-        using (var executable = Download(stage, Origin, "BranespaceInstaller.exe", @INSTALLER_BYTES@, "@INSTALLER_SHA@"))
-        using (var archive = Download(stage, Origin, "application.zip", @ARCHIVE_BYTES@, "@ARCHIVE_SHA@")) {
+        string origin = Origin.Substring(0, Origin.LastIndexOf('/') + 1) + release.Revision;
+        using (var manifest = Download(stage, origin, "payload.json", release.ManifestBytes, release.Manifest))
+        using (var catalog = Download(stage, origin, "payload.cat", release.CatalogBytes, release.Catalog))
+        using (var executable = Download(stage, origin, "BranespaceInstaller.exe", release.InstallerBytes, release.Installer))
+        using (var archive = Download(stage, origin, "application.zip", release.ArchiveBytes, release.Archive)) {
             string tool = Path.Combine(stage.Root, "BranespaceInstaller.exe");
             CheckWindowsSignature(tool);
             CheckWindowsSignature(Path.Combine(stage.Root, "payload.cat"));
-            if (previous != null && previous[0] != InstalledLabel())
+            if (recovery != null) {
+                recovery.CheckPending(release.Label);
+                DirectTarget(release.Label, InstalledRelease(), recovery);
+            } else if (previous != null && previous[0] != InstalledLabel())
                 throw new IOException("The installed version changed while Setup was downloading.");
-            string operation = previous == null ? "install" : "update";
-            string args = operation + " \"" + App + "\" " + Guid.NewGuid().ToString("D") +
-                " @PRODUCT_VERSION@ x86_64 @COMPATIBILITY@ @ARCHIVE_SHA@ @ARCHIVE_BYTES@ " + Publisher;
+            string operation = recovery != null ? "repair" : previous == null ? "install" : "update";
+            string request = recovery == null ? Guid.NewGuid().ToString("D") : recovery.Id;
+            string args = operation + " \"" + App + "\" " + request + " @PRODUCT_VERSION@ x86_64 " +
+                release.Compatibility + " " + release.Archive + " " + release.ArchiveBytes + " " + Publisher;
             const string failure = "The installer could not confirm completion. The installer files are available for inspection.";
             string output = Run(Command(tool, args, null), failure);
-            string completed = previous == null ? "installation-complete" : "update-complete";
+            string completed = recovery != null ? "update-repair-complete" : previous == null ? "installation-complete" : "update-complete";
             if (Array.IndexOf(output.Split(new[]{"\r\n","\n"}, StringSplitOptions.RemoveEmptyEntries), completed) < 0)
                 throw new IOException(failure);
+            if (recovery != null) recovery.CheckCompleted(release.Label);
         }
     }
 
@@ -296,37 +339,49 @@ internal static partial class Setup {
                 MinimumWindows.Build + "). Check Settings > System > About. No installation changes were made.");
     }
 
-    static void Install(Action<string> progress, Func<bool> finishUpdate) {
+    static int Install(Action<string> progress, Func<int, bool> finishUpdate) {
         if (!BootstrapStagingV3.SupportedHost("x86_64")) throw new IOException("This installer is for Intel and AMD Windows PCs.");
         string[] installed = null;
         Recovery recovery = null;
+        DirectRelease direct = DirectReleases[0];
         string previous = null;
         bool nativeCompleted = Exists(CompletionRecordPath);
         if (nativeCompleted) {
             recovery = ReadCompletion(out previous);
         } else if (Exists(Pending)) {
-            recovery = new Recovery(ReadRecord(Pending, 192)); recovery.CheckPending();
-            installed = InstalledRelease();
-            if (installed == null || installed[1] != "chocolatey" || installed[2] == Version) throw new IOException(Unconfirmed);
-            previous = installed[2];
+            try {
+                recovery = new Recovery(ReadRecord(Pending, 192));
+                string worker = recovery.WorkerLabel;
+                installed = InstalledRelease();
+                if (worker == "@MANAGED_LABEL@") {
+                    if (installed == null || installed[1] != "chocolatey" || installed[2] == Version)
+                        throw new IOException(Unconfirmed);
+                    previous = installed[2];
+                } else {
+                    direct = DirectTarget(worker, installed, recovery);
+                }
+                recovery.CheckPending(worker);
+            } catch (IOException) { throw new IOException(Unconfirmed); }
         } else {
             installed = InstalledRelease();
             if (installed != null) previous = installed[2];
         }
-        if (recovery == null) CheckWindows();
-        bool managed = recovery != null || (installed != null && installed[1] == "chocolatey");
-        string expected = managed ? "@MANAGED_LABEL@" : "@DIRECT_LABEL@";
-        if (!managed && installed != null && installed[0] == expected) return;
-        if (recovery != null && !finishUpdate()) throw new OperationCanceledException();
+        bool managed = nativeCompleted || (installed != null && installed[1] == "chocolatey");
+        if (recovery == null || !managed) CheckWindows();
+        string expected = managed ? "@MANAGED_LABEL@" : direct.Label;
+        if (recovery == null && !managed && installed != null && installed[0] == expected) return direct.Revision;
+        if (recovery != null && !finishUpdate(direct.Revision)) throw new OperationCanceledException();
         string scratch = null;
         bool completed = false;
         try {
             using (var stage = new BootstrapStagingV3()) {
                 scratch = stage.Root;
                 progress(recovery != null ? "Finishing your Branespace update…" : managed ? "Updating Branespace through Chocolatey…" : "Installing Branespace…");
-                if (managed) ManagedInstall(stage, previous, recovery, nativeCompleted); else DirectInstall(stage, installed);
+                if (managed) ManagedInstall(stage, previous, recovery, nativeCompleted);
+                else DirectInstall(stage, installed, direct, recovery);
                 if (InstalledLabel() != expected) throw new IOException("Branespace could not confirm the installed build.");
                 completed = true;
+                return direct.Revision;
             }
         } finally {
             // Leave all evidence after uncertainty. Only our known downloads are ours to remove.
@@ -388,12 +443,12 @@ internal static partial class Setup {
                     string message;
                     bool canCopy=false;
                     try {
-                        Install(delegate(string status) {form.BeginInvoke((Action)delegate {label.Text=status;});},
-                            delegate {
+                        int ready = Install(delegate(string status) {form.BeginInvoke((Action)delegate {label.Text=status;});},
+                            delegate(int revision) {
                                 bool confirmed=false;
                                 using (var answered = new ManualResetEventSlim()) {
                                     form.BeginInvoke((Action)delegate {
-                                        label.Text="Close any File Explorer or terminal windows open in the Branespace installation folder. Then finish your interrupted update to build @REVISION@.";
+                                        label.Text="Close File Explorer and terminal windows in the Branespace installation folder. Finish the interrupted update to build " + revision + "?";
                                         bar.Visible=false; finish.Visible=cancel.Visible=true; finish.Focus();
                                         form.AcceptButton=finish; form.CancelButton=cancel;
                                         decide=delegate(bool answer) {
@@ -407,7 +462,8 @@ internal static partial class Setup {
                                 }
                                 return confirmed;
                             });
-                        code=0;message="Branespace @PRODUCT_VERSION@ (build @REVISION@) is ready.";
+                        code=0;message="Branespace @PRODUCT_VERSION@ (build " + ready + ") is ready.";
+                        if (ready != @REVISION@) message += " Open Setup again to update to build @REVISION@.";
                     } catch (OperationCanceledException) {
                         message="Update paused. Open Branespace Setup when you are ready.";
                     } catch (Exception e) {

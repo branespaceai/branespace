@@ -10,7 +10,7 @@ internal static partial class Setup {
     const string RecoveryRecordName = "BranespaceSetup-recovery.record";
     static readonly string Parent = Path.GetDirectoryName(App);
     static readonly string Pending = Path.Combine(Parent, ".Branespace.branespace-update-pending");
-    const string Unconfirmed = "Setup could not verify the interrupted update. Keep Branespace installed.";
+    const string Unconfirmed = "Setup could not verify the interrupted update. Keep the remaining files and workspace intact. Contact Branespace support before retrying.";
     const string RecordPattern = @"\Abranespace\.windows_package_reservation\.v1\n([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\n[a-f0-9]{64}\n\z";
 
     static bool Exists(string path) {
@@ -49,24 +49,30 @@ internal static partial class Setup {
 
     sealed class Recovery {
         internal readonly string Intent, Id;
+        internal string OriginalLabel;
         internal string Receipt { get { return App + ".branespace-completed." + Id; } }
         internal Recovery(string intent) {
             var match = Regex.Match(intent, RecordPattern);
             if (!match.Success) throw new IOException(Unconfirmed);
             Intent = intent; Id = match.Groups[1].Value;
         }
-        internal void CheckPending() {
-            string journal = ReadRecord(Pending + ".files", 4096);
+        internal string WorkerLabel { get { return DigestLabel(App + ".branespace-worker." + Id); } }
+        internal void CheckPending(string expected = "@MANAGED_LABEL@") {
+            bool live = Exists(Pending + ".files");
+            if (live == Exists(Receipt + ".files") || (!live && expected == "@MANAGED_LABEL@")) throw new IOException(Unconfirmed);
+            string journal = ReadRecord((live ? Pending : Receipt) + ".files", 4096);
             string staged = Path.Combine(Parent, ".Branespace.branespace-next." + Id + ".branespace-update-pending");
             if (ReadRecord(Pending, 192) != Intent ||
                 !journal.StartsWith("branespace.windows_application_publication.v1\n" + Intent, StringComparison.Ordinal) ||
-                Exists(Receipt) || Exists(Receipt + ".files") || Exists(App + ".branespace-removal." + Id) ||
+                (!live && !journal.EndsWith("\ncomplete-files\n", StringComparison.Ordinal)) ||
+                Exists(Receipt) || Exists(App + ".branespace-removal." + Id) || Exists(CompletionRecordPath) ||
                 ReadRecord(staged, 192) != Intent ||
-                DigestLabel(App + ".branespace-worker." + Id) != "@MANAGED_LABEL@") throw new IOException(Unconfirmed);
+                WorkerLabel != expected) throw new IOException(Unconfirmed);
         }
-        internal void CheckCompleted() {
+        internal void CheckCompleted(string expected = "@MANAGED_LABEL@") {
             string journal = ReadRecord(Receipt + ".files", 4096);
-            if (Exists(Pending) || InstalledLabel() != "@MANAGED_LABEL@" || ReadRecord(Receipt, 192) != Intent ||
+            if (Exists(Pending) || Exists(Pending + ".files") || Exists(App + ".branespace-removal." + Id) ||
+                InstalledLabel() != expected || ReadRecord(Receipt, 192) != Intent ||
                 !journal.StartsWith("branespace.windows_application_publication.v1\n" + Intent, StringComparison.Ordinal) ||
                 !journal.EndsWith("\ncomplete-files\n", StringComparison.Ordinal)) throw new IOException(Unconfirmed);
         }

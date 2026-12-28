@@ -45,19 +45,21 @@ def _process_ids(kernel):
     raise OSError("Desktop process membership could not be verified")
 
 
-def updater_is_independent(process: int) -> bool:
+def updater_is_independent(process: int | None) -> bool | None:
     """Return whether a live broker handle refers to a process outside our launcher's job.
 
     The broker may return only synchronization rights across UAC. Compare kernel
     objects against our own members when the handle doesn't disclose a PID.
+    None means unknown. A known member or a terminated process returns False.
     """
     if not process:
-        return False
+        return None
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     kernel.WaitForSingleObject.restype = wintypes.DWORD
-    if kernel.WaitForSingleObject(process, 0) != _WAIT_TIMEOUT:
-        return False
+    wait = kernel.WaitForSingleObject(process, 0)
+    if wait != _WAIT_TIMEOUT:
+        return False if wait == 0 else None
     members = _process_ids(kernel)
     kernel.GetProcessId.argtypes = [wintypes.HANDLE]
     kernel.GetProcessId.restype = wintypes.DWORD
@@ -77,10 +79,13 @@ def updater_is_independent(process: int) -> bool:
         if not member:
             if ctypes.get_last_error() == _ERROR_INVALID_PARAMETER:
                 continue  # This member exited. The retained target handle pins its identity.
-            return False
+            return None
         try:
-            if compare(process, member) or ctypes.get_last_error() != _ERROR_NOT_SAME_OBJECT:
+            ctypes.set_last_error(0)
+            if compare(process, member):
                 return False
+            if ctypes.get_last_error() != _ERROR_NOT_SAME_OBJECT:
+                return None
         finally:
             kernel.CloseHandle(member)
     return True

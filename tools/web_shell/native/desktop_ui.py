@@ -250,6 +250,7 @@ class DesktopWindow:
     stopping_foreground = report_failure = setup_launch = False
     after_stop = None
     update_info = ""
+    installer_unconfirmed = False
 
     def __init__(
         self, root, commands: NativeCommands, home: Path, preferences: Preferences, icon=None
@@ -331,7 +332,7 @@ class DesktopWindow:
                 or (self.state == "app_update_required" and self.expected_update is not None)
             ),
             "refresh": True,
-            "check": not self.checking_updates,
+            "check": not (self.checking_updates or self.installer_unconfirmed),
         }
         for key, button in self.buttons.items():
             button.state(["!disabled" if allowed[key] and not pending else "disabled"])
@@ -425,27 +426,22 @@ class DesktopWindow:
         )
 
     def check_updates(self):
-        if not self.busy and not self.closing and not self.checking_updates:
+        if not (self.busy or self.closing or self.checking_updates or self.installer_unconfirmed):
             self.checking_updates = True
             self.render()
             self._request("check-updates", "check-updates")
 
     def offer_application_update(self, reply, message):
-        if self.busy or self.closing:
+        if self.busy or self.closing or self.installer_unconfirmed:
             return
-        if self.foreground is not None and self.foreground.poll() is None:
-            self.dialogs.showinfo(
-                "Branespace updates",
-                message + "\nAfter your work finishes, choose Stop, then check for updates again.",
-                parent=self.root,
-            )
-            return
-        if self.confirm(
-            "Update Branespace?",
-            message + "\nYour system will ask for administrator approval. This window then closes "
-            "and the installer shows progress. Active work postpones the update; idle workspaces "
-            "restart automatically.",
+        prompts = _TEXT["update_handoff"]
+        # Retiring an exited child also retires the current request epoch.
+        if self.foreground is not None and (
+            sys.platform == "win32" or self.foreground.poll() is None
         ):
+            self.dialogs.showinfo("Branespace updates", message + prompts["stop"], parent=self.root)
+            return
+        if self.confirm("Update Branespace?", message + prompts["confirm"]):
             self.busy = True
             self.epoch += 1
             self.render()
@@ -536,16 +532,24 @@ class DesktopWindow:
                 continue
             if kind == "apply-update":
                 self.busy = False
-                if reply.get("state") == "update_launch" and reply.get("status") == "launched":
-                    self.closing = True
-                    self.destroy()
-                    return
-                self.render()
-                if reply.get("status") != "cancelled":
-                    messages = _TEXT["update_handoff"]
-                    title, detail = messages.get(reply.get("status"), messages["failed"])
-                    self.dialogs.showerror(title, detail + self.update_info, parent=self.root)
-                continue
+                status = reply.get("status") if reply.get("state") == "update_launch" else "failed"
+                if status == "cancelled":
+                    continue
+                if status != "launched":
+                    if sys.platform != "win32" or status not in ("blocked", "unconfirmed"):
+                        status = "failed"
+                    self.installer_unconfirmed = status != "failed"
+                    self.render()
+                    title, detail = _TEXT["update_handoff"][status]
+                    detail += self.update_info
+                    if status != "unconfirmed":
+                        self.dialogs.showerror(title, detail, parent=self.root)
+                        continue
+                    if not self.dialogs.askyesno(title, detail, parent=self.root, default="no"):
+                        continue
+                self.closing = True
+                self.destroy()
+                return
             if kind == "package-repair-plan":
                 self.busy = False
                 self.finish_package_review(reply)

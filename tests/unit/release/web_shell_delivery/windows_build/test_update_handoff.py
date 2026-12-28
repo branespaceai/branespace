@@ -8,6 +8,7 @@ import unittest
 from contextlib import ExitStack
 from ctypes import wintypes
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from branespace.app.runtime.inspection import windows_job
 
@@ -69,7 +70,41 @@ def _check_groups():
         independent.stdin.close()
         independent.wait(timeout=5)
         check.assertFalse(windows_job.updater_is_independent(int(independent._handle)))
-        check.assertFalse(windows_job.updater_is_independent(None))
+        check.assertIsNone(windows_job.updater_is_independent(None))
+
+
+class HandoffEvidenceTests(unittest.TestCase):
+    def test_live_member_exited_and_unverifiable_processes_are_distinct(self):
+        check = windows_job.updater_is_independent
+        kernel = Mock()
+        with (
+            patch.object(ctypes, "WinDLL", create=True, return_value=kernel),
+            patch.object(windows_job, "_process_ids", return_value=[101]),
+        ):
+            self.assertIsNone(check(None))
+            kernel.WaitForSingleObject.return_value = 0
+            self.assertIs(check(7), False)
+            kernel.WaitForSingleObject.return_value = 0xFFFFFFFF
+            self.assertIsNone(check(7))
+            kernel.WaitForSingleObject.return_value = 258
+            kernel.GetProcessId.return_value = 101
+            self.assertIs(check(7), False)
+            kernel.GetProcessId.return_value = 102
+            self.assertIs(check(7), True)
+            kernel.GetProcessId.return_value = 0
+            kernel.OpenProcess.return_value = 8
+            with (
+                patch.object(ctypes, "set_last_error", create=True) as clear,
+                patch.object(ctypes, "get_last_error", create=True, return_value=0) as error,
+            ):
+                kernel.CompareObjectHandles.return_value = False
+                self.assertIsNone(check(7))
+                clear.assert_called_once_with(0)
+                error.return_value = 1656
+                self.assertIs(check(7), True)
+                kernel.CompareObjectHandles.return_value = True
+                self.assertIs(check(7), False)
+            self.assertEqual(kernel.CloseHandle.call_count, 3)
 
 
 @unittest.skipUnless(os.name == "nt", "Windows native job objects")
