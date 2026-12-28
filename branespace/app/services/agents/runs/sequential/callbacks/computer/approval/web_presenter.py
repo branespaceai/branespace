@@ -467,7 +467,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                     command.approval_id,
                     SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
                 )
-            pending = self._pending
+            pending = self._pending if self._wake is _PresenterWake.WAITING else None
             settled = self._settled.get(command.approval_id)
             current_session = self._current_session()
             if current_session is None:

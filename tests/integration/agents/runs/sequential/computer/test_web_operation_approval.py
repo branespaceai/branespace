@@ -673,6 +673,53 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         self.assertEqual(observed, [SequentialHttpOperationApprovalQueryState.UNAVAILABLE])
         self._assert_no_t1_facts()
 
+    def test_replay_before_owner_wakes_preserves_lost_approval_acknowledgement(self) -> None:
+        presenter = self._presenter()
+        decisions = []
+        original = SequentialWebComputerOperationApprovalPresenter._decide_pending
+        attempts = 0
+
+        def lose_first_ack(*args, **kwargs):
+            nonlocal attempts
+            attempts += 1
+            result = original(*args, **kwargs)
+            if attempts == 1:
+                raise RuntimeError("lost acknowledgement after commit")
+            return result
+
+        def decide() -> None:
+            packet = self._wait_for_packet(presenter)
+            command = self._command(packet, SequentialRunApprovalDecisionValue.APPROVE)
+            # Deliver the replay before the waiting owner can clear the pending packet.
+            with (
+                presenter._condition,
+                patch.object(
+                    SequentialWebComputerOperationApprovalPresenter,
+                    "_decide_pending",
+                    lose_first_ack,
+                ),
+            ):
+                for _ in range(2):
+                    decisions.append(presenter.decide_computer_operation_approval(command).state)
+
+        thread = Thread(target=decide)
+        thread.start()
+        with self.assertRaises(SequentialComputerOperationApprovalOutcomeUnknown):
+            self._ceremony(presenter).approve_operation(**self._approval_inputs(_id(118)))
+        self._join(thread)
+        self.assertEqual(attempts, 1)
+        self.assertEqual(
+            decisions,
+            [
+                SequentialHttpOperationApprovalDecisionState.OUTCOME_UNKNOWN,
+                SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
+            ],
+        )
+        self.assertIs(
+            self._read_approval(_id(200)).state, SequentialComputerOperationApprovalState.APPROVED
+        )
+        self._assert_no_t1_facts()
+
     def test_other_presenter_cannot_clear_recorded_decision_uncertainty(self) -> None:
         presenter = self._presenter()
         other_session = self._another_presenter_session()
