@@ -472,11 +472,16 @@ class RefreshPhaseReader:
             )
             roots = resource_roots_part if "connection_type_id" in options else phase_roots_part
             first_part = roots(ceremony_records, access.bind, dialect=self._components.dialect)
+        # Staged roots supply locators for other owners, never evidence of their own.
+        # With no consumer, read storage admission alone and keep the staged rows below.
+        parts = (*extra_parts, *checkpoint)
+        if ceremony_records is None or parts:
+            parts = (first_part, *parts)
         records = queries.acquire_admitted(
             self._components,
             history=self._pins[2],
             cursor=runtime_cursor,
-            parts=(first_part, *extra_parts, *checkpoint),
+            parts=parts,
             read=lambda sql, parameters, maximum: access.read(
                 sql, parameters, maximum, clob_parameters=clob_parameters
             ),
