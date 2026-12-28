@@ -290,6 +290,7 @@ class WindowsDesktopTests(unittest.TestCase):
         for status in ("cancelled", "failed", "unconfirmed"):
             with self.subTest(status=status):
                 window = self.update_window()
+                window.dialogs.askyesno.return_value = False
                 window.offer_application_update({"proposal_sha256": "a" * 64}, "Release available.")
                 window.results.put(
                     ("apply-update", window.epoch, {"state": "update_launch", "status": status})
@@ -299,10 +300,34 @@ class WindowsDesktopTests(unittest.TestCase):
                 self.assertFalse(window.closing)
                 window.destroy.assert_not_called()
                 self.assertEqual(window._request.call_count, 1)
-                self.assertEqual(window.dialogs.showerror.call_count, int(status != "cancelled"))
+                self.assertEqual(window.dialogs.showerror.call_count, int(status == "failed"))
+                self.assertEqual(window.dialogs.askyesno.call_count, int(status == "unconfirmed"))
                 if status == "unconfirmed":
-                    self.assertIn("installer window", window.dialogs.showerror.call_args.args[1])
-                    self.assertNotIn("again", window.dialogs.showerror.call_args.args[1])
+                    prompt = window.dialogs.askyesno.call_args
+                    self.assertEqual(prompt.kwargs["default"], "no")
+                    self.assertIn("installer window", prompt.args[1])
+                    self.assertNotIn("again", prompt.args[1])
+                    window.check_updates()
+                    window.offer_application_update({"proposal_sha256": "b" * 64}, "New release")
+                    self.assertEqual(window._request.call_count, 1)
+
+    def test_explicit_close_for_waiting_installer_reaps_status_without_relaunch(self):
+        window = self.update_window()
+        window.polling = True
+        window.dialogs.askyesno.return_value = True
+        window.offer_application_update({"proposal_sha256": "a" * 64}, "Release available.")
+        window.results.put(
+            ("apply-update", window.epoch, {"state": "update_launch", "status": "unconfirmed"})
+        )
+        window.tick()
+        window.dialogs.askyesno.assert_called_once()
+        window.destroy.assert_not_called()
+        window.results.put(("status", window.epoch - 1, {"state": "stopped"}))
+        window.tick()
+        window.destroy.assert_called_once()
+        window._request.assert_called_once_with(
+            "apply-update", "apply-update", expected_update="a" * 64
+        )
 
     def test_update_failure_repeats_only_the_confirmed_windows_builds_and_local_owner(self):
         window = self.update_window()

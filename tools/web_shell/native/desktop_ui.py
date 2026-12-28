@@ -250,6 +250,7 @@ class DesktopWindow:
     stopping_foreground = report_failure = setup_launch = False
     after_stop = None
     update_info = ""
+    installer_unconfirmed = False
 
     def __init__(
         self, root, commands: NativeCommands, home: Path, preferences: Preferences, icon=None
@@ -331,7 +332,7 @@ class DesktopWindow:
                 or (self.state == "app_update_required" and self.expected_update is not None)
             ),
             "refresh": True,
-            "check": not self.checking_updates,
+            "check": not (self.checking_updates or self.installer_unconfirmed),
         }
         for key, button in self.buttons.items():
             button.state(["!disabled" if allowed[key] and not pending else "disabled"])
@@ -425,13 +426,13 @@ class DesktopWindow:
         )
 
     def check_updates(self):
-        if not self.busy and not self.closing and not self.checking_updates:
+        if not (self.busy or self.closing or self.checking_updates or self.installer_unconfirmed):
             self.checking_updates = True
             self.render()
             self._request("check-updates", "check-updates")
 
     def offer_application_update(self, reply, message):
-        if self.busy or self.closing:
+        if self.busy or self.closing or self.installer_unconfirmed:
             return
         if self.foreground is not None and self.foreground.poll() is None:
             self.dialogs.showinfo(
@@ -536,14 +537,25 @@ class DesktopWindow:
                 continue
             if kind == "apply-update":
                 self.busy = False
-                if reply.get("state") == "update_launch" and reply.get("status") == "launched":
+                status = reply.get("status") if reply.get("state") == "update_launch" else "failed"
+                if status == "launched":
                     self.closing = True
                     self.destroy()
                     return
-                self.render()
-                if reply.get("status") != "cancelled":
-                    messages = _TEXT["update_handoff"]
-                    title, detail = messages.get(reply.get("status"), messages["failed"])
+                messages = _TEXT["update_handoff"]
+                if sys.platform == "win32" and status == "unconfirmed":
+                    # The installer may be waiting on this very process. Never
+                    # infer a successful launch or dispatch another installer.
+                    self.installer_unconfirmed = True
+                    self.render()
+                    title, detail = messages["unconfirmed"]
+                    if self.dialogs.askyesno(
+                        title, detail + self.update_info, parent=self.root, default="no"
+                    ):
+                        self.closing = True
+                elif status != "cancelled":
+                    self.render()
+                    title, detail = messages["failed"]
                     self.dialogs.showerror(title, detail + self.update_info, parent=self.root)
                 continue
             if kind == "package-repair-plan":

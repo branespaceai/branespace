@@ -62,7 +62,8 @@ if ($DesktopProcess -ne 0) {
         try {$desktop=[Diagnostics.Process]::GetProcessById($DesktopProcess)} catch [ArgumentException] {}
         if ($null -ne $desktop) {
             if ($desktop.StartTime.ToUniversalTime().ToFileTimeUtc() -ne $DesktopStarted) {throw 'The desktop process changed.'}
-            if (-not $desktop.WaitForExit(30000)) {throw 'The desktop window is still open. No installation was started.'}
+            if ($Interactive) {Write-Host 'Waiting for the Branespace Launcher to close. If prompted in the launcher, choose Yes. Keep this installer open.'}
+            if (-not $desktop.WaitForExit(30000)) {throw 'The launcher is still open. No installation was started. Close this installer and the launcher. Do not uninstall Branespace.'}
         }
     } finally {if ($null -ne $desktop) {$desktop.Dispose()}}
 } elseif ($DesktopStarted -ne 0) {throw 'The desktop process identity is incomplete.'}
