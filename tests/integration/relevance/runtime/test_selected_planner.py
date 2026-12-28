@@ -9,7 +9,7 @@ import unittest
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -294,7 +294,7 @@ class SelectedPlannerContract(PlannerStageInputsContract):
         self.assertFalse(self.call_log.exists())
 
     def test_retained_preplan_and_recovery_checks_each_acquire_one_snapshot(self):
-        from branespace.app.services.relevance.runtime import planner_facts
+        from branespace.app.services.relevance.runtime import embedding_plans, planner_facts
 
         self.prepare()
         authorization = self.authorize()
@@ -308,16 +308,14 @@ class SelectedPlannerContract(PlannerStageInputsContract):
             )
             self.assertIsNotNone(guard)
             with (
-                patch.object(
-                    self.resolver._storage, "read", wraps=self.resolver._storage.read
-                ) as reads,
+                self._track_planner_reads() as (_, reads),
                 patch.object(
                     planner_facts,
                     "configuration_facts_for_session",
                     wraps=planner_facts.configuration_facts_for_session,
                 ) as acquisitions,
-                patch(
-                    "branespace.app.services.relevance.runtime.embedding_plans."
+                patch.object(
+                    embedding_plans,
                     "resolve_projection_embedding_binding",
                     side_effect=AssertionError("retained check invoked model metadata"),
                 ),
@@ -327,14 +325,24 @@ class SelectedPlannerContract(PlannerStageInputsContract):
                     side_effect=AssertionError("retained check invoked a planner"),
                 ),
             ):
+
+                def assert_fresh_snapshot(number):
+                    self.assertEqual(len(reads), number)
+                    session = reads[-1].source.session
+                    self.assertEqual(
+                        acquisitions.call_args_list,
+                        [
+                            call(session, plugin_ids=(VECTOR,)),
+                            call(session, plugin_ids=(embedding.FIXTURE_PROVIDER_PLUGIN_ID,)),
+                        ],
+                    )
+                    acquisitions.reset_mock()
+
                 self.assertEqual(self.revalidate(authorization), selected)
-                self.assertEqual(reads.call_count, 1)
-                self.assertEqual(acquisitions.call_count, 0, "Unchanged configuration is shared.")
+                assert_fresh_snapshot(1)
                 guard()
-                self.assertEqual(reads.call_count, 2)
-                self.assertEqual(
-                    acquisitions.call_count, 0, "Authority checks retain a fresh read."
-                )
+                assert_fresh_snapshot(2)
+                self.assertIsNot(reads[0], reads[1])
         self.assertFalse(self.call_log.exists())
 
     def test_cold_preplan_metadata_runs_after_host_snapshot_closes(self):
