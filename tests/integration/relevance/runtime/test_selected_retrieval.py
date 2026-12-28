@@ -190,6 +190,8 @@ class SelectedRetrievalContract(QueryProjectionReadContract, ArchivedFocusQueryC
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
     def test_real_query_returns_indexed_private_target(self):
+        from branespace.app.services.relevance.runtime import embedding_plans
+
         self.prepare_index()
         self.authorize_query()
         result = self.query()
@@ -210,12 +212,7 @@ class SelectedRetrievalContract(QueryProjectionReadContract, ArchivedFocusQueryC
             operation = session.relevance_queries.get(record["operation_id"])
             self.assertEqual(operation.state.value, "succeeded")
 
-    def test_warm_query_reuses_model_planning_but_observes_revoked_maintenance_access(self):
-        from branespace.app.services.relevance.runtime import embedding_plans
-
-        self.prepare_index()
-        self.authorize_query()
-        self.assertEqual(self.query().status_code, 200)
+        # Warm reads reuse planning, but must still observe maintenance revocation.
         with patch.object(
             embedding_plans,
             "resolve_projection_embedding_binding",
