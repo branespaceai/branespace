@@ -1,8 +1,7 @@
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
 import { UiAlert, UiApprovalPanel, UiApprovalDetails } from "../../../host/ui/UiPrimitives";
-import { createDialogController } from "@brane-uikit";
-import { createIconElement } from "@brane-uikit";
+import { createDialogController, createIconElement, type IconName } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { createProfileMenu } from "../profiles/ProfileMenu";
 import { createProfileLoadNotice } from "../profiles/ProfileLoadNotice";
@@ -360,43 +359,28 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   artifactDialogPdfCanvas.setAttribute("role", "img");
   artifactDialogPdfCanvas.setAttribute("aria-label", "Rendered PDF page");
   artifactDialogPdfViewport.append(artifactDialogPdfCanvas);
-  const artifactDialogPdfPrevious = button(
-    "",
-    "br-icon-button agentic-artifact-dialog__pdf-navigation",
+  const artifactDialogPdfPrevious = artifactButton(
+    "Previous page", "left", "pdf-navigation", "Show the previous PDF page",
   );
-  const artifactDialogPdfNext = button(
-    "",
-    "br-icon-button agentic-artifact-dialog__pdf-navigation",
+  const artifactDialogPdfNext = artifactButton(
+    "Next page", "right", "pdf-navigation", "Show the next PDF page",
   );
-  artifactDialogPdfPrevious.setAttribute("aria-label", "Previous page");
-  artifactDialogPdfNext.setAttribute("aria-label", "Next page");
-  artifactDialogPdfPrevious.append(createIconElement("left"));
-  artifactDialogPdfNext.append(createIconElement("right"));
   const artifactDialogPdfPage = element(
     "output",
     "agentic-artifact-dialog__pdf-page",
     "Page 1 / 1",
   );
   artifactDialogPdfPage.setAttribute("aria-live", "polite");
-  setUiTooltip(artifactDialogPdfPrevious, "Show the previous PDF page");
-  setUiTooltip(artifactDialogPdfNext, "Show the next PDF page");
   const artifactDialogPdfControls = element(
     "nav",
     "agentic-artifact-dialog__pdf-controls",
   );
   artifactDialogPdfControls.setAttribute("aria-label", "PDF page and zoom controls");
   artifactDialogPdfControls.hidden = true;
-  const artifactDialogPdfZoomOut = button("", "br-icon-button");
-  const artifactDialogPdfZoomIn = button("", "br-icon-button");
-  const artifactDialogPdfFit = button("", "br-icon-button");
-  for (const [control, label, icon] of [
-    [artifactDialogPdfZoomOut, "Zoom out", "minus"],
-    [artifactDialogPdfZoomIn, "Zoom in", "plus"],
-    [artifactDialogPdfFit, "Fit to width", "expandHorizontal"],
-  ] as const) {
-    control.setAttribute("aria-label", label);
-    setUiTooltip(control, label);
-    control.append(createIconElement(icon));
+  const artifactDialogPdfZoomOut = artifactButton("Zoom out", "minus");
+  const artifactDialogPdfZoomIn = artifactButton("Zoom in", "plus");
+  const artifactDialogPdfFit = artifactButton("Fit to width", "expandHorizontal");
+  for (const control of [artifactDialogPdfZoomOut, artifactDialogPdfZoomIn, artifactDialogPdfFit]) {
     control.disabled = true;
   }
   artifactDialogPdfFit.setAttribute("aria-pressed", "true");
@@ -429,17 +413,9 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   );
   const artifactDialogText = document.createElement("code");
   artifactDialogText.className = "agentic-artifact-dialog__text";
-  const artifactDialogCopy = button(
-    "",
-    "br-icon-button agentic-artifact-dialog__copy",
-  );
+  const artifactDialogCopy = artifactButton("Copy preview text", "copy", "copy");
   artifactDialogCopy.hidden = true;
-  artifactDialogCopy.setAttribute("aria-label", "Copy preview text");
-  setUiTooltip(artifactDialogCopy, "Copy preview text");
-  artifactDialogCopy.append(
-    createIconElement("copy"),
-    element("span", "agentic-visually-hidden", "Copy preview text"),
-  );
+  artifactDialogCopy.append(element("span", "agentic-visually-hidden", "Copy preview text"));
   artifactDialogTextViewport.append(artifactDialogText);
   artifactDialogTextFrame.append(artifactDialogTextViewport);
   const artifactDialogFallback = element(
@@ -462,33 +438,15 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     artifactDialogTextFrame,
     artifactDialogFallback,
   );
-  const artifactDialogDownload = button(
-    "",
-    "br-icon-button agentic-artifact-dialog__download",
+  const artifactDialogDownload = artifactButton(
+    "Download", "download", "download", "Download this exact file",
   );
-  artifactDialogDownload.setAttribute("aria-label", "Download");
-  artifactDialogDownload.append(createIconElement("download"));
   artifactDialogDownload.disabled = true;
-  setUiTooltip(artifactDialogDownload, "Download this exact file");
-  const artifactDialogFilePrevious = button(
-    "",
-    "br-icon-button agentic-artifact-dialog__file-navigation-action",
+  const artifactDialogFilePrevious = artifactButton(
+    "Previous file", "left", "file-navigation-action", "Show the previous file in this conversation",
   );
-  artifactDialogFilePrevious.append(createIconElement("left"));
-  artifactDialogFilePrevious.setAttribute("aria-label", "Previous file");
-  setUiTooltip(
-    artifactDialogFilePrevious,
-    "Show the previous file in this conversation",
-  );
-  const artifactDialogFileNext = button(
-    "",
-    "br-icon-button agentic-artifact-dialog__file-navigation-action",
-  );
-  artifactDialogFileNext.append(createIconElement("right"));
-  artifactDialogFileNext.setAttribute("aria-label", "Next file");
-  setUiTooltip(
-    artifactDialogFileNext,
-    "Show the next file in this conversation",
+  const artifactDialogFileNext = artifactButton(
+    "Next file", "right", "file-navigation-action", "Show the next file in this conversation",
   );
   const artifactDialogFilePosition = element(
     "output",
@@ -813,6 +771,17 @@ function button(label: string, className: string): HTMLButtonElement {
   value.dataset.variant = className.includes("run-action") ? "primary" : "quiet";
   value.textContent = label;
   return value;
+}
+
+function artifactButton(
+  label: string, icon: IconName, part?: string, tooltip = label,
+): HTMLButtonElement {
+  const className = part ? "br-icon-button agentic-artifact-dialog__" + part : "br-icon-button";
+  const control = button("", className);
+  control.setAttribute("aria-label", label);
+  setUiTooltip(control, tooltip);
+  control.append(createIconElement(icon));
+  return control;
 }
 
 function authorityShieldIcon(): SVGSVGElement {
