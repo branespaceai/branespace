@@ -463,6 +463,7 @@ class IndexingSettlementTests(TestCase):
     def test_historical_finalization_requires_complete_exact_settlement_proof(self):
         owner, originals, unresolved, promoted, failure = self._retained_mixed_settlements()
         finalized = originals[1]
+        self._assert_unproved_in_writer(owner, promoted, failure, finalized, unresolved)
         partial = replace(
             finalized,
             checkpoint=replace(
@@ -502,15 +503,13 @@ class IndexingSettlementTests(TestCase):
         self._report_promotion(owner, promoted, failure)
         self.assertIsNone(self._active_failure(failure.problem_key))
 
-    @contextmanager
-    def _unproved_in_writer(self, original, replacement):
+    def _assert_unproved_in_writer(self, owner, promoted, failure, original, replacement):
         read, resolve = ProjectionStore.get, relevance._resolve_promotion
         checked = []
 
         def unproved_in_writer(store, job_id):
             if job_id == original.job_id:
-                self.assertTrue(store._connection.in_transaction)
-                checked.append(job_id)
+                checked.append((job_id, store._connection.in_transaction))
                 return replacement
             return read(store, job_id)
 
@@ -521,13 +520,8 @@ class IndexingSettlementTests(TestCase):
                 return resolve(*args)
 
         with patch.object(relevance, "_resolve_promotion", resolve_with_missing_proof):
-            yield checked
-
-    def test_historical_receipt_is_rechecked_inside_resolution_transaction(self):
-        owner, originals, unresolved, promoted, failure = self._retained_mixed_settlements()
-        with self._unproved_in_writer(originals[1], unresolved) as checked:
             self._report_promotion(owner, promoted, failure)
-        self.assertEqual(checked, [originals[1].job_id])
+        self.assertEqual(checked, [(original.job_id, True)])
         self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     @contextmanager
@@ -617,6 +611,7 @@ class IndexingSettlementTests(TestCase):
 
     def test_successor_does_not_resolve_a_missing_or_unsettled_original_proof(self):
         owner, aborted, unresolved, promoted, failure = self._retained_incident()
+        self._assert_unproved_in_writer(owner, promoted, failure, aborted, None)
         for unproved in (None, unresolved):
             with (
                 self.subTest(unproved=unproved is None),
@@ -624,13 +619,6 @@ class IndexingSettlementTests(TestCase):
             ):
                 self._report_promotion(owner, promoted, failure)
             self.assertEqual(self._active_failure(failure.problem_key), failure)
-
-    def test_abort_proof_is_rechecked_inside_resolution_transaction(self):
-        owner, aborted, _, promoted, failure = self._retained_incident()
-        with self._unproved_in_writer(aborted, None) as checked:
-            self._report_promotion(owner, promoted, failure)
-        self.assertEqual(checked, [aborted.job_id])
-        self.assertEqual(self._active_failure(failure.problem_key), failure)
 
     def test_every_historic_unknown_job_needs_proof_after_observation_changes(self):
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
@@ -719,17 +707,6 @@ class IndexingSettlementTests(TestCase):
         owner, _, _, failure = self._retained_known_failure()
         self._assert_source_and_authority_required(owner, failure)
 
-    def test_known_failure_startup_repair_cannot_clear_a_newer_observation(self):
-        owner, _, _, failure = self._retained_known_failure()
-        with self._newer_observation_after_proof(owner, failure) as newer:
-            self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
-
-        self.assertEqual(len(newer), 1)
-        self.assertGreater(newer[0].revision, failure.revision)
-        self.assertEqual(self._active_failure(failure.problem_key), newer[0])
-
-    def test_known_failure_startup_repair_rechecks_source_inside_resolution_transaction(self):
-        owner, _, _, failure = self._retained_known_failure()
         prove = owner.current_promotion_is_complete
 
         def change_source_after_proof(record):
@@ -742,4 +719,14 @@ class IndexingSettlementTests(TestCase):
         ):
             self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
 
+        self.assertEqual(self.source_revision, 2)
         self.assertEqual(self._active_failure(failure.problem_key), failure)
+
+    def test_known_failure_startup_repair_cannot_clear_a_newer_observation(self):
+        owner, _, _, failure = self._retained_known_failure()
+        with self._newer_observation_after_proof(owner, failure) as newer:
+            self.assertTrue(relevance.reconcile_existing_indexing_failures(owner))
+
+        self.assertEqual(len(newer), 1)
+        self.assertGreater(newer[0].revision, failure.revision)
+        self.assertEqual(self._active_failure(failure.problem_key), newer[0])
