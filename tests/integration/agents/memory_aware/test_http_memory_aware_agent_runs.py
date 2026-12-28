@@ -220,112 +220,90 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         self.assertEqual(command.calls, [])
         self.assertEqual(verifier.calls, [AUTHORIZATION["Authorization"]])
 
-    def test_duplicate_authorization_and_idempotency_headers_fail_before_command(
-        self,
-    ) -> None:
+    def _rejection_client(self):
         command = _Command(_projection(), failure=AssertionError("must not invoke"))
-        client = self._client(command)
 
-        duplicate_authority = client.post(
-            PATH,
-            headers=[
-                ("Authorization", "Bearer test"),
-                ("Authorization", "Bearer second"),
-                ("Idempotency-Key", IDEMPOTENCY["Idempotency-Key"]),
-            ],
-            json=_request_body(),
+        def check(case: str, response: Response, status: int = 422) -> None:
+            with self.subTest(case=case):
+                self.assertEqual(response.status_code, status, response.text)
+                self.assert_no_store(response)
+                for marker in ("PRIVATE_NOT_JSON", "PRIVATE_SPOOFED_CALLER", PRIVATE_GOAL):
+                    self.assertNotIn(marker, response.text)
+                self.assertEqual(command.calls, [])
+
+        return self._client(command), check
+
+    def test_transport_rejections_never_dispatch_or_cache(self) -> None:
+        client, check = self._rejection_client()
+        duplicate_authority = [
+            ("Authorization", "Bearer test"),
+            ("Authorization", "Bearer second"),
+            ("Idempotency-Key", IDEMPOTENCY["Idempotency-Key"]),
+        ]
+        duplicate_key = [
+            ("Authorization", AUTHORIZATION["Authorization"]),
+            ("Idempotency-Key", "memory-aware-request-1"),
+            ("Idempotency-Key", "memory-aware-request-2"),
+        ]
+        for case, duplicate_headers, status in (
+            ("duplicate authority", duplicate_authority, 401),
+            ("duplicate idempotency key", duplicate_key, 422),
+        ):
+            check(case, client.post(PATH, headers=duplicate_headers, json=_request_body()), status)
+
+        client, check = self._rejection_client()
+        headers = {**AUTHORIZATION, **IDEMPOTENCY}
+        redirect = client.post(
+            f"{PATH}/", headers=headers, json=_request_body(), follow_redirects=False
         )
-        duplicate_idempotency = client.post(
-            PATH,
-            headers=[
-                ("Authorization", AUTHORIZATION["Authorization"]),
-                ("Idempotency-Key", "memory-aware-request-1"),
-                ("Idempotency-Key", "memory-aware-request-2"),
-            ],
-            json=_request_body(),
-        )
+        check("trailing slash", redirect, 307)
+        check("wrong method", client.get(PATH, headers=headers), 405)
 
-        self.assertEqual(duplicate_authority.status_code, 401)
-        self.assertEqual(duplicate_idempotency.status_code, 422)
-        self.assert_no_store(duplicate_authority)
-        self.assert_no_store(duplicate_idempotency)
-        self.assertEqual(command.calls, [])
-
-    def test_malformed_json_and_strict_schema_errors_are_bounded_and_no_store(self) -> None:
-        command = _Command(_projection(), failure=AssertionError("must not invoke"))
-        client = self._client(command)
-
+    def test_invalid_memory_run_bodies_are_private_and_rejected_before_dispatch(self) -> None:
+        client, check = self._rejection_client()
         malformed = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            content="PRIVATE_NOT_JSON",
+            PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, content="PRIVATE_NOT_JSON"
         )
-        extra_body = _request_body()
-        extra_body["caller_plugin_id"] = "PRIVATE_SPOOFED_CALLER"
-        extra = _post_json(client, extra_body)
-        coerced_body = _request_body()
-        coerced_body["request"]["schema_version"] = True  # type: ignore[index]
-        coerced = _post_json(client, coerced_body)
-        metadata_body = _request_body()
-        metadata_body["request"]["metadata"] = {"private": PRIVATE_GOAL}  # type: ignore[index]
-        metadata = _post_json(client, metadata_body)
-        padded_body = _request_body()
-        padded_body["agent_provider_id"] = f" {AGENT_PROVIDER_ID}"
-        padded = _post_json(client, padded_body)
+        check("malformed JSON", malformed, 400)
+        spoofed = _request_body()
+        spoofed["caller_plugin_id"] = "PRIVATE_SPOOFED_CALLER"
+        check("spoofed caller", _post_json(client, spoofed))
+        for key, value in (("schema_version", True), ("metadata", {"private": PRIVATE_GOAL})):
+            body = _request_body()
+            body["request"][key] = value  # type: ignore[index]
+            check(key, _post_json(client, body))
+        padded = _request_body()
+        padded["agent_provider_id"] = f" {AGENT_PROVIDER_ID}"
+        check("padded provider", _post_json(client, padded))
 
-        expected = ((malformed, 400), (extra, 422), (coerced, 422), (metadata, 422), (padded, 422))
-        for response, status_code in expected:
-            self.assertEqual(response.status_code, status_code, response.text)
-            self.assert_no_store(response)
-            self.assertNotIn("PRIVATE_NOT_JSON", response.text)
-            self.assertNotIn("PRIVATE_SPOOFED_CALLER", response.text)
-            self.assertNotIn(PRIVATE_GOAL, response.text)
-        self.assertEqual(command.calls, [])
+        client, check = self._rejection_client()
+        missing = _request_body()
+        del missing["memory_recall"][0]["required"]  # type: ignore[index]
+        check("missing recall flag", _post_json(client, missing))
+        coerced = _request_body()
+        coerced["memory_observe"][0]["required"] = "true"  # type: ignore[index]
+        check("coerced observe flag", _post_json(client, coerced))
 
-    def test_required_flag_is_explicit_and_strict_for_every_memory_lane(self) -> None:
-        command = _Command(_projection(), failure=AssertionError("must not invoke"))
-        client = self._client(command)
-
-        missing_body = _request_body()
-        del missing_body["memory_recall"][0]["required"]  # type: ignore[index]
-        missing = _post_json(client, missing_body)
-        coerced_body = _request_body()
-        coerced_body["memory_observe"][0]["required"] = "true"  # type: ignore[index]
-        coerced = _post_json(client, coerced_body)
-
-        for response in (missing, coerced):
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assert_no_store(response)
-        self.assertEqual(command.calls, [])
-
-    def test_each_role_rejects_duplicates_and_excess_participants(self) -> None:
-        command = _Command(_projection(), failure=AssertionError("must not invoke"))
-        client = self._client(command)
-        responses: list[Response] = []
-
-        for role in ("memory_recall", "memory_observe"):
-            duplicate_body = _request_body()
-            duplicate_body[role] = [
-                {
-                    "provider_id": "memory.duplicate",
-                    "memory_scope_id": "agent.memory.one.v1",
-                    "required": True,
-                },
-                {
-                    "provider_id": "memory.duplicate",
-                    "memory_scope_id": "agent.memory.two.v1",
-                    "required": False,
-                },
-            ]
-            responses.append(_post_json(client, duplicate_body))
-
+        client, check = self._rejection_client()
         role_maxima = {
             "memory_recall": AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
             "memory_observe": AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
         }
+        for role in role_maxima:
+            body = _request_body()
+            body[role] = [
+                {
+                    "provider_id": "memory.duplicate",
+                    "memory_scope_id": f"agent.memory.{scope}.v1",
+                    "required": required,
+                }
+                for scope, required in (("one", True), ("two", False))
+            ]
+            check(f"duplicate {role}", _post_json(client, body))
+
         for role, maximum in role_maxima.items():
-            excessive_body = _request_body()
-            excessive_body[role] = [
+            body = _request_body()
+            body[role] = [
                 {
                     "provider_id": f"memory.provider{i}",
                     "memory_scope_id": f"agent.memory.scope{i}.v1",
@@ -333,12 +311,7 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 }
                 for i in range(maximum + 1)
             ]
-            responses.append(_post_json(client, excessive_body))
-
-        for response in responses:
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assert_no_store(response)
-        self.assertEqual(command.calls, [])
+            check(f"excess {role}", _post_json(client, body))
 
     def test_status_mapping_is_closed_and_every_result_is_no_store(self) -> None:
         expected_statuses = {
@@ -637,27 +610,6 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 command = _Command(_projection(), failure=failure)
                 self._assert_sanitized_failure(self._invoke(command))
                 self.assertEqual(len(command.calls), 1)
-
-    def test_framework_redirect_and_method_errors_are_no_store(self) -> None:
-        command = _Command(_projection(), failure=AssertionError("must not invoke"))
-        client = self._client(command)
-
-        redirect = client.post(
-            f"{PATH}/",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=_request_body(),
-            follow_redirects=False,
-        )
-        wrong_method = client.get(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-        )
-
-        self.assertEqual(redirect.status_code, 307, redirect.text)
-        self.assertEqual(wrong_method.status_code, 405, wrong_method.text)
-        self.assert_no_store(redirect)
-        self.assert_no_store(wrong_method)
-        self.assertEqual(command.calls, [])
 
     def test_blocking_command_runs_off_event_loop(self) -> None:
         command = _BlockingCommand(_projection())
