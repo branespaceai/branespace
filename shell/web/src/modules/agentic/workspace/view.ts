@@ -1,110 +1,17 @@
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
 import { UiAlert, UiApprovalPanel, UiApprovalDetails } from "../../../host/ui/UiPrimitives";
-import { createDialogController, type DialogController } from "@brane-uikit";
+import { createDialogController } from "@brane-uikit";
 import { createIconElement } from "@brane-uikit";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
-import { createProfileMenu, type ProfileMenuControl } from "../profiles/ProfileMenu";
-import { createProfileLoadNotice, type ProfileLoadNoticeControl } from "../profiles/ProfileLoadNotice";
+import { createProfileMenu } from "../profiles/ProfileMenu";
+import { createProfileLoadNotice } from "../profiles/ProfileLoadNotice";
 
-export interface WorkspaceElements {
-  readonly root: HTMLElement;
-  readonly reader: HTMLElement;
-  readonly composer: HTMLElement;
-  readonly spatialOutlet: HTMLElement;
-  readonly status: HTMLElement;
-  readonly sessionLoading: HTMLElement;
-  readonly sessionStatus: HTMLElement;
-  readonly profileLoading: HTMLElement;
-  readonly profileMessage: HTMLElement;
-  readonly profileLoadNotice: ProfileLoadNoticeControl;
-  readonly profile: ProfileMenuControl;
-  readonly profileName: HTMLElement;
-  readonly modelSummary: HTMLElement;
-  readonly egress: HTMLElement;
-  readonly technicalDetails: HTMLDetailsElement;
-  readonly technicalFacts: HTMLElement;
-  readonly runDetails: HTMLDetailsElement;
-  readonly runDetailsSummary: HTMLElement;
-  readonly runDetailsBody: HTMLElement;
-  readonly manageAuthority: HTMLButtonElement;
-  readonly authorityDialog: DialogController;
-  readonly authorityDialogContent: HTMLElement;
-  readonly authorityGrantManagement: HTMLElement;
-  readonly authorityGrantList: HTMLElement;
-  readonly artifactDialog: DialogController;
-  readonly artifactDialogTitle: HTMLElement;
-  readonly artifactDialogHeaderActions: HTMLElement;
-  readonly artifactDialogInfo: HTMLButtonElement;
-  readonly artifactDialogStatus: HTMLElement;
-  readonly artifactDialogBody: HTMLElement;
-  readonly artifactDialogImage: HTMLImageElement;
-  readonly artifactDialogPdf: HTMLElement;
-  readonly artifactDialogPdfControls: HTMLElement;
-  readonly artifactDialogPdfViewport: HTMLElement;
-  readonly artifactDialogPdfCanvas: HTMLCanvasElement;
-  readonly artifactDialogPdfPrevious: HTMLButtonElement;
-  readonly artifactDialogPdfPage: HTMLElement;
-  readonly artifactDialogPdfNext: HTMLButtonElement;
-  readonly artifactDialogPdfZoomOut: HTMLButtonElement;
-  readonly artifactDialogPdfZoomIn: HTMLButtonElement;
-  readonly artifactDialogPdfFit: HTMLButtonElement;
-  readonly artifactDialogPdfZoom: HTMLElement;
-  readonly artifactDialogTextFrame: HTMLElement;
-  readonly artifactDialogText: HTMLElement;
-  readonly artifactDialogFallback: HTMLElement;
-  readonly artifactDialogFallbackType: HTMLElement;
-  readonly artifactDialogFileNavigation: HTMLElement;
-  readonly artifactDialogFilePrevious: HTMLButtonElement;
-  readonly artifactDialogFilePosition: HTMLElement;
-  readonly artifactDialogFileNext: HTMLButtonElement;
-  readonly artifactDialogCopy: HTMLButtonElement;
-  readonly artifactDialogCopyStatus: HTMLElement;
-  readonly artifactDialogDownload: HTMLButtonElement;
-  readonly authorityHeading: HTMLElement;
-  readonly authorityStatus: HTMLElement;
-  readonly authorityGuidance: HTMLElement;
-  readonly authorize: HTMLButtonElement;
-  readonly revoke: HTMLButtonElement;
-  readonly attachments: HTMLInputElement;
-  readonly attachmentLoading: HTMLElement;
-  readonly attachmentStatus: HTMLElement;
-  readonly attachmentCompatibility: HTMLElement;
-  readonly excludePromptFiles: HTMLButtonElement;
-  readonly disposeAttachmentCompatibility: () => void;
-  readonly attachmentList: HTMLElement;
-  readonly goal: HTMLTextAreaElement;
-  readonly run: HTMLButtonElement;
-  readonly result: HTMLElement;
-  readonly resultSection: HTMLElement;
-  readonly resultFacts: HTMLElement;
-  readonly cancelTurn: HTMLButtonElement;
-  readonly operationApprovalDock: HTMLElement;
-  readonly disposeOperationApproval: () => void;
-  readonly operationApproval: HTMLElement;
-  readonly operationApprovalHeading: HTMLElement;
-  readonly operationApprovalCopy: HTMLElement;
-  readonly operationApprovalFacts: HTMLElement;
-  readonly operationApprovalCommand: HTMLElement;
-  readonly operationApprovalCommandDetail: HTMLElement;
-  readonly operationApprovalCwd: HTMLElement;
-  readonly operationApprovalResource: HTMLElement;
-  readonly operationApprovalFingerprint: HTMLElement;
-  readonly operationApprovalExpiry: HTMLElement;
-  readonly operationApprovalStatus: HTMLElement;
-  readonly operationApprovalActions: HTMLElement;
-  readonly approveOperation: HTMLButtonElement;
-  readonly allowOperationForRequest: HTMLButtonElement;
-  readonly denyOperation: HTMLButtonElement;
-  readonly history: HTMLElement;
-  readonly historyStatus: HTMLElement;
-  readonly outputAnnouncer: HTMLElement;
-  readonly form: HTMLFormElement;
-}
+export type WorkspaceElements = ReturnType<typeof buildWorkspace>;
 
 export function buildWorkspace(viewId: string, onProfileSelect: (value: string) => void = () => {},
   onProfilesRetry: () => Promise<void> = async () => undefined,
-  onOpenProfiles?: (origin: HTMLAnchorElement) => void): WorkspaceElements {
+  onOpenProfiles?: (origin: HTMLAnchorElement) => void) {
   const suffix = viewId.replace(/[^a-zA-Z0-9_-]/g, "-");
   const root = element("section", "agentic-workspace");
   root.setAttribute("aria-labelledby", `agentic-title-${suffix}`);
@@ -811,7 +718,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     historyStatus,
     outputAnnouncer,
     form,
-  };
+  } as const;
 }
 
 export function setCancelActionLabel(button: HTMLButtonElement, label: string): void {
