@@ -5,7 +5,6 @@ from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from branespace.surfaces.http.application.dependencies import get_http_services
@@ -42,10 +41,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
     AgentSessionTurnSubmitRequest,
 )
 from branespace.surfaces.http.transport.idempotency import require_idempotency_key
-from branespace.surfaces.http.transport.request_validation import (
-    parse_bounded_json_body,
-    sanitized_validation_errors,
-)
+from branespace.surfaces.http.transport.request_validation import parse_bounded_model
 from branespace.surfaces.http.transport.trusted_shell_headers import (
     require_exact_presenter_session_id,
     require_shell_origin,
@@ -186,12 +182,12 @@ async def create_agent_session(
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
     key = require_exact_idempotency_key(services, idempotency_key)
-    body = await parse_bounded_json_body(
+    await parse_bounded_model(
         request,
+        AgentSessionCreateRequest,
         maximum_bytes=MAX_SESSION_COMMAND_BYTES,
         headers=NO_STORE_HEADERS,
     )
-    validate_create_request(body)
     endpoint = require_endpoint(services)
     try:
         projection = await run_in_threadpool(
@@ -219,12 +215,12 @@ async def rename_agent_session(
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
     key = require_exact_idempotency_key(services, idempotency_key)
-    body = await parse_bounded_json_body(
+    command = await parse_bounded_model(
         request,
+        AgentSessionRenameRequest,
         maximum_bytes=MAX_SESSION_COMMAND_BYTES,
         headers=NO_STORE_HEADERS,
     )
-    command = validate_rename_request(body)
     endpoint = require_endpoint(services)
     try:
         projection = await run_in_threadpool(
@@ -532,12 +528,12 @@ async def submit_agent_session_turn(
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
     key = require_exact_idempotency_key(services, idempotency_key)
-    body = await parse_bounded_json_body(
+    command = await parse_bounded_model(
         request,
+        AgentSessionTurnSubmitRequest,
         maximum_bytes=MAX_SESSION_COMMAND_BYTES,
         headers=NO_STORE_HEADERS,
     )
-    command = validate_turn_request(body)
     if command.sequential_preset_id is None:
         if presenter_session_id is not None:
             raise_error(
@@ -721,39 +717,6 @@ def require_exact_idempotency_key(
     ):
         raise_error(422, "This idempotency namespace belongs to queued input handoffs.")
     return key
-
-
-def validate_create_request(body: object) -> AgentSessionCreateRequest:
-    try:
-        return AgentSessionCreateRequest.model_validate(body)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from None
-
-
-def validate_turn_request(body: object) -> AgentSessionTurnSubmitRequest:
-    try:
-        return AgentSessionTurnSubmitRequest.model_validate(body)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from None
-
-
-def validate_rename_request(body: object) -> AgentSessionRenameRequest:
-    try:
-        return AgentSessionRenameRequest.model_validate(body)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from None
 
 
 def require_query_boolean(request: Request, name: str, *, default: bool) -> bool:
