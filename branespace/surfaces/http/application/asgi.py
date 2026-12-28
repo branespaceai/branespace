@@ -414,11 +414,61 @@ def _requires_no_store(path: str) -> bool:
     return any(path == prefix or path.startswith(f"{prefix}/") for prefix in protected_paths)
 
 
+_FUNCTION_TOOL_UNAVAILABLE = "Function tool profile endpoint is unavailable."
+_COMPUTER_UNAVAILABLE = "Computer execution endpoint is unavailable."
+# More specific paths precede their parents. Cache policy is separate.
+_UNAVAILABLE_DETAILS = (
+    (
+        "/api/v1/channels/setup",
+        "Channel setup is unavailable. Inspect before trying an action again.",
+    ),
+    ("/api/v1/model-token-usage", "Token usage is unavailable."),
+    ("/api/v1/agent-run-sequential-function-tool-composition-presets", _FUNCTION_TOOL_UNAVAILABLE),
+    ("/api/v1/agent-run-sequential-function-tool-options", _FUNCTION_TOOL_UNAVAILABLE),
+    ("/api/v1/agent-runs/sequential", "Sequential agent Run endpoint is unavailable."),
+    ("/api/v1/agent-sessions", "Durable Agentic session endpoint is unavailable."),
+    (
+        "/api/v1/agent-run-composition-presets",
+        "Agent Run composition preset endpoint is unavailable.",
+    ),
+    (
+        "/api/v1/agent-run-sequential-composition-presets",
+        "Sequential Agent Run composition preset endpoint is unavailable.",
+    ),
+    ("/api/v1/computer-execution-challenges", _COMPUTER_UNAVAILABLE),
+    ("/api/v1/computer-executions", _COMPUTER_UNAVAILABLE),
+    ("/api/v1/computer-resources", _COMPUTER_UNAVAILABLE),
+    ("/api/v1/agent-runs/memory-aware", "Memory-aware agent run endpoint is unavailable."),
+    ("/api/v1/domain-record-authorities", "Domain-record authority endpoint is unavailable."),
+    ("/api/v1/agent-runs", "Agent run endpoint is unavailable."),
+    ("/api/v1/shell/session-reattachments", "Shell reattachment is unavailable."),
+    (
+        "/api/v1/spatial-semantic-neighborhoods",
+        "Spatial semantic-neighborhood endpoint is unavailable.",
+    ),
+    ("/api/v1/memory/items", "Memory manager is unavailable."),
+    (
+        "/api/v1/model-embedding-target-presets",
+        "Model embedding target preset endpoint is unavailable.",
+    ),
+    ("/api/v1/connections", "Connection endpoint is unavailable."),
+    ("/api/v1/connection-defaults", "Connection default endpoint is unavailable."),
+    ("/api/v1/secrets", "Secret endpoint is unavailable."),
+    ("/api/v1/plugin-settings", "Plugin settings endpoint is unavailable."),
+    ("/api/v1/plugin-registries", "Plugin registry source endpoint is unavailable."),
+    ("/api/v1/plugins/runtime", "Plugin runtime inspection endpoint is unavailable."),
+    (
+        "/api/v1/relevance-federations/authorizations",
+        "Relevance authorization service is unavailable.",
+    ),
+    ("/api/v1/relevance-federations", "Relevance-federation query service is unavailable."),
+    ("/api/v1/plugins", "Plugin management endpoint is unavailable."),
+)
+
+
 def _sensitive_surface_unavailable_detail(
     path: str, *, policy_mutation_dispatched: bool = False
 ) -> str:
-    if path == "/api/v1/channels/setup" or path.startswith("/api/v1/channels/setup/"):
-        return "Channel setup is unavailable. Inspect before trying an action again."
     if policy_mutation_dispatched:
         policy_paths = {
             "/api/v1/agent-run-policy": "agent_run_policy_outcome_unknown",
@@ -432,97 +482,25 @@ def _sensitive_surface_unavailable_detail(
         return "computer_delegation_policy_unavailable"
     if path == "/api/v1/response-construction-selection":
         return "response_construction_selection_unavailable"
-    if path == "/api/v1/model-token-usage" or path.startswith("/api/v1/model-token-usage/"):
-        return "Token usage is unavailable."
     if path == "/api/v1/operational-status" or path.startswith("/api/v1/operational-failures/"):
         return "Operational status is unavailable; inspect before another recovery request."
     if path in {"/api/v1/notifications", "/api/v1/background-work"} or path.startswith(
         "/api/v1/notifications/"
     ):
         return "Notification Center is unavailable."
-    if any(
-        path == prefix or path.startswith(f"{prefix}/")
-        for prefix in (
-            "/api/v1/agent-run-sequential-function-tool-composition-presets",
-            "/api/v1/agent-run-sequential-function-tool-options",
-        )
-    ):
-        return "Function tool profile endpoint is unavailable."
-    if path == "/api/v1/agent-runs/sequential" or path.startswith("/api/v1/agent-runs/sequential/"):
-        return "Sequential agent Run endpoint is unavailable."
-    if path == "/api/v1/agent-sessions" or path.startswith("/api/v1/agent-sessions/"):
-        return "Durable Agentic session endpoint is unavailable."
-    if path == "/api/v1/agent-run-composition-presets" or path.startswith(
-        "/api/v1/agent-run-composition-presets/"
-    ):
-        return "Agent Run composition preset endpoint is unavailable."
-    if path == "/api/v1/agent-run-sequential-composition-presets" or path.startswith(
-        "/api/v1/agent-run-sequential-composition-presets/"
-    ):
-        return "Sequential Agent Run composition preset endpoint is unavailable."
     if path == "/api/v1/artifact-imports":
         return "Artifact import endpoint is unavailable."
-    if any(
-        path == prefix or path.startswith(f"{prefix}/")
-        for prefix in (
-            "/api/v1/computer-execution-challenges",
-            "/api/v1/computer-executions",
-            "/api/v1/computer-resources",
-        )
-    ):
-        return "Computer execution endpoint is unavailable."
-    if path == "/api/v1/agent-runs/memory-aware" or path.startswith(
-        "/api/v1/agent-runs/memory-aware/"
-    ):
-        return "Memory-aware agent run endpoint is unavailable."
     if path == "/api/v1/domain-record-types" or path.startswith("/api/v1/domain-records/"):
         return "Domain-record endpoint is unavailable."
-    if path == "/api/v1/domain-record-authorities" or path.startswith(
-        "/api/v1/domain-record-authorities/"
-    ):
-        return "Domain-record authority endpoint is unavailable."
-    if path == "/api/v1/agent-runs" or path.startswith("/api/v1/agent-runs/"):
-        return "Agent run endpoint is unavailable."
     if path == "/api/v1/shell/presenter-sessions":
         return "Web Shell presenter bootstrap is unavailable."
-    if path == "/api/v1/shell/session-reattachments" or path.startswith(
-        "/api/v1/shell/session-reattachments/"
-    ):
-        return "Shell reattachment is unavailable."
-    if path == "/api/v1/spatial-semantic-neighborhoods" or path.startswith(
-        "/api/v1/spatial-semantic-neighborhoods/"
-    ):
-        return "Spatial semantic-neighborhood endpoint is unavailable."
     if path == "/api/v1/onboarding":
         return "Onboarding status is unavailable."
-    if path == "/api/v1/memory/items" or path.startswith("/api/v1/memory/items/"):
-        return "Memory manager is unavailable."
-    if path == "/api/v1/model-embedding-target-presets" or path.startswith(
-        "/api/v1/model-embedding-target-presets/"
-    ):
-        return "Model embedding target preset endpoint is unavailable."
-    if path == "/api/v1/connections" or path.startswith("/api/v1/connections/"):
-        return "Connection endpoint is unavailable."
-    if path == "/api/v1/connection-defaults" or path.startswith("/api/v1/connection-defaults/"):
-        return "Connection default endpoint is unavailable."
-    if path == "/api/v1/secrets" or path.startswith("/api/v1/secrets/"):
-        return "Secret endpoint is unavailable."
-    if path == "/api/v1/plugin-settings" or path.startswith("/api/v1/plugin-settings/"):
-        return "Plugin settings endpoint is unavailable."
-    if path == "/api/v1/plugin-registries" or path.startswith("/api/v1/plugin-registries/"):
-        return "Plugin registry source endpoint is unavailable."
-    if path == "/api/v1/plugins/runtime" or path.startswith("/api/v1/plugins/runtime/"):
-        return "Plugin runtime inspection endpoint is unavailable."
     if path == "/api/v1/plugin-view-types" or path.startswith("/api/v1/plugin-view-assets/"):
         return "Plugin view endpoint is unavailable."
-    if path == "/api/v1/relevance-federations/authorizations" or path.startswith(
-        "/api/v1/relevance-federations/authorizations/"
-    ):
-        return "Relevance authorization service is unavailable."
-    if path == "/api/v1/relevance-federations" or path.startswith("/api/v1/relevance-federations/"):
-        return "Relevance-federation query service is unavailable."
-    if path == "/api/v1/plugins" or path.startswith("/api/v1/plugins/"):
-        return "Plugin management endpoint is unavailable."
+    for prefix, detail in _UNAVAILABLE_DETAILS:
+        if path == prefix or path.startswith(f"{prefix}/"):
+            return detail
     return "Model provider options endpoint is unavailable."
 
 
