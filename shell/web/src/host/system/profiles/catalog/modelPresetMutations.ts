@@ -1,6 +1,11 @@
 import type { Accessor, Setter } from "solid-js";
 import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
-import type { CompositionPresetList, EmbeddingTargetPresetList, OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
+import type {
+  CompositionPresetList,
+  EmbeddingTargetPresetList,
+  OnboardingOperations,
+  SequentialCompositionPresetList,
+} from "../../../../contracts/onboarding/onboarding";
 
 interface ModelPresetMutationContext {
   readonly props: { readonly operations: OnboardingOperations | undefined };
@@ -13,6 +18,8 @@ interface ModelPresetMutationContext {
   readonly setCompositionDisplayName: Setter<string>;
   readonly compositionPresets: Accessor<CompositionPresetList | undefined>;
   readonly setCompositionPresetError: Setter<string | undefined>;
+  readonly sequentialPresets: Accessor<SequentialCompositionPresetList | undefined>;
+  readonly setSequentialPresetError: Setter<string | undefined>;
   readonly embeddingProviderId: Accessor<string>;
   readonly embeddingModelId: Accessor<string>;
   readonly embeddingDisplayName: Accessor<string>;
@@ -33,7 +40,7 @@ interface ModelPresetMutationContext {
   ) => Promise<boolean>;
 }
 
-/** Model-only and embedding preset commands share the controller's mutation fence. */
+/** Preset creation, replacement and family actions share the controller's mutation fence. */
 export function createModelPresetMutations(context: ModelPresetMutationContext) {
   const {
     props,
@@ -241,186 +248,103 @@ export function createModelPresetMutations(context: ModelPresetMutationContext) 
     );
   }
 
-  async function setDefaultEmbeddingPreset(
-    presetId: string,
-    revision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    return performPresetMutation(
-      operations,
-      "embedding",
-      presetId,
-      (signal) =>
-        operations.setDefaultEmbeddingTargetPreset({
-          presetId,
-          expectedRevision: revision,
-          signal,
-        }),
-    );
-  }
+  const families = {
+    composition: {
+      catalog: compositionPresets,
+      setError: setCompositionPresetError,
+      setDefault: "setDefaultCompositionPreset",
+      clearDefault: "clearDefaultCompositionPreset",
+      remove: "deleteCompositionPreset",
+    },
+    sequential: {
+      catalog: context.sequentialPresets,
+      setError: context.setSequentialPresetError,
+      setDefault: "setDefaultSequentialCompositionPreset",
+      clearDefault: "clearDefaultSequentialCompositionPreset",
+      remove: "deleteSequentialCompositionPreset",
+    },
+    embedding: {
+      catalog: embeddingPresets,
+      setError: setEmbeddingPresetError,
+      setDefault: "setDefaultEmbeddingTargetPreset",
+      clearDefault: "clearDefaultEmbeddingTargetPreset",
+      remove: "deleteEmbeddingTargetPreset",
+    },
+  } as const;
 
-  async function clearDefaultEmbeddingPreset(): Promise<boolean> {
-    const operations = props.operations;
-    const presets = embeddingPresets();
-    if (
-      operations === undefined ||
-      presets === undefined ||
-      busyPresetId() !== undefined
-    ) {
-      return false;
-    }
-    const defaultPreset = presets.presets.find(
-      (preset) => preset.presetId === presets.defaultPresetId,
-    );
-    if (presets.defaultPresetId !== null && defaultPreset === undefined) {
-      setEmbeddingPresetError(
-        "Refresh profiles before clearing this family default.",
+  function presetActions(family: keyof typeof families) {
+    const commands = families[family];
+
+    async function setDefault(presetId: string, expectedRevision: string) {
+      const operations = props.operations;
+      if (operations === undefined || busyPresetId() !== undefined) return false;
+      return performPresetMutation(operations, family, presetId, (signal) =>
+        operations[commands.setDefault]({ presetId, expectedRevision, signal }),
       );
-      return false;
     }
-    return performPresetMutation(
-      operations,
-      "embedding",
-      "embedding-clear-default",
-      (signal) =>
-        operations.clearDefaultEmbeddingTargetPreset({
+
+    async function clearDefault(selected?: { readonly presetId: string; readonly revision: string }) {
+      const operations = props.operations;
+      const presets = commands.catalog();
+      if (operations === undefined || presets === undefined || busyPresetId() !== undefined) {
+        return false;
+      }
+      const defaultPreset = presets.presets.find(
+        (preset) => preset.presetId === presets.defaultPresetId,
+      ) ?? (selected?.presetId === presets.defaultPresetId ? selected : undefined);
+      if (presets.defaultPresetId !== null && defaultPreset === undefined) {
+        commands.setError("Refresh profiles before clearing this family default.");
+        return false;
+      }
+      return performPresetMutation(operations, family, `${family}-clear-default`, (signal) =>
+        operations[commands.clearDefault]({
           expectedPresetId: presets.defaultPresetId,
           expectedPresetRevision: defaultPreset?.revision ?? null,
           signal,
         }),
-    );
-  }
-
-  async function confirmDeleteEmbeddingPreset(
-    presetId: string,
-    expectedRevision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    setDeleteConfirmation(undefined);
-    return performPresetMutation(
-      operations,
-      "embedding",
-      presetId,
-      (signal) =>
-        operations.deleteEmbeddingTargetPreset({
-          presetId,
-          expectedRevision,
-          signal,
-        }),
-    );
-  }
-
-  async function deleteEmbeddingPreset(
-    presetId: string,
-    revision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    if (deleteConfirmation() !== presetId) {
-      setDeleteConfirmation(presetId);
-      return false;
-    }
-    return confirmDeleteEmbeddingPreset(presetId, revision);
-  }
-
-  async function setDefaultCompositionPreset(
-    presetId: string,
-    revision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    return performPresetMutation(
-      operations,
-      "composition",
-      presetId,
-      (signal) =>
-        operations.setDefaultCompositionPreset({
-          presetId,
-          expectedRevision: revision,
-          signal,
-        }),
-    );
-  }
-
-  async function clearDefaultCompositionPreset(): Promise<boolean> {
-    const operations = props.operations;
-    const presets = compositionPresets();
-    if (
-      operations === undefined ||
-      presets === undefined ||
-      busyPresetId() !== undefined
-    ) {
-      return false;
-    }
-    const defaultPreset = presets.presets.find(
-      (preset) => preset.presetId === presets.defaultPresetId,
-    );
-    if (presets.defaultPresetId !== null && defaultPreset === undefined) {
-      setCompositionPresetError(
-        "Refresh profiles before clearing this family default.",
       );
-      return false;
     }
-    return performPresetMutation(
-      operations,
-      "composition",
-      "composition-clear-default",
-      (signal) =>
-        operations.clearDefaultCompositionPreset({
-          expectedPresetId: presets.defaultPresetId,
-          expectedPresetRevision: defaultPreset?.revision ?? null,
-          signal,
-        }),
-    );
-  }
 
-  async function confirmDeleteCompositionPreset(
-    presetId: string,
-    expectedRevision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    setDeleteConfirmation(undefined);
-    return performPresetMutation(
-      operations,
-      "composition",
-      presetId,
-      (signal) =>
-        operations.deleteCompositionPreset({
-          presetId,
-          expectedRevision,
-          signal,
-        }),
-    );
-  }
-
-  async function deleteCompositionPreset(
-    presetId: string,
-    revision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    if (deleteConfirmation() !== presetId) {
-      setDeleteConfirmation(presetId);
-      return false;
+    async function confirmDelete(presetId: string, expectedRevision: string) {
+      const operations = props.operations;
+      if (operations === undefined || busyPresetId() !== undefined) return false;
+      setDeleteConfirmation(undefined);
+      return performPresetMutation(operations, family, presetId, (signal) =>
+        operations[commands.remove]({ presetId, expectedRevision, signal }),
+      );
     }
-    return confirmDeleteCompositionPreset(presetId, revision);
+
+    async function requestDelete(presetId: string, revision: string) {
+      if (props.operations === undefined || busyPresetId() !== undefined) return false;
+      if (deleteConfirmation() !== presetId) {
+        setDeleteConfirmation(presetId);
+        return false;
+      }
+      return confirmDelete(presetId, revision);
+    }
+
+    return { setDefault, clearDefault, confirmDelete, requestDelete };
   }
 
+  const composition = presetActions("composition");
+  const sequential = presetActions("sequential");
+  const embedding = presetActions("embedding");
   return {
     createCompositionPreset,
     replaceCompositionPreset,
     createEmbeddingPreset,
     replaceEmbeddingPreset,
-    setDefaultEmbeddingPreset,
-    clearDefaultEmbeddingPreset,
-    confirmDeleteEmbeddingPreset,
-    deleteEmbeddingPreset,
-    setDefaultCompositionPreset,
-    clearDefaultCompositionPreset,
-    confirmDeleteCompositionPreset,
-    deleteCompositionPreset,
+    setDefaultEmbeddingPreset: embedding.setDefault,
+    clearDefaultEmbeddingPreset: () => embedding.clearDefault(),
+    confirmDeleteEmbeddingPreset: embedding.confirmDelete,
+    deleteEmbeddingPreset: embedding.requestDelete,
+    setDefaultCompositionPreset: composition.setDefault,
+    clearDefaultCompositionPreset: () => composition.clearDefault(),
+    confirmDeleteCompositionPreset: composition.confirmDelete,
+    deleteCompositionPreset: composition.requestDelete,
+    setDefaultSequentialPreset: sequential.setDefault,
+    clearDefaultSequentialPreset: sequential.clearDefault,
+    confirmDeleteSequentialPreset: sequential.confirmDelete,
+    deleteSequentialPreset: sequential.requestDelete,
   };
 }

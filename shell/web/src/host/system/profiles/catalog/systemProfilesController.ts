@@ -120,6 +120,10 @@ export function createSystemProfilesController(
     clearDefaultCompositionPreset,
     confirmDeleteCompositionPreset,
     deleteCompositionPreset,
+    setDefaultSequentialPreset,
+    clearDefaultSequentialPreset,
+    confirmDeleteSequentialPreset,
+    deleteSequentialPreset,
   } = createModelPresetMutations({
     props,
     agenticProviders,
@@ -131,6 +135,8 @@ export function createSystemProfilesController(
     setCompositionDisplayName,
     compositionPresets,
     setCompositionPresetError,
+    sequentialPresets,
+    setSequentialPresetError,
     embeddingProviderId,
     embeddingModelId,
     embeddingDisplayName,
@@ -697,92 +703,6 @@ export function createSystemProfilesController(
       },
     );
   }
-
-  async function setDefaultSequentialPreset(
-    presetId: string,
-    revision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    return performPresetMutation(
-      operations,
-      "sequential",
-      presetId,
-      (signal) =>
-        operations.setDefaultSequentialCompositionPreset({
-          presetId,
-          expectedRevision: revision,
-          signal,
-        }),
-    );
-  }
-
-  async function clearDefaultSequentialPreset(selected?: { readonly presetId: string; readonly revision: string }): Promise<boolean> {
-    const operations = props.operations;
-    const presets = sequentialPresets();
-    if (
-      operations === undefined ||
-      presets === undefined ||
-      busyPresetId() !== undefined
-    ) {
-      return false;
-    }
-    const defaultPreset = presets.presets.find(
-      (preset) => preset.presetId === presets.defaultPresetId,
-    ) ?? (selected?.presetId === presets.defaultPresetId ? selected : undefined);
-    if (presets.defaultPresetId !== null && defaultPreset === undefined) {
-      setSequentialPresetError(
-        "Refresh profiles before clearing this family default.",
-      );
-      return false;
-    }
-    return performPresetMutation(
-      operations,
-      "sequential",
-      "sequential-clear-default",
-      (signal) =>
-        operations.clearDefaultSequentialCompositionPreset({
-          expectedPresetId: presets.defaultPresetId,
-          expectedPresetRevision: defaultPreset?.revision ?? null,
-          signal,
-        }),
-    );
-  }
-
-  async function confirmDeleteSequentialPreset(
-    presetId: string,
-    expectedRevision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    setDeleteConfirmation(undefined);
-    return performPresetMutation(
-      operations,
-      "sequential",
-      presetId,
-      (signal) =>
-        operations.deleteSequentialCompositionPreset({
-          presetId,
-          expectedRevision,
-          signal,
-        }),
-    );
-  }
-
-  async function deleteSequentialPreset(
-    presetId: string,
-    revision: string,
-  ): Promise<boolean> {
-    const operations = props.operations;
-    if (operations === undefined || busyPresetId() !== undefined) return false;
-    if (deleteConfirmation() !== presetId) {
-      setDeleteConfirmation(presetId);
-      return false;
-    }
-    return confirmDeleteSequentialPreset(presetId, revision);
-  }
-
-
 
   async function performPresetMutation(
     operations: OnboardingOperations,
