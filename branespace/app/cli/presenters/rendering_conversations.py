@@ -24,6 +24,7 @@ from branespace.app.services.agents.conversations import (
     LocalMainConversationResult,
     LocalMainConversationWindowResult,
     MessageCapabilityResultProvenanceInspectResult,
+    MessageContentObjectResult,
     MessageInspectResult,
     MessageModelProvenanceInspectResult,
     ModelCapabilityRequestCausalityRecordResult,
@@ -207,6 +208,37 @@ def print_conversation_list_result(result: ConversationListResult) -> None:
     )
 
 
+_BRANE_FIELDS = ("found", "brane_type", "source_event_id", "created_at", "type_error")
+
+
+def _read_fields(result, *fields: str) -> dict[str, object]:
+    return {
+        "app_home": str(result.app_home),
+        "database_error": result.database_error,
+        **{name: getattr(result, name) for name in fields},
+    }
+
+
+def _content_objects_to_json(
+    objects: Sequence[MessageContentObjectResult],
+) -> list[dict[str, object]]:
+    return [
+        {
+            "relation_id": content.relation_id,
+            "relation_type": content.relation_type,
+            "source_event_id": content.source_event_id,
+            "created_at": content.created_at,
+            "object_id": content.object_id,
+            "content_state": content.content_state,
+            "size_bytes": content.size_bytes,
+            "content_error": content.content_error,
+            "content_schema_id": content.content_schema_id,
+            "text_blocks": list(content.text_blocks),
+        }
+        for content in objects
+    ]
+
+
 def conversation_window_messages_to_json(
     messages: Sequence[ConversationWindowMessageResult],
 ) -> list[dict[str, object]]:
@@ -219,21 +251,7 @@ def conversation_window_messages_to_json(
             "message_id": message.message_id,
             "relation_error": message.relation_error,
             "content_object_count": message.content_object_count,
-            "content_objects": [
-                {
-                    "relation_id": content.relation_id,
-                    "relation_type": content.relation_type,
-                    "source_event_id": content.source_event_id,
-                    "created_at": content.created_at,
-                    "object_id": content.object_id,
-                    "content_state": content.content_state,
-                    "size_bytes": content.size_bytes,
-                    "content_error": content.content_error,
-                    "content_schema_id": content.content_schema_id,
-                    "text_blocks": list(content.text_blocks),
-                }
-                for content in message.content_objects
-            ],
+            "content_objects": _content_objects_to_json(message.content_objects),
         }
         for message in messages
     ]
@@ -341,14 +359,7 @@ def print_context_preview_result(result: ContextPreviewResult) -> None:
 def print_conversation_message_window_result(result: ConversationMessageWindowResult) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "conversation_id": result.conversation_id,
-            "found": result.found,
-            "brane_type": result.brane_type,
-            "source_event_id": result.source_event_id,
-            "created_at": result.created_at,
-            "type_error": result.type_error,
+            **_read_fields(result, "conversation_id", *_BRANE_FIELDS),
             "limit": result.limit,
             "after_cursor": result.after_cursor,
             "returned_count": result.returned_count,
@@ -363,14 +374,7 @@ def print_conversation_message_window_result(result: ConversationMessageWindowRe
 def print_conversation_inspect_result(result: ConversationInspectResult) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "conversation_id": result.conversation_id,
-            "found": result.found,
-            "brane_type": result.brane_type,
-            "source_event_id": result.source_event_id,
-            "created_at": result.created_at,
-            "type_error": result.type_error,
+            **_read_fields(result, "conversation_id", *_BRANE_FIELDS),
             "message_count": result.message_count,
             "messages": [
                 {
@@ -390,33 +394,18 @@ def print_conversation_inspect_result(result: ConversationInspectResult) -> None
 def print_message_inspect_result(result: MessageInspectResult) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "message_id": result.message_id,
-            "include_content": result.include_content,
-            "found": result.found,
-            "brane_type": result.brane_type,
-            "source_event_id": result.source_event_id,
-            "created_at": result.created_at,
-            "type_error": result.type_error,
+            **_read_fields(result, "message_id", "include_content", *_BRANE_FIELDS),
             "content_object_count": result.content_object_count,
-            "content_objects": [
-                {
-                    "relation_id": content.relation_id,
-                    "relation_type": content.relation_type,
-                    "source_event_id": content.source_event_id,
-                    "created_at": content.created_at,
-                    "object_id": content.object_id,
-                    "content_state": content.content_state,
-                    "size_bytes": content.size_bytes,
-                    "content_error": content.content_error,
-                    "content_schema_id": content.content_schema_id,
-                    "text_blocks": list(content.text_blocks),
-                }
-                for content in result.content_objects
-            ],
+            "content_objects": _content_objects_to_json(result.content_objects),
         }
     )
+
+
+def _links(result, render_relation) -> dict[str, object]:
+    return {
+        "relation_count": result.relation_count,
+        "relations": [render_relation(relation) for relation in result.relations],
+    }
 
 
 def print_message_model_provenance_result(
@@ -424,16 +413,8 @@ def print_message_model_provenance_result(
 ) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "message_id": result.message_id,
-            "found": result.found,
-            "brane_type": result.brane_type,
-            "source_event_id": result.source_event_id,
-            "created_at": result.created_at,
-            "type_error": result.type_error,
-            "relation_count": result.relation_count,
-            "relations": [provenance_relation_payload(relation) for relation in result.relations],
+            **_read_fields(result, "message_id", *_BRANE_FIELDS),
+            **_links(result, provenance_relation_payload),
         }
     )
 
@@ -443,14 +424,9 @@ def print_model_invocation_message_links_result(
 ) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "terminal_event_id": result.terminal_event_id,
-            "terminal_event": terminal_model_invocation_event_payload(
-                result.terminal_event,
-            ),
-            "relation_count": result.relation_count,
-            "relations": [provenance_relation_payload(relation) for relation in result.relations],
+            **_read_fields(result, "terminal_event_id"),
+            "terminal_event": terminal_model_invocation_event_payload(result.terminal_event),
+            **_links(result, provenance_relation_payload),
         }
     )
 
@@ -460,19 +436,8 @@ def print_message_capability_result_provenance_result(
 ) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "message_id": result.message_id,
-            "found": result.found,
-            "brane_type": result.brane_type,
-            "source_event_id": result.source_event_id,
-            "created_at": result.created_at,
-            "type_error": result.type_error,
-            "relation_count": result.relation_count,
-            "relations": [
-                capability_result_provenance_relation_payload(relation)
-                for relation in result.relations
-            ],
+            **_read_fields(result, "message_id", *_BRANE_FIELDS),
+            **_links(result, capability_result_provenance_relation_payload),
         }
     )
 
@@ -482,17 +447,9 @@ def print_capability_invocation_message_links_result(
 ) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "trace_event_id": result.trace_event_id,
-            "trace_event": capability_invocation_trace_event_payload(
-                result.trace_event,
-            ),
-            "relation_count": result.relation_count,
-            "relations": [
-                capability_result_provenance_relation_payload(relation)
-                for relation in result.relations
-            ],
+            **_read_fields(result, "trace_event_id"),
+            "trace_event": capability_invocation_trace_event_payload(result.trace_event),
+            **_links(result, capability_result_provenance_relation_payload),
         }
     )
 
@@ -502,16 +459,11 @@ def print_model_invocation_capability_request_links_result(
 ) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "model_invocation_event_id": result.model_invocation_event_id,
+            **_read_fields(result, "model_invocation_event_id"),
             "model_invocation_event": terminal_model_invocation_event_payload(
-                result.model_invocation_event,
+                result.model_invocation_event
             ),
-            "relation_count": result.relation_count,
-            "relations": [
-                model_capability_request_relation_payload(relation) for relation in result.relations
-            ],
+            **_links(result, model_capability_request_relation_payload),
         }
     )
 
@@ -521,15 +473,8 @@ def print_capability_invocation_model_request_links_result(
 ) -> None:
     _print_payload(
         {
-            "app_home": str(result.app_home),
-            "database_error": result.database_error,
-            "capability_invocation_trace_event_id": (result.capability_invocation_trace_event_id),
-            "trace_event": capability_invocation_trace_event_payload(
-                result.trace_event,
-            ),
-            "relation_count": result.relation_count,
-            "relations": [
-                model_capability_request_relation_payload(relation) for relation in result.relations
-            ],
+            **_read_fields(result, "capability_invocation_trace_event_id"),
+            "trace_event": capability_invocation_trace_event_payload(result.trace_event),
+            **_links(result, model_capability_request_relation_payload),
         }
     )
