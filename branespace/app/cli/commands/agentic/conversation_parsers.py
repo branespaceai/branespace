@@ -267,131 +267,92 @@ def register_conversation_parsers(
         func=conversations.run_conversations_context_preview,
     )
 
-    conversations_create_text_parser = conversation_subcommands.add_parser(
+    def add_writer(
+        name: str, help_text: str, *, conversation_help: str | None = None
+    ) -> argparse.ArgumentParser:
+        parser = conversation_subcommands.add_parser(name, help=help_text)
+        if conversation_help is not None:
+            parser.add_argument("conversation_id", help=conversation_help)
+        add_home_argument(parser)
+        add_plugin_source_roots_argument(parser)
+        return parser
+
+    create = add_writer(
         "create-text-message",
-        help="Create one conversation, one message, and one text content object.",
+        "Create one conversation, one message, and one text content object.",
     )
-    add_home_argument(conversations_create_text_parser)
-    add_plugin_source_roots_argument(conversations_create_text_parser)
-    conversations_create_text_parser.add_argument(
-        "--text",
-        default=None,
-        help="Text content to store. If omitted, stdin is read.",
+    _add_message_input(
+        create,
+        text_help="Text content to store. If omitted, stdin is read.",
+        actor_help="Optional local actor id recording who created the message.",
     )
-    conversations_create_text_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who created the message.",
-    )
-    conversations_create_text_parser.set_defaults(
-        func=conversations.run_conversations_create_text_message
-    )
+    create.set_defaults(func=conversations.run_conversations_create_text_message)
 
-    conversations_append_text_parser = conversation_subcommands.add_parser(
+    append = add_writer(
         "append-text-message",
-        help="Append one text message to an existing trusted local conversation.",
+        "Append one text message to an existing trusted local conversation.",
+        conversation_help="Conversation brane id to append to.",
     )
-    conversations_append_text_parser.add_argument(
-        "conversation_id",
-        help="Conversation brane id to append to.",
+    _add_message_input(
+        append,
+        text_help="Text content to store. If omitted, stdin is read.",
+        actor_help="Optional local actor id recording who appended the message.",
     )
-    add_home_argument(conversations_append_text_parser)
-    add_plugin_source_roots_argument(conversations_append_text_parser)
-    conversations_append_text_parser.add_argument(
-        "--text",
-        default=None,
-        help="Text content to store. If omitted, stdin is read.",
-    )
-    conversations_append_text_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who appended the message.",
-    )
-    conversations_append_text_parser.set_defaults(
-        func=conversations.run_conversations_append_text_message
-    )
+    append.set_defaults(func=conversations.run_conversations_append_text_message)
 
-    conversations_append_capability_result_parser = conversation_subcommands.add_parser(
+    result = add_writer(
         "append-capability-result-message",
-        help="Append one trusted local capability result message to a conversation.",
+        "Append one trusted local capability result message to a conversation.",
+        conversation_help="Conversation brane id to append to.",
     )
-    conversations_append_capability_result_parser.add_argument(
-        "conversation_id",
-        help="Conversation brane id to append to.",
-    )
-    add_home_argument(conversations_append_capability_result_parser)
-    add_plugin_source_roots_argument(conversations_append_capability_result_parser)
-    conversations_append_capability_result_parser.add_argument(
+    result.add_argument(
         "--trace-event-id",
         required=True,
         help="Existing kernel.capability.invocation.traced event id to link.",
     )
-    conversations_append_capability_result_parser.add_argument(
-        "--text",
-        default=None,
-        help="Sanitized result text to store. If omitted, stdin is read.",
+    _add_message_input(
+        result,
+        text_help="Sanitized result text to store. If omitted, stdin is read.",
+        actor_help="Optional local actor id recording who appended the message.",
     )
-    conversations_append_capability_result_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who appended the message.",
-    )
-    conversations_append_capability_result_parser.set_defaults(
-        func=conversations.run_conversations_append_capability_result_message
-    )
+    result.set_defaults(func=conversations.run_conversations_append_capability_result_message)
 
-    conversations_model_capability_request_parser = conversation_subcommands.add_parser(
+    request = add_writer(
         "record-model-capability-request",
-        help="Record explicit model-to-capability request causality.",
+        "Record explicit model-to-capability request causality.",
     )
-    add_home_argument(conversations_model_capability_request_parser)
-    add_plugin_source_roots_argument(conversations_model_capability_request_parser)
-    conversations_model_capability_request_parser.add_argument(
+    request.add_argument(
         "--model-invocation-event-id",
         required=True,
         help="Existing completed kernel.model.invocation.completed event id.",
     )
-    conversations_model_capability_request_parser.add_argument(
+    request.add_argument(
         "--capability-invocation-trace-event-id",
         required=True,
         help="Existing kernel.capability.invocation.traced event id.",
     )
-    conversations_model_capability_request_parser.add_argument(
+    request.add_argument(
         "--actor-id",
         default=None,
         help="Optional local actor id recording who asserted the causality relation.",
     )
-    conversations_model_capability_request_parser.set_defaults(
-        func=conversations.run_conversations_record_model_capability_request
-    )
+    request.set_defaults(func=conversations.run_conversations_record_model_capability_request)
 
-    conversations_model_turn_parser = conversation_subcommands.add_parser(
+    turn = add_writer(
         "model-turn",
-        help="Run one trusted local conversation model turn.",
+        "Run one trusted local conversation model turn.",
+        conversation_help="Conversation brane id to append the trusted local model turn to.",
     )
-    conversations_model_turn_parser.add_argument(
-        "conversation_id",
-        help="Conversation brane id to append the trusted local model turn to.",
-    )
-    add_home_argument(conversations_model_turn_parser)
-    add_plugin_source_roots_argument(conversations_model_turn_parser)
-    _add_model_turn_arguments(conversations_model_turn_parser, with_context=False)
-    conversations_model_turn_parser.set_defaults(func=conversations.run_conversations_model_turn)
+    _add_model_turn_arguments(turn, with_context=False)
+    turn.set_defaults(func=conversations.run_conversations_model_turn)
 
-    conversations_context_model_turn_parser = conversation_subcommands.add_parser(
+    context_turn = add_writer(
         "context-model-turn",
-        help="Run one trusted local context-bound conversation model turn.",
+        "Run one trusted local context-bound conversation model turn.",
+        conversation_help="Conversation brane id to append the trusted local context-bound model turn to.",
     )
-    conversations_context_model_turn_parser.add_argument(
-        "conversation_id",
-        help="Conversation brane id to append the trusted local context-bound model turn to.",
-    )
-    add_home_argument(conversations_context_model_turn_parser)
-    add_plugin_source_roots_argument(conversations_context_model_turn_parser)
-    _add_model_turn_arguments(conversations_context_model_turn_parser, with_context=True)
-    conversations_context_model_turn_parser.set_defaults(
-        func=conversations.run_conversations_context_model_turn
-    )
+    _add_model_turn_arguments(context_turn, with_context=True)
+    context_turn.set_defaults(func=conversations.run_conversations_context_model_turn)
 
     conversations_window_parser = conversation_subcommands.add_parser(
         "window",
@@ -424,22 +385,18 @@ def _add_include_content(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_message_input(parser: argparse.ArgumentParser, *, text_help: str, actor_help: str) -> None:
+    parser.add_argument("--text", default=None, help=text_help)
+    parser.add_argument("--actor-id", default=None, help=actor_help)
+
+
 def _add_model_turn_arguments(parser: argparse.ArgumentParser, *, with_context: bool) -> None:
-    parser.add_argument(
-        "--caller-plugin-id",
-        required=True,
-        help="Caller plugin id requesting trusted local model inference.",
-    )
-    parser.add_argument(
-        "--provider-id",
-        required=True,
-        help="Explicit model provider id for the trusted local turn.",
-    )
-    parser.add_argument(
-        "--model-id",
-        required=True,
-        help="Explicit model id for the trusted local turn.",
-    )
+    for flag, help_text in (
+        ("--caller-plugin-id", "Caller plugin id requesting trusted local model inference."),
+        ("--provider-id", "Explicit model provider id for the trusted local turn."),
+        ("--model-id", "Explicit model id for the trusted local turn."),
+    ):
+        parser.add_argument(flag, required=True, help=help_text)
     if with_context:
         parser.add_argument(
             "--message-limit",
@@ -451,15 +408,10 @@ def _add_model_turn_arguments(parser: argparse.ArgumentParser, *, with_context: 
             default=str(DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET),
             help="Maximum prior context text characters to include.",
         )
-    parser.add_argument(
-        "--text",
-        default=None,
-        help="Text content to submit. If omitted, stdin is read.",
-    )
-    parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who submitted the input message.",
+    _add_message_input(
+        parser,
+        text_help="Text content to submit. If omitted, stdin is read.",
+        actor_help="Optional local actor id recording who submitted the input message.",
     )
     parser.add_argument(
         "--reveal-output",
