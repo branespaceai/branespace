@@ -1,10 +1,17 @@
 import type { EmbeddingModelOptionCatalog } from "../../contracts/agents/agentic";
+import {
+  MAX_IDENTITY_LENGTH,
+  requireArray,
+  requireExactRecord,
+  requireIdentity,
+  requireNullableDigest,
+  requireNullableIdentity,
+  requireNullableString,
+  requireRecord,
+  requireString,
+} from "../agents/agenticProjectionValidation";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
-const IDENTITY = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const MAX_COLLECTION = 2_048;
-const MAX_IDENTITY_LENGTH = 255;
 const MODEL_EMBED_CAPABILITY = "model.embed";
 
 export async function listEmbeddingModelOptions(
@@ -147,76 +154,4 @@ function parseEmbeddingModelOptions(
     ),
     options,
   };
-}
-
-function requireExactRecord(
-  value: unknown,
-  keys: readonly string[],
-): Record<string, unknown> {
-  const record = requireRecord(value, "Core projection");
-  const actual = Object.keys(record);
-  if (
-    actual.length !== keys.length ||
-    !keys.every((key) => Object.hasOwn(record, key))
-  ) {
-    throw new TypeError("Core projection shape is invalid.");
-  }
-  return record;
-}
-
-function requireRecord(value: unknown, label: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireArray(value: unknown, label: string): readonly unknown[] {
-  if (!Array.isArray(value) || value.length > MAX_COLLECTION) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requireString(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-  label: string,
-): string {
-  if (
-    typeof value !== "string" ||
-    value.length < minimum ||
-    value.length > maximum ||
-    value !== value.trim() ||
-    value.includes("\0")
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requireNullableString(
-  value: unknown,
-  maximum: number,
-  label: string,
-): string | null {
-  return value === null ? null : requireString(value, 1, maximum, label);
-}
-
-function requireIdentity(value: unknown, label: string): string {
-  const exact = requireString(value, 1, MAX_IDENTITY_LENGTH, label);
-  if (!IDENTITY.test(exact)) throw new TypeError(`${label} is invalid.`);
-  return exact;
-}
-
-function requireNullableIdentity(value: unknown, label: string): string | null {
-  return value === null ? null : requireIdentity(value, label);
-}
-
-function requireNullableDigest(value: unknown, label: string): string | null {
-  if (value === null) return null;
-  const digest = requireString(value, 71, 71, label);
-  if (!DIGEST.test(digest)) throw new TypeError(`${label} is invalid.`);
-  return digest;
 }

@@ -1,13 +1,20 @@
 import type { ActivatedPluginRuntimeIdentity } from "../../contracts/plugins/pluginSystem";
+import {
+  PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT,
+  requireBoolean,
+  requireDigest,
+  requireInventoryOpaqueText as requireRuntimeOpaqueText,
+  requireKeys,
+  requirePluginId,
+  requireRecord,
+  requireString,
+} from "./pluginSystemResponseValues";
 
-const PLUGIN_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const DECLARATION_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const CANONICAL_UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RUNTIME_COLLECTION_LIMIT = 4_096;
 const RUNTIME_IDENTITY_BYTE_LIMIT = 1_048_576;
-const RUNTIME_RESPONSE_BYTE_LIMIT = 4_194_304;
 const RISK_CLASSES = [
   "low",
   "medium",
@@ -705,22 +712,10 @@ function requireRuntimeGenerationId(value: unknown): string {
   return generationId;
 }
 
-function requireRuntimeOpaqueText(value: unknown, label: string): string {
-  if (
-    typeof value !== "string" ||
-    value.length === 0 ||
-    value !== value.trim() ||
-    utf8ByteLength(value) > RUNTIME_RESPONSE_BYTE_LIMIT
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
 function requireRuntimeDetail(value: unknown, label: string): string {
   if (
     typeof value !== "string" ||
-    utf8ByteLength(value) > RUNTIME_RESPONSE_BYTE_LIMIT
+    utf8ByteLength(value) > PLUGIN_INVENTORY_RESPONSE_BYTE_LIMIT
   ) {
     throw new TypeError(`${label} is invalid.`);
   }
@@ -732,29 +727,6 @@ function requireNullableRuntimeDetail(
   label: string,
 ): string | null {
   return value === null ? null : requireRuntimeDetail(value, label);
-}
-
-function requireRecord(
-  value: unknown,
-  label: string,
-): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError(`${label} response is invalid.`);
-  }
-  return value as Record<string, unknown>;
-}
-
-function requireKeys(
-  record: Record<string, unknown>,
-  keys: readonly string[],
-): void {
-  const actual = Object.keys(record);
-  if (
-    actual.length !== keys.length ||
-    !keys.every((key) => Object.hasOwn(record, key))
-  ) {
-    throw new TypeError("Core projection shape is invalid.");
-  }
 }
 
 function requireRuntimeArray(
@@ -776,39 +748,6 @@ function requireRuntimeCount(value: unknown, label: string): number {
     throw new TypeError(`${label} is invalid.`);
   }
   return value;
-}
-
-function requireBoolean(value: unknown, label: string): boolean {
-  if (typeof value !== "boolean") {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requireString(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-  label: string,
-): string {
-  if (
-    typeof value !== "string" ||
-    value.length < minimum ||
-    value.length > maximum ||
-    value !== value.trim() ||
-    value.includes("\0")
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function requirePluginId(value: unknown): string {
-  const pluginId = requireRuntimeOpaqueText(value, "Plugin identity");
-  if (!PLUGIN_ID.test(pluginId)) {
-    throw new TypeError("Plugin identity is invalid.");
-  }
-  return pluginId;
 }
 
 function requireRuntimeIdentifier(value: unknown, label: string): string {
@@ -837,12 +776,4 @@ function requireRiskClass(value: unknown): string {
     throw new TypeError("Provider risk class is invalid.");
   }
   return riskClass;
-}
-
-function requireDigest(value: unknown, label: string): string {
-  const digest = requireString(value, 71, 71, label);
-  if (!DIGEST.test(digest)) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return digest;
 }
