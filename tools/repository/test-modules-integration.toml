@@ -312,6 +312,7 @@
 "tests.integration.memory.contracts.test_memory_contract_digest_vectors" = { category = "integration", parallel = true }
 "tests.integration.memory.manager.test_http_memory_manager" = { category = "integration", parallel = true }
 "tests.integration.memory.manager.test_selected_manager" = "integration"
+"tests.integration.memory.observation.test_cloud_provider_retention" = "integration"
 "tests.integration.memory.observation.test_memory_observe_invocation" = { category = "integration", parallel = true }
 "tests.integration.memory.operation_authority.test_memory_operation_authority_checks" = { category = "integration", parallel = true }
 "tests.integration.memory.operation_authority.test_memory_operation_authority_commands" = { category = "integration", parallel = true }
