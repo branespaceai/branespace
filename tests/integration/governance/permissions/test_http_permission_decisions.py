@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -55,72 +55,6 @@ GATE_PARAMS = {
 class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
     def _client(self, home: Path, source: Path = PLUGIN_SOURCE_ROOT) -> TestClient:
         return self.client(create_server_app(app_home=home, plugin_source_roots=(source,)))
-
-    def test_app_server_permission_decision_reader_projects_query_result(self) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-
-        result = AppPermissionDecisionReader(
-            app_home=app_home,
-            plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-        ).inspect_decision(
-            caller_plugin_id=CALLER_PLUGIN_ID,
-            capability_name=CAPABILITY_NAME,
-        )
-
-        self.assertEqual(result.app_home, str(app_home))
-        self.assertIsNone(result.database_error)
-        self.assertIsNone(result.runtime_lifecycle_error)
-        self.assertIsNone(result.runtime_activation_error)
-        self.assertEqual(result.runtime_failed_import_count, 0)
-        self.assertEqual(result.runtime_failed_entrypoint_count, 0)
-        self.assertEqual(result.runtime_failed_provider_validation_count, 0)
-        self.assertEqual(result.source_error_count, 0)
-        self.assertEqual(result.source_conflict_count, 0)
-        self.assertEqual(result.caller_plugin_id, CALLER_PLUGIN_ID)
-        self.assertEqual(result.capability_name, CAPABILITY_NAME)
-        self.assertTrue(result.decision_available)
-        self.assertTrue(result.allowed)
-        self.assertEqual(result.reason, LOW_RISK_REASON)
-        self.assertEqual(result.provider_status, "unambiguous")
-        self.assertEqual(result.provider_count, 1)
-        self.assertEqual(result.provider_id, PROVIDER_ID)
-        self.assertEqual(result.provider_plugin_id, PROVIDER_PLUGIN_ID)
-        self.assertEqual(result.risk_class, "low")
-        self.assertTrue(result.caller_active)
-        self.assertTrue(result.caller_declares_capability)
-
-    def test_permission_decision_endpoint_returns_allowed_low_risk_response(self) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-
-        response = self._client(app_home).get(DECISION_PATH, params=PROBE_PARAMS)
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json(),
-            {
-                "app_home": str(app_home),
-                "database_error": None,
-                "runtime_lifecycle_error": None,
-                "runtime_activation_error": None,
-                "runtime_failed_import_count": 0,
-                "runtime_failed_entrypoint_count": 0,
-                "runtime_failed_provider_validation_count": 0,
-                "source_error_count": 0,
-                "source_conflict_count": 0,
-                "caller_plugin_id": CALLER_PLUGIN_ID,
-                "capability_name": CAPABILITY_NAME,
-                "decision_available": True,
-                "allowed": True,
-                "reason": LOW_RISK_REASON,
-                "provider_status": "unambiguous",
-                "provider_count": 1,
-                "provider_id": PROVIDER_ID,
-                "provider_plugin_id": PROVIDER_PLUGIN_ID,
-                "risk_class": "low",
-                "caller_active": True,
-                "caller_declares_capability": True,
-            },
-        )
 
     def test_permission_decision_endpoint_denies_high_risk_before_grant_then_allows_after_grant(
         self,
@@ -267,41 +201,59 @@ class HttpPermissionDecisionSurfaceTests(LocalHttpTestCase):
     ) -> None:
         app_home = activate_probe(initialized_home(self.new_root()))
         before_event_ids = event_ids(app_home)
+        expected = {
+            "app_home": str(app_home),
+            "database_error": None,
+            "runtime_lifecycle_error": None,
+            "runtime_activation_error": None,
+            "runtime_failed_import_count": 0,
+            "runtime_failed_entrypoint_count": 0,
+            "runtime_failed_provider_validation_count": 0,
+            "source_error_count": 0,
+            "source_conflict_count": 0,
+            "caller_plugin_id": CALLER_PLUGIN_ID,
+            "capability_name": CAPABILITY_NAME,
+            "decision_available": True,
+            "allowed": True,
+            "reason": LOW_RISK_REASON,
+            "provider_status": "unambiguous",
+            "provider_count": 1,
+            "provider_id": PROVIDER_ID,
+            "provider_plugin_id": PROVIDER_PLUGIN_ID,
+            "risk_class": "low",
+            "caller_active": True,
+            "caller_declares_capability": True,
+        }
+
+        decision = AppPermissionDecisionReader(
+            app_home=app_home, plugin_source_roots=(PLUGIN_SOURCE_ROOT,)
+        ).inspect_decision(**PROBE_PARAMS)
+        self.assertEqual(asdict(decision), expected)
+        self.assertEqual(event_ids(app_home), before_event_ids)
+
         client = self._client(app_home)
-
-        baseline_response = client.get(DECISION_PATH, params=PROBE_PARAMS)
-        spoofed_response = client.get(
-            DECISION_PATH,
-            params={
-                **PROBE_PARAMS,
-                "provider_id": "ai.branespace.ignored.provider",
-                "plugin_source_root": "ignored-plugin-source-root",
-                "plugin_source_roots": "ignored-plugin-source-roots",
-                "source_root": "ignored-source-root",
-                "source_roots": "ignored-source-roots",
-            },
+        sources = {
+            "plugin_source_root": "ignored-plugin-source-root",
+            "plugin_source_roots": "ignored-plugin-source-roots",
+            "source_root": "ignored-source-root",
+            "source_roots": "ignored-source-roots",
+        }
+        provider = "ai.branespace.ignored.provider"
+        baseline = client.get(DECISION_PATH, params=PROBE_PARAMS)
+        spoofed = client.get(
+            DECISION_PATH, params={**PROBE_PARAMS, "provider_id": provider, **sources}
         )
-        baseline_body = baseline_response.json()
-        body = spoofed_response.json()
-        body_repr = repr(body)
 
-        self.assertEqual(baseline_response.status_code, 200)
-        self.assertEqual(spoofed_response.status_code, 200)
-        self.assertEqual(body, baseline_body)
-        self.assertTrue(body["allowed"])
-        self.assertEqual(body["source_error_count"], 0)
-        self.assertEqual(body["source_conflict_count"], 0)
-        self.assertEqual(body["provider_id"], PROVIDER_ID)
-        self.assertNotIn("ai.branespace.ignored.provider", body_repr)
-        self.assertNotIn("ignored-plugin-source-root", body_repr)
-        self.assertNotIn("ignored-plugin-source-roots", body_repr)
-        self.assertNotIn("ignored-source-root", body_repr)
-        self.assertNotIn("ignored-source-roots", body_repr)
+        self.assertEqual(baseline.status_code, 200)
+        self.assertEqual(spoofed.status_code, 200)
+        self.assertEqual(baseline.json(), expected)
+        body = spoofed.json()
+        self.assertEqual(body, expected)
         self.assertNotIn("requested_provider_id", body)
-        self.assertNotIn("plugin_source_root", body)
-        self.assertNotIn("plugin_source_roots", body)
-        self.assertNotIn("source_root", body)
-        self.assertNotIn("source_roots", body)
+        self.assertNotIn(provider, repr(body))
+        for key, value in sources.items():
+            self.assertNotIn(key, body)
+            self.assertNotIn(value, repr(body))
         self.assertEqual(event_ids(app_home), before_event_ids)
 
 
