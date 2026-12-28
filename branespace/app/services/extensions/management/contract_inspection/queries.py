@@ -3,7 +3,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import (
+    discover_source_plugins,
+    map_source_conflicts,
+    map_source_errors,
+)
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     CapabilityContractCatalogDiagnostic,
     CapabilityContractCatalogLimitError,
@@ -257,22 +261,10 @@ def capability_contract_diagnostic_result(
 def source_error_results(
     errors: Iterable[SourceManifestError],
 ) -> tuple[PluginContractSourceErrorResult, ...]:
-    return tuple(
-        PluginContractSourceErrorResult(
-            manifest_path=error.manifest_path,
-            message=error.message,
-        )
-        for error in errors
-    )
+    return map_source_errors(errors, PluginContractSourceErrorResult)
 
 
 def source_conflict_results(
     conflicts: Iterable[SourceManifestConflict],
 ) -> tuple[PluginContractSourceConflictResult, ...]:
-    return tuple(
-        PluginContractSourceConflictResult(
-            canonical_id=conflict.canonical_id,
-            manifest_paths=conflict.manifest_paths,
-        )
-        for conflict in conflicts
-    )
+    return map_source_conflicts(conflicts, PluginContractSourceConflictResult)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from branespace.app.runtime.plugins.sources import map_source_conflicts, map_source_errors
 from branespace.app.services.extensions.management.settings_schemas import (
     PluginSettingsSchemaCatalogResult,
     list_plugin_settings_schemas,
@@ -39,19 +40,11 @@ def plugin_settings_schema_catalog_projection_from_result(
         source_discovered_count=result.source_discovered_count,
         source_error_count=result.source_error_count,
         source_conflict_count=result.source_conflict_count,
-        source_errors=tuple(
-            PluginSettingsSchemaSourceErrorProjection(
-                manifest_path=error.manifest_path,
-                message=error.message,
-            )
-            for error in result.source_errors
+        source_errors=map_source_errors(
+            result.source_errors, PluginSettingsSchemaSourceErrorProjection
         ),
-        source_conflicts=tuple(
-            PluginSettingsSchemaSourceConflictProjection(
-                canonical_id=conflict.canonical_id,
-                manifest_paths=conflict.manifest_paths,
-            )
-            for conflict in result.source_conflicts
+        source_conflicts=map_source_conflicts(
+            result.source_conflicts, PluginSettingsSchemaSourceConflictProjection
         ),
         declared_count=result.declared_count,
         schemas=tuple(

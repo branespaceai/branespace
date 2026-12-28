@@ -3,7 +3,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import (
+    discover_source_plugins,
+    map_source_conflicts,
+    map_source_errors,
+)
 from branespace.kernel.services.capabilities.catalog import (
     CapabilityCatalog,
     CapabilityDeclaration,
@@ -82,22 +86,10 @@ def capability_declaration_result(
 def source_error_results(
     errors: Iterable[SourceManifestError],
 ) -> tuple[CapabilitySourceErrorResult, ...]:
-    return tuple(
-        CapabilitySourceErrorResult(
-            manifest_path=error.manifest_path,
-            message=error.message,
-        )
-        for error in errors
-    )
+    return map_source_errors(errors, CapabilitySourceErrorResult)
 
 
 def source_conflict_results(
     conflicts: Iterable[SourceManifestConflict],
 ) -> tuple[CapabilitySourceConflictResult, ...]:
-    return tuple(
-        CapabilitySourceConflictResult(
-            canonical_id=conflict.canonical_id,
-            manifest_paths=conflict.manifest_paths,
-        )
-        for conflict in conflicts
-    )
+    return map_source_conflicts(conflicts, CapabilitySourceConflictResult)

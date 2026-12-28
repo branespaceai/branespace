@@ -7,6 +7,8 @@ from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
+    map_source_conflicts,
+    map_source_errors,
 )
 from branespace.app.services.extensions.management.persistence.storage import (
     plugin_configuration_storage_scope,
@@ -424,22 +426,10 @@ def plugin_version(
 def source_error_results(
     errors: Iterable[SourceManifestError],
 ) -> tuple[PluginSourceErrorResult, ...]:
-    return tuple(
-        PluginSourceErrorResult(
-            manifest_path=error.manifest_path,
-            message=error.message,
-        )
-        for error in errors
-    )
+    return map_source_errors(errors, PluginSourceErrorResult)
 
 
 def source_conflict_results(
     conflicts: Iterable[SourceManifestConflict],
 ) -> tuple[PluginSourceConflictResult, ...]:
-    return tuple(
-        PluginSourceConflictResult(
-            canonical_id=conflict.canonical_id,
-            manifest_paths=conflict.manifest_paths,
-        )
-        for conflict in conflicts
-    )
+    return map_source_conflicts(conflicts, PluginSourceConflictResult)

@@ -7,6 +7,8 @@ from typing import Any
 from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
+    map_source_conflicts,
+    map_source_errors,
 )
 from branespace.app.services.extensions.management.persistence.storage import (
     plugin_configuration_storage_scope,
@@ -256,22 +258,10 @@ def to_settings_schema_dict(schema: Any) -> dict[str, Any]:
 def source_error_results(
     errors: Iterable[SourceManifestError],
 ) -> tuple[ActivatedContractSourceErrorResult, ...]:
-    return tuple(
-        ActivatedContractSourceErrorResult(
-            manifest_path=error.manifest_path,
-            message=error.message,
-        )
-        for error in errors
-    )
+    return map_source_errors(errors, ActivatedContractSourceErrorResult)
 
 
 def source_conflict_results(
     conflicts: Iterable[SourceManifestConflict],
 ) -> tuple[ActivatedContractSourceConflictResult, ...]:
-    return tuple(
-        ActivatedContractSourceConflictResult(
-            canonical_id=conflict.canonical_id,
-            manifest_paths=conflict.manifest_paths,
-        )
-        for conflict in conflicts
-    )
+    return map_source_conflicts(conflicts, ActivatedContractSourceConflictResult)

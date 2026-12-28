@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from branespace.app.runtime.plugins.manifest_io import (
@@ -194,4 +194,17 @@ def source_manifest_conflicts(
         SourceManifestConflict(canonical_id=canonical_id, manifest_paths=tuple(paths))
         for canonical_id, paths in sorted(paths_by_id.items())
         if len(paths) > 1
+    )
+
+
+def map_source_errors[T](errors: Iterable, build: Callable[..., T]) -> tuple[T, ...]:
+    return tuple(
+        build(manifest_path=error.manifest_path, message=error.message) for error in errors
+    )
+
+
+def map_source_conflicts[T](conflicts: Iterable, build: Callable[..., T]) -> tuple[T, ...]:
+    return tuple(
+        build(canonical_id=conflict.canonical_id, manifest_paths=conflict.manifest_paths)
+        for conflict in conflicts
     )

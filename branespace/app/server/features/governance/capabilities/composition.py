@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from branespace.app.runtime.plugins.sources import map_source_conflicts, map_source_errors
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -71,19 +72,9 @@ def capability_catalog_projection_from_result(
         source_discovered_count=result.source_discovered_count,
         source_error_count=result.source_error_count,
         source_conflict_count=result.source_conflict_count,
-        source_errors=tuple(
-            CapabilitySourceErrorProjection(
-                manifest_path=error.manifest_path,
-                message=error.message,
-            )
-            for error in result.source_errors
-        ),
-        source_conflicts=tuple(
-            CapabilitySourceConflictProjection(
-                canonical_id=conflict.canonical_id,
-                manifest_paths=conflict.manifest_paths,
-            )
-            for conflict in result.source_conflicts
+        source_errors=map_source_errors(result.source_errors, CapabilitySourceErrorProjection),
+        source_conflicts=map_source_conflicts(
+            result.source_conflicts, CapabilitySourceConflictProjection
         ),
         declared_count=result.declared_count,
         provided_count=result.provided_count,

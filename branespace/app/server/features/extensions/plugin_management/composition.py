@@ -5,7 +5,11 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import (
+    discover_source_plugins,
+    map_source_conflicts,
+    map_source_errors,
+)
 from branespace.app.server.application.update_preparation import ServerUpdatePreparationUnavailable
 from branespace.app.services.extensions.management.activated_contracts import (
     ActivatedPluginContractCatalogResult,
@@ -157,19 +161,11 @@ def activated_plugin_contract_catalog_projection_from_result(
         source_discovered_count=result.source_discovered_count,
         source_error_count=result.source_error_count,
         source_conflict_count=result.source_conflict_count,
-        source_errors=tuple(
-            ActivatedContractSourceErrorProjection(
-                manifest_path=error.manifest_path,
-                message=error.message,
-            )
-            for error in result.source_errors
+        source_errors=map_source_errors(
+            result.source_errors, ActivatedContractSourceErrorProjection
         ),
-        source_conflicts=tuple(
-            ActivatedContractSourceConflictProjection(
-                canonical_id=conflict.canonical_id,
-                manifest_paths=conflict.manifest_paths,
-            )
-            for conflict in result.source_conflicts
+        source_conflicts=map_source_conflicts(
+            result.source_conflicts, ActivatedContractSourceConflictProjection
         ),
         lifecycle_record_count=result.lifecycle_record_count,
         lifecycle_error=result.lifecycle_error,
@@ -261,19 +257,9 @@ def plugin_contract_catalog_projection_from_result(
         source_discovered_count=result.source_discovered_count,
         source_error_count=result.source_error_count,
         source_conflict_count=result.source_conflict_count,
-        source_errors=tuple(
-            PluginContractSourceErrorProjection(
-                manifest_path=error.manifest_path,
-                message=error.message,
-            )
-            for error in result.source_errors
-        ),
-        source_conflicts=tuple(
-            PluginContractSourceConflictProjection(
-                canonical_id=conflict.canonical_id,
-                manifest_paths=conflict.manifest_paths,
-            )
-            for conflict in result.source_conflicts
+        source_errors=map_source_errors(result.source_errors, PluginContractSourceErrorProjection),
+        source_conflicts=map_source_conflicts(
+            result.source_conflicts, PluginContractSourceConflictProjection
         ),
         declared_count=result.declared_count,
         brane_type_count=result.brane_type_count,
@@ -771,19 +757,9 @@ def plugin_list_projection_from_result(
         source_discovered_count=result.source_discovered_count,
         source_error_count=result.source_error_count,
         source_conflict_count=result.source_conflict_count,
-        source_errors=tuple(
-            PluginSourceErrorProjection(
-                manifest_path=error.manifest_path,
-                message=error.message,
-            )
-            for error in result.source_errors
-        ),
-        source_conflicts=tuple(
-            PluginSourceConflictProjection(
-                canonical_id=conflict.canonical_id,
-                manifest_paths=conflict.manifest_paths,
-            )
-            for conflict in result.source_conflicts
+        source_errors=map_source_errors(result.source_errors, PluginSourceErrorProjection),
+        source_conflicts=map_source_conflicts(
+            result.source_conflicts, PluginSourceConflictProjection
         ),
         lifecycle_record_count=result.lifecycle_record_count,
         lifecycle_error=result.lifecycle_error,
@@ -861,19 +837,9 @@ def plugin_preflight_projection_from_result(
         source_discovered_count=result.source_discovered_count,
         source_error_count=result.source_error_count,
         source_conflict_count=result.source_conflict_count,
-        source_errors=tuple(
-            PluginSourceErrorProjection(
-                manifest_path=error.manifest_path,
-                message=error.message,
-            )
-            for error in result.source_errors
-        ),
-        source_conflicts=tuple(
-            PluginSourceConflictProjection(
-                canonical_id=conflict.canonical_id,
-                manifest_paths=conflict.manifest_paths,
-            )
-            for conflict in result.source_conflicts
+        source_errors=map_source_errors(result.source_errors, PluginSourceErrorProjection),
+        source_conflicts=map_source_conflicts(
+            result.source_conflicts, PluginSourceConflictProjection
         ),
         lifecycle_record_count=result.lifecycle_record_count,
         lifecycle_error=result.lifecycle_error,

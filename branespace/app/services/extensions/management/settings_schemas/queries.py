@@ -3,7 +3,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.plugins.sources import (
+    discover_source_plugins,
+    map_source_conflicts,
+    map_source_errors,
+)
 from branespace.kernel.services.extensions.plugins.settings_schema_catalog import (
     DeclaredPluginSettingsAction,
     DeclaredPluginSettingsSchema,
@@ -81,22 +85,10 @@ def plugin_settings_action_result(
 def source_error_results(
     errors: Iterable[SourceManifestError],
 ) -> tuple[PluginSettingsSchemaSourceErrorResult, ...]:
-    return tuple(
-        PluginSettingsSchemaSourceErrorResult(
-            manifest_path=error.manifest_path,
-            message=error.message,
-        )
-        for error in errors
-    )
+    return map_source_errors(errors, PluginSettingsSchemaSourceErrorResult)
 
 
 def source_conflict_results(
     conflicts: Iterable[SourceManifestConflict],
 ) -> tuple[PluginSettingsSchemaSourceConflictResult, ...]:
-    return tuple(
-        PluginSettingsSchemaSourceConflictResult(
-            canonical_id=conflict.canonical_id,
-            manifest_paths=conflict.manifest_paths,
-        )
-        for conflict in conflicts
-    )
+    return map_source_conflicts(conflicts, PluginSettingsSchemaSourceConflictResult)
