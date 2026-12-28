@@ -516,97 +516,7 @@ def typed_agent_run_model_requirements_from_context(
     providers: Iterable[ActiveCapabilityProviderDescriptor],
     handlers: Iterable[ProviderHandlerReference],
 ) -> tuple[tuple[AgentRunModelRequirementDescriptor, ...], str | None]:
-    requirements: list[AgentRunModelRequirementDescriptor] = []
-    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
-    for provider in providers:
-        providers_by_id.setdefault(provider.provider_id, []).append(provider)
-    handlers_by_id: dict[str, list[ProviderHandlerReference]] = {}
-    for handler in handlers:
-        handlers_by_id.setdefault(handler.provider_id, []).append(handler)
-
-    seen_requirement_keys: set[tuple[str, str]] = set()
-    for index, staged_requirement in enumerate(context.agent_run_model_requirements):
-        if not isinstance(staged_requirement, AgentRunModelRequirementDescriptor):
-            return (), malformed_agent_run_model_requirement_detail(
-                index,
-                staged_requirement,
-            )
-        try:
-            requirement = AgentRunModelRequirementDescriptor(
-                provider_id=staged_requirement.provider_id,
-                provider_plugin_id=staged_requirement.provider_plugin_id,
-                execution_profile=staged_requirement.execution_profile,
-            )
-            if (
-                staged_requirement != requirement
-                or staged_requirement.payload != requirement.payload
-                or staged_requirement.digest != requirement.digest
-            ):
-                raise ValueError("payload or digest does not match the exact requirement")
-        except (AttributeError, TypeError, ValueError) as exc:
-            return (), f"invalid agent run model requirement at index {index}: {exc}"
-        if requirement.execution_profile not in AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES:
-            return (), (
-                "invalid agent run model requirement at index "
-                f"{index}: execution profile is unavailable for live registration"
-            )
-        if requirement.provider_plugin_id != context.plugin_id:
-            return (), "agent run model requirement plugin id does not match loaded plugin"
-        matching_providers = tuple(
-            provider
-            for provider in providers_by_id.get(requirement.provider_id, ())
-            if provider.provider_plugin_id == context.plugin_id
-        )
-        if len(matching_providers) != 1:
-            return (), (
-                "agent run model requirement has no unique same-plugin provider descriptor: "
-                f"{requirement.provider_id}."
-            )
-        provider = matching_providers[0]
-        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
-            return (), (
-                "agent run model requirement provider must provide agent.run: "
-                f"{requirement.provider_id}."
-            )
-        if provider.risk_class is not RiskClass.HIGH:
-            return (), f"agent.run provider risk class must be high: {requirement.provider_id}."
-        matching_handlers = tuple(
-            handler
-            for handler in handlers_by_id.get(requirement.provider_id, ())
-            if handler.provider_plugin_id == context.plugin_id
-            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
-        )
-        if len(matching_handlers) != 1:
-            return (), (
-                "agent run model requirement provider must have exactly one same-plugin "
-                f"agent.run handler: {requirement.provider_id}."
-            )
-        try:
-            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
-        except (AttributeError, TypeError, ValueError) as exc:
-            return (), (
-                "agent run model requirement provider handler declaration is invalid: "
-                f"{requirement.provider_id}: {exc}"
-            )
-        if exact_handler != matching_handlers[0]:
-            return (), (
-                "agent run model requirement provider handler declaration is invalid: "
-                f"{requirement.provider_id}."
-            )
-        if not exact_handler.accepts_context:
-            return (), (
-                "agent run model requirement provider handler must accept context: "
-                f"{requirement.provider_id}."
-            )
-        requirement_key = (requirement.provider_id, requirement.execution_profile)
-        if requirement_key in seen_requirement_keys:
-            return (), (
-                "agent run model requirement is already declared for execution profile: "
-                f"{requirement.provider_id} / {requirement.execution_profile}."
-            )
-        seen_requirement_keys.add(requirement_key)
-        requirements.append(requirement)
-    return tuple(requirements), None
+    return _typed_requirements(context, providers, handlers, AgentRunModelRequirementDescriptor)
 
 
 def typed_agent_run_memory_aware_requirements_from_context(
@@ -615,94 +525,9 @@ def typed_agent_run_memory_aware_requirements_from_context(
     providers: Iterable[ActiveCapabilityProviderDescriptor],
     handlers: Iterable[ProviderHandlerReference],
 ) -> tuple[tuple[AgentRunMemoryAwareRuntimeRequirementDescriptor, ...], str | None]:
-    requirements: list[AgentRunMemoryAwareRuntimeRequirementDescriptor] = []
-    providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
-    for provider in providers:
-        providers_by_id.setdefault(provider.provider_id, []).append(provider)
-    handlers_by_id: dict[str, list[ProviderHandlerReference]] = {}
-    for handler in handlers:
-        handlers_by_id.setdefault(handler.provider_id, []).append(handler)
-
-    seen_provider_ids: set[str] = set()
-    for index, staged_requirement in enumerate(context.agent_run_memory_aware_requirements):
-        if not isinstance(
-            staged_requirement,
-            AgentRunMemoryAwareRuntimeRequirementDescriptor,
-        ):
-            return (), malformed_agent_run_memory_aware_requirement_detail(
-                index,
-                staged_requirement,
-            )
-        try:
-            requirement = AgentRunMemoryAwareRuntimeRequirementDescriptor(
-                provider_id=staged_requirement.provider_id,
-                provider_plugin_id=staged_requirement.provider_plugin_id,
-                execution_profile=staged_requirement.execution_profile,
-            )
-            if (
-                staged_requirement != requirement
-                or staged_requirement.payload != requirement.payload
-                or staged_requirement.digest != requirement.digest
-            ):
-                raise ValueError("payload or digest does not match the exact requirement")
-        except (AttributeError, TypeError, ValueError) as exc:
-            return (), (f"invalid agent run Memory-aware requirement at index {index}: {exc}")
-        if requirement.provider_plugin_id != context.plugin_id:
-            return (), ("agent run Memory-aware requirement plugin id does not match loaded plugin")
-        matching_providers = tuple(
-            provider
-            for provider in providers_by_id.get(requirement.provider_id, ())
-            if provider.provider_plugin_id == context.plugin_id
-        )
-        if len(matching_providers) != 1:
-            return (), (
-                "agent run Memory-aware requirement has no unique same-plugin provider "
-                f"descriptor: {requirement.provider_id}."
-            )
-        provider = matching_providers[0]
-        if provider.capability_name != AGENT_RUN_CAPABILITY_NAME:
-            return (), (
-                "agent run Memory-aware requirement provider must provide agent.run: "
-                f"{requirement.provider_id}."
-            )
-        if provider.risk_class is not RiskClass.HIGH:
-            return (), f"agent.run provider risk class must be high: {requirement.provider_id}."
-        matching_handlers = tuple(
-            handler
-            for handler in handlers_by_id.get(requirement.provider_id, ())
-            if handler.provider_plugin_id == context.plugin_id
-            and handler.capability_name == AGENT_RUN_CAPABILITY_NAME
-        )
-        if len(matching_handlers) != 1:
-            return (), (
-                "agent run Memory-aware requirement provider must have exactly one "
-                f"same-plugin agent.run handler: {requirement.provider_id}."
-            )
-        try:
-            exact_handler = rematerialize_provider_handler_reference(matching_handlers[0])
-        except (AttributeError, TypeError, ValueError) as exc:
-            return (), (
-                "agent run Memory-aware requirement provider handler declaration is invalid: "
-                f"{requirement.provider_id}: {exc}"
-            )
-        if exact_handler != matching_handlers[0]:
-            return (), (
-                "agent run Memory-aware requirement provider handler declaration is invalid: "
-                f"{requirement.provider_id}."
-            )
-        if not exact_handler.accepts_context:
-            return (), (
-                "agent run Memory-aware requirement provider handler must accept context: "
-                f"{requirement.provider_id}."
-            )
-        if requirement.provider_id in seen_provider_ids:
-            return (), (
-                "agent run Memory-aware requirement is already declared: "
-                f"{requirement.provider_id}."
-            )
-        seen_provider_ids.add(requirement.provider_id)
-        requirements.append(requirement)
-    return tuple(requirements), None
+    return _typed_requirements(
+        context, providers, handlers, AgentRunMemoryAwareRuntimeRequirementDescriptor
+    )
 
 
 def typed_model_inference_downstream_requirements_from_context(
@@ -711,7 +536,23 @@ def typed_model_inference_downstream_requirements_from_context(
     providers: Iterable[ActiveCapabilityProviderDescriptor],
     handlers: Iterable[ProviderHandlerReference],
 ) -> tuple[tuple[ModelInferenceDownstreamProviderRequirementDescriptor, ...], str | None]:
-    requirements: list[ModelInferenceDownstreamProviderRequirementDescriptor] = []
+    return _typed_requirements(
+        context, providers, handlers, ModelInferenceDownstreamProviderRequirementDescriptor
+    )
+
+
+def _typed_requirements[
+    Requirement: (
+        AgentRunModelRequirementDescriptor,
+        AgentRunMemoryAwareRuntimeRequirementDescriptor,
+        ModelInferenceDownstreamProviderRequirementDescriptor,
+    ),
+](
+    context: RuntimeRegistrationContext,
+    providers: Iterable[ActiveCapabilityProviderDescriptor],
+    handlers: Iterable[ProviderHandlerReference],
+    descriptor: type[Requirement],
+) -> tuple[tuple[Requirement, ...], str | None]:
     providers_by_id: dict[str, list[ActiveCapabilityProviderDescriptor]] = {}
     for provider in providers:
         providers_by_id.setdefault(provider.provider_id, []).append(provider)
@@ -719,68 +560,116 @@ def typed_model_inference_downstream_requirements_from_context(
     for handler in handlers:
         handlers_by_id.setdefault(handler.provider_id, []).append(handler)
 
-    seen_provider_ids: set[str] = set()
-    for index, staged_requirement in enumerate(context.model_inference_downstream_requirements):
-        if not isinstance(
-            staged_requirement,
-            ModelInferenceDownstreamProviderRequirementDescriptor,
-        ):
-            return (), malformed_model_inference_downstream_requirement_detail(
-                index,
-                staged_requirement,
-            )
+    # The host chooses the declaration family, independently of any staged values.
+    if descriptor is AgentRunModelRequirementDescriptor:
+        staged = context.agent_run_model_requirements
+        label = "agent run model requirement"
+        malformed = malformed_agent_run_model_requirement_detail
+    elif descriptor is AgentRunMemoryAwareRuntimeRequirementDescriptor:
+        staged = context.agent_run_memory_aware_requirements
+        label = "agent run Memory-aware requirement"
+        malformed = malformed_agent_run_memory_aware_requirement_detail
+    elif descriptor is ModelInferenceDownstreamProviderRequirementDescriptor:
+        staged = context.model_inference_downstream_requirements
+        label = "model inference downstream requirement"
+        malformed = malformed_model_inference_downstream_requirement_detail
+    else:
+        raise TypeError("unknown runtime requirement descriptor")
+
+    downstream = descriptor is ModelInferenceDownstreamProviderRequirementDescriptor
+    capability = MODEL_INFER_CAPABILITY_NAME if downstream else AGENT_RUN_CAPABILITY_NAME
+    requirements: list[Requirement] = []
+    seen: set[str | tuple[str, str]] = set()
+    for index, item in enumerate(staged):
+        if not isinstance(item, descriptor):
+            return (), malformed(index, item)
         try:
-            requirement = ModelInferenceDownstreamProviderRequirementDescriptor(
-                provider_id=staged_requirement.provider_id,
-                provider_plugin_id=staged_requirement.provider_plugin_id,
-                execution_profile=staged_requirement.execution_profile,
-                role=staged_requirement.role,
-                capability_name=staged_requirement.capability_name,
-                required=staged_requirement.required,
-            )
+            if downstream:
+                requirement = ModelInferenceDownstreamProviderRequirementDescriptor(
+                    provider_id=item.provider_id,
+                    provider_plugin_id=item.provider_plugin_id,
+                    execution_profile=item.execution_profile,
+                    role=item.role,
+                    capability_name=item.capability_name,
+                    required=item.required,
+                )
+            else:
+                requirement = descriptor(
+                    provider_id=item.provider_id,
+                    provider_plugin_id=item.provider_plugin_id,
+                    execution_profile=item.execution_profile,
+                )
+                if (
+                    item != requirement
+                    or item.payload != requirement.payload
+                    or item.digest != requirement.digest
+                ):
+                    raise ValueError("payload or digest does not match the exact requirement")
         except (AttributeError, TypeError, ValueError) as exc:
-            return (), (f"invalid model inference downstream requirement at index {index}: {exc}")
-        if requirement.provider_plugin_id != context.plugin_id:
-            return (), (
-                "model inference downstream requirement plugin id does not match loaded plugin"
+            return (), f"invalid {label} at index {index}: {exc}"
+
+        if (
+            descriptor is AgentRunModelRequirementDescriptor
+            and requirement.execution_profile not in AGENT_RUN_LIVE_SINGLE_MOVE_EXECUTION_PROFILES
+        ):
+            return (
+                (),
+                f"invalid {label} at index {index}: "
+                "execution profile is unavailable for live registration",
             )
+        if requirement.provider_plugin_id != context.plugin_id:
+            return (), f"{label} plugin id does not match loaded plugin"
+
+        provider_id = requirement.provider_id
         matching_providers = tuple(
             provider
-            for provider in providers_by_id.get(requirement.provider_id, ())
+            for provider in providers_by_id.get(provider_id, ())
             if provider.provider_plugin_id == context.plugin_id
         )
         if len(matching_providers) != 1:
-            return (), (
-                "model inference downstream requirement has no unique same-plugin provider "
-                f"descriptor: {requirement.provider_id}."
-            )
-        if matching_providers[0].capability_name != MODEL_INFER_CAPABILITY_NAME:
-            return (), (
-                "model inference downstream requirement provider must provide model.infer: "
-                f"{requirement.provider_id}."
-            )
+            return (), f"{label} has no unique same-plugin provider descriptor: {provider_id}."
+        provider = matching_providers[0]
+        if provider.capability_name != capability:
+            return (), f"{label} provider must provide {capability}: {provider_id}."
+        if not downstream and provider.risk_class is not RiskClass.HIGH:
+            return (), f"agent.run provider risk class must be high: {provider_id}."
+
         matching_handlers = tuple(
             handler
-            for handler in handlers_by_id.get(requirement.provider_id, ())
+            for handler in handlers_by_id.get(provider_id, ())
             if handler.provider_plugin_id == context.plugin_id
-            and handler.capability_name == MODEL_INFER_CAPABILITY_NAME
+            and handler.capability_name == capability
         )
         if len(matching_handlers) != 1:
-            return (), (
-                "model inference downstream requirement provider must have exactly one "
-                f"same-plugin model.infer handler: {requirement.provider_id}."
+            return (
+                (),
+                f"{label} provider must have exactly one same-plugin {capability} "
+                f"handler: {provider_id}.",
             )
-        if not matching_handlers[0].accepts_context:
-            return (), (
-                "model inference downstream requirement provider handler must accept context: "
-                f"{requirement.provider_id}."
-            )
-        if requirement.provider_id in seen_provider_ids:
-            return (), (
-                "model inference downstream requirement is already declared: "
-                f"{requirement.provider_id}."
-            )
-        seen_provider_ids.add(requirement.provider_id)
+        handler = matching_handlers[0]
+        if not downstream:
+            try:
+                exact_handler = rematerialize_provider_handler_reference(handler)
+            except (AttributeError, TypeError, ValueError) as exc:
+                return (), f"{label} provider handler declaration is invalid: {provider_id}: {exc}"
+            if exact_handler != handler:
+                return (), f"{label} provider handler declaration is invalid: {provider_id}."
+            handler = exact_handler
+        if not handler.accepts_context:
+            return (), f"{label} provider handler must accept context: {provider_id}."
+
+        if descriptor is AgentRunModelRequirementDescriptor:
+            key: str | tuple[str, str] = (provider_id, requirement.execution_profile)
+            if key in seen:
+                return (), (
+                    f"{label} is already declared for execution profile: "
+                    f"{provider_id} / {requirement.execution_profile}."
+                )
+        else:
+            key = provider_id
+            if key in seen:
+                return (), f"{label} is already declared: {provider_id}."
+        seen.add(key)
         requirements.append(requirement)
     return tuple(requirements), None
 
