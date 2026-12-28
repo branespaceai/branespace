@@ -1,7 +1,6 @@
 """Native generation progress; source and ranking identity stay on the Core Job."""
 
 from branespace.data_layer.common.relevance.vectors.artifact_operations import (
-    batch_inputs,
     require_inheritance,
 )
 from branespace.data_layer.common.relevance.vectors.commands import projection_write
@@ -11,11 +10,10 @@ from branespace.data_layer.common.relevance.vectors.generation_records import (
     message_sources_changed,
     record_from_row,
     record_sources_changed,
-    record_values,
-    require_batch_outputs,
-    require_change,
     require_inheritance_replay,
-    require_retirement,
+)
+from branespace.data_layer.common.relevance.vectors.generation_storage import (
+    ProjectionGenerationStorage,
 )
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
@@ -27,7 +25,33 @@ from branespace.kernel.ports.relevance.projection_generations import (
 from branespace.kernel.ports.relevance.projection_journal import require_journal_identity
 
 
-class OracleRelevanceProjectionGenerationStore:
+class OracleRelevanceProjectionGenerationStore(ProjectionGenerationStorage):
+    _BATCH_INPUT = (
+        "SELECT input_digest FROM relevance_vector_batch_completions WHERE job_id=:1 AND "
+        "operation_id=:2"
+    )
+    _INSERT_COMPLETION = "INSERT INTO relevance_vector_batch_completions VALUES (:1,:2,:3)"
+    _BASE_RECEIPT = (
+        "SELECT job_id FROM relevance_base_inheritances WHERE job_id=:1 AND "
+        "base_generation_digest=:2"
+    )
+    _BATCH_RECEIPT = (
+        "SELECT job_id FROM relevance_vector_batch_completions WHERE job_id=:1 AND operation_id=:2"
+    )
+    _UPDATE_GENERATION = (
+        "UPDATE relevance_projection_generations SET "
+        "last_operation_id=:1,state=:2,indexed_through_revision=:3,"
+        "inherited_state_materialized=:4,revision=:5 WHERE job_id=:6 AND revision=:7 AND "
+        "state=:8"
+    )
+    _INSERT_RETIREMENT = (
+        "INSERT INTO relevance_projection_retirements (job_id,request_digest) VALUES (:1,:2)"
+    )
+    _ABANDON_GENERATION = (
+        "UPDATE relevance_projection_generations SET state='abandoned',revision=:1 WHERE "
+        "job_id=:2 AND revision=:3 AND state=:4"
+    )
+
     def __init__(self, connection, transactions, *, coordination, journal, require_readable):
         self._connection, self._transactions = connection, transactions
         self._coordination, self._journal = coordination, journal
@@ -72,47 +96,23 @@ class OracleRelevanceProjectionGenerationStore:
     ):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         with projection_write(self, scope), self._atomic():
-            parent = self._coordination.get(job_id)
-            family, positive, negative, inputs = batch_inputs(
-                parent=parent,
-                operation=operation,
-                journal=self._journal.get(job_id=job_id, operation_id=operation.operation_id),
-                message_sources=message_sources,
-                record_sources=record_sources,
-                tombstones=tombstones,
-            )
-            generation = self._artifacts.ensure(parent)
-            if generation["published_epoch"] is not None:
-                raise ProjectionGenerationError("Published vector generation is not writable.")
-            existing = self._row(
-                "SELECT input_digest FROM relevance_vector_batch_completions WHERE job_id=:1 AND operation_id=:2",
-                (job_id, operation.operation_id),
-            )
-            if existing is not None:
-                if existing["input_digest"] != inputs:
-                    raise ProjectionGenerationError("Vector completion inputs conflict.")
-                return
-            keys = tuple((source, facet) for source, _, facet, _ in positive)
-            if keys:
-                markers = ",".join(f"(:{2 + i * 2},:{3 + i * 2})" for i in range(len(keys)))
-                values = self._artifacts.rows(
-                    "SELECT d.source_id,d.facet_digest,d.operation_id,a.version_id,a.content_object_id,"
-                    "p.artifact_digest AS payload_id FROM relevance_vector_changes d "
-                    "JOIN relevance_vector_artifacts a ON a.artifact_digest=d.artifact_digest "
-                    "LEFT JOIN relevance_vector_payloads p ON p.artifact_digest=a.artifact_digest "
-                    "WHERE d.job_id=:1 AND (d.source_id,d.facet_digest) IN (" + markers + ")",
-                    (job_id, *(value for key in keys for value in key)),
-                )
-                require_batch_outputs(values, operation, positive)
-            self._require_current_sources(parent, family, positive, negative)
-            if negative:
-                self._artifacts.retain_facets(parent, tuple(facet for _, _, facet in negative))
-                changes = tuple((source, facet, None) for source, _, facet in negative)
-                self._artifacts.stage(parent, changes)
-            self._execute(
-                "INSERT INTO relevance_vector_batch_completions VALUES (:1,:2,:3)",
-                (job_id, operation.operation_id, inputs),
-            )
+            self._complete_batch(job_id, operation, message_sources, record_sources, tombstones)
+
+    def _batch_outputs(self, job_id, keys):
+        markers = ",".join(f"(:{2 + i * 2},:{3 + i * 2})" for i in range(len(keys)))
+        return self._artifacts.rows(
+            "SELECT d.source_id,d.facet_digest,d.operation_id,a.version_id,a.content_object_id,"
+            "p.artifact_digest AS payload_id FROM relevance_vector_changes d "
+            "JOIN relevance_vector_artifacts a ON a.artifact_digest=d.artifact_digest "
+            "LEFT JOIN relevance_vector_payloads p ON p.artifact_digest=a.artifact_digest "
+            "WHERE d.job_id=:1 AND (d.source_id,d.facet_digest) IN (" + markers + ")",
+            (job_id, *(value for key in keys for value in key)),
+        )
+
+    def _stage_tombstones(self, parent, family, negative):
+        self._artifacts.retain_facets(parent, tuple(facet for _, _, facet in negative))
+        changes = tuple((source, facet, None) for source, _, facet in negative)
+        self._artifacts.stage(parent, changes)
 
     def _require_current_sources(self, parent, family, positive, negative):
         sources = tuple(sorted({item[0] for item in (*positive, *negative)}))
@@ -149,61 +149,16 @@ class OracleRelevanceProjectionGenerationStore:
         if type(record) is not ProjectionGenerationRecord:
             raise ProjectionGenerationError("Projection generation record is invalid.")
         with projection_write(self, scope), self._atomic():
-            if self.get_retirement(job_id=record.job_id) is not None:
-                raise ProjectionGenerationError("Retired generation cannot be changed.")
-            existing = self._get(record.job_id)
-            if existing == record:
-                return existing
-            if existing != previous:
-                raise ProjectionGenerationError("Projection generation compare-and-set failed.")
-            parent = self._coordination.get(record.job_id)
-            journal = self._journal.get(job_id=record.job_id, operation_id=record.last_operation_id)
-            base, base_parent = None, None
-            if previous is None and record.base_job_id is not None:
-                base = self._get(record.base_job_id)
-                base_parent = self._coordination.get(record.base_job_id)
-            require_change(
-                record, previous, parent=parent, journal=journal, base=base, base_parent=base_parent
-            )
-            self._artifacts.ensure(parent)
-            if (
-                record.base_inheritance_complete
-                and self._row(
-                    "SELECT job_id FROM relevance_base_inheritances WHERE job_id=:1 AND base_generation_digest=:2",
-                    (record.job_id, parent.base_generation.digest),
-                )
-                is None
-            ):
-                raise ProjectionGenerationError("Logical base inheritance is incomplete.")
-            if (
-                previous is not None
-                and record.state.value != "abandoned"
-                and journal.operation.operation_kind.value == "apply"
-                and self._row(
-                    "SELECT job_id FROM relevance_vector_batch_completions WHERE job_id=:1 AND operation_id=:2",
-                    (record.job_id, journal.operation.operation_id),
-                )
-                is None
-            ):
-                raise ProjectionGenerationError("Vector batch completion is unavailable.")
-            values = record_values(record)
-            if previous is None:
-                changed = self._execute(
-                    "INSERT INTO relevance_projection_generations ("
-                    + ",".join(COLUMNS)
-                    + ") VALUES (:1,:2,:3,:4,:5,:6,:7,:8)",
-                    values,
-                )
-            else:
-                changed = self._execute(
-                    "UPDATE relevance_projection_generations SET last_operation_id=:1,state=:2,"
-                    "indexed_through_revision=:3,inherited_state_materialized=:4,revision=:5 "
-                    "WHERE job_id=:6 AND revision=:7 AND state=:8",
-                    (*values[3:], record.job_id, previous.revision, previous.state.value),
-                )
-            if changed != 1:
-                raise ProjectionGenerationError("Projection generation compare-and-set failed.")
+            record = self._save_generation(record, previous)
         return record
+
+    def _insert_generation(self, values):
+        return self._execute(
+            "INSERT INTO relevance_projection_generations ("
+            + ",".join(COLUMNS)
+            + ") VALUES (:1,:2,:3,:4,:5,:6,:7,:8)",
+            values,
+        )
 
     def get_retirement(self, *, job_id):
         self._require_readable()
@@ -219,31 +174,7 @@ class OracleRelevanceProjectionGenerationStore:
         if type(record) is not ProjectionRetirementRecord:
             raise ProjectionGenerationError("Projection retirement record is invalid.")
         with projection_write(self, scope), self._atomic():
-            existing = self.get_retirement(job_id=record.job_id)
-            if existing is not None:
-                if existing != record:
-                    raise ProjectionGenerationError("Projection retirement request conflicts.")
-                return existing
-            previous = self._get(record.job_id)
-            retired = require_retirement(
-                record, parent=self._coordination.get(record.job_id), generation=previous
-            )
-            self._execute(
-                "INSERT INTO relevance_projection_retirements (job_id,request_digest) "
-                "VALUES (:1,:2)",
-                (record.job_id, record.request_digest),
-            )
-            if retired is not None:
-                changed = self._execute(
-                    "UPDATE relevance_projection_generations SET state='abandoned',revision=:1 "
-                    "WHERE job_id=:2 AND revision=:3 AND state=:4",
-                    (retired.revision, record.job_id, previous.revision, previous.state.value),
-                )
-                if changed != 1:
-                    raise ProjectionGenerationError("Projection retirement compare-and-set failed.")
-            # Native child vectors and lexical rows follow their canonical FKs.
-            # Source objects, journal, base generation and DDL custody remain.
-            self._artifacts.retire(record.job_id)
+            record = self._retire_generation(record)
         return record
 
     def _get(self, job_id):
