@@ -304,51 +304,6 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         self.assertEqual(snapshot.generation, state.target)
         self.assertEqual(self._operational_status()["unresolved_count"], 0)
 
-    def test_fenced_job_after_committed_checkpoint_resumes_only_second_batch(self) -> None:
-        class SyntheticCrash(BaseException):
-            pass
-
-        job_id = self.queue_http()
-        batches: list[tuple[tuple[str, int], ...]] = []
-        original_tx = SelectedMemoryRebuildController.with_transaction
-        crashed = False
-
-        def crash_after_first_commit(controller, work):
-            nonlocal crashed
-            result = original_tx(controller, work)
-            if (
-                not crashed
-                and type(result) is MemoryRebuildRecord
-                and result.state == "building"
-                and result.checkpoint_sequence == 1
-            ):
-                crashed = True
-                raise SyntheticCrash("crash immediately after committed checkpoint 1")
-            return result
-
-        driver = self.remount()
-        self._install_counting_embedding_provider(batches)
-        with (
-            self.target(),
-            patch.object(
-                SelectedMemoryRebuildController, "with_transaction", crash_after_first_commit
-            ),
-            self.assertRaises(SyntheticCrash),
-        ):
-            driver.recover_startup()
-
-        self.assertTrue(crashed)
-        self.assertEqual(batches, [self.expected_first_batch])
-        self.assertEqual(self.model_calls(), 1)
-
-        with self.target():
-            self._run_fresh_worker(batches=batches)
-
-        self.assert_terminal(job_id, "completed")
-        self.assertEqual(batches, [self.expected_first_batch, self.expected_second_batch])
-        self.assertEqual(self.model_calls(), 2)
-        self.assertEqual(self._operational_status()["unresolved_count"], 0)
-
     def test_fenced_acquired_dispatch_tail_read_stays_bounded(self) -> None:
         job_id = self.queue_http()
         acquired = _acquire_memory_revectorization_job(
@@ -723,9 +678,17 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         self._install_counting_embedding_provider(batches)
         original_tx = SelectedMemoryRebuildController.with_transaction
 
+        committed = None
+
         def interrupt_after_full_commit(controller, work):
+            nonlocal committed
             result = original_tx(controller, work)
-            if isinstance(result, MemoryRebuildRecord) and result.checkpoint_sequence == 1:
+            if (
+                committed is None
+                and isinstance(result, MemoryRebuildRecord)
+                and result.checkpoint_sequence == 1
+            ):
+                committed = result
                 raise SyntheticCrash("crash immediately after full 8-record page commit")
             return result
 
@@ -740,6 +703,9 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         ):
             first.recover_startup()
 
+        self.assertIs(type(committed), MemoryRebuildRecord)
+        self.assertEqual(committed.state, "building")
+        self.assertEqual(self.model_calls(), 1)
         state, _ = self.corpus_state(job_id)
         self.assertEqual(state.checkpoint_sequence, 1)
         self.assertEqual(self._dispatch_event_counts(), (1, 1))
