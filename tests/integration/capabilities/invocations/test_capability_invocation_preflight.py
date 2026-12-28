@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.governance.capabilities.invocation_preflights import (
+    CAPABILITY_INVOCATION_COMMAND,
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
     inspect_capability_invocation_preflight,
     inspect_local_http_capability_invocation_preflight,
@@ -97,6 +98,33 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertIsNone(result.admission_state)
             self.assertEqual(result.provider_count, 0)
             inspect_admission.assert_not_called()
+            self.assertFalse(app_home.exists())
+
+    def test_disallowed_origin_is_command_denied_before_home_creation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = Path(tmpdir) / ".branespace"
+
+            result = _inspect(app_home, command_origin="remote.http")
+
+            self.assertIsNone(result.app_home)
+            self.assertEqual(result.command_name, CAPABILITY_INVOCATION_COMMAND)
+            self.assertEqual(result.command_origin, "remote.http")
+            self.assertFalse(result.command_allowed)
+            self.assertEqual(
+                result.command_reason,
+                "command kernel.capability_invocations.invoke is not allowed "
+                "from origin remote.http.",
+            )
+            self.assertEqual(result.preflight_state, "command_denied")
+            self.assertEqual(result.preflight_reason, result.command_reason)
+            self.assertIsNone(result.admission_state)
+            self.assertIsNone(result.admission_reason)
+            self.assertIsNone(result.database_error)
+            self.assertEqual(result.provider_count, 0)
+            self.assertEqual(result.providers, ())
+            self.assertIsNone(result.handler_ready)
+            self.assertIsNone(result.selected_provider_handler_registered)
+            self.assertEqual(result.provider_handler_count, 0)
             self.assertFalse(app_home.exists())
 
     def test_grant_read_failure_is_unavailable(self) -> None:

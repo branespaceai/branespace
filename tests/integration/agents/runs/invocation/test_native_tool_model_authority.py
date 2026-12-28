@@ -4,13 +4,18 @@ import asyncio
 import tempfile
 import unittest
 from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
 from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.server.features.agents.agent_runs.composition import (
+    AppAgentRunModelAuthorityEndpoint,
+)
 from branespace.app.services.agents.runs.core import (
     AgentRunModelAuthorityRejected,
     grant_agent_run_model_authority,
@@ -21,6 +26,9 @@ from branespace.app.services.agents.runs.core import (
 from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     PreparedSequentialNativeTool,
 )
+from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
+    SequentialGeneratedArtifactHandoff,
+)
 from branespace.app.services.agents.runs.sequential.memory.preparation.child_authority import (
     PreparedSequentialMemoryChildAuthority,
     PreparedSequentialMemoryChildAuthorityRequirement,
@@ -29,6 +37,9 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.authorit
     PreparedSequentialAgentRunAuthoritySelection,
     SequentialAgentRunAuthoritySelectionUnavailable,
 )
+from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
+    ProductionAgentSessionSequentialRunner,
+)
 from branespace.app.services.extensions.management.update_setup.permission_profiles import (
     ProfilePermissions,
 )
@@ -36,6 +47,14 @@ from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
     load_and_mount_plugin_runtime,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunBinding,
@@ -54,6 +73,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool
     SEQUENTIAL_WEB_SEARCH_BINDING_SCHEMA_ID,
     SequentialNativeToolBinding,
 )
+from branespace.kernel.domain.agents.sessions.conversation_history_authority import (
+    ConversationHistoryEgressAuthorityScope,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
@@ -65,6 +87,7 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope,
 )
@@ -81,6 +104,9 @@ from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_STEWARD_PLUGIN_ID,
 )
 from branespace.kernel.domain.tools.capabilities.web_search_authority import WebSearchAuthorityScope
+from branespace.surfaces.http.application.asgi import create_asgi_app
+from branespace.surfaces.http.application.services import HttpServices
+from tests.support.http.fakes import StaticStatusService
 from tests.support.plugins.lifecycle import initialized_home
 
 PROFILE = AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE
@@ -207,6 +233,130 @@ class NativeToolModelAuthorityTests(unittest.TestCase):
                 )
                 self.assertTrue(repeated.already_granted)
                 self.assertEqual(repeated.review, current.review)
+
+    def test_real_http_app_surface_grants_and_selectively_revokes_v2_authority(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
+            app_home = initialized_home(Path(tmpdir))
+            runtime = _mount_runtime(stack, app_home)
+            endpoint = AppAgentRunModelAuthorityEndpoint(
+                storage_provider=runtime.loading_result._publication_metadata.storage_provider,
+                app_home=app_home,
+                plugin_source_roots=(),
+                runtime_snapshot=runtime,
+            )
+            status = KernelStatus(
+                checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
+            )
+            client = TestClient(
+                create_asgi_app(
+                    services=HttpServices(
+                        status_service=StaticStatusService(status),
+                        local_http_command_authority_verifier=_AllowingVerifier(),
+                        agent_run_model_authority_endpoint=endpoint,
+                    )
+                )
+            )
+            body = _selection_fields()
+            companion = _prepared_companion()
+            loading_result = runtime.loading_result
+            with _prepared_authority(_prepared_selection(), companion, loading_result):
+                granted = client.put(
+                    "/api/v1/agent-runs/model-authority",
+                    headers={"Authorization": "Bearer local-secret"},
+                    json=body,
+                )
+                revoked = client.request(
+                    "DELETE",
+                    "/api/v1/agent-runs/model-authority",
+                    headers={"Authorization": "Bearer local-secret"},
+                    json={**body, "grant_kind": "web_search"},
+                )
+            runner = ProductionAgentSessionSequentialRunner(
+                app_home=app_home,
+                authority_scope="local.node",
+                host_generation_id="00000000-0000-4000-8000-000000000001",
+                shell_origin="http://127.0.0.1:5173",
+                presenter_registry=object(),  # type: ignore[arg-type]
+                runtime_snapshot=loading_result,  # type: ignore[arg-type]
+                computer_resources=object(),  # type: ignore[arg-type]
+                challenge_custody=object(),  # type: ignore[arg-type]
+                command_coordinator=object(),  # type: ignore[arg-type]
+                generated_artifact_handoff=SequentialGeneratedArtifactHandoff(),
+            )
+            with (
+                patch(
+                    "branespace.app.services.agents.sessions.runtime.sequential_runtime."
+                    "prepare_agent_run_surface_binding",
+                    return_value=companion,
+                ) as prepare_companion,
+                patch.object(
+                    model_authority,
+                    "revalidate_prepared_agent_run_binding",
+                    return_value=companion,
+                ),
+                closing(connect_database(database_path(app_home))) as connection,
+            ):
+                connection.execute("BEGIN")
+                try:
+                    runner.revalidate_conversation_history_authority(
+                        claimed=_claimed_v2_turn(),  # type: ignore[arg-type]
+                        grants=SQLiteScopedPermissionGrantStore(connection),
+                    )
+                finally:
+                    connection.execute("ROLLBACK")
+            jobs = read_jobs(database_path(app_home), limit=20)
+
+        self.assertEqual(granted.status_code, 200, granted.text)
+        self.assertEqual(
+            [grant["kind"] for grant in granted.json()["required_grants"]],
+            ["leaf_model", "conversation_history", "image_generation", "web_search"],
+        )
+        grants_by_kind = {grant["kind"]: grant for grant in granted.json()["required_grants"]}
+        expected_history = ConversationHistoryEgressAuthorityScope.from_parts(
+            execution_profile=companion.execution_profile,
+            agent_provider_id=companion.agent_provider_id,
+            agent_provider_plugin_id=companion.agent_provider_plugin_id,
+            model_authority_scope=companion.model_authority_scope,
+            agent_run_binding=companion.binding,
+        )
+        self.assertEqual(
+            grants_by_kind["conversation_history"]["authority_scope_digest"],
+            expected_history.digest,
+        )
+        prepare_companion.assert_called_once_with(
+            runtime_snapshot=loading_result,
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            agent_provider_id=COMPANION_AGENT_PROVIDER_ID,
+            model_provider_id=MODEL_PROVIDER_ID,
+            model_id=MODEL_ID,
+            execution_profile=(
+                AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
+            ),
+        )
+        self.assertEqual(
+            (
+                grants_by_kind["image_generation"]["capability_name"],
+                grants_by_kind["image_generation"]["provider_id"],
+                grants_by_kind["image_generation"]["provider_plugin_id"],
+                grants_by_kind["image_generation"]["model_id"],
+            ),
+            ("image.generate", "fixture.image", TOOL_PLUGIN_ID, TOOL_MODEL_ID),
+        )
+        self.assertEqual(
+            (
+                grants_by_kind["web_search"]["capability_name"],
+                grants_by_kind["web_search"]["provider_id"],
+                grants_by_kind["web_search"]["provider_plugin_id"],
+                grants_by_kind["web_search"]["model_id"],
+            ),
+            ("web.search", "fixture.web", TOOL_PLUGIN_ID, TOOL_MODEL_ID),
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.text)
+        self.assertEqual(
+            [grant["state"] for grant in revoked.json()["required_grants"]],
+            ["active", "active", "active", "revoked"],
+        )
+        self.assertEqual(jobs, ())
 
     def test_bound_memory_child_grants_use_memory_caller_and_revoke_atomically(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:

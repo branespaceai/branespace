@@ -15,6 +15,7 @@ from branespace.data_layer.sqlite.agents.delegations import (
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
+    encode_canonical_json,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
@@ -26,6 +27,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_jo
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_BINDING_DIGEST_PROTOCOL,
     SequentialAgentSessionMetadataValidationError,
+    validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
@@ -166,6 +168,29 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
         assert job is not None
         return job
 
+    def test_completed_historical_run_survives_current_contract_digest_drift(
+        self,
+    ) -> None:
+        fixture, terminal = self._completed_run("a", identity=910)
+        job = self._job_for(fixture)
+
+        with patch(
+            "branespace.kernel.domain.agents.sequential.contracts.sequential_requirements."
+            "AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_CONTRACT_DIGEST",
+            "sha256:" + ("f" * 64),
+        ):
+            with self.assertRaises(SequentialAgentSessionMetadataValidationError):
+                validate_sequential_agent_run_job_metadata(job.payload)
+            self.assertEqual(
+                validate_recorded_sequential_agent_run_job_metadata(job.payload),
+                job.payload,
+            )
+            self._reopen_database()
+            self.assertNotIn(
+                terminal.payload["physical_resource_lock_id"],
+                self.store.list_quarantining_physical_resource_lock_ids(),
+            )
+
     def _assert_recorded_binding_rejected(
         self,
         payload: dict[str, object],
@@ -192,6 +217,18 @@ class SequentialRunComputerOperationSQLiteIntegrityTests(
             terminal.payload["physical_resource_lock_id"],
             self.store.list_quarantining_physical_resource_lock_ids(),
         )
+
+    def test_mutated_job_row_cannot_clear_completed_run_quarantine(self) -> None:
+        fixture, terminal = self._completed_run("c", identity=930)
+        job = self._job_for(fixture)
+        mutated = dict(job.payload)
+        mutated["authority_scope_digest"] = "sha256:" + ("e" * 64)
+        self.connection.execute(
+            "UPDATE jobs SET payload_json = ? WHERE id = ?",
+            (encode_canonical_json(mutated), job.id),
+        )
+        self.connection.commit()
+        self._assert_quarantined_after_reopen(terminal)
 
     def test_late_job_created_event_cannot_clear_completed_run_quarantine(self) -> None:
         fixture, terminal = self._completed_run("e", identity=950)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 import traceback
@@ -25,11 +26,15 @@ from branespace.app.services.governance.secrets import (
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
+    LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.substrate.connections import (
+    CONNECTION_CREATED_EVENT_TYPE,
+    CONNECTION_DEFAULT_SET_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.secrets import (
+    SECRET_DELETED_EVENT_TYPE,
     SECRET_STORED_EVENT_TYPE,
     SecretRef,
     SecretValue,
@@ -40,6 +45,7 @@ from branespace.kernel.ports.substrate.secrets import (
 )
 from branespace.kernel.services.secrets.service import SecretService
 from tests.support.connections.fixtures import (
+    LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
     active_openai_home,
     connection_rows,
@@ -90,6 +96,98 @@ class ConnectionOnboardingTests(unittest.TestCase):
                     (("delete", "os:test.key_0", None),) if completed and generated else (),
                 )
                 self.assert_sanitized_exception(caught.exception, disallowed=(RAW_SECRET,))
+
+    def test_onboard_connection_accepts_local_http_and_records_local_http_origins(
+        self,
+    ) -> None:
+        with active_openai_home() as app_home:
+            before_sequence = last_event_sequence(app_home)
+            vault = RecordingSecretVault()
+
+            result = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI HTTP",
+                settings={},
+                secret_values={"api_key": RAW_SECRET},
+                explicit_secret_refs={},
+                set_default=True,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                vault=vault,
+            )
+            events = read_events_after(app_home, before_sequence)
+
+        generated_ref = f"os:{result.connection_id}.api_key"
+        self.assertEqual(result.connection_id[:5], "conn_")
+        self.assertEqual(vault.revealed_calls(), (("store", generated_ref, RAW_SECRET),))
+        self.assertEqual(
+            [event.event_type for event in events],
+            [
+                SECRET_STORED_EVENT_TYPE,
+                CONNECTION_CREATED_EVENT_TYPE,
+                CONNECTION_DEFAULT_SET_EVENT_TYPE,
+            ],
+        )
+        self.assertEqual(
+            [event.payload["origin"] for event in events],
+            [LOCAL_HTTP_EVENT_ORIGIN] * 3,
+        )
+
+    def test_delete_generated_os_secret_connection_cleans_owned_secret_after_tombstone(
+        self,
+    ) -> None:
+        with active_openai_home() as app_home:
+            vault = RecordingSecretVault()
+
+            onboarded = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
+                home=app_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                connection_type_id=OPENAI_CONNECTION_TYPE_ID,
+                display_name="OpenAI personal",
+                settings={"organization_id": "org_123"},
+                secret_values={"api_key": RAW_SECRET},
+                explicit_secret_refs={},
+                set_default=False,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=vault,
+                actor_id="local-user",
+            )
+            before_delete_sequence = last_event_sequence(app_home)
+
+            deleted = delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
+                home=app_home,
+                connection_id=onboarded.connection_id,
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                vault=vault,
+                actor_id="local-user",
+            )
+            events = read_events_after(app_home, before_delete_sequence)
+
+        generated_ref = f"os:{onboarded.connection_id}.api_key"
+        self.assertEqual(deleted.status, "deleted")
+        self.assertEqual(vault.revealed_calls()[-1], ("delete", generated_ref, None))
+        self.assertEqual(
+            [event.event_type for event in events],
+            [SECRET_DELETED_EVENT_TYPE, CONNECTION_DELETED_EVENT_TYPE],
+        )
+        secret_payload = events[0].payload
+        self.assertEqual(secret_payload["secret_ref"], generated_ref)
+        self.assertEqual(
+            secret_payload["connection_binding"],
+            {"connection_id": onboarded.connection_id, "requirement_name": "api_key"},
+        )
+
+        non_secret_surfaces = (
+            repr(deleted),
+            repr(events),
+            json.dumps([plain_json(event.payload) for event in events], sort_keys=True),
+        )
+        for surface in non_secret_surfaces:
+            self.assertNotIn(RAW_SECRET, surface)
 
     def test_delete_connection_with_explicit_shared_secret_ref_never_deletes_secret(
         self,

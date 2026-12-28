@@ -2,7 +2,9 @@
 
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -19,6 +21,9 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.storage.test_model import SelectedModelFixture
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 
 
 def _settlement_writer(configure):
@@ -52,6 +57,94 @@ class ModelSettlementContract(SelectedModelFixture):
     def assert_open_settlement(self, phase):
         self.assertIs(type(phase.session.transactions._storage_phase), StorageObservationPhase)
         self.assertIsNone(getattr(phase.session.transactions, "_closed_writer_lifetime", None))
+
+    def test_fixed_model_settlement_retains_canonical_receipt(self):
+        self.arrange()
+        applied = []
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+
+        def observed(phase, apply, command, *, scope):
+            with meter.enabled(), meter.measure("model_return"):
+                value = apply(command, scope=scope)
+            self.assertIsNotNone(value)
+            self.assert_open_settlement(phase)
+            applied.append(value)
+            return value
+
+        with _settlement_call(observed):
+            result = self.invoke()
+        self.assertEqual(len(applied), 1)
+        entries = [
+            row["sites"]
+            for row in meter.calls
+            if row["method"] == "execute" and not row["driver_internal"]
+        ]
+        mutations = [
+            sites
+            for sites in entries
+            if any(
+                site.endswith((":write_document", ":_postgres_graph", ":_server_graph"))
+                for site in sites
+            )
+        ]
+        self.assertEqual(len(mutations), 1)
+        self.assertFalse(
+            any(
+                site.endswith((":_relation_windows", ":update_move_state"))
+                for sites in entries
+                for site in sites
+            )
+        )
+        self.assertEqual(result.move, applied[0].move)
+        self.assertEqual(self.durable_moves(), (result.move,))
+        self.assertEqual(len(self.requests()), 1)
+
+    def test_model_settlement_rejects_mismatched_completed_prefix(self):
+        self.arrange()
+        prior = self.invoke().move
+        changed = replace(prior, updated_at="2099-01-01T00:00:00.000Z")
+        self.assertNotEqual(prior.updated_at, changed.updated_at)
+        settle, reached, rejected = self.moves._settle, [], []
+
+        def mismatch(move, prefix, *args):
+            self.assertEqual(prefix, (prior,))
+            reached.append(move)
+            return settle(move, (changed,), *args)
+
+        def observed(phase, apply, command, *, scope):
+            self.assertEqual(command.prefix, (changed, reached[0]))
+            try:
+                value = apply(command, scope=scope)
+            except TransactionScopeError as error:
+                self.assertEqual(str(error), "Model settlement parents or complete prefix changed.")
+                rejected.append(command)
+                raise
+            self.fail(
+                f"Mismatched prefix was not refused by the fixed writer: {type(value).__name__}"
+            )
+
+        with (
+            patch.object(self.moves, "_settle", mismatch),
+            _settlement_call(observed),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.invoke()
+        self.assertEqual(len(reached), 1)
+        self.assertEqual(len(rejected), 1)
+        moves = self.durable_moves()
+        self.assertEqual(len(moves), 2)
+        self.assertEqual(moves[0], prior)
+        self.assertIs(moves[-1].state, MoveState.RUNNING)
+        self.assert_closed(2)
+
+    def test_model_settlement_rejects_changed_job(self):
+        self._drift("job")
+
+    def test_model_settlement_rejects_changed_run(self):
+        self._drift("run")
+
+    def test_model_settlement_rejects_changed_move(self):
+        self._drift("move")
 
     def _drift(self, kind):
         self.arrange()
