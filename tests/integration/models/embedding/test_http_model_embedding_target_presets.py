@@ -14,16 +14,18 @@ from branespace.app.server.features.model_embedding_target_presets.composition i
     AppModelEmbeddingTargetPresetEndpoint,
 )
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.surfaces.http.features.model_embedding_target_presets.schemas import (
     ModelEmbeddingTargetPresetDocumentRequest,
 )
 from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
-from tests.support.http.presets import UnexpectedPresetEndpoint, invalid_requests, preset_app
+from tests.support.http.presets import (
+    UnexpectedPresetEndpoint,
+    assert_preset_events,
+    invalid_requests,
+    preset_app,
+    preset_requests,
+    set_default_and_reject_stale,
+)
 from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/model-embedding-target-presets"
@@ -47,63 +49,29 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
             home = initialized_home(Path(tmpdir))
             client = _local_client(stack, home)
 
-            created = client.post(PATH, headers=AUTHORIZATION, json=document_body())
-            self.assertEqual(created.status_code, 200, created.text)
-            preset = created.json()["preset"]
+            request = preset_requests(self, client, AUTHORIZATION)
+            preset = request("POST", PATH, json=document_body())["preset"]
             self.assertEqual(preset["availability"], "unavailable")
             self.assertIsNone(preset["resolved_vector_space_digest"])
 
-            defaulted = client.put(
-                f"{PATH}/default",
-                headers=AUTHORIZATION,
-                json={
-                    "preset_id": preset["preset_id"],
-                    "expected_revision": preset["revision"],
-                },
+            set_default_and_reject_stale(
+                request, PATH, preset, document_body(display_name="Updated")
             )
-            self.assertEqual(defaulted.status_code, 200, defaulted.text)
-
-            preset_path = f"{PATH}/{preset['preset_id']}"
-            stale = client.put(
-                preset_path,
-                headers=AUTHORIZATION,
-                json={
-                    **document_body(display_name="Updated"),
-                    "expected_revision": "rev_00000000000000000000000000000000",
-                },
-            )
-            self.assertEqual(stale.status_code, 409, stale.text)
-
-            listed = client.get(PATH, headers=AUTHORIZATION)
-            self.assertEqual(listed.status_code, 200, listed.text)
-            self.assertEqual(listed.json()["presets"], [preset])
-
-            deleted = client.request(
+            self.assertEqual(request("GET", PATH)["presets"], [preset])
+            deleted = request(
                 "DELETE",
-                preset_path,
-                headers=AUTHORIZATION,
+                f"{PATH}/{preset['preset_id']}",
                 json={"expected_revision": preset["revision"]},
             )
-            self.assertEqual(deleted.status_code, 200, deleted.text)
-            empty = client.get(PATH, headers=AUTHORIZATION)
-            with closing(connect_database(database_path(home))) as connection:
-                events = tuple(
-                    event
-                    for event in SQLiteEventStore(connection).list_events()
-                    if event.event_type.startswith("kernel.model.embedding_target_preset.")
-                )
-                idempotency_count = connection.execute(
-                    "SELECT count(*) FROM command_idempotency"
-                ).fetchone()[0]
-
-        self.assertEqual(deleted.json()["preset"]["status"], "deleted")
-        self.assertIsNone(empty.json()["default"])
-        self.assertEqual(empty.json()["presets"], [])
-        self.assertEqual({event.actor_id for event in events}, {"local.node.operator"})
-        self.assertEqual({event.payload["command_origin"] for event in events}, {"local.http"})
-        self.assertEqual(idempotency_count, 0)
-        for response in (created, defaulted, stale, listed, deleted, empty):
-            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(deleted["preset"]["status"], "deleted")
+            empty = request("GET", PATH)
+            self.assertIsNone(empty["default"])
+            self.assertEqual(empty["presets"], [])
+            assert_preset_events(
+                self,
+                home,
+                lambda event: event.event_type.startswith("kernel.model.embedding_target_preset."),
+            )
 
     def test_default_endpoint_selects_storage_once_for_its_lifetime(self) -> None:
         from branespace.app.server.features.model_embedding_target_presets import (

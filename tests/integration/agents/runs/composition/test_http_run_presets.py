@@ -18,11 +18,6 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
 )
@@ -30,7 +25,14 @@ from branespace.surfaces.http.features.agents.agent_run_composition_presets.sche
     AgentRunCompositionPresetDocumentRequest,
 )
 from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVerifier
-from tests.support.http.presets import UnexpectedPresetEndpoint, invalid_requests, preset_app
+from tests.support.http.presets import (
+    UnexpectedPresetEndpoint,
+    assert_preset_events,
+    invalid_requests,
+    preset_app,
+    preset_requests,
+    set_default_and_reject_stale,
+)
 from tests.support.models.provider_options import (
     PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
@@ -160,9 +162,10 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             app_home, app = _local_app(tmpdir)
             client = stack.enter_context(closing(TestClient(app)))
 
-            created = client.post(
+            request = preset_requests(self, client, AUTHORIZATION)
+            created_body = request(
+                "POST",
                 PATH,
-                headers=AUTHORIZATION,
                 json={
                     **document_body(
                         display_name="Ollama qwen3.8 27b mxfp8",
@@ -173,8 +176,6 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
                     "model_provider_id": "ai.branespace.provider.ollama.local",
                 },
             )
-            self.assertEqual(created.status_code, 200, created.text)
-            created_body = created.json()
             preset = created_body["preset"]
             self.assertTrue(created_body["changed"])
             self.assertEqual(preset["availability"], "unavailable")
@@ -182,92 +183,44 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             self.assertEqual(preset["model_provider_id"], "ai.branespace.provider.ollama.local")
             self.assertEqual(preset["model_id"], "qwen3.8:27b-mxfp8")
 
-            defaulted = client.put(
-                f"{PATH}/default",
-                headers=AUTHORIZATION,
+            default_identity = set_default_and_reject_stale(
+                request, PATH, preset, document_body(display_name="Updated")
+            )
+            preset_path = f"{PATH}/{preset['preset_id']}"
+            replaced = request(
+                "PUT",
+                preset_path,
                 json={
-                    "preset_id": preset["preset_id"],
+                    **document_body(display_name="Updated", model_id="qwen3:8b"),
                     "expected_revision": preset["revision"],
                 },
-            )
-            self.assertEqual(defaulted.status_code, 200, defaulted.text)
-            default_identity = defaulted.json()["default"]
+            )["preset"]
+            self.assertNotEqual(replaced["revision"], preset["revision"])
 
-            preset_path = f"{PATH}/{preset['preset_id']}"
+            listed = request("GET", f"{PATH}?limit=100")
+            self.assertEqual(listed["presets"], [replaced])
+            self.assertEqual(listed["default"], default_identity)
 
-            def replace(revision, **changes):
-                return client.put(
-                    preset_path,
-                    headers=AUTHORIZATION,
-                    json={
-                        **document_body(display_name="Updated", **changes),
-                        "expected_revision": revision,
-                    },
-                )
-
-            stale = replace("rev_00000000000000000000000000000000")
-            self.assertEqual(stale.status_code, 409, stale.text)
-            replaced = replace(preset["revision"], model_id="qwen3:8b")
-            self.assertEqual(replaced.status_code, 200, replaced.text)
-            replaced_preset = replaced.json()["preset"]
-            self.assertNotEqual(replaced_preset["revision"], preset["revision"])
-
-            listed = client.get(f"{PATH}?limit=100", headers=AUTHORIZATION)
-            self.assertEqual(listed.status_code, 200, listed.text)
-            self.assertEqual(listed.json()["presets"], [replaced_preset])
-            self.assertEqual(listed.json()["default"], default_identity)
-
-            cleared = client.request(
+            cleared = request(
                 "DELETE",
                 f"{PATH}/default",
-                headers=AUTHORIZATION,
                 json={
                     "expected_preset_id": default_identity["preset_id"],
                     "expected_preset_revision": default_identity["preset_revision"],
                 },
             )
-            self.assertEqual(cleared.status_code, 200, cleared.text)
-            self.assertIsNone(cleared.json()["default"])
-
-            deleted = client.request(
-                "DELETE",
-                preset_path,
-                headers=AUTHORIZATION,
-                json={"expected_revision": replaced_preset["revision"]},
+            self.assertIsNone(cleared["default"])
+            deleted = request(
+                "DELETE", preset_path, json={"expected_revision": replaced["revision"]}
             )
-            self.assertEqual(deleted.status_code, 200, deleted.text)
-            self.assertEqual(deleted.json()["preset"]["status"], "deleted")
-
-            tombstone = client.get(preset_path, headers=AUTHORIZATION)
-            empty = client.get(PATH, headers=AUTHORIZATION)
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = tuple(
-                    event
-                    for event in SQLiteEventStore(connection).list_events()
-                    if event.source == AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
-                )
-                idempotency_count = connection.execute(
-                    "SELECT count(*) FROM command_idempotency"
-                ).fetchone()[0]
-
-        self.assertEqual(tombstone.status_code, 200, tombstone.text)
-        self.assertEqual(tombstone.json()["status"], "deleted")
-        self.assertEqual(empty.json()["presets"], [])
-        self.assertEqual({event.actor_id for event in events}, {"local.node.operator"})
-        self.assertEqual({event.payload["command_origin"] for event in events}, {"local.http"})
-        self.assertEqual(idempotency_count, 0)
-        for response in (
-            created,
-            defaulted,
-            stale,
-            replaced,
-            listed,
-            cleared,
-            deleted,
-            tombstone,
-            empty,
-        ):
-            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(deleted["preset"]["status"], "deleted")
+            self.assertEqual(request("GET", preset_path)["status"], "deleted")
+            self.assertEqual(request("GET", PATH)["presets"], [])
+            assert_preset_events(
+                self,
+                app_home,
+                lambda event: event.source == AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+            )
 
     def _client(self, endpoint, *, verifier=None):
         app = route_app(endpoint=endpoint, verifier=verifier)
