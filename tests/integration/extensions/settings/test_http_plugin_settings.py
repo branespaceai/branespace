@@ -56,7 +56,8 @@ from tests.support.memory.providers.plugin import (
 )
 
 PLUGIN_ID = "ai.branespace.fixture.memory_settings"
-PATH = f"/api/v1/plugin-settings/{PLUGIN_ID}"
+COLLECTION = "/api/v1/plugin-settings"
+PATH = f"{COLLECTION}/{PLUGIN_ID}"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 SETTINGS = {
     "retention_target": {
@@ -125,26 +126,23 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
         self.addCleanup(client.close)
         return client
 
+    def _assert_rejected(self, response, status: int) -> None:
+        self.assertEqual(response.status_code, status)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        for marker in ("private-sentinel", "raw-secret-sentinel", '"raw"', "padded-revision"):
+            self.assertNotIn(marker, response.text)
+
     def test_bearer_authority_precedes_malformed_body_path_and_service_work(self) -> None:
         service = FakePluginSettingsService()
         client = self._client(service, verifier=FakeAuthorityVerifier(allowed=False))
-
-        put = client.put(
-            "/api/v1/plugin-settings/%20private-sentinel%20",
-            headers=AUTHORIZATION,
-            content="raw-secret-sentinel-not-json",
-        )
-        exact = client.get(
-            "/api/v1/plugin-settings/%20private-sentinel%20",
-            headers=AUTHORIZATION,
-        )
-        listed = client.get("/api/v1/plugin-settings?limit=7", headers=AUTHORIZATION)
-
-        for response in (put, exact, listed):
-            self.assertEqual(response.status_code, 401)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn("private-sentinel", response.text)
-            self.assertNotIn("raw-secret-sentinel", response.text)
+        padded = f"{COLLECTION}/%20private-sentinel%20"
+        for response in (
+            client.put(padded, headers=AUTHORIZATION, content="raw-secret-sentinel-not-json"),
+            client.get(padded, headers=AUTHORIZATION),
+            client.get(f"{COLLECTION}?limit=7", headers=AUTHORIZATION),
+            client.get(f"{COLLECTION}?limit=private-sentinel&limit=2", headers=AUTHORIZATION),
+        ):
+            self._assert_rejected(response, 401)
         self.assertEqual(service.calls, [])
 
     def test_successful_replace_read_and_list_share_the_semantic_snapshot(self) -> None:
@@ -224,96 +222,35 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
             service,
         )
 
-    def test_strict_body_rejections_are_sanitized_and_no_store(self) -> None:
+    def test_authenticated_body_path_and_limit_validation_precedes_service_work(self) -> None:
         service = FakePluginSettingsService()
         client = self._client(service)
-
+        malformed = "private-sentinel-not-json"
+        invalid_path = f"{COLLECTION}/invalid%24plugin"
         for body in (
             {"settings": SETTINGS},
             {"expected_revision": None, "settings": SETTINGS, "private-sentinel": "raw"},
             {"expected_revision": None, "settings": []},
+            {"expected_revision": " padded-revision", "settings": SETTINGS},
         ):
             with self.subTest(body=body):
-                response = client.put(PATH, headers=AUTHORIZATION, json=body)
-                self.assertEqual(response.status_code, 422)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertNotIn("private-sentinel", response.text)
-                self.assertNotIn('"raw"', response.text)
-        self.assertEqual(service.calls, [])
+                self._assert_rejected(client.put(PATH, headers=AUTHORIZATION, json=body), 422)
 
-    def test_shared_request_validation_errors_remain_no_store(self) -> None:
-        service = FakePluginSettingsService()
-        client = self._client(service)
+        self._assert_rejected(client.put(PATH, headers=AUTHORIZATION, content=malformed), 400)
+        for method, kwargs in (("get", {}), ("put", {"content": malformed})):
+            with self.subTest(method=method):
+                response = client.request(method, invalid_path, headers=AUTHORIZATION, **kwargs)
+                self._assert_rejected(response, 422)
 
-        malformed = client.put(
-            PATH,
-            headers=AUTHORIZATION,
-            content="private-sentinel-not-json",
-        )
-        padded_revision = client.put(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"expected_revision": " padded-revision", "settings": SETTINGS},
-        )
-
-        self.assertEqual(malformed.status_code, 400)
-        self.assertEqual(padded_revision.status_code, 422)
-        for response in (malformed, padded_revision):
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn("private-sentinel", response.text)
-            self.assertNotIn("padded-revision", response.text)
-        self.assertEqual(service.calls, [])
-
-    def test_list_limit_is_bounded_only_after_bearer_authority(self) -> None:
-        service = FakePluginSettingsService()
-        unauthorized = self._client(service, verifier=FakeAuthorityVerifier(allowed=False)).get(
-            "/api/v1/plugin-settings?limit=private-sentinel&limit=2",
-            headers=AUTHORIZATION,
-        )
-
-        self.assertEqual(unauthorized.status_code, 401)
-        self.assertNotIn("private-sentinel", unauthorized.text)
-        self.assertEqual(service.calls, [])
-
-        client = self._client(service)
         for query in ("limit=0", "limit=101", "limit=1.5", "limit=1&limit=2"):
             with self.subTest(query=query):
-                response = client.get(
-                    f"/api/v1/plugin-settings?{query}",
-                    headers=AUTHORIZATION,
-                )
-                self.assertEqual(response.status_code, 422)
-                self.assertEqual(response.headers["cache-control"], "no-store")
+                response = client.get(f"{COLLECTION}?{query}", headers=AUTHORIZATION)
+                self._assert_rejected(response, 422)
         self.assertEqual(service.calls, [])
 
-        accepted = client.get(
-            "/api/v1/plugin-settings?limit=100",
-            headers=AUTHORIZATION,
-        )
+        accepted = client.get(f"{COLLECTION}?limit=100", headers=AUTHORIZATION)
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(service.calls, [("list", {"limit": 100})])
-
-    def test_authenticated_malformed_plugin_id_is_a_validation_rejection(self) -> None:
-        service = FakePluginSettingsService()
-        client = self._client(service)
-
-        for method in ("get", "put"):
-            with self.subTest(method=method):
-                if method == "get":
-                    response = client.get(
-                        "/api/v1/plugin-settings/invalid%24plugin",
-                        headers=AUTHORIZATION,
-                    )
-                else:
-                    response = client.put(
-                        "/api/v1/plugin-settings/invalid%24plugin",
-                        headers=AUTHORIZATION,
-                        content="private-sentinel-not-json",
-                    )
-                self.assertEqual(response.status_code, 422)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertNotIn("private-sentinel", response.text)
-        self.assertEqual(service.calls, [])
 
     def test_typed_rejections_map_to_bounded_statuses_without_exception_echo(self) -> None:
         cases = (
@@ -325,10 +262,12 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
             ("replace", PluginSettingsUnavailable("private-sentinel"), 503),
             ("list", PluginSettingsUnavailable("private-sentinel"), 503),
         )
+        service = FakePluginSettingsService()
+        client = self._client(service)
         for operation, error, expected_status in cases:
             with self.subTest(operation=operation, error=type(error).__name__):
-                service = FakePluginSettingsService(errors={operation: error})
-                client = self._client(service)
+                service.calls.clear()
+                service.errors = {operation: error}
                 if operation == "get":
                     response = client.get(PATH, headers=AUTHORIZATION)
                 elif operation == "list":
@@ -339,9 +278,8 @@ class HttpPluginSettingsRouteTests(unittest.TestCase):
                         headers=AUTHORIZATION,
                         json={"expected_revision": None, "settings": SETTINGS},
                     )
-                self.assertEqual(response.status_code, expected_status)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertNotIn("private-sentinel", response.text)
+                self._assert_rejected(response, expected_status)
+                self.assertEqual([name for name, _ in service.calls], [operation])
 
     def test_missing_verifier_and_service_are_no_store_unavailable_rejections(self) -> None:
         missing_verifier = self._client(None, verifier=None).get("/api/v1/plugin-settings")
@@ -557,10 +495,9 @@ class FakePluginSettingsService:
         self,
         *,
         snapshot: PluginSettingsProjection | None = None,
-        errors: dict[str, Exception] | None = None,
     ) -> None:
         self.snapshot = snapshot or plugin_settings_projection()
-        self.errors = errors or {}
+        self.errors: dict[str, Exception] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
     def list_plugin_settings(self, *, limit: int) -> PluginSettingsListProjection:
