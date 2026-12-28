@@ -61,49 +61,63 @@ MODEL_EMBEDDING_RESPONSE_ERROR_TYPE = "response_error"
 _SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 _SECRET_REF_NAMESPACES = frozenset(("os", "env", "dotenv", "local"))
 
-MODEL_EMBEDDING_STARTED_PAYLOAD_FIELDS = frozenset(
-    {
-        "schema_version",
-        "invocation_id",
-        "command_name",
-        "command_origin",
-        "caller_plugin_id",
-        "capability_name",
-        "selected_provider_id",
-        "selected_provider_plugin_id",
-        "selected_model_id",
-        "request_schema_id",
-        "response_schema_id",
-        "provider_class",
-        "data_egress_class",
-        "connection_type_id",
-        "contract_steward_plugin_id",
-        "contract_id",
-        "contract_digest",
-        "activated_manifest_digest",
-        "runtime_artifact_revision",
-        "binding_schema_id",
-        "binding_digest",
-        "vector_space_schema_id",
-        "vector_space_digest",
-        "authority_scope_schema_id",
-        "authority_scope_digest",
-        "payload_persisted",
-        "response_data_persisted",
-    }
+_IDENTITY_FIELDS = (
+    "caller_plugin_id",
+    "capability_name",
+    "selected_provider_id",
+    "selected_provider_plugin_id",
+    "selected_model_id",
+    "request_schema_id",
+    "response_schema_id",
+    "provider_class",
+    "data_egress_class",
+    "connection_type_id",
+    "contract_steward_plugin_id",
+    "contract_id",
+    "contract_digest",
+    "activated_manifest_digest",
+    "runtime_artifact_revision",
+    "binding_schema_id",
+    "binding_digest",
+    "vector_space_schema_id",
+    "vector_space_digest",
+    "authority_scope_schema_id",
+    "authority_scope_digest",
 )
-MODEL_EMBEDDING_TERMINAL_PAYLOAD_FIELDS = frozenset(
-    (MODEL_EMBEDDING_STARTED_PAYLOAD_FIELDS - {"command_name", "command_origin"})
-    | {
-        "terminal_state",
-        "terminal_reason",
-        "provider_error_type",
-        "provider_error_reason",
-        "response_error",
-        "usage_summary",
-        "provider_trace_summary",
-    }
+_PERSISTENCE_FIELDS = ("payload_persisted", "response_data_persisted")
+_OUTCOME_FIELDS = (
+    "terminal_state",
+    "terminal_reason",
+    "provider_error_type",
+    "provider_error_reason",
+    "response_error",
 )
+_DIGEST_FIELDS = (
+    "contract_digest",
+    "activated_manifest_digest",
+    "runtime_artifact_revision",
+    "binding_digest",
+    "vector_space_digest",
+    "authority_scope_digest",
+)
+
+_STARTED_ARGUMENTS = (
+    "invocation_id",
+    "command_name",
+    "command_origin",
+    *_IDENTITY_FIELDS,
+    *_PERSISTENCE_FIELDS,
+)
+_TERMINAL_ARGUMENTS = (
+    "invocation_id",
+    *_IDENTITY_FIELDS,
+    *_OUTCOME_FIELDS,
+    "usage_summary",
+    "provider_trace_summary",
+    *_PERSISTENCE_FIELDS,
+)
+MODEL_EMBEDDING_STARTED_PAYLOAD_FIELDS = frozenset(("schema_version", *_STARTED_ARGUMENTS))
+MODEL_EMBEDDING_TERMINAL_PAYLOAD_FIELDS = frozenset(("schema_version", *_TERMINAL_ARGUMENTS))
 
 _COMPLETED_TERMINAL_METADATA = (
     "completed",
@@ -199,47 +213,30 @@ def model_embedding_started_payload(
         "invocation_id": _required_text("invocation_id", invocation_id),
         "command_name": _required_text("command_name", command_name),
         "command_origin": _required_text("command_origin", command_origin),
-        "caller_plugin_id": _required_text("caller_plugin_id", caller_plugin_id),
-        "capability_name": _required_text("capability_name", capability_name),
-        "selected_provider_id": _required_text("selected_provider_id", selected_provider_id),
-        "selected_provider_plugin_id": _required_text(
-            "selected_provider_plugin_id",
-            selected_provider_plugin_id,
-        ),
-        "selected_model_id": _required_text("selected_model_id", selected_model_id),
-        "request_schema_id": _required_text("request_schema_id", request_schema_id),
-        "response_schema_id": _required_text("response_schema_id", response_schema_id),
-        "provider_class": _required_text("provider_class", provider_class),
-        "data_egress_class": _required_text("data_egress_class", data_egress_class),
-        "connection_type_id": _optional_text("connection_type_id", connection_type_id),
-        "contract_steward_plugin_id": _required_text(
-            "contract_steward_plugin_id",
-            contract_steward_plugin_id,
-        ),
-        "contract_id": _required_text("contract_id", contract_id),
-        "contract_digest": _required_text("contract_digest", contract_digest),
-        "activated_manifest_digest": _required_text(
-            "activated_manifest_digest",
-            activated_manifest_digest,
-        ),
-        "runtime_artifact_revision": _required_text(
-            "runtime_artifact_revision",
-            runtime_artifact_revision,
-        ),
-        "binding_schema_id": _required_text("binding_schema_id", binding_schema_id),
-        "binding_digest": _required_text("binding_digest", binding_digest),
-        "vector_space_schema_id": _required_text(
-            "vector_space_schema_id",
-            vector_space_schema_id,
-        ),
-        "vector_space_digest": _required_text("vector_space_digest", vector_space_digest),
-        "authority_scope_schema_id": _required_text(
-            "authority_scope_schema_id",
-            authority_scope_schema_id,
-        ),
-        "authority_scope_digest": _required_text(
-            "authority_scope_digest",
-            authority_scope_digest,
+        **_model_identity(
+            {
+                "caller_plugin_id": caller_plugin_id,
+                "capability_name": capability_name,
+                "selected_provider_id": selected_provider_id,
+                "selected_provider_plugin_id": selected_provider_plugin_id,
+                "selected_model_id": selected_model_id,
+                "request_schema_id": request_schema_id,
+                "response_schema_id": response_schema_id,
+                "provider_class": provider_class,
+                "data_egress_class": data_egress_class,
+                "connection_type_id": connection_type_id,
+                "contract_steward_plugin_id": contract_steward_plugin_id,
+                "contract_id": contract_id,
+                "contract_digest": contract_digest,
+                "activated_manifest_digest": activated_manifest_digest,
+                "runtime_artifact_revision": runtime_artifact_revision,
+                "binding_schema_id": binding_schema_id,
+                "binding_digest": binding_digest,
+                "vector_space_schema_id": vector_space_schema_id,
+                "vector_space_digest": vector_space_digest,
+                "authority_scope_schema_id": authority_scope_schema_id,
+                "authority_scope_digest": authority_scope_digest,
+            }
         ),
         "payload_persisted": False,
         "response_data_persisted": False,
@@ -300,44 +297,40 @@ def model_embedding_terminal_payload(
     _require_not_persisted("payload_persisted", payload_persisted)
     _require_not_persisted("response_data_persisted", response_data_persisted)
 
-    payload = _identity_payload(
-        invocation_id=invocation_id,
-        caller_plugin_id=caller_plugin_id,
-        capability_name=capability_name,
-        selected_provider_id=selected_provider_id,
-        selected_provider_plugin_id=selected_provider_plugin_id,
-        selected_model_id=selected_model_id,
-        request_schema_id=request_schema_id,
-        response_schema_id=response_schema_id,
-        provider_class=provider_class,
-        data_egress_class=data_egress_class,
-        connection_type_id=connection_type_id,
-        contract_steward_plugin_id=contract_steward_plugin_id,
-        contract_id=contract_id,
-        contract_digest=contract_digest,
-        activated_manifest_digest=activated_manifest_digest,
-        runtime_artifact_revision=runtime_artifact_revision,
-        binding_schema_id=binding_schema_id,
-        binding_digest=binding_digest,
-        vector_space_schema_id=vector_space_schema_id,
-        vector_space_digest=vector_space_digest,
-        authority_scope_schema_id=authority_scope_schema_id,
-        authority_scope_digest=authority_scope_digest,
-    )
-    payload["schema_version"] = MODEL_EMBEDDING_SCHEMA_VERSION
-    payload["payload_persisted"] = False
-    payload["response_data_persisted"] = False
-    payload.update(
-        {
-            "terminal_state": terminal_metadata[0],
-            "terminal_reason": terminal_metadata[1],
-            "provider_error_type": terminal_metadata[2],
-            "provider_error_reason": terminal_metadata[3],
-            "response_error": terminal_metadata[4],
-            "usage_summary": {},
-            "provider_trace_summary": {},
-        }
-    )
+    payload = {
+        "invocation_id": _required_text("invocation_id", invocation_id),
+        **_model_identity(
+            {
+                "caller_plugin_id": caller_plugin_id,
+                "capability_name": capability_name,
+                "selected_provider_id": selected_provider_id,
+                "selected_provider_plugin_id": selected_provider_plugin_id,
+                "selected_model_id": selected_model_id,
+                "request_schema_id": request_schema_id,
+                "response_schema_id": response_schema_id,
+                "provider_class": provider_class,
+                "data_egress_class": data_egress_class,
+                "connection_type_id": connection_type_id,
+                "contract_steward_plugin_id": contract_steward_plugin_id,
+                "contract_id": contract_id,
+                "contract_digest": contract_digest,
+                "activated_manifest_digest": activated_manifest_digest,
+                "runtime_artifact_revision": runtime_artifact_revision,
+                "binding_schema_id": binding_schema_id,
+                "binding_digest": binding_digest,
+                "vector_space_schema_id": vector_space_schema_id,
+                "vector_space_digest": vector_space_digest,
+                "authority_scope_schema_id": authority_scope_schema_id,
+                "authority_scope_digest": authority_scope_digest,
+            }
+        ),
+        "schema_version": MODEL_EMBEDDING_SCHEMA_VERSION,
+        "payload_persisted": False,
+        "response_data_persisted": False,
+        **dict(zip(_OUTCOME_FIELDS, terminal_metadata, strict=True)),
+        "usage_summary": {},
+        "provider_trace_summary": {},
+    }
     _validate_identity_invariants(payload)
     _validate_safe_metadata(payload)
     _validate_event_payload(payload)
@@ -351,34 +344,7 @@ def parse_model_embedding_started_payload(
     if frozenset(payload) != MODEL_EMBEDDING_STARTED_PAYLOAD_FIELDS:
         raise ModelEmbeddingInvocationValidationError("started payload fields do not match schema.")
     _require_schema_version(payload["schema_version"])
-    return model_embedding_started_payload(
-        invocation_id=payload["invocation_id"],
-        command_name=payload["command_name"],
-        command_origin=payload["command_origin"],
-        caller_plugin_id=payload["caller_plugin_id"],
-        capability_name=payload["capability_name"],
-        selected_provider_id=payload["selected_provider_id"],
-        selected_provider_plugin_id=payload["selected_provider_plugin_id"],
-        selected_model_id=payload["selected_model_id"],
-        request_schema_id=payload["request_schema_id"],
-        response_schema_id=payload["response_schema_id"],
-        provider_class=payload["provider_class"],
-        data_egress_class=payload["data_egress_class"],
-        connection_type_id=payload["connection_type_id"],
-        contract_steward_plugin_id=payload["contract_steward_plugin_id"],
-        contract_id=payload["contract_id"],
-        contract_digest=payload["contract_digest"],
-        activated_manifest_digest=payload["activated_manifest_digest"],
-        runtime_artifact_revision=payload["runtime_artifact_revision"],
-        binding_schema_id=payload["binding_schema_id"],
-        binding_digest=payload["binding_digest"],
-        vector_space_schema_id=payload["vector_space_schema_id"],
-        vector_space_digest=payload["vector_space_digest"],
-        authority_scope_schema_id=payload["authority_scope_schema_id"],
-        authority_scope_digest=payload["authority_scope_digest"],
-        payload_persisted=payload["payload_persisted"],
-        response_data_persisted=payload["response_data_persisted"],
-    )
+    return model_embedding_started_payload(**{key: payload[key] for key in _STARTED_ARGUMENTS})
 
 
 def parse_model_embedding_terminal_payload(
@@ -390,39 +356,7 @@ def parse_model_embedding_terminal_payload(
             "terminal payload fields do not match schema."
         )
     _require_schema_version(payload["schema_version"])
-    return model_embedding_terminal_payload(
-        invocation_id=payload["invocation_id"],
-        caller_plugin_id=payload["caller_plugin_id"],
-        capability_name=payload["capability_name"],
-        selected_provider_id=payload["selected_provider_id"],
-        selected_provider_plugin_id=payload["selected_provider_plugin_id"],
-        selected_model_id=payload["selected_model_id"],
-        request_schema_id=payload["request_schema_id"],
-        response_schema_id=payload["response_schema_id"],
-        provider_class=payload["provider_class"],
-        data_egress_class=payload["data_egress_class"],
-        connection_type_id=payload["connection_type_id"],
-        contract_steward_plugin_id=payload["contract_steward_plugin_id"],
-        contract_id=payload["contract_id"],
-        contract_digest=payload["contract_digest"],
-        activated_manifest_digest=payload["activated_manifest_digest"],
-        runtime_artifact_revision=payload["runtime_artifact_revision"],
-        binding_schema_id=payload["binding_schema_id"],
-        binding_digest=payload["binding_digest"],
-        vector_space_schema_id=payload["vector_space_schema_id"],
-        vector_space_digest=payload["vector_space_digest"],
-        authority_scope_schema_id=payload["authority_scope_schema_id"],
-        authority_scope_digest=payload["authority_scope_digest"],
-        terminal_state=payload["terminal_state"],
-        terminal_reason=payload["terminal_reason"],
-        provider_error_type=payload["provider_error_type"],
-        provider_error_reason=payload["provider_error_reason"],
-        response_error=payload["response_error"],
-        usage_summary=payload["usage_summary"],
-        provider_trace_summary=payload["provider_trace_summary"],
-        payload_persisted=payload["payload_persisted"],
-        response_data_persisted=payload["response_data_persisted"],
-    )
+    return model_embedding_terminal_payload(**{key: payload[key] for key in _TERMINAL_ARGUMENTS})
 
 
 def _validate_started_invariants(payload: Mapping[str, Any]) -> None:
@@ -458,14 +392,7 @@ def _validate_identity_invariants(payload: Mapping[str, Any]) -> None:
         )
     except CapabilityContractDeclarationValidationError as exc:
         raise ModelEmbeddingInvocationValidationError("contract identity is invalid.") from exc
-    for field_name in (
-        "contract_digest",
-        "activated_manifest_digest",
-        "runtime_artifact_revision",
-        "binding_digest",
-        "vector_space_digest",
-        "authority_scope_digest",
-    ):
+    for field_name in _DIGEST_FIELDS:
         _require_sha256_digest(field_name, payload[field_name])
     try:
         authority_scope = ModelEmbeddingAuthorityScope.from_parts(
@@ -487,64 +414,12 @@ def _validate_identity_invariants(payload: Mapping[str, Any]) -> None:
         )
 
 
-def _identity_payload(
-    *,
-    invocation_id: str,
-    caller_plugin_id: str,
-    capability_name: str,
-    selected_provider_id: str,
-    selected_provider_plugin_id: str,
-    selected_model_id: str,
-    request_schema_id: str,
-    response_schema_id: str,
-    provider_class: str,
-    data_egress_class: str,
-    connection_type_id: str | None,
-    contract_steward_plugin_id: str,
-    contract_id: str,
-    contract_digest: str,
-    activated_manifest_digest: str,
-    runtime_artifact_revision: str,
-    binding_schema_id: str,
-    binding_digest: str,
-    vector_space_schema_id: str,
-    vector_space_digest: str,
-    authority_scope_schema_id: str,
-    authority_scope_digest: str,
-) -> dict[str, Any]:
+def _model_identity(fields: Mapping[str, str | None]) -> dict[str, str | None]:
     return {
-        "invocation_id": _required_text("invocation_id", invocation_id),
-        "caller_plugin_id": _required_text("caller_plugin_id", caller_plugin_id),
-        "capability_name": _required_text("capability_name", capability_name),
-        "selected_provider_id": _required_text("selected_provider_id", selected_provider_id),
-        "selected_provider_plugin_id": _required_text(
-            "selected_provider_plugin_id", selected_provider_plugin_id
-        ),
-        "selected_model_id": _required_text("selected_model_id", selected_model_id),
-        "request_schema_id": _required_text("request_schema_id", request_schema_id),
-        "response_schema_id": _required_text("response_schema_id", response_schema_id),
-        "provider_class": _required_text("provider_class", provider_class),
-        "data_egress_class": _required_text("data_egress_class", data_egress_class),
-        "connection_type_id": _optional_text("connection_type_id", connection_type_id),
-        "contract_steward_plugin_id": _required_text(
-            "contract_steward_plugin_id", contract_steward_plugin_id
-        ),
-        "contract_id": _required_text("contract_id", contract_id),
-        "contract_digest": _required_text("contract_digest", contract_digest),
-        "activated_manifest_digest": _required_text(
-            "activated_manifest_digest", activated_manifest_digest
-        ),
-        "runtime_artifact_revision": _required_text(
-            "runtime_artifact_revision", runtime_artifact_revision
-        ),
-        "binding_schema_id": _required_text("binding_schema_id", binding_schema_id),
-        "binding_digest": _required_text("binding_digest", binding_digest),
-        "vector_space_schema_id": _required_text("vector_space_schema_id", vector_space_schema_id),
-        "vector_space_digest": _required_text("vector_space_digest", vector_space_digest),
-        "authority_scope_schema_id": _required_text(
-            "authority_scope_schema_id", authority_scope_schema_id
-        ),
-        "authority_scope_digest": _required_text("authority_scope_digest", authority_scope_digest),
+        name: _optional_text(name, fields[name])
+        if name == "connection_type_id"
+        else _required_text(name, fields[name])
+        for name in _IDENTITY_FIELDS
     }
 
 
@@ -654,26 +529,15 @@ def model_multimodal_projection_fact_payload(*, terminal: bool = False, **metada
     }
     if any(metadata[key] != actual for key, actual in identities.items()):
         raise ModelEmbeddingInvocationValidationError("multimodal fact identity is invalid")
-    scalar_fields = MODEL_EMBEDDING_STARTED_PAYLOAD_FIELDS - {
-        "schema_version",
-        "payload_persisted",
-        "response_data_persisted",
-        "command_name",
-        "command_origin",
+    payload = {
+        "invocation_id": _required_text("invocation_id", metadata["invocation_id"]),
+        **_model_identity(metadata),
+        "schema_version": MODEL_EMBEDDING_SCHEMA_VERSION,
     }
-    payload = _identity_payload(**{key: metadata[key] for key in scalar_fields})
-    payload["schema_version"] = MODEL_EMBEDDING_SCHEMA_VERSION
-    for key in ("payload_persisted", "response_data_persisted"):
+    for key in _PERSISTENCE_FIELDS:
         _require_not_persisted(key, metadata[key])
         payload[key] = False
-    for key in (
-        "contract_digest",
-        "activated_manifest_digest",
-        "runtime_artifact_revision",
-        "binding_digest",
-        "vector_space_digest",
-        "authority_scope_digest",
-    ):
+    for key in _DIGEST_FIELDS:
         _require_sha256_digest(key, payload[key])
     scope = ModelMultimodalProjectionAuthorityScope(
         {
@@ -701,16 +565,9 @@ def model_multimodal_projection_fact_payload(*, terminal: bool = False, **metada
     if scope.digest != payload["authority_scope_digest"]:
         raise ModelEmbeddingInvocationValidationError("multimodal authority identity is invalid")
     if terminal:
-        keys = (
-            "terminal_state",
-            "terminal_reason",
-            "provider_error_type",
-            "provider_error_reason",
-            "response_error",
-        )
-        if tuple(metadata[key] for key in keys) not in MODEL_EMBEDDING_TERMINAL_METADATA:
+        if tuple(metadata[key] for key in _OUTCOME_FIELDS) not in MODEL_EMBEDDING_TERMINAL_METADATA:
             raise ModelEmbeddingInvocationValidationError("multimodal terminal metadata is invalid")
-        payload.update({key: metadata[key] for key in keys})
+        payload.update({key: metadata[key] for key in _OUTCOME_FIELDS})
         for key in ("usage_summary", "provider_trace_summary"):
             _require_empty_summary(key, metadata[key])
             payload[key] = {}
