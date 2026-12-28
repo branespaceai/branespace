@@ -296,136 +296,73 @@ def run_conversations_list(args: argparse.Namespace, *, command) -> int:
     return 0
 
 
-def run_conversations_inspect(args: argparse.Namespace, *, command) -> int:
+def _inspect(args: argparse.Namespace, command, present, *fields: str) -> int:
     try:
-        result = command(
-            home=args.home,
-            conversation_id=args.conversation_id,
-        )
+        result = command(home=args.home, **{name: getattr(args, name) for name in fields})
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
-    print_conversation_inspect_result(result)
+    present(result)
     return 0
+
+
+def run_conversations_inspect(args: argparse.Namespace, *, command) -> int:
+    return _inspect(args, command, print_conversation_inspect_result, "conversation_id")
 
 
 def run_conversations_message_inspect(args: argparse.Namespace, *, command) -> int:
-    try:
-        result = command(
-            home=args.home,
-            message_id=args.message_id,
-            include_content=args.include_content,
-        )
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_message_inspect_result(result)
-    return 0
+    return _inspect(args, command, print_message_inspect_result, "message_id", "include_content")
 
 
 def run_conversations_provenance_message(args: argparse.Namespace, *, command) -> int:
-    try:
-        result = command(
-            home=args.home,
-            message_id=args.message_id,
-        )
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_message_model_provenance_result(result)
-    return 0
+    return _inspect(args, command, print_message_model_provenance_result, "message_id")
 
 
 def run_conversations_provenance_invocation(args: argparse.Namespace, *, command) -> int:
-    try:
-        result = command(
-            home=args.home,
-            terminal_event_id=args.terminal_event_id,
-        )
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_model_invocation_message_links_result(result)
-    return 0
+    return _inspect(args, command, print_model_invocation_message_links_result, "terminal_event_id")
 
 
 def run_conversations_provenance_capability_result_message(
     args: argparse.Namespace, *, command
 ) -> int:
-    try:
-        result = command(
-            home=args.home,
-            message_id=args.message_id,
-        )
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_message_capability_result_provenance_result(result)
-    return 0
+    return _inspect(args, command, print_message_capability_result_provenance_result, "message_id")
 
 
 def run_conversations_provenance_capability_invocation(args: argparse.Namespace, *, command) -> int:
-    try:
-        result = command(
-            home=args.home,
-            trace_event_id=args.trace_event_id,
-        )
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_capability_invocation_message_links_result(result)
-    return 0
+    return _inspect(
+        args, command, print_capability_invocation_message_links_result, "trace_event_id"
+    )
 
 
 def run_conversations_causality_model_request(args: argparse.Namespace, *, command) -> int:
-    try:
-        result = command(
-            home=args.home,
-            model_invocation_event_id=args.model_invocation_event_id,
-        )
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_model_invocation_capability_request_links_result(result)
-    return 0
+    return _inspect(
+        args,
+        command,
+        print_model_invocation_capability_request_links_result,
+        "model_invocation_event_id",
+    )
 
 
 def run_conversations_causality_capability_request(args: argparse.Namespace, *, command) -> int:
-    try:
-        result = command(
-            home=args.home,
-            capability_invocation_trace_event_id=args.capability_invocation_trace_event_id,
-        )
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_capability_invocation_model_request_links_result(result)
-    return 0
+    return _inspect(
+        args,
+        command,
+        print_capability_invocation_model_request_links_result,
+        "capability_invocation_trace_event_id",
+    )
 
 
 def run_conversations_turn_step_inspect(args: argparse.Namespace, *, command) -> int:
-    try:
-        result = command(
-            home=args.home,
-            model_invocation_event_id=args.model_invocation_event_id,
-            capability_invocation_trace_event_id=args.capability_invocation_trace_event_id,
-            capability_result_message_id=args.capability_result_message_id,
-            follow_up_model_invocation_event_id=args.follow_up_model_invocation_event_id,
-        )
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_turn_step_chain_inspect_result(result)
-    return 0
+    return _inspect(
+        args,
+        command,
+        print_turn_step_chain_inspect_result,
+        "model_invocation_event_id",
+        "capability_invocation_trace_event_id",
+        "capability_result_message_id",
+        "follow_up_model_invocation_event_id",
+    )
 
 
 def conversation_text_from_args(args: argparse.Namespace) -> str:
