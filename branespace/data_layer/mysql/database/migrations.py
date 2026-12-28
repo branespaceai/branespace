@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 from hashlib import sha256
 
 from branespace.data_layer.common.native_files import resources
+from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES
 from branespace.data_layer.mysql.database.statements import execute, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.storage import (
@@ -81,6 +82,7 @@ _SOURCES = (
     "commands/0065_start_single_move",
     "commands/0066_oauth_resource_projection",
     "commands/0067_model_move_completion",
+    "commands/0068_personal_turn_collation",
 )
 
 # The same migration inventory governs recovery inspection and runtime grants.
@@ -317,8 +319,27 @@ class MySQLRecoverySource:
         )
 
 
-# Exact release-owned declarations; a prefix alone never authorizes recovery.
-APPROVED_RECOVERY_SOURCES: tuple[MySQLRecoverySource, ...] = ()
+# Same table inventory as Hotfix 6. Only the procedure definition changes.
+TURN_COLLATION_MIGRATIONS = (
+    CoreStorageMigration(
+        "0068.0001",
+        "commands/0068_personal_turn_collation",
+        "f57444f21f059976c061facba2ee3e9918a04826641dc0de048f66923436d6a7",
+    ),
+    CoreStorageMigration(
+        "0068.0002",
+        "commands/0068_personal_turn_collation",
+        "d8fd75b87aa6d67b3e4b56dd6a3c4561c89f99404a13e13b3036248108428bf9",
+    ),
+)
+APPROVED_RECOVERY_SOURCES = (
+    MySQLRecoverySource(
+        "1eb0bfaaa1faf7b756ede0c67de3ccba5766433d3544c2297f16bdfc0e719fa5",
+        "6d3ebf58e343be2f9ad21562bd022149f373b175be959fa1d7abf31f0900dc80",
+        tuple(sorted(_SUBSTRATE_TABLES)),
+        TURN_COLLATION_MIGRATIONS,
+    ),
+)
 
 
 @dataclass(frozen=True, slots=True)

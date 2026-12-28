@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from branespace.data_layer.mysql.database.catalog import require_catalog
 from branespace.data_layer.mysql.database.connection import open_connection
 from branespace.data_layer.mysql.database.migrations import (
+    TURN_COLLATION_MIGRATIONS,
     forward_recovery_catalog,
     load_migrations,
     require_migration_history,
@@ -38,7 +39,7 @@ from branespace.kernel.ports.infrastructure.maintenance import (
 
 # Only explicitly reviewed, exact native migration identities belong here.
 # An undeclared future migration requires recovery review before a normal update.
-APPROVED_NORMAL_UPDATE_MIGRATIONS: tuple[CoreStorageMigration, ...] = ()
+APPROVED_NORMAL_UPDATE_MIGRATIONS = TURN_COLLATION_MIGRATIONS
 
 
 def _require_personal_namespace(connection):

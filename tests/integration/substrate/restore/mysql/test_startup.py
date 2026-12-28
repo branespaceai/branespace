@@ -42,6 +42,61 @@ class MySQLFreshStartupTests(unittest.TestCase):
         with provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.history.current().identity, self.identity)
 
+    def test_turn_repair_preserves_the_prior_catalog_and_runtime_call(self):
+        from branespace.data_layer.mysql.database import catalog, migrations, schema
+        from branespace.data_layer.mysql.database.connection import open_connection
+        from branespace.data_layer.mysql.database.statements import row
+        from branespace.data_layer.mysql.runtime.personal import MySQLPersonalCoreStorageBootstrap
+
+        plan = migrations.forward_recovery_catalog(
+            "1eb0bfaaa1faf7b756ede0c67de3ccba5766433d3544c2297f16bdfc0e719fa5"
+        )
+        bootstrap = MySQLPersonalCoreStorageBootstrap(self.operator, self.runtime)
+        with (
+            patch.object(migrations, "load_migrations", return_value=plan.source),
+            patch.object(schema, "load_migrations", return_value=plan.source),
+        ):
+            bootstrap.initialize(self.identity)
+        with open_connection(self.operator) as connection:
+            catalog.require_catalog(
+                connection,
+                runtime=self.runtime,
+                migrations=plan.source,
+                expected_profile=plan.declaration.catalog_profile,
+            )
+        before = CoreStorageRevision(self.identity, 1, "2" * 64, self.identity.bootstrap_digest)
+        after = CoreStorageRevision(self.identity, 2, "3" * 64, "4" * 64)
+        scope = bootstrap.inspect_maintenance(before, after)
+        scope.require_compatible_forward()
+        self.assertEqual(scope.pending, plan.declaration.transformations)
+        self.assertEqual(bootstrap.maintain(before, after, scope.migration_digest), 2)
+        bootstrap.require_revision(after)
+        with open_connection(self.operator) as connection:
+            catalog.require_catalog(connection, runtime=self.runtime)
+        # DROP removes routine-specific grants. Exercise the replacement as the runtime.
+        event_id = str(uuid4())
+        with open_connection(self.runtime) as connection:
+            connection.begin()
+            try:
+                result = row(
+                    connection,
+                    "CALL core_transition_personal_turn(%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        event_id,
+                        "test.stale",
+                        "test",
+                        "test",
+                        json.dumps({"turn_id": str(uuid4()), "previous_revision": 1}),
+                        str(uuid4()),
+                        "running",
+                        json.dumps({"state": "completed"}),
+                    ),
+                )
+                self.assertEqual(result, {"affected": 0})
+            finally:
+                connection.rollback()
+            self.assertIsNone(row(connection, "SELECT id FROM events WHERE id=%s", (event_id,)))
+
     def test_interrupted_ddl_requires_explicit_exact_repair_before_resume(self):
         from branespace.data_layer.mysql.database import migrations
         from branespace.data_layer.mysql.database.connection import open_connection
