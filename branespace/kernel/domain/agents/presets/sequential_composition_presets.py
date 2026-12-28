@@ -126,56 +126,7 @@ class SequentialAgentRunCompositionPresetDocument:
     computer_resource_reference: str
 
     def __post_init__(self) -> None:
-        validate_compaction_selection(
-            self.compaction_provider_id, self.compaction_provider_plugin_id
-        )
-        object.__setattr__(
-            self,
-            "display_name",
-            _bounded_text("display_name", self.display_name, MAX_DISPLAY_NAME_BYTES),
-        )
-        for field_name in (
-            "agent_provider_id",
-            "agent_provider_plugin_id",
-            "model_provider_id",
-            "model_provider_plugin_id",
-            "model_id",
-        ):
-            object.__setattr__(
-                self,
-                field_name,
-                _bounded_text(field_name, getattr(self, field_name), MAX_SELECTION_BYTES),
-            )
-        try:
-            memory_mode = SequentialAgentRunMemoryMode(self.memory_mode)
-        except (TypeError, ValueError) as exc:
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "memory_mode is invalid."
-            ) from exc
-        object.__setattr__(self, "memory_mode", memory_mode)
-        memory_fields = (
-            "memory_plugin_id",
-            "memory_recall_provider_id",
-            "memory_observe_provider_id",
-            "memory_scope_id",
-        )
-        if memory_mode is SequentialAgentRunMemoryMode.DISABLED:
-            if any(getattr(self, field_name) is not None for field_name in memory_fields):
-                raise SequentialAgentRunCompositionPresetValidationError(
-                    "disabled Memory requires every Memory selection to be null."
-                )
-        else:
-            for field_name in memory_fields:
-                value = getattr(self, field_name)
-                if value is None:
-                    raise SequentialAgentRunCompositionPresetValidationError(
-                        "bound Memory requires every Memory selection."
-                    )
-                object.__setattr__(
-                    self,
-                    field_name,
-                    _bounded_text(field_name, value, MAX_SELECTION_BYTES),
-                )
+        _validate_profile_selections(self)
         object.__setattr__(
             self,
             "computer_resource_reference",
@@ -197,24 +148,7 @@ class SequentialAgentRunCompositionPresetDocumentV2(SequentialAgentRunCompositio
 
     def __post_init__(self) -> None:
         SequentialAgentRunCompositionPresetDocument.__post_init__(self)
-        _validate_optional_provider_selection(
-            self,
-            role="image generation",
-            field_names=(
-                "image_generation_provider_id",
-                "image_generation_provider_plugin_id",
-                "image_generation_model_id",
-            ),
-        )
-        _validate_optional_provider_selection(
-            self,
-            role="web search",
-            field_names=(
-                "web_search_provider_id",
-                "web_search_provider_plugin_id",
-                "web_search_model_id",
-            ),
-        )
+        _validate_optional_providers(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,56 +193,7 @@ class SequentialAgentRunCompositionPresetDocumentV5:
     web_search_model_id: str | None
 
     def __post_init__(self) -> None:
-        validate_compaction_selection(
-            self.compaction_provider_id, self.compaction_provider_plugin_id
-        )
-        object.__setattr__(
-            self,
-            "display_name",
-            _bounded_text("display_name", self.display_name, MAX_DISPLAY_NAME_BYTES),
-        )
-        for field_name in (
-            "agent_provider_id",
-            "agent_provider_plugin_id",
-            "model_provider_id",
-            "model_provider_plugin_id",
-            "model_id",
-        ):
-            object.__setattr__(
-                self,
-                field_name,
-                _bounded_text(field_name, getattr(self, field_name), MAX_SELECTION_BYTES),
-            )
-        try:
-            memory_mode = SequentialAgentRunMemoryMode(self.memory_mode)
-        except (TypeError, ValueError) as exc:
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "memory_mode is invalid."
-            ) from exc
-        object.__setattr__(self, "memory_mode", memory_mode)
-        memory_fields = (
-            "memory_plugin_id",
-            "memory_recall_provider_id",
-            "memory_observe_provider_id",
-            "memory_scope_id",
-        )
-        if memory_mode is SequentialAgentRunMemoryMode.DISABLED:
-            if any(getattr(self, field_name) is not None for field_name in memory_fields):
-                raise SequentialAgentRunCompositionPresetValidationError(
-                    "disabled Memory requires every Memory selection to be null."
-                )
-        else:
-            for field_name in memory_fields:
-                value = getattr(self, field_name)
-                if value is None:
-                    raise SequentialAgentRunCompositionPresetValidationError(
-                        "bound Memory requires every Memory selection."
-                    )
-                object.__setattr__(
-                    self,
-                    field_name,
-                    _bounded_text(field_name, value, MAX_SELECTION_BYTES),
-                )
+        _validate_profile_selections(self)
         try:
             selection_id = revalidate_computer_selection_id(self.computer_selection_id)
         except ValueError as exc:
@@ -316,24 +201,7 @@ class SequentialAgentRunCompositionPresetDocumentV5:
                 "computer_selection_id is invalid."
             ) from exc
         object.__setattr__(self, "computer_selection_id", selection_id)
-        _validate_optional_provider_selection(
-            self,
-            role="image generation",
-            field_names=(
-                "image_generation_provider_id",
-                "image_generation_provider_plugin_id",
-                "image_generation_model_id",
-            ),
-        )
-        _validate_optional_provider_selection(
-            self,
-            role="web search",
-            field_names=(
-                "web_search_provider_id",
-                "web_search_provider_plugin_id",
-                "web_search_model_id",
-            ),
-        )
+        _validate_optional_providers(self)
 
 
 @dataclass(frozen=True, slots=True)
@@ -792,28 +660,88 @@ def _bounded_text(field_name: str, value: Any, maximum_bytes: int) -> str:
     return value
 
 
-def _validate_optional_provider_selection(
-    document: SequentialAgentRunCompositionPresetDocumentV2
-    | SequentialAgentRunCompositionPresetDocumentV3
-    | SequentialAgentRunCompositionPresetDocumentV4
-    | SequentialAgentRunCompositionPresetDocumentV5,
-    *,
-    role: str,
-    field_names: tuple[str, str, str],
-) -> None:
-    values = tuple(getattr(document, field_name) for field_name in field_names)
-    if all(value is None for value in values):
-        return
-    if any(value is None for value in values):
-        raise SequentialAgentRunCompositionPresetValidationError(
-            f"{role} provider selection must be entirely null or entirely selected."
-        )
-    for field_name, value in zip(field_names, values, strict=True):
+def _validate_profile_selections(document: SequentialAgentRunCompositionPresetAnyDocument) -> None:
+    validate_compaction_selection(
+        document.compaction_provider_id, document.compaction_provider_plugin_id
+    )
+    object.__setattr__(
+        document,
+        "display_name",
+        _bounded_text("display_name", document.display_name, MAX_DISPLAY_NAME_BYTES),
+    )
+    for field_name in (
+        "agent_provider_id",
+        "agent_provider_plugin_id",
+        "model_provider_id",
+        "model_provider_plugin_id",
+        "model_id",
+    ):
         object.__setattr__(
             document,
             field_name,
-            _bounded_text(field_name, value, MAX_SELECTION_BYTES),
+            _bounded_text(field_name, getattr(document, field_name), MAX_SELECTION_BYTES),
         )
+    try:
+        memory_mode = SequentialAgentRunMemoryMode(document.memory_mode)
+    except (TypeError, ValueError) as exc:
+        raise SequentialAgentRunCompositionPresetValidationError("memory_mode is invalid.") from exc
+    object.__setattr__(document, "memory_mode", memory_mode)
+    memory_fields = (
+        "memory_plugin_id",
+        "memory_recall_provider_id",
+        "memory_observe_provider_id",
+        "memory_scope_id",
+    )
+    if memory_mode is SequentialAgentRunMemoryMode.DISABLED:
+        if any(getattr(document, field_name) is not None for field_name in memory_fields):
+            raise SequentialAgentRunCompositionPresetValidationError(
+                "disabled Memory requires every Memory selection to be null."
+            )
+    else:
+        for field_name in memory_fields:
+            value = getattr(document, field_name)
+            if value is None:
+                raise SequentialAgentRunCompositionPresetValidationError(
+                    "bound Memory requires every Memory selection."
+                )
+            object.__setattr__(
+                document,
+                field_name,
+                _bounded_text(field_name, value, MAX_SELECTION_BYTES),
+            )
+
+
+def _validate_optional_providers(
+    document: SequentialAgentRunCompositionPresetDocumentV2
+    | SequentialAgentRunCompositionPresetDocumentV5,
+) -> None:
+    for role, field_names in (
+        (
+            "image generation",
+            (
+                "image_generation_provider_id",
+                "image_generation_provider_plugin_id",
+                "image_generation_model_id",
+            ),
+        ),
+        (
+            "web search",
+            ("web_search_provider_id", "web_search_provider_plugin_id", "web_search_model_id"),
+        ),
+    ):
+        values = tuple(getattr(document, field_name) for field_name in field_names)
+        if all(value is None for value in values):
+            continue
+        if any(value is None for value in values):
+            raise SequentialAgentRunCompositionPresetValidationError(
+                f"{role} provider selection must be entirely null or entirely selected."
+            )
+        for field_name, value in zip(field_names, values, strict=True):
+            object.__setattr__(
+                document,
+                field_name,
+                _bounded_text(field_name, value, MAX_SELECTION_BYTES),
+            )
 
 
 def _canonical_uuid(field_name: str, value: Any) -> str:
