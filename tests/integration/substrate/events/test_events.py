@@ -531,31 +531,45 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(events, (event,))
 
-    def test_invalid_payload_is_rejected_without_writing_event(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with _event_store(tmpdir) as repository:
-                with self.assertRaises(EventValidationError):
-                    _append_test_event(repository, "bad.payload", {"not_json": object()})
+    def test_invalid_events_leave_the_ledger_empty_and_usable(self) -> None:
+        cases = (
+            ("non-JSON", "bad.payload", "test", "system", {"not_json": object()}),
+            ("raw key", "secret.payload", "test", "system", {"api_key": "sk-raw-secret"}),
+            ("nested token", "secret.payload", "test", "system", {"auth": {"token": "raw-token"}}),
+            (
+                "empty reference",
+                "secret.payload",
+                "test",
+                "system",
+                {"auth": {"api_key": {"secret_ref": "local:"}}},
+            ),
+            ("integer key", "bad.payload", "test", "system", {1: "integer key"}),
+            ("nested integer key", "bad.payload", "test", "system", {"nested": {1: "integer key"}}),
+            ("empty actor", "kernel.started", "test", "", {}),
+            ("padded actor", "kernel.started", "test", " user ", {}),
+            ("integer actor", "kernel.started", "test", 42, {}),
+            ("empty type", "", "test", "system", {}),
+            ("padded type", " kernel.started ", "test", "system", {}),
+            ("empty source", "kernel.started", "", "system", {}),
+            ("padded source", "kernel.started", " test ", "system", {}),
+        )
+        with tempfile.TemporaryDirectory() as tmpdir, _event_store(tmpdir) as repository:
+            for label, event_type, source, actor_id, payload in cases:
+                with self.subTest(case=label):
+                    with self.assertRaises(EventValidationError):
+                        repository.append(
+                            event_type=event_type,
+                            actor_id=actor_id,  # type: ignore[arg-type]
+                            source=source,
+                            payload=payload,
+                        )
+                    self.assertEqual(repository.list_events(), ())
 
-                events = repository.list_events()
-
-            self.assertEqual(events, ())
-
-    def test_raw_secret_payload_is_rejected_without_writing_event(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with _event_store(tmpdir) as repository:
-                invalid_payloads = (
-                    {"api_key": "sk-raw-secret"},
-                    {"auth": {"token": "raw-token"}},
-                    {"auth": {"api_key": {"secret_ref": "local:"}}},
-                )
-                for payload in invalid_payloads:
-                    with self.subTest(payload=payload), self.assertRaises(EventValidationError):
-                        _append_test_event(repository, "secret.payload", payload)
-
-                events = repository.list_events()
-
-            self.assertEqual(events, ())
+            system_event = _append_test_event(repository, "kernel.started", {})
+            anonymous_event = _append_test_event(repository, "kernel.started", {}, actor_id=None)
+            self.assertEqual(system_event.actor_id, "system")
+            self.assertIsNone(anonymous_event.actor_id)
+            self.assertEqual(repository.list_events(), (system_event, anonymous_event))
 
     def test_secret_reference_payload_is_allowed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -568,48 +582,6 @@ class EventRepositoryTests(unittest.TestCase):
 
             self.assertEqual(event.payload, {"api_key": {"secret_ref": "local:openai-api-key"}})
 
-    def test_non_string_payload_keys_are_rejected_without_writing_event(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with _event_store(tmpdir) as repository:
-                for payload in ({1: "integer key"}, {"nested": {1: "integer key"}}):
-                    with self.subTest(payload=payload), self.assertRaises(EventValidationError):
-                        _append_test_event(repository, "bad.payload", payload)
-
-                events = repository.list_events()
-
-            self.assertEqual(events, ())
-
-    def test_actor_id_must_be_none_or_non_padded_non_empty_string(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with _event_store(tmpdir) as repository:
-                for actor_id in ("", " user ", 42):
-                    with self.subTest(actor_id=actor_id), self.assertRaises(EventValidationError):
-                        repository.append(
-                            event_type="kernel.started",
-                            actor_id=actor_id,  # type: ignore[arg-type]
-                            source="test",
-                            payload={},
-                        )
-
-                system_event = repository.append(
-                    event_type="kernel.started",
-                    actor_id="system",
-                    source="test",
-                    payload={},
-                )
-                anonymous_event = repository.append(
-                    event_type="kernel.started",
-                    actor_id=None,
-                    source="test",
-                    payload={},
-                )
-
-                events = repository.list_events()
-
-            self.assertEqual(system_event.actor_id, "system")
-            self.assertIsNone(anonymous_event.actor_id)
-            self.assertEqual(events, (system_event, anonymous_event))
-
     def test_actor_id_shape_is_enforced_at_database_boundary(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmpdir,
@@ -621,28 +593,6 @@ class EventRepositoryTests(unittest.TestCase):
                         INSERT_EVENT,
                         (f"event-{actor_id!r}", "kernel.started", actor_id, "test", "{}"),
                     )
-
-    def test_event_type_and_source_are_required(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with _event_store(tmpdir) as repository:
-                cases = (
-                    {"event_type": "", "source": "test"},
-                    {"event_type": " kernel.started ", "source": "test"},
-                    {"event_type": "kernel.started", "source": ""},
-                    {"event_type": "kernel.started", "source": " test "},
-                )
-                for case in cases:
-                    with self.subTest(case=case), self.assertRaises(EventValidationError):
-                        repository.append(
-                            event_type=case["event_type"],
-                            actor_id="system",
-                            source=case["source"],
-                            payload={},
-                        )
-
-                events = repository.list_events()
-
-            self.assertEqual(events, ())
 
 
 def initialized_database_path(tmpdir: str, *, directory: str = ".branespace") -> Path:
