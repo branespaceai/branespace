@@ -6,7 +6,11 @@ from functools import partial
 from itertools import groupby
 from threading import get_ident
 
-from branespace.data_layer.common.agent_custody.inputs import handoff, personal_facts
+from branespace.data_layer.common.agent_custody.inputs import (
+    handoff,
+    personal_facts,
+    personal_queue,
+)
 from branespace.data_layer.common.agent_custody.inputs.intake_candidates import (
     candidate_inputs as worker_candidates,
 )
@@ -14,7 +18,6 @@ from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
     PersonalInputReceiptReads,
     checked_route,
-    next_control,
     read_scalar_input,
     route_receipt,
     validated_control,
@@ -25,14 +28,6 @@ from branespace.data_layer.common.agent_custody.inputs.personal_reads import (
 from branespace.data_layer.common.agent_custody.inputs.recovery_lookup import (
     locator as recovery_locator,
 )
-from branespace.data_layer.common.agent_custody.inputs.transitions import (
-    acknowledge_state,
-    prepare_state_write,
-    write_state,
-)
-from branespace.data_layer.common.transactions import operation_fragment
-from branespace.data_layer.common.transactions.observations import prompt_domain_command
-from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.sqlserver.agents.conversations.metadata import (
     SQLServerConversationMetadataStore,
 )
@@ -66,21 +61,13 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_EVENT,
-    INPUT_SOURCE,
-    MAX_PENDING_INPUTS,
-    PendingInput,
     PendingInputConflict,
-    require_pending_input_content,
-    require_personal_input_change,
     require_personal_input_facts,
 )
-from branespace.kernel.domain.agents.sessions.personal_turns import require_local_scope
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 from branespace.kernel.domain.governance.identity import RESOURCE_OWNERSHIP_RELATION_TYPE
 from branespace.kernel.domain.substrate.branes import RELATION_CREATED_EVENT_TYPE
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.values.primitives import require_digest
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
@@ -166,52 +153,19 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
         return bound
 
     def _require(self):
-        self._transactions.require_readable(self._connection)
-        if self._readonly:
-            if not self._reader_active or self._reader_thread != get_ident():
-                raise TransactionScopeError("Personal queue reader requires its active snapshot.")
-        else:
-            self._transactions.require_active_for_connection(
-                self._scope, connection=self._connection
-            )
-            self._transactions.require_writable(self._connection)
-        handoff.require_participants(self)
-        if self._operation_admission is not None:
-            return self._operation_admission[0]
-        require_local_scope(self._identities.read(), self._principal_scope)
-        current = self._history.require_current(self._expected_history, scope=self._scope)
-        if current.history_id != current.identity.history_id:
-            raise PendingInputConflict("Personal queue requires initial Core history.")
-        return current
+        return personal_queue.require_current(self)
 
     _owner = handoff._owner
 
     def _deleted(self, session_id, principal_scope=None):
-        self._require()
-        principal_scope = self._principal_scope if principal_scope is None else principal_scope
-        key = (session_id, principal_scope)
-        cache = {} if self._operation_admission is None else self._operation_admission[2]
-        if key in cache:
-            return cache[key]
-        deletion = self._deletions.get_owned(session_id, principal_scope)
-        if deletion is None:
-            cache[key] = False
-            return False
-        event = self._events.get_event(deletion.deletion_event_id)
-        _, latest = self._history_pair(INPUT_EVENT, "session_id", session_id)
-        row = native_row(
-            self._connection,
-            "SELECT TOP (1) input_id FROM conversation_pending_inputs WHERE session_id = %(1)s ",
-            (session_id,),
-        )
-        if (
-            row is not None
-            or self._branes.get_brane(session_id) is not None
-            or (latest is not None and latest.sequence >= event.sequence)
-        ):
-            raise PendingInputConflict("Deleted personal queue graph cannot reappear.")
-        cache[key] = True
-        return True
+        def pending_input():
+            return native_row(
+                self._connection,
+                "SELECT TOP (1) input_id FROM conversation_pending_inputs WHERE session_id = %(1)s ",
+                (session_id,),
+            )
+
+        return personal_queue.deleted(self, session_id, principal_scope, pending_input)
 
     @contextmanager
     def _atomic(self):
@@ -262,22 +216,8 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
             (input_id,),
         )
         checked = read_scalar_input(self, input_id, row)
-        if checked is None:
-            return None
-        record, first, latest = checked
-        self._history.require_fact_history(
-            self._require().history_id,
-            first.sequence,
-            last_sequence=latest.sequence,
-            scope=self._scope,
-        )
-        self._require_relation(input_id, "conversation", record.session_id, first.id)
-        for key, value, role in (
-            ("command_object_id", record.command_object_id, "content"),
-            ("turn_id", record.turn_id, "turn"),
-        ):
-            if value is None:
-                continue
+
+        def relation_source(key, value):
             source_row = native_row(
                 self._connection,
                 (
@@ -289,16 +229,9 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
                 ),
                 {"kind": INPUT_EVENT, "input_id": input_id, "value": value},
             )
-            source = None if source_row is None else event_from_row(source_row)
-            relation_role = self._input_relation_role(source, latest, record, role)
-            self._require_relation(input_id, relation_role, value, source.id)
-            if role == "turn":
-                turn = self.get_turn(value)
-                if turn is None or turn.conversation_id != record.session_id:
-                    raise PendingInputConflict(
-                        "Personal input turn belongs to another conversation."
-                    )
-        return record
+            return None if source_row is None else event_from_row(source_row)
+
+        return personal_queue.scalar_input(self, input_id, checked, relation_source)
 
     def _require_input_facts(self, record):
         with closing(input_events(self._connection, record.input_id)) as facts:
@@ -333,45 +266,16 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
 
     @_native_operation
     def has_work_candidates(self):
-        # Omission uses the same canonical lineage proof as the writer inventory.
-        with closing(
-            worker_candidates(
-                self,
-                partial(_candidate_inputs, self._connection, work_only=True),
-                dialect="sqlserver",
-            )
-        ) as candidates:
-            for _ in candidates:
-                return True
-        return False
+        return personal_queue.has_work(_work_candidates(self))
 
     @_native_operation
     def sessions(self):
         # Held intent has no automatic transition. Validate its entire lineage
         # before omission; ordinary queue reads keep it visible for review.
         self._require()
-        selected = set()
-        with closing(
-            worker_candidates(
-                self,
-                partial(_candidate_inputs, self._connection, work_only=True),
-                dialect="sqlserver",
-            )
-        ) as iterator:
+        with closing(_work_candidates(self)) as iterator:
             candidates = tuple(iterator)
-        selected_set = _INPUT_READS.recovery_sessions(self, candidates)
-        if selected_set is not NotImplemented:
-            return selected_set
-        for input_id in candidates:
-            validate_uuid("input_id", input_id)
-            first, _ = self._history_pair(INPUT_EVENT, "input_id", input_id)
-            if first is None:
-                raise PendingInputConflict("Personal recovery input provenance is unavailable.")
-            session_id = first.payload.get("session_id")
-            record = handoff.recovery_input(self, session_id, input_id)
-            if record is not None:
-                selected.add(session_id)
-        return tuple(sorted(selected))
+        return personal_queue.recovery_sessions(self, candidates, _INPUT_READS)
 
     def _recovery_owner(self, session_id):
         """Classify canonical custody before consulting its mutable owner index."""
@@ -423,36 +327,14 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
 
     @_native_operation
     def set_control(self, session_id, *, expected_revision, paused, reviewed_turn_id=None):
-        value = next_control(
+        return personal_queue.set_control(
             self,
             session_id,
             expected_revision=expected_revision,
             paused=paused,
             reviewed_turn_id=reviewed_turn_id,
+            project=project,
         )
-        with self._atomic():
-            with repository_write(self, self._scope, prompt_unchanged=("catalog", "authorization")):
-                event = self._events.append(
-                    event_type=CONTROL_EVENT,
-                    source=INPUT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload={**value, "history_id": self._require().history_id},
-                )
-                project(
-                    self._connection,
-                    self._transactions,
-                    "conversation_input_controls",
-                    {
-                        "session_id": session_id,
-                        "revision": value["revision"],
-                        "paused": int(paused),
-                        "reviewed_turn_id": reviewed_turn_id,
-                        "latest_event_id": event.id,
-                        "history_id": self._require().history_id,
-                    },
-                    keys=("history_id", "session_id"),
-                )
-            return self.control(session_id)
 
     rebuild_commands = handoff.rebuild_commands
 
@@ -461,100 +343,14 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
 
     @_native_operation
     def put(self, record, *, previous=None, content=None):
-        self._owner(record.session_id)
-        require_personal_input_change(record, previous)
-        record = PendingInput(**to_json_compatible(record.payload()))
-        if previous is not None:
-            previous = PendingInput(**to_json_compatible(previous.payload()))
-        require_pending_input_content(record, previous, content)
-        if self.get(record.input_id) != previous:
-            raise PendingInputConflict("Personal input changed. Refresh before editing.")
-        if previous is None and len(self.list(record.session_id)) >= MAX_PENDING_INPUTS:
-            raise PendingInputConflict("Personal queue is full.")
-        if record.target_turn_id is not None:
-            target = self.get_turn(record.target_turn_id)
-            if target is None or target.conversation_id != record.session_id:
-                raise PendingInputConflict("Steering target belongs to another conversation.")
-        preserved = capture_preserved_domains(self)
-        group_links = (
-            previous is None and bool(preserved) and self._input_reads.group_creation_links(self)
+        return personal_queue.put(
+            self,
+            record,
+            previous,
+            content,
+            capture_preserved_domains=capture_preserved_domains,
+            project_input=_project_input,
         )
-        state_event = prepare_state_write(self, record, previous, content, preserved)
-        with operation_fragment(self._transactions, self._atomic):
-            if state_event is not None:
-                with repository_write(self, self._scope, prompt_unchanged=preserved):
-                    write_state(self, record, previous, state_event)
-                return acknowledge_state(self, record, previous, state_event)
-            with repository_write(self, self._scope, prompt_unchanged=preserved):
-                event, graph_written, published, input_written, capture = self._append_input_graph(
-                    record,
-                    previous,
-                    grouped=group_links,
-                    content=content,
-                )
-            phase = self._transactions._storage_phase
-            from branespace.data_layer.common.transactions.observations import (
-                fixed_writer_reads_excluded,
-            )
-
-            verify_capture = input_written and fixed_writer_reads_excluded(phase.session)
-            cut = phase.read_checkpoint(self._scope) if verify_capture else None
-            if content is not None:
-                # This exact personal envelope was detached and checked above.
-                # Only its fixed content/snapshot writers inherit these domains.
-                with prompt_domain_command(
-                    self._transactions,
-                    preserved=preserved,
-                    fragments=(self._content, self._commands, self._steering),
-                ):
-                    if record.mode == "steer":
-                        self._steering.publish(
-                            brane_id=record.input_id, raw=content, scope=self._scope
-                        )
-                    elif published is not None:
-                        kwargs = (
-                            {"capture": capture} if verify_capture and capture is not None else {}
-                        )
-                        self._commands.capture_published(
-                            brane_id=record.input_id,
-                            stored=published,
-                            raw=content,
-                            scope=self._scope,
-                            **kwargs,
-                        )
-                    else:
-                        self._commands.publish(
-                            brane_id=record.input_id, raw=content, scope=self._scope
-                        )
-            if input_written:
-                # A hit in normalized command capture is read-only. An unknown
-                # or newly written command takes the original current readback.
-                if verify_capture and phase.read_checkpoint(self._scope) == cut:
-                    return record
-                return self.get(record.input_id)
-            with repository_write(self, self._scope, prompt_unchanged=preserved):
-                if not graph_written:
-                    self._write_input_links(record, previous, event.id, grouped=group_links)
-                values = record.payload() | {"latest_event_id": event.id}
-                if previous is None:
-                    insert(self._connection, "conversation_pending_inputs", values)
-                else:
-                    values.pop("input_id")
-                    changed = update_matching(
-                        self._connection,
-                        "conversation_pending_inputs",
-                        values,
-                        expected={
-                            "input_id": record.input_id,
-                            "revision": previous.revision,
-                            "state": previous.state,
-                        },
-                    )
-                    if changed != 1:
-                        raise PendingInputConflict(
-                            "Personal input changed. Refresh before editing."
-                        )
-            return self.get(record.input_id)
 
     def _latest_turn_facts(self, session_id):
         from branespace.data_layer.common.agent_custody.inputs.snapshot import (
@@ -587,12 +383,7 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
 
         parameters = {"input_run": run_id, "input_turn_pattern": "kernel.conversation.turn.%"}
         rows = native_rows(self._connection, input_run_turn_query("sqlserver"), parameters)
-        if len(rows) > 1:
-            raise PendingInputConflict("Run has conflicting personal turns.")
-        turn = None if not rows else self.get_turn(rows[0]["turn_id"])
-        if rows and (turn is None or turn.run_id != run_id):
-            raise PendingInputConflict("Run turn projection is unavailable.")
-        return turn
+        return personal_queue.run_turn(self, run_id, rows)
 
     steering_count = handoff.steering_count
 
@@ -687,6 +478,34 @@ class SQLServerPersonalPendingInputStore(PersonalInputReceiptReads):
             {"kind": ROUTING_ATTEMPT_EVENT, "digest": digest},
         )
         return route_receipt(self, digest, rows)
+
+
+def _work_candidates(store):
+    return worker_candidates(
+        store,
+        partial(_candidate_inputs, store._connection, work_only=True),
+        dialect="sqlserver",
+    )
+
+
+def _project_input(store, record, previous, event):
+    values = record.payload() | {"latest_event_id": event.id}
+    if previous is None:
+        insert(store._connection, "conversation_pending_inputs", values)
+    else:
+        values.pop("input_id")
+        changed = update_matching(
+            store._connection,
+            "conversation_pending_inputs",
+            values,
+            expected={
+                "input_id": record.input_id,
+                "revision": previous.revision,
+                "state": previous.state,
+            },
+        )
+        if changed != 1:
+            raise PendingInputConflict("Personal input changed. Refresh before editing.")
 
 
 _route_facts = personal_facts.route_facts
