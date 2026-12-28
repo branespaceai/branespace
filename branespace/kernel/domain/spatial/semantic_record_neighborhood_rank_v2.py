@@ -1,9 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-import re
-import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,10 +11,8 @@ from branespace.kernel.domain.extensions.domain_records import (
     validate_domain_record_declaration_identity,
     validate_domain_record_uuid,
 )
-from branespace.kernel.domain.substrate.json_values import (
-    freeze_json_like,
-    require_json_object,
-)
+from branespace.kernel.domain.spatial._rank_v2 import RankV2Validation
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME = (
     "spatial.semantic_record_neighborhood.rank"
@@ -59,7 +55,6 @@ SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST = (
     "sha256:e0ef245c90073760be51fb5bf8dd5437cbbac8cddf48ec95c3598defc075179b"
 )
 
-_OPERATIONS = frozenset(("open", "append_focus", "rank", "close"))
 _COMMON_REQUEST_FIELDS = frozenset(("schema_id", "schema_version", "operation", "snapshot_id"))
 _REQUEST_FIELDS = {
     "open": _COMMON_REQUEST_FIELDS | {"focus_session_id"},
@@ -98,11 +93,19 @@ _NEIGHBOR_FIELDS = frozenset(
         "score_micros",
     )
 )
-_SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$", re.ASCII)
 
 
 class SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(ValueError):
     """Raised when a whole-conversation semantic-record rank payload is invalid."""
+
+
+_validate = RankV2Validation(
+    error=SpatialSemanticRecordNeighborhoodRankV2ContractValidationError,
+    schema_version=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_SCHEMA_VERSION,
+    max_generation=MAX_SPATIAL_RECORD_V2_SNAPSHOT_GENERATION,
+    snapshot_id_bytes=MAX_SPATIAL_RECORD_V2_PROVIDER_SNAPSHOT_ID_BYTES,
+    result_limit=MAX_SPATIAL_RECORD_V2_RESULTS,
+)
 
 
 @dataclass(frozen=True)
@@ -165,15 +168,15 @@ def spatial_semantic_record_neighborhood_focus_batch_digest(
     focus_items: Any,
     final: bool,
 ) -> str:
-    snapshot_id = _canonical_uuid(snapshot_id, "snapshot_id")
-    generation = _generation(snapshot_generation, "snapshot_generation")
-    ordinal = _positive_ordinal(ordinal)
+    snapshot_id = _validate.canonical_uuid(snapshot_id, "snapshot_id")
+    generation = _validate.generation(snapshot_generation)
+    ordinal = _validate.positive_ordinal(ordinal)
     if ordinal != generation + 1:
         raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
             "ordinal must be the next snapshot generation."
         )
     items = _validate_focus_items(focus_items)
-    final = _boolean(final, "final")
+    final = _validate.boolean(final, "final")
     envelope = {
         "digest_protocol": (
             SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_FOCUS_BATCH_DIGEST_PROTOCOL
@@ -188,20 +191,18 @@ def spatial_semantic_record_neighborhood_focus_batch_digest(
 
 
 def validate_semantic_record_rank_v2_request_payload(payload: Any) -> Mapping[str, Any]:
-    value = _json_object(payload, "request payload")
-    _schema(
-        value,
-        schema_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
-        field_name="request payload",
+    value = _validate.payload(
+        payload,
+        "request payload",
+        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
+        _REQUEST_FIELDS,
     )
-    operation = _operation(value.get("operation"))
-    _exact_fields(value, _REQUEST_FIELDS[operation], "request payload")
-    _canonical_uuid(value["snapshot_id"], "snapshot_id")
+    operation = value["operation"]
 
     if operation == "open":
-        _canonical_uuid(value["focus_session_id"], "focus_session_id")
+        _validate.canonical_uuid(value["focus_session_id"], "focus_session_id")
     elif operation == "append_focus":
-        _provider_snapshot_id(value["provider_snapshot_id"])
+        _validate.provider_snapshot_id(value["provider_snapshot_id"])
         expected_digest = spatial_semantic_record_neighborhood_focus_batch_digest(
             snapshot_id=value["snapshot_id"],
             snapshot_generation=value["snapshot_generation"],
@@ -214,31 +215,29 @@ def validate_semantic_record_rank_v2_request_payload(payload: Any) -> Mapping[st
                 "batch_digest does not match the exact focus batch."
             )
     elif operation == "rank":
-        _provider_snapshot_id(value["provider_snapshot_id"])
-        if _generation(value["snapshot_generation"], "snapshot_generation") < 1:
+        _validate.provider_snapshot_id(value["provider_snapshot_id"])
+        if _validate.generation(value["snapshot_generation"]) < 1:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "rank request requires an accumulated focus generation."
             )
-        _max_results(value["max_results"])
+        _validate.max_results(value["max_results"])
         _validate_record_items(value["record_items"])
     else:
-        _provider_snapshot_id(value["provider_snapshot_id"])
-        _generation(value["snapshot_generation"], "snapshot_generation")
+        _validate.provider_snapshot_id(value["provider_snapshot_id"])
+        _validate.generation(value["snapshot_generation"])
     return freeze_json_like(value)
 
 
 def validate_semantic_record_rank_v2_response_payload(payload: Any) -> Mapping[str, Any]:
-    value = _json_object(payload, "response payload")
-    _schema(
-        value,
-        schema_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
-        field_name="response payload",
+    value = _validate.payload(
+        payload,
+        "response payload",
+        SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
+        _RESPONSE_FIELDS,
     )
-    operation = _operation(value.get("operation"))
-    _exact_fields(value, _RESPONSE_FIELDS[operation], "response payload")
-    _canonical_uuid(value["snapshot_id"], "snapshot_id")
-    _provider_snapshot_id(value["provider_snapshot_id"])
-    generation = _generation(value["snapshot_generation"], "snapshot_generation")
+    operation = value["operation"]
+    _validate.provider_snapshot_id(value["provider_snapshot_id"])
+    generation = _validate.generation(value["snapshot_generation"])
 
     if operation == "open":
         if generation != 0:
@@ -246,24 +245,24 @@ def validate_semantic_record_rank_v2_response_payload(payload: Any) -> Mapping[s
                 "open response snapshot_generation must be zero."
             )
     elif operation == "append_focus":
-        ordinal = _positive_ordinal(value["ordinal"])
+        ordinal = _validate.positive_ordinal(value["ordinal"])
         if generation != ordinal:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "append_focus response generation must equal ordinal."
             )
-        _sha256(value["batch_digest"], "batch_digest")
-        _boolean(value["final"], "final")
+        _validate.sha256(value["batch_digest"], "batch_digest")
+        _validate.boolean(value["final"], "final")
     elif operation == "rank":
         if generation < 1:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "rank response requires an accumulated focus generation."
             )
-        if _boolean(value["complete"], "complete") is not True:
+        if _validate.boolean(value["complete"], "complete") is not True:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "rank response must declare the bounded result complete."
             )
         _validate_neighbors(value["neighbors"])
-    elif _boolean(value["closed"], "closed") is not True:
+    elif _validate.boolean(value["closed"], "closed") is not True:
         raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
             "close response must acknowledge closed state."
         )
@@ -316,7 +315,7 @@ def validate_semantic_record_rank_v2_response_for_request(
         raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
             "rank response validation requires the sealed focus identities."
         )
-    focus_ids = {_canonical_uuid(value, "focus_message_id") for value in focus_message_ids}
+    focus_ids = {_validate.canonical_uuid(value, "focus_message_id") for value in focus_message_ids}
     records = {
         (item["record_type_id"], item["record_id"]): item["revision"]
         for item in request.record_items
@@ -338,20 +337,20 @@ def validate_semantic_record_rank_v2_response_for_request(
 
 
 def _validate_neighbors(value: Any) -> None:
-    neighbors = _sequence(value, "neighbors", MAX_SPATIAL_RECORD_V2_RESULTS)
+    neighbors = _validate.sequence(value, "neighbors", MAX_SPATIAL_RECORD_V2_RESULTS)
     seen_targets: set[tuple[str, str]] = set()
     for expected_rank, neighbor in enumerate(neighbors, start=1):
         if not isinstance(neighbor, Mapping):
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "neighbor must be an object."
             )
-        _exact_fields(neighbor, _NEIGHBOR_FIELDS, "neighbor")
+        _validate.exact_fields(neighbor, _NEIGHBOR_FIELDS, "neighbor")
         rank = neighbor["rank"]
         if type(rank) is not int or rank != expected_rank:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "neighbor ranks must be contiguous and match response order."
             )
-        _canonical_uuid(neighbor["source_message_id"], "source_message_id")
+        _validate.canonical_uuid(neighbor["source_message_id"], "source_message_id")
         target = (
             _record_type_id(neighbor["target_record_type_id"]),
             _record_id(neighbor["target_record_id"]),
@@ -362,11 +361,11 @@ def _validate_neighbors(value: Any) -> None:
             )
         seen_targets.add(target)
         _revision(neighbor["target_revision"], "target_revision")
-        _score(neighbor["score_micros"])
+        _validate.score(neighbor["score_micros"])
 
 
 def _validate_focus_items(value: Any) -> tuple[Mapping[str, Any], ...]:
-    items = _sequence(value, "focus_items", MAX_SPATIAL_RECORD_V2_FOCUS_BATCH_ITEMS)
+    items = _validate.sequence(value, "focus_items", MAX_SPATIAL_RECORD_V2_FOCUS_BATCH_ITEMS)
     if not items:
         raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
             "focus_items must be non-empty."
@@ -379,14 +378,14 @@ def _validate_focus_items(value: Any) -> tuple[Mapping[str, Any], ...]:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "focus_items item must be an object."
             )
-        _exact_fields(item, _FOCUS_ITEM_FIELDS, "focus_items item")
-        message_id = _canonical_uuid(item["source_message_id"], "source_message_id")
+        _validate.exact_fields(item, _FOCUS_ITEM_FIELDS, "focus_items item")
+        message_id = _validate.canonical_uuid(item["source_message_id"], "source_message_id")
         if message_id in seen:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "focus_items contains a duplicate source_message_id."
             )
         seen.add(message_id)
-        text = _bounded_text(
+        text = _validate.bounded_text(
             item["text"], "focus item text", MAX_SPATIAL_RECORD_V2_FOCUS_TEXT_BYTES
         )
         aggregate += len(text.encode("utf-8"))
@@ -399,7 +398,7 @@ def _validate_focus_items(value: Any) -> tuple[Mapping[str, Any], ...]:
 
 
 def _validate_record_items(value: Any) -> None:
-    items = _sequence(value, "record_items", MAX_SPATIAL_RECORD_V2_CANDIDATE_ITEMS)
+    items = _validate.sequence(value, "record_items", MAX_SPATIAL_RECORD_V2_CANDIDATE_ITEMS)
     seen: set[tuple[str, str]] = set()
     aggregate = 0
     for item in items:
@@ -407,7 +406,7 @@ def _validate_record_items(value: Any) -> None:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "record_items item must be an object."
             )
-        _exact_fields(item, _RECORD_ITEM_FIELDS, "record_items item")
+        _validate.exact_fields(item, _RECORD_ITEM_FIELDS, "record_items item")
         identity = (_record_type_id(item["record_type_id"]), _record_id(item["record_id"]))
         if identity in seen:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
@@ -415,135 +414,14 @@ def _validate_record_items(value: Any) -> None:
             )
         seen.add(identity)
         _revision(item["revision"], "revision")
-        text = _bounded_text(item["text"], "record item text", MAX_SPATIAL_RECORD_V2_TEXT_BYTES)
+        text = _validate.bounded_text(
+            item["text"], "record item text", MAX_SPATIAL_RECORD_V2_TEXT_BYTES
+        )
         aggregate += len(text.encode("utf-8"))
         if aggregate > MAX_SPATIAL_RECORD_V2_CANDIDATE_TEXT_BYTES:
             raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
                 "record_items exceeds its aggregate text bound."
             )
-
-
-def _schema(value: Mapping[str, Any], *, schema_id: str, field_name: str) -> None:
-    if value.get("schema_id") != schema_id:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} schema_id is unsupported."
-        )
-    if value.get("schema_version") != SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_SCHEMA_VERSION:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} schema_version is unsupported."
-        )
-
-
-def _operation(value: Any) -> str:
-    if type(value) is not str or value not in _OPERATIONS:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            "operation is invalid."
-        )
-    return value
-
-
-def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    return require_json_object(
-        value,
-        field_name,
-        SpatialSemanticRecordNeighborhoodRankV2ContractValidationError,
-        expected="an object",
-    )
-
-
-def _exact_fields(
-    value: Mapping[str, Any], expected: frozenset[str] | set[str], field: str
-) -> None:
-    if set(value) != set(expected):
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field} fields are invalid."
-        )
-
-
-def _sequence(value: Any, field_name: str, maximum: int) -> Sequence[Any]:
-    if not isinstance(value, Sequence) or isinstance(value, str | bytes | bytearray):
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} must be an array."
-        )
-    if len(value) > maximum:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} exceeds its item bound."
-        )
-    return value
-
-
-def _canonical_uuid(value: Any, field_name: str) -> str:
-    if type(value) is not str or value != value.strip():
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        )
-    try:
-        parsed = uuid.UUID(value)
-    except (AttributeError, ValueError) as exc:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        ) from exc
-    if str(parsed) != value:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        )
-    return value
-
-
-def _provider_snapshot_id(value: Any) -> str:
-    if type(value) is not str or not value or value != value.strip():
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            "provider_snapshot_id is invalid."
-        )
-    try:
-        encoded = value.encode("utf-8", errors="strict")
-    except UnicodeEncodeError as exc:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            "provider_snapshot_id is invalid."
-        ) from exc
-    if b"\x00" in encoded or len(encoded) > MAX_SPATIAL_RECORD_V2_PROVIDER_SNAPSHOT_ID_BYTES:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            "provider_snapshot_id is invalid."
-        )
-    return value
-
-
-def _generation(value: Any, field_name: str) -> int:
-    if type(value) is not int or not 0 <= value <= MAX_SPATIAL_RECORD_V2_SNAPSHOT_GENERATION:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        )
-    return value
-
-
-def _positive_ordinal(value: Any) -> int:
-    if type(value) is not int or not 1 <= value <= MAX_SPATIAL_RECORD_V2_SNAPSHOT_GENERATION:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError("ordinal is invalid.")
-    return value
-
-
-def _max_results(value: Any) -> int:
-    if type(value) is not int or not 1 <= value <= MAX_SPATIAL_RECORD_V2_RESULTS:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            "max_results is outside the closed bound."
-        )
-    return value
-
-
-def _boolean(value: Any, field_name: str) -> bool:
-    if type(value) is not bool:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        )
-    return value
-
-
-def _sha256(value: Any, field_name: str) -> str:
-    if type(value) is not str or _SHA256_PATTERN.fullmatch(value) is None:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        )
-    return value
 
 
 def _record_type_id(value: Any) -> str:
@@ -566,32 +444,6 @@ def _record_id(value: Any) -> str:
 
 def _revision(value: Any, field_name: str) -> int:
     if type(value) is not int or not 1 <= value < (1 << 63):
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        )
-    return value
-
-
-def _score(value: Any) -> int:
-    if type(value) is not int or not 0 <= value <= 1_000_000:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            "score_micros is outside [0, 1000000]."
-        )
-    return value
-
-
-def _bounded_text(value: Any, field_name: str, maximum_bytes: int) -> str:
-    if type(value) is not str or not value:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        )
-    try:
-        encoded = value.encode("utf-8", errors="strict")
-    except UnicodeEncodeError as exc:
-        raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
-            f"{field_name} is invalid."
-        ) from exc
-    if b"\x00" in encoded or len(encoded) > maximum_bytes:
         raise SpatialSemanticRecordNeighborhoodRankV2ContractValidationError(
             f"{field_name} is invalid."
         )
