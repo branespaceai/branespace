@@ -1,5 +1,5 @@
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
-import { startRequestDeadline } from "../../../bridge/transport/apiClient";
+import { startRequestDeadline } from "../../../../bridge/transport/apiClient";
 
 export function createSavedProfilesController<Operations, Profile, Page>(
   props: {

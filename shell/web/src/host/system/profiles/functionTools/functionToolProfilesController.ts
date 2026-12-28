@@ -6,7 +6,7 @@ import {
 import type { ConnectionOperations } from "../../../../contracts/connections/connections";
 import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
 import type { FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
-import { createSavedProfilesController } from "../savedProfilesController";
+import { createSavedProfilesController } from "../catalog/savedProfilesController";
 
 export interface FunctionToolProfileServices {
   readonly profiles: FunctionToolProfileOperations | undefined;

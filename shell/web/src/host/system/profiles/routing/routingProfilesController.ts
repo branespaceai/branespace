@@ -3,7 +3,7 @@ import {
   type RoutingProfile,
   type RoutingProfileOperations,
 } from "../../../../contracts/routing/routingProfiles";
-import { createSavedProfilesController } from "../savedProfilesController";
+import { createSavedProfilesController } from "../catalog/savedProfilesController";
 
 export function createRoutingProfilesController(props: {
   readonly operations: RoutingProfileOperations | undefined;
