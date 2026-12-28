@@ -16,6 +16,7 @@ from tests.support.architecture.web_shell import (
 
 _SHELL_ROOT = "host/app/ShellRoot.tsx"
 _DIAGNOSTICS = "styles/chrome/diagnostics.css"
+_READ_PANEL = "host/permissions/PermissionReadPanel.tsx"
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(identifiers, frozenset({display.component}))
 
         display_source = "".join(sources[path] for path in guarded if path in sources)
+        display_source += shell_web_required_source(sources, _READ_PANEL)
         forbidden = (
             "@router.post",
             "@router.put",
@@ -376,16 +378,20 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         sources = shell_web_source_map()
         root = shell_web_required_source(sources, _SHELL_ROOT)
         panel = shell_web_required_source(sources, display.panel)
+        shared = shell_web_required_source(sources, _READ_PANEL)
         css = shell_web_required_source(sources, _DIAGNOSTICS)
         panel_sources = (
             shell_web_required_source(sources, display.client)
             + shell_web_required_source(sources, display.contract)
             + panel
+            + shared
         )
         self.assertIn(display.component, root)
-        self.assertIn(display.fetch, panel)
+        self.assertIn('import { PermissionReadPanel } from "./PermissionReadPanel";', panel)
+        self.assertIn("<PermissionReadPanel", panel)
+        self.assertIn(f"read={{{display.fetch}}}", panel)
         self.assertIn(display.heading, panel)
-        self.assertIn("Refresh", panel)
+        self.assertIn("Refresh", shared)
         for style in styles:
             self.assertIn(style, css)
 

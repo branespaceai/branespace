@@ -1,151 +1,79 @@
-import { Button } from "@brane-uikit";
-import { Show, createSignal, onMount } from "solid-js";
+import { Show } from "solid-js";
 
-import { ApiClientError } from "../../bridge/transport/apiClient";
 import { fetchPermissionDecision } from "../../bridge/governance/permissions/permissionDecisionClient";
 import type { PermissionDecisionResponse } from "../../contracts/governance/permissions/permissionDecision";
-import { UiLoadingIndicator } from "../ui/UiPrimitives";
+import { PermissionReadPanel } from "./PermissionReadPanel";
 
 export function PermissionDecisionPanel() {
-  const [snapshot, setSnapshot] = createSignal<PermissionDecisionResponse>();
-  const [error, setError] = createSignal<string>();
-  const [loading, setLoading] = createSignal(false);
-
-  async function refreshDecision() {
-    setLoading(true);
-    setError(undefined);
-
-    try {
-      setSnapshot(await fetchPermissionDecision());
-    } catch (caught) {
-      setSnapshot(undefined);
-      setError(decisionErrorMessage(caught));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  onMount(() => {
-    void refreshDecision();
-  });
-
   return (
-    <section
-      class="dogfood-panel permission-decision-panel"
-      aria-labelledby="permission-decision-title"
-      aria-busy={loading()}
+    <PermissionReadPanel
+      id="permission-decision"
+      title="Permission decision"
+      read={fetchPermissionDecision}
+      badge={(snapshot) => <DecisionBadge snapshot={snapshot()} />}
+      summary={decisionSummary}
     >
-      <div class="dogfood-panel__header">
-        <div>
-          <h2 class="dogfood-title" id="permission-decision-title">
-            Permission decision
-          </h2>
-          <div class="dogfood-summary">
-            <DecisionBadge snapshot={snapshot()} />
-            <span>{decisionSummary(snapshot(), loading())}</span>
-          </div>
-        </div>
-        <Button variant="secondary"
-          class="shell-button"
-          type="button"
-          disabled={loading()}
-          onClick={() => {
-            void refreshDecision();
-          }}
-        >
-          Refresh
-        </Button>
-      </div>
-
-      <Show when={error()}>
-        {(message) => (
-          <div
-            class="status-message status-message--error"
-            aria-live="polite"
-            role="alert"
+      {(decision) => (
+        <>
+          <Show
+            when={
+              decision().runtimeLifecycleError ||
+              decision().runtimeActivationError ||
+              decision().sourceErrorCount > 0 ||
+              decision().sourceConflictCount > 0 ||
+              decision().runtimeFailedImportCount > 0 ||
+              decision().runtimeFailedEntrypointCount > 0 ||
+              decision().runtimeFailedProviderValidationCount > 0
+            }
           >
-            {message()}
-          </div>
-        )}
-      </Show>
-
-      <Show when={!error() && loading()}>
-        <UiLoadingIndicator
-          class="status-message"
-          label="Reading permission decision…"
-        />
-      </Show>
-
-      <Show when={!error() && snapshot()}>
-        {(decision) => (
-          <>
-            <Show when={decision().databaseError}>
-              {(databaseError) => (
-                <div class="status-message" aria-live="polite">
-                  Database diagnostic: {databaseError()}
-                </div>
-              )}
-            </Show>
-            <Show
-              when={
-                decision().runtimeLifecycleError ||
-                decision().runtimeActivationError ||
-                decision().sourceErrorCount > 0 ||
-                decision().sourceConflictCount > 0 ||
-                decision().runtimeFailedImportCount > 0 ||
-                decision().runtimeFailedEntrypointCount > 0 ||
-                decision().runtimeFailedProviderValidationCount > 0
-              }
-            >
-              <div class="status-message" aria-live="polite">
-                Runtime diagnostics present.
-              </div>
-            </Show>
-            <dl class="dogfood-result permission-decision-result" aria-live="polite">
-              <DecisionResultRow label="State" value={decisionState(decision())} />
-              <DecisionResultRow label="Reason" value={decision().reason ?? "none"} />
-              <DecisionResultRow
-                label="Caller"
-                value={decision().callerPluginId}
-              />
-              <DecisionResultRow
-                label="Capability"
-                value={decision().capabilityName}
-              />
-              <DecisionResultRow
-                label="Provider status"
-                value={`${decision().providerStatus} (${decision().providerCount})`}
-              />
-              <DecisionResultRow
-                label="Provider"
-                value={decision().providerId ?? "none"}
-              />
-              <DecisionResultRow
-                label="Provider plugin"
-                value={decision().providerPluginId ?? "none"}
-              />
-              <DecisionResultRow
-                label="Risk"
-                value={decision().riskClass ?? "none"}
-              />
-              <DecisionResultRow
-                label="Caller active"
-                value={decision().callerActive ? "yes" : "no"}
-              />
-              <DecisionResultRow
-                label="Caller requires"
-                value={decision().callerDeclaresCapability ? "yes" : "no"}
-              />
-              <DecisionResultRow
-                label="Diagnostics"
-                value={diagnosticSummary(decision())}
-              />
-              <DecisionResultRow label="Home" value={decision().appHome} />
-            </dl>
-          </>
-        )}
-      </Show>
-    </section>
+            <div class="status-message" aria-live="polite">
+              Runtime diagnostics present.
+            </div>
+          </Show>
+          <dl class="dogfood-result permission-decision-result" aria-live="polite">
+            <DecisionResultRow label="State" value={decisionState(decision())} />
+            <DecisionResultRow label="Reason" value={decision().reason ?? "none"} />
+            <DecisionResultRow
+              label="Caller"
+              value={decision().callerPluginId}
+            />
+            <DecisionResultRow
+              label="Capability"
+              value={decision().capabilityName}
+            />
+            <DecisionResultRow
+              label="Provider status"
+              value={`${decision().providerStatus} (${decision().providerCount})`}
+            />
+            <DecisionResultRow
+              label="Provider"
+              value={decision().providerId ?? "none"}
+            />
+            <DecisionResultRow
+              label="Provider plugin"
+              value={decision().providerPluginId ?? "none"}
+            />
+            <DecisionResultRow
+              label="Risk"
+              value={decision().riskClass ?? "none"}
+            />
+            <DecisionResultRow
+              label="Caller active"
+              value={decision().callerActive ? "yes" : "no"}
+            />
+            <DecisionResultRow
+              label="Caller requires"
+              value={decision().callerDeclaresCapability ? "yes" : "no"}
+            />
+            <DecisionResultRow
+              label="Diagnostics"
+              value={diagnosticSummary(decision())}
+            />
+            <DecisionResultRow label="Home" value={decision().appHome} />
+          </dl>
+        </>
+      )}
+    </PermissionReadPanel>
   );
 }
 
@@ -176,16 +104,7 @@ function DecisionResultRow(props: { label: string; value: string }) {
   );
 }
 
-function decisionSummary(
-  snapshot: PermissionDecisionResponse | undefined,
-  loading: boolean,
-): string {
-  if (loading && snapshot === undefined) {
-    return "Checking";
-  }
-  if (snapshot === undefined) {
-    return "Not loaded";
-  }
+function decisionSummary(snapshot: PermissionDecisionResponse): string {
   if (!snapshot.decisionAvailable) {
     return "Unavailable";
   }
@@ -217,14 +136,4 @@ function diagnosticSummary(snapshot: PermissionDecisionResponse): string {
     diagnostics.push("activation error");
   }
   return diagnostics.join(", ");
-}
-
-function decisionErrorMessage(caught: unknown): string {
-  if (caught instanceof ApiClientError) {
-    return caught.message;
-  }
-  if (caught instanceof Error) {
-    return caught.message;
-  }
-  return "Unable to read permission decision.";
 }
