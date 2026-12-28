@@ -58,6 +58,11 @@ from branespace.surfaces.http.features.computer_executions.contracts import (
 )
 from tests.support.computer.supervision.gates import _PHYSICAL_LOCK_A, _operation_id
 from tests.support.computer.surfaces.http import _prepare_result
+from tests.system.computer.executions.lifespan_fixtures import (
+    _complete_computer_shutdown_result,
+    _LifecycleRuntime,
+    _LifecycleWakeWorker,
+)
 
 _AUTHORITY_SCOPE = "bearer:computer-execution-server-fixture"
 _IDEMPOTENCY_KEY = "computer-execution-server-request"
@@ -443,6 +448,57 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(stop_task, timeout=2.0)
         self.assertEqual(events[-2:], ["computer.finish_shutdown", "runtime.stop"])
 
+    _WAKE_ORDER = (
+        "runtime.start",
+        "wake.start",
+        "computer.begin_shutdown",
+        "wake.stop",
+        "computer.finish_shutdown",
+        "runtime.stop",
+    )
+    _COMPUTER_ORDER = (
+        "runtime.start",
+        "computer.begin_shutdown",
+        "computer.finish_shutdown",
+        "runtime.stop",
+    )
+    _PRESENTER_ORDER = (
+        "runtime.start",
+        "wake.start",
+        "sequential.begin_shutdown",
+        "computer.begin_shutdown",
+        "presenter.close",
+        "sequential.finish_shutdown",
+        "wake.stop",
+        "computer.finish_shutdown",
+        "runtime.stop",
+    )
+
+    @staticmethod
+    def _presenter_lifespan(
+        events: list[str], wake_worker: _LifecycleWakeWorker
+    ) -> tuple[AppServerLifespan, _LifecyclePresenterRegistry]:
+        presenter = _LifecyclePresenterRegistry(events)
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=wake_worker,
+            computer_executions=_LifecycleComputerExecution(events),
+            web_shell_presenter_registry=presenter,
+            sequential_http_challenge_custody=_LifecycleSequentialHttpCustody(events),
+        )
+        return lifespan, presenter
+
+    async def _assert_cancellation_waits_for_shutdown(
+        self, task: asyncio.Task, computer: _BlockingLifecycleComputerExecution, events: list[str]
+    ) -> None:
+        await asyncio.sleep(0)
+        self.assertFalse(task.done())
+        self.assertNotIn("runtime.stop", events)
+        computer.release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2)
+        self.assertTrue(computer.finished.is_set())
+
     async def test_lifespan_orders_runtime_wake_and_computer_shutdown(self) -> None:
         events: list[str] = []
         runtime = _LifecycleRuntime(events)
@@ -457,17 +513,7 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
         await lifespan.start()
         await lifespan.stop()
 
-        self.assertEqual(
-            events,
-            [
-                "runtime.start",
-                "wake.start",
-                "computer.begin_shutdown",
-                "wake.stop",
-                "computer.finish_shutdown",
-                "runtime.stop",
-            ],
-        )
+        self.assertEqual(events, list(self._WAKE_ORDER))
         with self.assertRaisesRegex(RuntimeError, "already stopped"):
             await lifespan.start()
         self.assertEqual(
@@ -490,51 +536,21 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
         await lifespan.start()
         await lifespan.stop()
 
-        self.assertEqual(
-            events,
-            [
-                "runtime.start",
-                "computer.begin_shutdown",
-                "computer.finish_shutdown",
-                "runtime.stop",
-            ],
-        )
+        self.assertEqual(events, list(self._COMPUTER_ORDER))
 
     async def test_lifespan_closes_presenter_generation_before_other_shutdown(
         self,
     ) -> None:
         events: list[str] = []
-        runtime = _LifecycleRuntime(events)
-        wake_worker = _LifecycleWakeWorker(events)
-        computer = _LifecycleComputerExecution(events)
-        sequential_custody = _LifecycleSequentialHttpCustody(events)
-        presenter_registry = _LifecyclePresenterRegistry(events)
-        lifespan = AppServerLifespan(
-            mounted_runtime=runtime,
-            memory_wake_worker=wake_worker,
-            computer_executions=computer,
-            web_shell_presenter_registry=presenter_registry,
-            sequential_http_challenge_custody=sequential_custody,
+        lifespan, presenter_registry = self._presenter_lifespan(
+            events, _LifecycleWakeWorker(events)
         )
 
         await lifespan.start()
         await lifespan.stop()
         await lifespan.stop()
 
-        self.assertEqual(
-            events,
-            [
-                "runtime.start",
-                "wake.start",
-                "sequential.begin_shutdown",
-                "computer.begin_shutdown",
-                "presenter.close",
-                "sequential.finish_shutdown",
-                "wake.stop",
-                "computer.finish_shutdown",
-                "runtime.stop",
-            ],
-        )
+        self.assertEqual(events, list(self._PRESENTER_ORDER))
         self.assertEqual(presenter_registry.close_count, 1)
 
     async def test_cancelled_stop_settles_bounded_computer_shutdown_before_runtime(
@@ -556,58 +572,22 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
         await _wait_for_thread_event(computer.entered)
 
         stop_task.cancel()
-        await asyncio.sleep(0)
+        await self._assert_cancellation_waits_for_shutdown(stop_task, computer, events)
 
-        self.assertFalse(stop_task.done())
-        self.assertNotIn("runtime.stop", events)
-        computer.release.set()
-        with self.assertRaises(asyncio.CancelledError):
-            await asyncio.wait_for(stop_task, timeout=2)
-
-        self.assertEqual(
-            events,
-            [
-                "runtime.start",
-                "computer.begin_shutdown",
-                "computer.finish_shutdown",
-                "runtime.stop",
-            ],
-        )
+        self.assertEqual(events, list(self._COMPUTER_ORDER))
         self.assertEqual(computer.finish_timeouts, [0.25])
-        self.assertTrue(computer.finished.is_set())
 
     async def test_wake_start_failure_rolls_back_computer_before_runtime(self) -> None:
         events: list[str] = []
-        runtime = _LifecycleRuntime(events)
-        wake_worker = _FailingLifecycleWakeWorker(events)
-        computer = _LifecycleComputerExecution(events)
-        sequential_custody = _LifecycleSequentialHttpCustody(events)
-        presenter_registry = _LifecyclePresenterRegistry(events)
-        lifespan = AppServerLifespan(
-            mounted_runtime=runtime,
-            memory_wake_worker=wake_worker,
-            computer_executions=computer,
-            web_shell_presenter_registry=presenter_registry,
-            sequential_http_challenge_custody=sequential_custody,
+        lifespan, presenter_registry = self._presenter_lifespan(
+            events, _FailingLifecycleWakeWorker(events)
         )
 
         with self.assertRaisesRegex(RuntimeError, "wake unavailable"):
             await lifespan.start()
 
-        self.assertEqual(
-            events,
-            [
-                "runtime.start",
-                "wake.start",
-                "sequential.begin_shutdown",
-                "computer.begin_shutdown",
-                "presenter.close",
-                "sequential.finish_shutdown",
-                "wake.stop",
-                "computer.finish_shutdown",
-                "runtime.stop",
-            ],
-        )
+        self.assertEqual(events, list(self._PRESENTER_ORDER))
+        self.assertEqual(presenter_registry.close_count, 1)
 
     async def test_cancelled_start_rollback_settles_before_runtime_stop(self) -> None:
         events: list[str] = []
@@ -626,26 +606,9 @@ class ServerComputerExecutionLifespanTests(unittest.IsolatedAsyncioTestCase):
         await _wait_for_thread_event(computer.entered)
         start_task.cancel()
         start_task.cancel()
-        await asyncio.sleep(0)
+        await self._assert_cancellation_waits_for_shutdown(start_task, computer, events)
 
-        self.assertFalse(start_task.done())
-        self.assertNotIn("runtime.stop", events)
-        computer.release.set()
-        with self.assertRaises(asyncio.CancelledError):
-            await asyncio.wait_for(start_task, timeout=2)
-
-        self.assertEqual(
-            events,
-            [
-                "runtime.start",
-                "wake.start",
-                "computer.begin_shutdown",
-                "wake.stop",
-                "computer.finish_shutdown",
-                "runtime.stop",
-            ],
-        )
-        self.assertTrue(computer.finished.is_set())
+        self.assertEqual(events, list(self._WAKE_ORDER))
 
         await lifespan.stop()
         self.assertEqual(events.count("computer.finish_shutdown"), 1)
@@ -751,28 +714,6 @@ class _BlockingPrepareService(_CommandService):
         self.release.wait(timeout=2)
         self.finished.set()
         return _command_denied_preparation()
-
-
-class _LifecycleRuntime:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-
-    async def start(self) -> None:
-        self.events.append("runtime.start")
-
-    async def stop(self) -> None:
-        self.events.append("runtime.stop")
-
-
-class _LifecycleWakeWorker:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-
-    async def start(self) -> None:
-        self.events.append("wake.start")
-
-    async def stop(self) -> None:
-        self.events.append("wake.stop")
 
 
 class _FailingLifecycleWakeWorker(_LifecycleWakeWorker):
@@ -884,15 +825,6 @@ def _complete_sequential_shutdown_evidence() -> SequentialHttpChallengeShutdownE
         owner_lanes_observed=0,
         owner_threads_closed=0,
         destructive_settlement_failures=0,
-    )
-
-
-def _complete_computer_shutdown_result() -> ComputerExecutionProcessGateShutdownResult:
-    return ComputerExecutionProcessGateShutdownResult(
-        state=ComputerExecutionProcessGateShutdownState.COMPLETE,
-        active_http_leases=0,
-        active_physical_leases=0,
-        newly_quarantined_physical_resources=0,
     )
 
 
