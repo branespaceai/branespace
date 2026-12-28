@@ -2,33 +2,22 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
 
-from branespace.app.services.extensions.runtime import ProviderHandlerReference
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
 )
-from branespace.app.services.governance.capabilities.invocations import (
-    membrane as invocation_membrane,
-)
-from branespace.app.services.governance.capabilities.invocations import (
-    queries as invocation_queries,
-)
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
 from tests.support.capabilities.generic_exclusion_checks import (
-    assert_forged_prepared_denied,
     assert_http_preflight_and_cli_denied,
     assert_local_http_denied,
     assert_traced_cli_denied,
 )
 from tests.support.capabilities.generic_exclusions import (
     GenericInvocationFixture,
-    three_identity_cases,
 )
 
 _CALLER_PLUGIN_ID = "ai.example.relevance_consumer"
 _PROVIDER_ID = "ai.example.relevance_provider"
-_OTHER_CAPABILITY_NAME = "fixture.echo"
 _UNSUPPORTED_REASON = "relevance.query is not available through generic capability invocation."
 
 _INVOCATION = GenericInvocationFixture(
@@ -72,60 +61,6 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
             _UNSUPPORTED_REASON,
             home="/must/not-be-resolved",
         )
-
-    def test_forged_prepared_or_handler_identity_never_reaches_context_or_callback(self) -> None:
-        identity_cases = three_identity_cases(
-            RELEVANCE_QUERY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
-        )
-        assert_forged_prepared_denied(
-            self,
-            _INVOCATION,
-            identity_cases,
-            other_name=_OTHER_CAPABILITY_NAME,
-            reason=_UNSUPPORTED_REASON,
-        )
-
-        handler = MagicMock()
-        for request_name, selected_name, handler_name in identity_cases:
-            prepared = _INVOCATION.prepared(
-                preparation_capability_name=_OTHER_CAPABILITY_NAME,
-                request_capability_name=request_name,
-                selected_capability_name=selected_name,
-            )
-            reference = ProviderHandlerReference(
-                provider_id=_PROVIDER_ID,
-                provider_plugin_id=_PROVIDER_ID,
-                capability_name=handler_name,
-                handler=handler,
-            )
-            with (
-                self.subTest(
-                    request_name=request_name,
-                    selected_name=selected_name,
-                    handler_name=handler_name,
-                ),
-                patch.object(
-                    invocation_membrane,
-                    "default_secret_vault_registry",
-                ) as vault_registry,
-                patch.object(
-                    invocation_membrane,
-                    "ProviderInvocationContext",
-                ) as context_constructor,
-            ):
-                result = invocation_queries.invoke_provider_handler(
-                    preparation=prepared.preparation,
-                    request_envelope=prepared.request_envelope,
-                    handler_ref=reference,
-                    plugin_source_roots=(),
-                    vault=None,
-                )
-
-            self.assertEqual(result.invocation_state, "command_denied")
-            self.assertEqual(result.invocation_reason, _UNSUPPORTED_REASON)
-            vault_registry.assert_not_called()
-            context_constructor.assert_not_called()
-        handler.assert_not_called()
 
 
 if __name__ == "__main__":

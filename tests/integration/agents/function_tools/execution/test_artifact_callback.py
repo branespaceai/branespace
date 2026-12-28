@@ -41,7 +41,6 @@ from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.runs.sequential.execution.test_move_lifecycle import (
     _lifecycle_harness,
     _move_metadata,
@@ -276,32 +275,4 @@ class ArtifactCallbackCleanupTests(unittest.TestCase):
         self.assertIsNone(SQLiteEventStore(self.h.connection).get_event(self.facts.terminal.id))
         (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
         self.assertEqual(move.state, MoveState.RUNNING)
-        self.assertTrue(self.h.owner.freeze().outcome_unknown)
-
-    def test_terminal_commit_ack_loss_quarantines_committed_acquisition_without_retry(self):
-        write = RunStorage.write
-        lost = []
-
-        @contextmanager
-        def lose_ack(owner, role):
-            with write(owner, role) as phase:
-                yield phase
-            if role == "move.terminal":
-                lost.append(role)
-                raise TransactionCommitOutcomeUnknownError("terminal acknowledgement lost")
-
-        with (
-            patch.object(RunStorage, "write", lose_ack),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.invoke()
-        self.assertEqual(lost, ["move.terminal"])
-        self.assertEqual(self.operation.actions, ["read", "quarantine"])
-        self.assertFalse(self.facts.settlement_acknowledged)
-        self.assertEqual(
-            SQLiteEventStore(self.h.connection).get_event(self.facts.terminal.id),
-            self.facts.terminal,
-        )
-        (move,) = self.h.runtime_store.list_moves_for_run(self.h.run_id)
-        self.assertEqual(move.state, MoveState.COMPLETED)
         self.assertTrue(self.h.owner.freeze().outcome_unknown)

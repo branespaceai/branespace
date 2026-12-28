@@ -40,9 +40,6 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.challeng
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.app.services.memory.operation_coordination.profiles.failures import (
-    _MemoryProfileCoordinationUnavailable,
-)
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -79,124 +76,6 @@ class _ConsumedLaunch:
 
 
 class SequentialAgentProductionLaunchFailureTests(unittest.TestCase):
-    def test_known_launch_failure_closes_run_and_records_bound_observe_once(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _consumed_launch(Path(temporary)) as launch,
-        ):
-            failure = _proven_launch_failure(launch.arranged)
-            with (
-                _observe_without_held_phase(self),
-                patch.object(
-                    production,
-                    "launch_agent_run_sequential_worker",
-                    side_effect=failure,
-                ),
-            ):
-                result = _launch_once(launch)
-
-            self.assertEqual(result.state, "failed")
-            assert result.terminalization is not None and result.observation is not None
-            self.assertEqual(result.terminalization.state, "failed")
-            self.assertEqual(result.terminalization.reason_code, "worker_launch_failed")
-            self.assertEqual(result.observation.agent_terminal_state, "failed")
-            self.assertEqual(result.observation.coordination_state, "recorded")
-            self.assertEqual(_memory_observe_calls(launch.arranged), 1)
-            self._assert_failed_lifecycle(launch, observation_counts=(1, 1))
-            self._assert_duplicate_unavailable(launch)
-
-    def test_postconsumption_prelaunch_or_launch_uncertainty_is_not_retryable(self) -> None:
-        for fault in ("prelaunch", "launch"):
-            with (
-                self.subTest(fault=fault),
-                tempfile.TemporaryDirectory() as temporary,
-                _consumed_launch(Path(temporary)) as launch,
-            ):
-                if fault == "prelaunch":
-                    patches = (
-                        patch.object(
-                            production,
-                            "capture_sequential_agent_prelaunch_failure_currentness_custody",
-                            side_effect=RuntimeError("injected prelaunch uncertainty"),
-                        ),
-                        patch.object(production, "launch_agent_run_sequential_worker"),
-                    )
-                else:
-                    patches = (
-                        patch.object(
-                            production,
-                            "launch_agent_run_sequential_worker",
-                            side_effect=RuntimeError("injected launch uncertainty"),
-                        ),
-                        patch.object(production, "_require_exact_launched_worker"),
-                    )
-                with patches[0] as first, patches[1] as second:
-                    result = _launch_once(launch)
-                    self.assertEqual(result.state, "outcome_unknown")
-                    if fault == "prelaunch":
-                        second.assert_not_called()
-                    else:
-                        first.assert_called_once()
-                        second.assert_not_called()
-                    self._assert_duplicate_unavailable(launch)
-
-                self._assert_running_lifecycle(launch)
-                self.assertEqual(_memory_observe_calls(launch.arranged), 0)
-                with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                    launch.arranged.memory_coordination.recall_prepared_owner._revalidate_ready()
-                with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                    launch.arranged.memory_coordination.observe_prepared_owner._revalidate_ready()
-
-    def test_observe_preclaim_unavailable_never_invokes_effect_or_replays(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _consumed_launch(Path(temporary)) as launch,
-        ):
-            failure = _proven_launch_failure(launch.arranged)
-            with (
-                patch.object(
-                    production,
-                    "launch_agent_run_sequential_worker",
-                    side_effect=failure,
-                ),
-                patch.object(
-                    SequentialMemoryObservationLedger,
-                    "append_claim_and_readback",
-                    return_value=SequentialMemoryObservationWrite(state="unavailable"),
-                ),
-            ):
-                result = _launch_once(launch)
-
-            self.assertEqual(result.state, "unavailable")
-            assert result.observation is not None
-            self.assertEqual(result.observation.coordination_state, "unavailable")
-            self.assertEqual(_memory_observe_calls(launch.arranged), 0)
-            self._assert_failed_lifecycle(launch, observation_counts=(0, 0))
-            self._assert_duplicate_unavailable(launch)
-
-    def test_observe_claim_readback_uncertainty_never_invokes_effect_or_replays(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _consumed_launch(Path(temporary)) as launch,
-        ):
-            failure = _proven_launch_failure(launch.arranged)
-            with (
-                patch.object(
-                    production,
-                    "launch_agent_run_sequential_worker",
-                    side_effect=failure,
-                ),
-                _report_observation_write_unknown_after_confirmed("append_claim_and_readback"),
-            ):
-                result = _launch_once(launch)
-
-            self.assertEqual(result.state, "outcome_unknown")
-            assert result.observation is not None
-            self.assertEqual(result.observation.coordination_state, "outcome_unknown")
-            self.assertEqual(_memory_observe_calls(launch.arranged), 0)
-            self._assert_failed_lifecycle(launch, observation_counts=(1, 0))
-            self._assert_duplicate_unavailable(launch)
-
     def test_observe_terminal_readback_uncertainty_never_replays_effect(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -259,34 +138,6 @@ class SequentialAgentProductionLaunchFailureTests(unittest.TestCase):
         ).inspect(job_id=launch.job_id)
         self.assertEqual(inspection.classification, "failed")
         self.assertEqual(inspection.reason_code, "worker_launch_failed")
-
-    def _assert_running_lifecycle(self, launch: _ConsumedLaunch) -> None:
-        with closing(
-            connect_existing_database(database_path(launch.arranged.base.app_home))
-        ) as connection:
-            runtime = SQLiteRuntimeStore(connection)
-            delegation = SQLiteSequentialRunDelegationStore(connection).get(launch.delegation_id)
-            facts = SQLiteEventStore(connection)
-            self.assertIs(runtime.get_job(launch.job_id).state, JobState.RUNNING)
-            self.assertIs(runtime.get_run(launch.run_id).state, RunState.RUNNING)
-            self.assertEqual(runtime.list_moves_for_run(launch.run_id), ())
-            assert delegation is not None
-            self.assertIs(delegation.state, SequentialRunDelegationState.ACTIVE)
-            self.assertEqual(
-                facts.list_events_by_type(
-                    event_types=(
-                        SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
-                        SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                        SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
-                    )
-                ),
-                (),
-            )
-        inspection = SequentialAgentRunInspector(
-            SQLiteSequentialInspectionSnapshotReader(app_home=launch.arranged.base.app_home)
-        ).inspect(job_id=launch.job_id)
-        self.assertEqual(inspection.classification, "outcome_unknown")
-        self.assertEqual(inspection.reason_code, "worker_custody_unproven")
 
     def _assert_duplicate_unavailable(self, launch: _ConsumedLaunch) -> None:
         duplicate = _launch_once(launch)

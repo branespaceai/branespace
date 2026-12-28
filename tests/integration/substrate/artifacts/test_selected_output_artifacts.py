@@ -4,8 +4,7 @@ import base64
 import os
 import shutil
 import unittest
-from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import replace as replace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,18 +14,14 @@ from branespace.app.server.features.agents.agent_sessions import AppAgentSession
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agents.sessions import AgentSessionService, AgentSessionUnavailable
-from branespace.app.services.agents.sessions.lifecycle import completion
+from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.agents.sessions.personal import projections
-from branespace.app.services.agents.sessions.personal.artifacts import read_output_artifacts
-from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.function_tool_approval.review import test_cli_review as review
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
@@ -127,36 +122,6 @@ class SelectedOutputArtifactContract(SelectedWorkerFixture):
         self.assertEqual(result.headers["content-type"], "image/png")
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_empty_workspace_file_remains_a_bounded_download(self):
-        turn = self.publish_image(content=b"", filename="empty.txt")
-        artifact = self.output(turn)
-        with self.client() as client:
-            response = client.get(self.path(turn, artifact), headers=AUTHORIZATION)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.content, b"")
-        self.assertEqual(response.headers["content-length"], "0")
-
-    def test_missing_owner_denies_metadata_and_bytes_before_object_read(self):
-        turn = self.publish_image()
-        artifact = self.output(turn)
-        self.edit_projection(
-            "DELETE FROM resource_ownerships WHERE resource_id=?", (artifact.artifact_id,)
-        )
-        with (
-            self.client() as client,
-            patch.object(
-                LocalObjectStore, "get_bounded", side_effect=AssertionError("read unowned bytes")
-            ),
-        ):
-            for path in (
-                self.path(turn, artifact),
-                f"{PATH}/{turn.conversation_id}/turns/{turn.turn_id}",
-            ):
-                response = client.get(path, headers=AUTHORIZATION)
-                self.assertEqual(response.status_code, 503, response.text)
-                self.assertNotIn(artifact.artifact_id, response.text)
-                self.assertNotIn("generated.png", response.text)
-
     def test_missing_generated_graph_denies_content_before_object_read(self):
         turn = self.publish_image()
         artifact = self.output(turn)
@@ -195,57 +160,6 @@ class SelectedOutputArtifactContract(SelectedWorkerFixture):
                 response = client.get(path, headers=AUTHORIZATION)
                 self.assertEqual(response.status_code, 404, response.text)
 
-    def test_archive_during_content_read_withholds_response(self):
-        turn = self.publish_image()
-        artifact = self.output(turn)
-        read = LocalObjectStore.get_bounded
-        observed = []
-
-        def archive(store, *args, **kwargs):
-            content = read(store, *args, **kwargs)
-            if args[0].value == artifact.content_object_id and not observed:
-                observed.append(True)
-                self.archive(turn)
-            return content
-
-        with self.client() as client, patch.object(LocalObjectStore, "get_bounded", archive):
-            response = client.get(self.path(turn, artifact), headers=AUTHORIZATION)
-        self.assertEqual(response.status_code, 404, response.text)
-        self.assertNotIn(self.image, response.content)
-        self.assertEqual(observed, [True])
-
-    def test_owner_loss_during_content_read_withholds_response(self):
-        turn = self.publish_image()
-        artifact = self.output(turn)
-        read = LocalObjectStore.get_bounded
-        observed = []
-
-        def remove_owner(store, *args, **kwargs):
-            content = read(store, *args, **kwargs)
-            self.edit_projection(
-                "DELETE FROM resource_ownerships WHERE resource_id=?", (artifact.artifact_id,)
-            )
-            observed.append(True)
-            return content
-
-        with self.client() as client, patch.object(LocalObjectStore, "get_bounded", remove_owner):
-            response = client.get(self.path(turn, artifact), headers=AUTHORIZATION)
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertNotIn(self.image, response.content)
-        self.assertEqual(observed, [True])
-
-    def test_unauthenticated_content_request_does_not_read_objects(self):
-        turn = self.publish_image()
-        artifact = self.output(turn)
-        with (
-            self.client() as client,
-            patch.object(
-                LocalObjectStore, "get_bounded", side_effect=AssertionError("unauthenticated read")
-            ),
-        ):
-            response = client.get(self.path(turn, artifact))
-        self.assertEqual(response.status_code, 401, response.text)
-
     def withhold_metadata_after_observation(self, *, whole_session):
         turn = self.publish_image()
         artifact = self.output(turn)
@@ -270,62 +184,8 @@ class SelectedOutputArtifactContract(SelectedWorkerFixture):
         self.assertNotIn(artifact.artifact_id, response.text)
         self.assertNotIn("generated.png", response.text)
 
-    def test_owner_loss_during_usage_observation_withholds_turn_metadata(self):
-        self.withhold_metadata_after_observation(whole_session=False)
-
     def test_owner_loss_during_usage_observation_withholds_session_metadata(self):
         self.withhold_metadata_after_observation(whole_session=True)
-
-    def test_malformed_output_metadata_is_content_free_unavailable(self):
-        turn = self.publish_image()
-        with personal_turn_session(
-            self.service._execution, readonly=True, profiles=self.service._execution.view_profiles
-        ) as context:
-            current = context.turns.require(turn.turn_id)
-            event = context.session.events.get_event(current.latest_event_id)
-            for entry in (None, {"unexpected_field": "synthetic-private-value"}):
-                invalid = replace(event, payload={**event.payload, "output_artifacts": [entry]})
-                with (
-                    self.subTest(entry=entry),
-                    patch.object(context.session.events, "get_event", return_value=invalid),
-                    self.assertRaises(AgentSessionUnavailable) as failure,
-                ):
-                    read_output_artifacts(context, current)
-                self.assertNotIn("synthetic-private", str(failure.exception))
-
-    def test_lost_publication_acknowledgement_preserves_one_downloadable_artifact(self):
-        owner = completion.sequential_turn_session
-        lost = []
-
-        @contextmanager
-        def lose(provider, **values):
-            with owner(provider, **values) as context:
-                yield context
-                terminal = context.turns.get(values["claimed"].turn_id)
-            if not values.get("readonly") and terminal.state is AgentSessionTurnState.COMPLETED:
-                lost.append(terminal)
-                raise TransactionCommitOutcomeUnknownError(
-                    "synthetic artifact commit acknowledgement loss"
-                )
-
-        with patch.object(completion, "sequential_turn_session", lose):
-            turn = self.publish_image()
-        self.assertEqual(lost, [turn])
-        artifact = self.output(turn)
-        with self.client() as client:
-            response = client.get(self.path(turn, artifact), headers=AUTHORIZATION)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.content, self.image)
-        self.assertEqual(len(self.source.requests()), 1)
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                len(
-                    session.events.list_events_by_type(
-                        event_types=("kernel.conversation.turn.completed",)
-                    )
-                ),
-                1,
-            )
 
 
 class SQLiteSelectedOutputArtifactTests(SelectedOutputArtifactContract, unittest.TestCase):

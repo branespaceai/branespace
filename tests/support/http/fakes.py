@@ -1,26 +1,9 @@
 from __future__ import annotations
 
-import json
-from collections.abc import Mapping
-
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus
-
-
-class FakeHTTPResponse:
-    def __init__(self, payload: Mapping[str, object]) -> None:
-        self._body = json.dumps(payload).encode("utf-8")
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, traceback) -> bool:
-        return False
-
-    def read(self, amount: int = -1) -> bytes:
-        return self._body if amount < 0 else self._body[:amount]
 
 
 class StaticStatusService:

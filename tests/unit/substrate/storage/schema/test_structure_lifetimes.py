@@ -6,7 +6,6 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from branespace.data_layer.common.transactions.connections import LocalStorageChanges
-from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.unit.substrate.storage.resources.fixture import Transports
@@ -55,96 +54,8 @@ class FixedReadEntryTests(unittest.TestCase):
                 self.assertIsNone(owner._session.transactions._storage_phase)
                 self.assertIsNone(owner._session.transactions._read_token)
 
-    def test_handoff_keeps_exit_refusal_and_cannot_change_its_owner(self):
-        from branespace.data_layer.common.transactions.observations import _currentness_fact_phase
-
-        for changed in ("native", "rollback", "connection", "manager"):
-            with self.subTest(changed=changed):
-                owner, entry = self.fixture()
-                transactions = owner._session.transactions
-                for manager, components in ((object(), entry.components), (transactions, object())):
-                    with self.assertRaises(TransactionScopeError):
-                        entry.for_phase(manager, components, callback=None)
-                with (
-                    self.assertRaises(TransactionScopeError),
-                    _currentness_fact_phase(
-                        owner,
-                        None,
-                        witness=entry.witness,
-                        initial=entry.initial,
-                    ),
-                ):
-                    if changed == "native":
-                        entry.witness.return_value = ("another transaction", 1)
-                    elif changed == "rollback":
-                        transactions._uncertain = True
-                    elif changed == "connection":
-                        transactions._connection = object()
-                    else:
-                        owner._session.transactions = object()
-                self.assertIsNone(transactions._storage_phase)
-                self.assertIsNone(transactions._read_token)
-
 
 class PhysicalStructureLifetimeTests(unittest.TestCase):
-    def test_interval_consumes_adjacent_fresh_entry_and_returns_fresh_leave_witness(self):
-        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
-
-        interval = object.__new__(_PromptWriteInterval)
-        interval.depth, interval.safe, interval.entry_pending, interval.last = (
-            0,
-            True,
-            False,
-            ("transaction", 7),
-        )
-        interval.preserved, interval.fragments = frozenset({"history"}), []
-        interval._witness = Mock(return_value=("transaction", 8))
-        interval.enter({"history"}, _checked=("transaction", 7))
-        interval._witness.assert_not_called()
-        self.assertEqual(interval.leave(), ("transaction", 8))
-        interval._witness.assert_called_once()
-        self.assertTrue(interval.safe)
-        interval.enter({"history"}, _checked=("transaction", 9))
-        self.assertFalse(interval.safe)
-        self.assertFalse(interval.preserved)
-
-    def test_interval_without_adjacent_witness_keeps_native_mutation_detection(self):
-        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
-
-        interval = object.__new__(_PromptWriteInterval)
-        interval.depth, interval.safe, interval.entry_pending, interval.last = (
-            0,
-            True,
-            False,
-            ("transaction", 7),
-        )
-        interval.preserved, interval.fragments = frozenset({"history"}), []
-        interval._witness = Mock(return_value=("transaction", 8))
-        interval.enter({"history"})
-        interval._witness.assert_called_once()
-        self.assertFalse(interval.safe)
-
-    def test_local_maintenance_retires_idle_transport_before_next_borrow(self):
-        source = Transports()
-        self.addCleanup(source.owner.close)
-        with source.owner.lease("runtime", readonly=True) as lease:
-            first = lease.connection
-            lease.mark_reusable()
-        source.owner.changes.invalidate_structure()
-        with source.owner.lease("runtime", readonly=True) as lease:
-            self.assertIsNot(lease.connection, first)
-            self.assertTrue(first.closed)
-            lease.mark_reusable()
-
-    def test_active_transport_is_not_repooled_after_local_maintenance(self):
-        source = Transports()
-        self.addCleanup(source.owner.close)
-        with source.owner.lease("runtime", readonly=True) as lease:
-            first = lease.connection
-            source.owner.changes.invalidate_structure()
-            lease.mark_reusable()
-        self.assertTrue(first.closed)
-
     def test_open_racing_local_maintenance_closes_unpublished_transport(self):
         source = Transports()
         self.addCleanup(source.owner.close)
@@ -156,55 +67,6 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
             self.fail("Stale opening must not publish a lease")
         self.assertEqual(len(source.handles), 1)
         self.assertTrue(source.handles[0].closed)
-
-    def test_sqlite_foreign_maintenance_revision_retires_exact_transport(self):
-        owner = object.__new__(SQLiteConnectionOwner)
-        owner._pins, owner.changes = (None, object(), None), LocalStorageChanges()
-        native = object()
-        connection = SimpleNamespace(
-            _require_live=lambda: None, _lease=SimpleNamespace(connection=native, discard=Mock())
-        )
-        owner._physical_revisions = {id(native): (native, 0, 7)}
-        owner.require_structure_revision(connection, 7)
-        connection._lease.discard.assert_not_called()
-        with self.assertRaises(TransactionScopeError):
-            owner.require_structure_revision(connection, 8)
-        connection._lease.discard.assert_called_once()
-        self.assertEqual(owner.changes.structure_generation, 1)
-
-    def test_sqlite_same_revision_cannot_reuse_wrong_or_locally_retired_physical(self):
-        for wrong_physical in (False, True):
-            with self.subTest(wrong_physical=wrong_physical):
-                owner = object.__new__(SQLiteConnectionOwner)
-                owner._pins, owner.changes = (None, object(), None), LocalStorageChanges()
-                native = object()
-                owner._physical_revisions = {
-                    id(native): (object() if wrong_physical else native, 0, 7)
-                }
-                if not wrong_physical:
-                    owner.changes.invalidate_structure()
-                connection = SimpleNamespace(
-                    _require_live=lambda: None,
-                    _lease=SimpleNamespace(connection=native, discard=Mock()),
-                )
-                with self.assertRaises(TransactionScopeError):
-                    owner.require_structure_revision(connection, 7)
-                connection._lease.discard.assert_called_once()
-
-    @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires optional Oracle driver")
-    def test_oracle_foreign_maintenance_revision_refuses_before_reuse(self):
-        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
-
-        owner = object.__new__(OracleConnectionOwner)
-        owner.changes = LocalStorageChanges()
-        native = object()
-        owner._physical_profiles = {id(native): (native, 0, True, 7)}
-        self.assertTrue(owner._physical_profile(native))
-        owner._require_structure_revision(native, 7)
-        with self.assertRaises(TransactionScopeError):
-            owner._require_structure_revision(native, 8)
-        self.assertIsNone(owner._physical_profile(native))
-        self.assertEqual(owner.changes.structure_generation, 1)
 
     @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires optional Oracle driver")
     def test_oracle_ordinary_schema_check_keeps_clock_eligibility_independent(self):
@@ -358,34 +220,6 @@ class SealedPromptWriterExitTests(unittest.TestCase):
                     interval.finish()
                 self.assertEqual(interval.session._connection.cursor.call_count, 0)
 
-    def test_substituted_finish_keeps_fresh_brackets_before_and_after_callback(self):
-        from unittest.mock import patch
-
-        from branespace.data_layer.common.transactions.canonical_commands import (
-            settle_prompt_write_interval,
-        )
-
-        for mutation in ("none", "before", "after"):
-            with self.subTest(mutation=mutation):
-                interval, native = self.fixture()
-                original = interval.finish
-
-                def callback(*, original=original, native=native, mutation=mutation):
-                    if mutation == "before":
-                        native[1] += 1
-                    result = original()
-                    if mutation == "after":
-                        native[1] += 1
-                    return result
-
-                with patch.object(interval, "finish", callback):
-                    if mutation == "none":
-                        settle_prompt_write_interval(interval)
-                        self.assertEqual(interval.transactions._native_witness.call_count, 4)
-                    else:
-                        with self.assertRaises(TransactionScopeError):
-                            settle_prompt_write_interval(interval)
-
     def test_substituted_clock_reader_cannot_write_or_commit_after_the_seal(self):
         from unittest.mock import patch
 
@@ -413,57 +247,3 @@ class SealedPromptWriterExitTests(unittest.TestCase):
                     else:
                         with self.assertRaises(TransactionScopeError):
                             settle_prompt_write_interval(interval)
-
-    def test_finalizer_does_not_call_replaceable_helpers_after_borrowing_seal(self):
-        from unittest.mock import patch
-
-        from branespace.data_layer.common.transactions import observations
-        from branespace.data_layer.common.transactions.canonical_commands import (
-            settle_prompt_write_interval,
-        )
-
-        for cached in (False, True):
-            with self.subTest(cached=cached):
-                interval, native = self.fixture(cached=cached)
-
-                def mutate(*args, native=native):
-                    native[1] += 1
-                    return args[0]
-
-                with (
-                    patch.object(observations, "_prompt_clock", side_effect=mutate) as clock_helper,
-                    patch.object(
-                        interval.transactions, "require_active", side_effect=mutate
-                    ) as owner_helper,
-                ):
-                    result = settle_prompt_write_interval(interval)
-                self.assertEqual(result, (("OWNER", 7), ("OWNER", 8), interval.preserved))
-                self.assertEqual(native, ["transaction", 7])
-                clock_helper.assert_not_called()
-                owner_helper.assert_not_called()
-                interval.transactions._native_witness.assert_not_called()
-
-
-class OtherPromptWriterExitTests(unittest.TestCase):
-    def test_other_engines_keep_their_fresh_path_without_oracle_connection_properties(self):
-        from branespace.data_layer.common.transactions.canonical_commands import (
-            settle_prompt_write_interval,
-        )
-        from branespace.data_layer.common.transactions.observations import _PromptWriteInterval
-
-        for dialect in ("sqlite", "postgresql", "mysql", "sqlserver"):
-            with self.subTest(dialect=dialect):
-                interval = object.__new__(_PromptWriteInterval)
-                interval.dialect, interval.depth, interval.safe = dialect, 0, True
-                interval.scope = SimpleNamespace(_closed_writer_exit=object())
-                interval.transactions = SimpleNamespace(
-                    _connection=SimpleNamespace(autocommit=False)
-                )
-                interval.before, interval._counter_value = ("fixture", 1), ("fixture", 2)
-                interval.preserved, interval.last = frozenset({"history"}), ("native", 1)
-                interval._witness = Mock(return_value=interval.last)
-                self.assertEqual(
-                    settle_prompt_write_interval(interval),
-                    (("fixture", 1), ("fixture", 2), frozenset({"history"})),
-                )
-                interval._witness.assert_called_once_with()

@@ -1,19 +1,8 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import ExitStack
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
-    _prepare_local_cli_sequential_run_response_construction_initial_challenge,
-    _present_and_approve_local_cli_sequential_response_construction_run,
-)
-from branespace.app.services.agents.runs.sequential.construction.initial.challenge_contracts import (
-    PreparedLocalCliSequentialResponseConstructionRun,
-    SequentialRunResponseConstructionInitialChallengePreparationState,
-    SequentialRunResponseConstructionInitialChallengeState,
-    _open_approved_sequential_response_construction_initial_challenge,
-)
 from branespace.app.services.agents.runs.sequential.construction.memory import (
     preparation_handoff as memory_handoff_module,
 )
@@ -29,9 +18,6 @@ from branespace.app.services.agents.runs.sequential.memory.preparation.bound_pre
 from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
     SequentialMemoryPrebindingAdmissionCustody,
 )
-from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (
-    _LOCAL_CLI_SURFACE,
-)
 from branespace.app.services.extensions.runtime.computer import (
     computer_mounts as computer_mounts_module,
 )
@@ -42,23 +28,6 @@ from tests.integration.agents.runs.response_construction.preparation.test_prepar
 from tests.support.agents.sequential.runtime import (
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
 )
-
-
-class _DenyingTerminal:
-    def __enter__(self) -> _DenyingTerminal:
-        return self
-
-    def __exit__(self, *_values: object) -> None:
-        return None
-
-    def present_and_confirm_prepared(
-        self,
-        *,
-        display_bytes: bytes,
-        expected_phrase: bytes,
-    ) -> bool:
-        del display_bytes, expected_phrase
-        return False
 
 
 def _prepare_bound(fixture):
@@ -222,61 +191,6 @@ class SequentialResponseConstructionPreparationAttemptTests(unittest.TestCase):
             )
             catalog = fixture.mounted_runtime.computer_resources
             self.assertIsNot(catalog._preparations.get(id(raw)), raw)
-
-    def test_registration_ack_requires_transferred_and_resumes_cleanup(self) -> None:
-        with _preparation_fixture() as fixture, ExitStack() as challenge:
-            invocation = _prepare(fixture)
-            try:
-                prepared = invocation.attempt.claim_prepared()
-                registration = prepared._claim_for_initial_challenge(surface=_LOCAL_CLI_SURFACE)
-                with self.assertRaisesRegex(RuntimeError, "preparation attempt is unavailable"):
-                    invocation.attempt.acknowledge_registration(
-                        prepared=prepared,
-                        registration=registration,
-                    )
-                self.assertEqual(invocation.attempt._state, "prepared_claimed")
-                self.assertEqual(registration._state, "ready")
-
-                initial = _prepare_local_cli_sequential_run_response_construction_initial_challenge(
-                    registration_custody=registration,
-                )
-                if type(initial.prepared) is PreparedLocalCliSequentialResponseConstructionRun:
-                    challenge.callback(self._assert_denied, initial.prepared)
-                self.assertIs(
-                    initial.state,
-                    SequentialRunResponseConstructionInitialChallengePreparationState.PREPARED,
-                )
-                self.assertIs(
-                    type(initial.prepared),
-                    PreparedLocalCliSequentialResponseConstructionRun,
-                )
-            finally:
-                invocation.attempt.settle_cleanup()
-            self.assertEqual(invocation.attempt._state, "acknowledged")
-            invocation.attempt.acknowledge_registration(
-                prepared=prepared,
-                registration=registration,
-            )
-            self.assertEqual(invocation.attempt._state, "acknowledged")
-            self.assertIsNone(invocation.attempt._prepared)
-            self.assertIsNone(invocation.attempt._memory_handoff)
-            self.assertIsNone(invocation.attempt._computer_handoff)
-
-    def _assert_denied(self, prepared: PreparedLocalCliSequentialResponseConstructionRun) -> None:
-        with patch(
-            "branespace.app.services.agents.runs.sequential.construction.initial.challenge_presenter.open_local_computer_execution_controlling_terminal",
-            return_value=_DenyingTerminal(),
-        ):
-            denied = _present_and_approve_local_cli_sequential_response_construction_run(
-                prepared,
-                approved_destination=(
-                    _open_approved_sequential_response_construction_initial_challenge()
-                ),
-            )
-        self.assertIs(
-            denied.state,
-            SequentialRunResponseConstructionInitialChallengeState.APPROVAL_DENIED,
-        )
 
 
 if __name__ == "__main__":

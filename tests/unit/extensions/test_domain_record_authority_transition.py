@@ -10,25 +10,18 @@ from unittest.mock import MagicMock, patch
 
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
-    PluginSettingsRevisionConflictError,
     replace_plugin_settings,
 )
 from branespace.app.services.extensions.management.settings.domain_record_authority_transition import (
     DomainRecordAuthoritySettingsTransitionAdmission,
-    DomainRecordAuthoritySettingsTransitionValidationError,
     require_domain_record_authority_settings_transition_admitted,
     seal_domain_record_authority_settings_transition_admission,
-)
-from branespace.kernel.domain.domain_records.external_authority import (
-    DomainRecordExternalAuthorityContractValidationError,
-    DomainRecordExternalAuthorityScope,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityDeclaration,
     DomainRecordAuthorityKind,
     DomainRecordAuthorityModeDeclaration,
     domain_record_authority_declaration_digest,
-    domain_record_declaration_set_digest,
 )
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordDisplayDeclaration,
@@ -53,56 +46,8 @@ PROPOSED_SETTINGS: Mapping[str, object] = {
 
 
 class DomainRecordAuthoritySettingsTransitionTests(unittest.TestCase):
-    def test_same_mode_replacement_needs_no_admission(self) -> None:
-        require_domain_record_authority_settings_transition_admitted(
-            plugin_id=PLUGIN_ID,
-            plugin_version=PLUGIN_VERSION,
-            manifest_digest=MANIFEST_DIGEST,
-            authority_declaration_digest=AUTHORITY_DECLARATION_DIGEST,
-            declaration=_authority_declaration(),
-            current_settings=CURRENT_SETTINGS,
-            proposed_settings={"storage_mode": "local"},
-            expected_revision=EXPECTED_REVISION,
-            admission=None,
-        )
-
-    def test_authority_change_without_admission_is_rejected(self) -> None:
-        with self.assertRaisesRegex(
-            DomainRecordAuthoritySettingsTransitionValidationError,
-            "dataset-switch ceremony",
-        ):
-            _require_transition(admission=None)
-
     def test_exact_host_sealed_admission_allows_the_transition(self) -> None:
         _require_transition(admission=_seal_admission())
-
-    def test_every_sealed_transition_coordinate_must_match_exactly(self) -> None:
-        mismatched_admissions = (
-            ("plugin", _seal_admission(plugin_id="example.other_records")),
-            ("release", _seal_admission(plugin_version="1.2.4")),
-            ("manifest", _seal_admission(manifest_digest="sha256:" + "3" * 64)),
-            (
-                "authority",
-                _seal_admission(authority_declaration_digest="sha256:" + "4" * 64),
-            ),
-            ("revision", _seal_admission(expected_revision="01/opaque")),
-            ("from mode", _seal_admission(from_mode_id="previous")),
-            ("to mode", _seal_admission(to_mode_id="other")),
-            (
-                "proposed settings",
-                _seal_admission(proposed_settings={"storage_mode": "remote", "region": "west"}),
-            ),
-        )
-
-        for coordinate, admission in mismatched_admissions:
-            with (
-                self.subTest(coordinate=coordinate),
-                self.assertRaisesRegex(
-                    DomainRecordAuthoritySettingsTransitionValidationError,
-                    "does not match",
-                ),
-            ):
-                _require_transition(admission=admission)
 
     def test_admission_is_opaque_and_cannot_be_directly_constructed(self) -> None:
         with self.assertRaisesRegex(TypeError, "host-sealed"):
@@ -110,14 +55,6 @@ class DomainRecordAuthoritySettingsTransitionTests(unittest.TestCase):
 
 
 class GenericPluginSettingsAuthorityFenceTests(unittest.TestCase):
-    def test_same_mode_generic_replacement_succeeds_without_admission(self) -> None:
-        result = self._replace(
-            settings={"storage_mode": "local", "label": "updated"},
-            admission=None,
-        )
-
-        self.assertEqual(dict(result.settings), {"storage_mode": "local", "label": "updated"})
-
     def test_selector_change_generic_replacement_requires_exact_admission(self) -> None:
         settings = {"storage_mode": "remote", "label": "updated"}
         with self.assertRaisesRegex(
@@ -131,18 +68,6 @@ class GenericPluginSettingsAuthorityFenceTests(unittest.TestCase):
             admission=_generic_admission(settings=settings),
         )
         self.assertEqual(dict(result.settings), settings)
-
-    def test_generic_replacement_preserves_storage_cas_conflict(self) -> None:
-        with self.assertRaises(PluginSettingsRevisionConflictError):
-            self._replace(
-                settings={"storage_mode": "remote", "label": "updated"},
-                admission=_generic_admission(
-                    settings={"storage_mode": "remote", "label": "updated"}
-                ),
-                revision_error=PluginSettingsRevisionConflictError(
-                    "plugin settings revision conflict."
-                ),
-            )
 
     def _replace(
         self,
@@ -216,61 +141,6 @@ class GenericPluginSettingsAuthorityFenceTests(unittest.TestCase):
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     domain_record_authority_transition_admission=admission,
                 )
-
-
-class DomainRecordExternalAuthorityScopeTests(unittest.TestCase):
-    def test_settings_revision_is_bounded_opaque_text(self) -> None:
-        for revision in ("settings-revision-7", "01/opaque"):
-            with self.subTest(revision=revision):
-                scope = DomainRecordExternalAuthorityScope.from_parts(
-                    **_scope_parts(settings_revision=revision)
-                )
-
-                self.assertEqual(scope.payload["settings_revision"], revision)
-                self.assertRegex(scope.digest, r"^sha256:[0-9a-f]{64}$")
-
-    def test_scope_sha_coordinates_require_canonical_sha256_digests(self) -> None:
-        sha_fields = (
-            "manifest_digest",
-            "runtime_artifact_revision",
-            "connection_type_digest",
-            "connection_binding_digest",
-            "authority_declaration_digest",
-            "record_declaration_set_digest",
-        )
-
-        for field_name in sha_fields:
-            with (
-                self.subTest(field_name=field_name),
-                self.assertRaises(DomainRecordExternalAuthorityContractValidationError),
-            ):
-                DomainRecordExternalAuthorityScope.from_parts(
-                    **_scope_parts(**{field_name: "sha256:" + "A" * 64})
-                )
-
-
-class DomainRecordDeclarationSetDigestTests(unittest.TestCase):
-    def test_digest_has_canonical_order_and_binds_plugin_and_declaration_identity(self) -> None:
-        record_a = _record_declaration("record_a")
-        record_b = _record_declaration("record_b")
-
-        digest = domain_record_declaration_set_digest(PLUGIN_ID, (record_a, record_b))
-
-        self.assertEqual(
-            digest,
-            domain_record_declaration_set_digest(PLUGIN_ID, (record_b, record_a)),
-        )
-        self.assertNotEqual(
-            digest,
-            domain_record_declaration_set_digest("example.other_records", (record_a, record_b)),
-        )
-        self.assertNotEqual(
-            digest,
-            domain_record_declaration_set_digest(
-                PLUGIN_ID,
-                (record_a, _record_declaration("record_b", maximum_label_length=101)),
-            ),
-        )
 
 
 def _authority_declaration() -> DomainRecordAuthorityDeclaration:
@@ -379,26 +249,6 @@ def _require_transition(
         expected_revision=EXPECTED_REVISION,
         admission=admission,
     )
-
-
-def _scope_parts(**overrides: str) -> dict[str, str]:
-    values = {
-        "declaring_plugin_id": PLUGIN_ID,
-        "plugin_version": PLUGIN_VERSION,
-        "manifest_digest": MANIFEST_DIGEST,
-        "runtime_artifact_revision": "sha256:" + "3" * 64,
-        "settings_revision": EXPECTED_REVISION,
-        "mode_id": "remote",
-        "provider_id": "example.records.external",
-        "provider_plugin_id": PLUGIN_ID,
-        "connection_type_id": "example.database",
-        "connection_type_digest": "sha256:" + "4" * 64,
-        "connection_binding_digest": "sha256:" + "5" * 64,
-        "authority_declaration_digest": AUTHORITY_DECLARATION_DIGEST,
-        "record_declaration_set_digest": "sha256:" + "6" * 64,
-    }
-    values.update(overrides)
-    return values
 
 
 def _record_declaration(

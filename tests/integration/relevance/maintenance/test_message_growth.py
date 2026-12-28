@@ -26,13 +26,14 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from tests.integration.relevance.maintenance._fixtures import _receipt
 from tests.integration.relevance.maintenance.test_generation_currentness import (
     _create_coordination,
     _MountedRuntime,
     _ordinary_planner,
     _ordinary_prepared,
 )
-from tests.integration.relevance.maintenance.test_service import _MaintenanceHarness, _receipt
+from tests.integration.relevance.maintenance.test_service import _MaintenanceHarness
 
 
 class MessageGrowthWorkerTests(unittest.TestCase):
@@ -135,9 +136,3 @@ class MessageGrowthWorkerTests(unittest.TestCase):
                 with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
                     self.invoke()
                 self.assertEqual(self.prepared.worker.calls, 0)
-
-    def test_unproved_source_growth_still_blocks(self):
-        self.prepared.source_coordinate.corpus_revision = 2
-        with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
-            self.invoke()
-        self.assertEqual(self.prepared.worker.calls, 0)

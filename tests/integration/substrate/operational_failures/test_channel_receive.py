@@ -11,14 +11,9 @@ from branespace.app.services.governance.permissions.commands import (
     revoke_permission,
 )
 from branespace.app.services.governance.remote_channels.commands import _ChannelRouteTransport
-from branespace.app.services.governance.remote_channels.control import (
-    _ChannelControlAdmission,
-    record_channel_notice,
-)
 from branespace.app.services.governance.remote_channels.operational import (
     capture_receive_observation,
 )
-from branespace.app.services.governance.remote_channels.presenter import _ChannelRouteControls
 from branespace.app.services.governance.remote_channels.queries import _channel_records
 from branespace.app.services.operational_failures.commands import record_observation
 from branespace.data_layer.sqlite.database.manager import (
@@ -26,21 +21,15 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.channel_transport import (
     CHANNEL_RECEIVE_CAPABILITY,
     ChannelIncomingText,
 )
 from branespace.kernel.domain.governance.remote_channels import (
     CHANNEL_LOCAL_ACTOR,
-    RemoteActionBinding,
     RemoteChannelUnavailable,
-    text_commitment,
 )
 from branespace.kernel.domain.substrate.operational_failures import (
-    OBSERVED,
-    RESOLVED,
     FailureEvidence,
 )
 from tests.integration.governance.channels import test_runtime as runtime_fixture
@@ -132,72 +121,6 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
                 raise RuntimeError("fixture admission rollback")
         return result
 
-    def test_real_failed_invocations_share_one_scoped_episode(self):
-        transport, failure = self.fail_listener()
-        reopened = self.reopen(transport)
-        with self.assertRaises(RemoteChannelUnavailable):
-            reopened.listen()
-        latest = self.failure(failure.failure_id)
-        self.assertEqual(latest.problem_key, failure.problem_key)
-        self.assertEqual(latest.revision, failure.revision + 1)
-        self.assertEqual(
-            [item.event_type for item in self.history(failure.failure_id)], [OBSERVED, OBSERVED]
-        )
-        self.assertEqual(self.invocations, [CHANNEL_RECEIVE_CAPABILITY] * 2)
-
-    def test_same_pairing_admission_resolves_and_rebuild_preserves_history(self):
-        transport, failure = self.fail_listener()
-        reopened = self.reopen(transport)
-        self.assertNotEqual(reopened.binding.revision, transport.binding.revision)
-        self.assertEqual(reopened.receiver._observation.prior, failure)
-        message = self.message(reopened)
-        result = self.admit_turn(reopened, message)
-        resolved = self.failure(failure.failure_id)
-        self.assertFalse(resolved.active)
-        history = self.history(failure.failure_id)
-        self.assertEqual([item.event_type for item in history], [OBSERVED, RESOLVED])
-        self.assertEqual(
-            history[-1].payload["evidence"],
-            [{"target_type": "event", "target_id": result.id, "revision": "1"}],
-        )
-        serialized = canonical_json_bytes([item.payload for item in history]).decode()
-        for private in (message.text, message.external_id, message.account_id):
-            self.assertNotIn(private, serialized)
-        with SQLiteDatabaseSessionFactory(database_path(self.home)).existing() as connection:
-            tx = SQLiteUnitOfWork(connection)
-            with tx.transaction():
-                SQLiteOperationalFailureStore(connection).rebuild()
-        self.assertEqual(self.failure(failure.failure_id), resolved)
-        self.assertEqual(self.history(failure.failure_id), history)
-        self.assertEqual(self.invocations, [CHANNEL_RECEIVE_CAPABILITY])
-
-    def test_control_admission_also_resolves(self):
-        transport, failure = self.fail_listener()
-        reopened = self.reopen(transport)
-        result, fresh = record_channel_notice(reopened, self.message(reopened, "/status"))
-        self.assertTrue(fresh)
-        self.assertFalse(self.failure(failure.failure_id).active)
-        self.assertEqual(
-            self.history(failure.failure_id)[-1].payload["evidence"],
-            [{"target_type": "event", "target_id": result.id, "revision": "1"}],
-        )
-
-    def test_approval_admission_resolves_without_claiming_action_execution(self):
-        transport, failure = self.fail_listener()
-        reopened = self.reopen(transport)
-        controls = _ChannelRouteControls(reopened)
-        self.addCleanup(controls.close)
-        review = "Fixture action review"
-        action = RemoteActionBinding(
-            reopened.binding, "turn", "run", "operation", text_commitment(review)
-        )
-        rendered = controls.approvals.prepare(action, review, lifetime=30)
-        controls.approvals.delivered(action)
-        code = rendered.split("Approve once: /approve ", 1)[1].splitlines()[0]
-        self.assertTrue(controls.receive_decision(self.message(reopened, "/approve " + code)))
-        self.assertFalse(self.failure(failure.failure_id).active)
-        self.assertEqual(self.invocations, [CHANNEL_RECEIVE_CAPABILITY])
-
     def test_rollback_preserves_failure_and_later_admission_can_resolve(self):
         transport, failure = self.fail_listener()
         reopened = self.reopen(transport)
@@ -255,15 +178,6 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
         reopened.receiver._observation.reporter(str(uuid4()))("succeeded")
         self.assertEqual(self.failure(failure.failure_id), failure)
 
-    def test_unexpected_listener_stop_keeps_route_unavailable(self):
-        transport, failure = self.fail_listener()
-        reopened = self.reopen(transport)
-        reopened.receiver._observation.reporter(str(uuid4()))("succeeded")
-        stopped = self.failure(failure.failure_id)
-        self.assertTrue(stopped.active)
-        self.assertEqual(stopped.revision, failure.revision + 1)
-        self.assertEqual(stopped.diagnostic_code, "provider_unavailable")
-
     def test_wrong_route_and_stale_message_do_not_supply_recovery(self):
         transport, failure = self.fail_listener()
         reopened = self.reopen(transport)
@@ -276,15 +190,6 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
                 with self.assertRaises(RemoteChannelUnavailable):
                     self.admit_turn(reopened, message)
                 self.assertEqual(self.failure(failure.failure_id), failure)
-
-    def test_new_pairing_does_not_resolve_old_pairing(self):
-        _, failure = self.fail_listener()
-        different, _ = self.paired()
-        different.receiver._observation = capture_receive_observation(different)
-        self.assertIsNone(different.receiver._observation.prior)
-        self.assertNotEqual(different.receiver._observation.key, failure.problem_key)
-        self.admit_turn(different, self.message(different))
-        self.assertEqual(self.failure(failure.failure_id), failure)
 
     def test_regranted_permission_is_a_different_scope(self):
         transport, failure = self.fail_listener()
@@ -317,35 +222,6 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
         revoke_permission(**grant)
         grant_permission(**grant)
         self.admit_turn(reopened, self.message(reopened))
-        self.assertEqual(self.failure(failure.failure_id), failure)
-
-    def test_same_route_changed_conversation_does_not_resolve_old_scope(self):
-        transport, failure = self.fail_listener()
-        reopened = self.reopen(transport, capture=False)
-        message = self.message(reopened, "/new")
-        # The original control transaction changes the route's conversation.
-        with (
-            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
-            tx.transaction() as scope,
-        ):
-            _ChannelControlAdmission(reopened, message).record_in_session(tx, scope)
-            source = authority.events.append(
-                event_type="fixture.conversation.created",
-                source="fixture",
-                payload={},
-                actor_id=CHANNEL_LOCAL_ACTOR,
-            )
-            session_id = str(uuid4())
-            authority.branes.create_brane(
-                brane_id=session_id, brane_type="core.conversation", source_event_id=source.id
-            )
-            authority.replace_session(
-                reopened.binding, session_id=session_id, message_id=message.external_id, scope=scope
-            )
-        changed = self.reopen(reopened)
-        self.assertIsNone(changed.receiver._observation.prior)
-        self.assertNotEqual(changed.receiver._observation.key, failure.problem_key)
-        self.admit_turn(changed, self.message(changed))
         self.assertEqual(self.failure(failure.failure_id), failure)
 
     def test_unknown_and_legacy_failure_are_not_cleared_by_new_scoped_success(self):

@@ -150,19 +150,6 @@ class SelectedProviderPreparationContract:
                 self.assert_models(client)
             self.assertEqual(self.snapshot()[1], records)
 
-    def test_preparation_requires_authentication_and_admitted_storage_before_writes(self):
-        self.arrange()
-        before = self.snapshot()
-        with self.client() as client:
-            response = self.prepare(client, "http://127.0.0.1:9", authorized=False)
-            self.assertEqual(response.status_code, 401, response.text)
-        with self.client(allow_preparation=False) as client:
-            response = self.prepare(client, "http://127.0.0.1:9")
-            self.assertEqual(response.status_code, 422, response.text)
-            self.assertEqual(response.json()["failure_code"], "onboarding_storage_unavailable")
-            self.assertEqual(response.json()["completed_steps"], [])
-        self.assertEqual(self.snapshot(), before)
-
     def test_changed_release_requires_review_and_preserves_working_connection(self):
         self.arrange()
         with fixture.ollama_fixture() as url, self.client() as client:

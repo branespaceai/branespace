@@ -340,10 +340,8 @@ def _catalog(stack, home, root, mounted):
 def _bindings(stack, home, root, mounted, catalog, authority, document):
     from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsCatalog
     from branespace.app.services.governance.connections import create_connection
-    from tests.integration.agents.function_tool_preparation.profiles.test_remote_preparation import (
-        catalog_grant_command,
-    )
     from tests.support.extensions.mcp_gateway import (
+        catalog_grant_command,
         fault_server,
         reply,
         save_client_selection,

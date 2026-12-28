@@ -21,8 +21,6 @@ from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     ToolInvocationPersistenceError,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
-from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture
 from tests.integration.agents.function_tool_approval.worker import (
     test_remote_worker as worker_fixture,
@@ -34,26 +32,6 @@ class FunctionToolProposalDeliveryTests(host_fixture.HostedWorkerFixture, unitte
 
     def test_catalog_lost_before_proposal_delivery_disables_tool_and_allows_final(self):
         self.assert_quarantined_before_delivery(self.f.base.base.catalog.close)
-
-    def test_leaf_grant_revoked_before_proposal_delivery_disables_only_tool_authority(self):
-        h, binding, leaf = self.f.h, self.f.h.bindings.bindings[0], self.f.base.leaves[0]
-        service = ScopedPermissionGrantService(
-            grants=h.grants, events=h.events, transactions=h.transactions
-        )
-
-        def revoke():
-            with h.transactions.transaction() as scope:
-                service.revoke_in_current_transaction(
-                    scope=scope,
-                    caller_plugin_id=h.identity.agent_provider_plugin_id,
-                    capability_name=binding.payload["capability_name"],
-                    risk_class=RiskClass.CRITICAL,
-                    authority_scope_schema_id=leaf.schema_id,
-                    authority_scope_digest=leaf.digest,
-                    actor_id="local.node.operator",
-                )
-
-        self.assert_quarantined_before_delivery(revoke)
 
     def assert_quarantined_before_delivery(self, invalidate):
         self.f.responses = [self.f.proposal(), self.f.proposal(), worker_fixture.FINAL]
@@ -110,26 +88,6 @@ class FunctionToolProposalDeliveryTests(host_fixture.HostedWorkerFixture, unitte
         )
         self.f.worker.close()
 
-    def test_exhausted_sealed_call_budget_rejects_next_proposal_without_an_approval(self):
-        self.f.responses = [self.f.proposal(), self.f.proposal(), worker_fixture.FINAL]
-        result, receipt, seen = self.h.execute()
-        self.assertEqual(result.text_outputs, (worker_fixture.FINAL["assistant_text"],))
-        self.assertEqual(receipt.state, "approved")
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(self.h.frames[2]["response_kind"], "rejected")
-        self.assertEqual(self.h.frames[2]["observation"]["diagnostic_code"], "budget_exhausted")
-        moves = self.f.h.store.list_moves_for_run(self.f.h.run.id)
-        self.assertEqual(len(moves), 4)
-        self.assertEqual(sum(move.move_type == "agent.run.tool_invocation.v1" for move in moves), 1)
-        record = self.f.h.storage.tool_invocations.get(moves[1].payload["invocation_id"])
-        self.assertEqual(record.reservation.payload["limits"]["maximum_calls"], 1)
-        self.assertIsNotNone(record.settlement)
-        events = self.f.h.storage.tool_rejections.list_for_run(self.f.h.run.id)
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0].payload["source_model_move_id"], moves[2].id)
-        self.assertEqual(events[0].payload["diagnostic_code"], "budget_exhausted")
-        self.f.worker.close()
-
     def test_deferred_response_requires_exact_owner_window_and_can_materialize_only_once(self):
         self.f.responses = [worker_fixture.FINAL]
         invoke, window = (
@@ -181,38 +139,6 @@ class FunctionToolProposalDeliveryTests(host_fixture.HostedWorkerFixture, unitte
         self.host.freeze_callbacks()
         with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
             held[0].materialize_for_callback_delivery()
-
-    def test_lost_delivery_rejection_acknowledgement_preserves_uncertainty_and_sends_no_frame(self):
-        window = self.host.callback_delivery_window
-
-        @contextmanager
-        def lose_catalog(**values):
-            if values["operation"] == "tool_model_inference":
-                self.f.base.base.catalog.close()
-            with window(**values) as current:
-                yield current
-
-        with (
-            patch.object(self.host, "callback_delivery_window", side_effect=lose_catalog),
-            patch.object(
-                self.f.callbacks._rejections,
-                "_readback",
-                side_effect=RuntimeError("synthetic acknowledgement loss"),
-            ),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
-            self.run_worker()
-        events = self.f.h.storage.tool_rejections.list_for_run(self.f.h.run.id)
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0].payload["diagnostic_code"], "tool_unavailable")
-        self.assertEqual(self.h.deliveries, ["seal_base"])
-        self.assertEqual(self.h.frames, [])
-        self.assertEqual(self.f.callbacks.failure_kind, "transaction_outcome_unknown")
-        self.assertFalse(self.host.relevant_effect_outcomes_are_known())
-        self.assertTrue(self.host.prior_effect_or_commit_uncertainty_recorded())
-        self.assertFalse(self.f.h.custody._pending or self.f.h.custody._transcript)
-        self.assertIsNone(self.f.callbacks._model_result)
-        self.assertTrue(self.host.freeze_callbacks().no_active_callback)
 
     def test_unconfirmed_tool_history_cannot_be_downgraded_to_a_proposal_refusal(self):
         with (

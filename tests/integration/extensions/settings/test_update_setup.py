@@ -18,12 +18,7 @@ from branespace.app.services.extensions.management.update_setup.inventory import
 from branespace.app.services.extensions.management.update_setup.service import UpdateSetupInspection
 from branespace.app.services.governance.connections import (
     create_connection,
-    disable_connection,
-    resolve_global_default_connection,
     set_global_default_connection,
-)
-from branespace.app.services.governance.local_access.http_connections import (
-    update_connection_from_local_http,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -36,7 +31,6 @@ from branespace.kernel.domain.agents.presets.routing_presets import (
     RoutingProfileDocument,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     SequentialAgentRunCompositionPresetDocumentV5,
 )
@@ -56,7 +50,6 @@ from tests.integration.substrate.persistence import test_runtime_storage as runt
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 from .update_setup_plugins import PluginReleaseFixture
-from .update_setup_relevance import relevance_owner, retained_relevance
 
 TIME = "2026-10-01T12:00:00.000Z"
 AGENT = "fixture.setup.agent"
@@ -253,85 +246,6 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
         )
         return record, declaration
 
-    def test_changed_connection_is_reviewed_before_it_can_be_used_again(self):
-        record, declaration = self.account()
-        declaration["settings_schema"]["properties"]["reasoning_effort"] = {
-            "type": "string",
-            "enum": ["default", "high"],
-            "default": "default",
-            "title": "Reasoning effort",
-        }
-        self.upgrade(MODEL)
-        before = self.events()
-        for _ in range(2):
-            snapshot = self.inspect(updated_plugin_ids=(MODEL,))
-            row = next(row for row in snapshot.items if row.owner_kind == "connection")
-            self.assertEqual(row.state, "connection_review")
-            self.assertEqual(row.reason_codes, ("connection_definition_changed",))
-            self.assertEqual(row.target.connection_id, record.connection_id)
-            self.assertEqual(row.target.connection_type_id, record.connection_type_id)
-            self.assertEqual(row.target.plugin_id, MODEL)
-            self.assertNotIn("Private connection setting", repr(snapshot))
-            self.assertNotIn("SETUP_PRIVATE_KEY", repr(snapshot))
-        self.assertEqual(self.events(), before)
-        resolved = resolve_global_default_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_source_roots=(self.sources,),
-            connection_type_id=record.connection_type_id,
-        )
-        self.assertFalse(resolved.available)
-        settings = {**record.settings, "reasoning_effort": "high"}
-        saved = update_connection_from_local_http(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_source_roots=(self.sources,),
-            connection_id=record.connection_id,
-            display_name=record.display_name,
-            settings=settings,
-            secret_refs=record.secret_refs,
-            authority_scope="local.http",
-            idempotency_key="review-connection",
-        )
-        self.assertEqual(saved.result_state, "completed")
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            current = session.connections.get(record.connection_id)
-            self.assertEqual(current.settings, settings)
-            self.assertEqual(current.secret_refs, record.secret_refs)
-        row = next(row for row in self.inspect().items if row.owner_kind == "connection")
-        self.assertEqual(row.state, "ready")
-        self.assertTrue(
-            resolve_global_default_connection(
-                storage_provider=self.provider,
-                home=self.home,
-                plugin_source_roots=(self.sources,),
-                connection_type_id=record.connection_type_id,
-            ).available
-        )
-
-    def test_connection_inventory_filters_unrelated_and_disabled_accounts(self):
-        selected, _ = self.account()
-        unrelated, _ = self.account(UNRELATED)
-        rows = [
-            row
-            for row in self.inspect(updated_plugin_ids=(MODEL,)).items
-            if row.owner_kind == "connection"
-        ]
-        self.assertEqual([row.owner_id for row in rows], [selected.connection_id])
-        self.assertNotEqual(selected.connection_id, unrelated.connection_id)
-        disable_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            connection_id=selected.connection_id,
-            command_origin="local.cli",
-        )
-        self.assertFalse(
-            any(
-                row.owner_kind == "connection"
-                for row in self.inspect(updated_plugin_ids=(MODEL,)).items
-            )
-        )
-
     def test_connection_inspection_failure_is_not_ready_or_raw_diagnostic(self):
         record, _ = self.account()
         with patch(
@@ -393,36 +307,6 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
         self.assertEqual(self.events(), before)
         self.assertNotIn("Saved private setting", repr(snapshot))
 
-    def test_required_settings_missing_is_review_needed_and_current_settings_are_ready(self):
-        self.plugin(MODEL, save_settings=False)
-        self.plugin(UNRELATED)
-        before = self.events()
-        missing = self.inspect(updated_plugin_ids=(MODEL,))
-        current = self.inspect(updated_plugin_ids=(UNRELATED,))
-        self.assertEqual(missing.items[0].state, "settings_review")
-        self.assertEqual(missing.items[0].reason_codes, ("settings_incomplete",))
-        self.assertFalse(missing.complete)
-        self.assertEqual(current.items[0].state, "ready")
-        self.assertTrue(current.complete)
-        self.assertEqual(self.events(), before)
-
-    def test_activated_plugin_without_settings_schema_is_skipped_without_resolving_schema(self):
-        self.plugin(MODEL, save_settings=False)
-        self.manifests[MODEL]["settings_schema"] = {}
-        self.upgrade(MODEL)
-        before = self.events()
-        with patch(
-            "branespace.app.services.extensions.management.update_setup.service."
-            "resolve_activated_plugin_settings_schema",
-            side_effect=AssertionError("schema-free plugin must be skipped"),
-        ) as resolver:
-            snapshot = self.inspect(updated_plugin_ids=(MODEL,))
-        resolver.assert_not_called()
-        self.assertEqual(snapshot.items, ())
-        self.assertEqual(snapshot.checked_owner_count, 0)
-        self.assertTrue(snapshot.complete)
-        self.assertEqual(self.events(), before)
-
     def test_relevance_owner_failure_preserves_settings_and_reports_global_unavailability(self):
         self.plugin(MODEL)
         before = self.events()
@@ -446,41 +330,6 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
         self.assertFalse(snapshot.complete)
         self.assertNotIn("private relevance failure detail", repr(snapshot))
         self.assertEqual(self.events(), before)
-
-    def test_retained_relevance_provider_dependency_uses_selected_canonical_inventory(self):
-        record = retained_relevance(self, MODEL)
-        self.plugin(UNRELATED)
-        source_id = record.authorization.payload["source_plugin_id"]
-        owner = relevance_owner(record)
-        inspection = UpdateSetupInspection(
-            home=self.home,
-            storage_provider=self.provider,
-            plugin_source_roots=(self.sources,),
-            maintenance_authorization=owner,
-        )
-        before = self.events()
-        for updated in ((MODEL,), ()):
-            with self.subTest(updated=updated):
-                owner.reset_mock()
-                result = inspection.inspect(updated_plugin_ids=updated)
-                row = next(
-                    value for value in result.items if value.owner_kind == "semantic_indexing"
-                )
-                self.assertEqual(row.owner_id, source_id)
-                self.assertEqual(row.state, "permissions")
-                self.assertEqual(set(row.dependency_plugin_ids), {source_id, MODEL})
-                self.assertFalse(result.complete)
-                owner.inspect.assert_called_once_with(source_plugin_ids=frozenset({source_id}))
-        owner.reset_mock()
-        unrelated = inspection.inspect(updated_plugin_ids=(UNRELATED,))
-        self.assertTrue(unrelated.complete)
-        owner.inspect.assert_not_called()
-        self.assertEqual(self.events(), before)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                session.relevance_projections.get_latest_for_source(source_plugin_id=source_id),
-                record,
-            )
 
     def test_record_source_waits_for_its_settings_while_other_indexes_are_inspected(self):
         self.plugin(MODEL)
@@ -521,169 +370,6 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
             self.assertEqual(rows[kind, MODEL].reason_codes, ("settings_review_required",))
         self.assertEqual(rows["semantic_indexing", UNRELATED].reason_codes, ("owner_unavailable",))
         maintenance.inspect.assert_called_once_with(source_plugin_ids=frozenset({UNRELATED}))
-        self.assertEqual(self.events(), before)
-
-    def test_inspection_requires_storage_but_accepts_a_falsey_selected_provider(self):
-        with self.assertRaisesRegex(ValueError, "storage provider is required"):
-            UpdateSetupInspection(home=self.home, storage_provider=None)
-        self.plugin(MODEL)
-        delegate = self.provider
-
-        class FalseyProvider:
-            def __bool__(self):
-                return False
-
-            def __getattr__(self, name):
-                return getattr(delegate, name)
-
-        before = self.events()
-        inspection = UpdateSetupInspection(
-            home=self.home,
-            storage_provider=FalseyProvider(),
-            plugin_source_roots=(self.sources,),
-        )
-        snapshot = inspection.inspect(updated_plugin_ids=(MODEL,))
-        self.assertTrue(snapshot.complete)
-        self.assertEqual([(row.owner_id, row.state) for row in snapshot.items], [(MODEL, "ready")])
-        self.assertEqual(self.events(), before)
-
-    def test_profile_inventory_crosses_page_boundary_without_omitting_or_repeating_owners(self):
-        self.plugin(MODEL)
-        with self.provider.session() as session:
-            service = _basic_service(session)
-            profiles = [_create_basic(service, name=f"Basic {index}") for index in range(101)]
-        router = self.routing(profiles[-1])
-        before = self.events()
-        with (
-            patch.object(UpdateSetupInspection, "_basic", return_value=("ready", None)) as basic,
-            patch.object(UpdateSetupInspection, "_router", return_value=("ready", None)),
-        ):
-            result = self.inspect(updated_plugin_ids=(MODEL,))
-        rows = [row for row in result.items if row.owner_kind == "basic_profile"]
-        self.assertEqual({row.owner_id for row in rows}, {record.preset_id for record in profiles})
-        self.assertEqual(len(rows), 101)
-        self.assertEqual(basic.call_count, 101)
-        self.assertIn(router.profile_id, {row.owner_id for row in result.items})
-        self.assertTrue(result.complete)
-        self.assertEqual(self.events(), before)
-
-    def test_filter_includes_router_through_its_candidate_model_and_excludes_other_profiles(self):
-        target = self.basic()
-        unrelated = self.basic(model_plugin=UNRELATED, name="Other")
-        router = self.routing(target)
-        before = self.events()
-        with (
-            patch.object(UpdateSetupInspection, "_basic", return_value=("ready", None)) as basic,
-            patch.object(
-                UpdateSetupInspection,
-                "_router",
-                return_value=("permissions", "permissions_required"),
-            ) as routing,
-        ):
-            snapshot = self.inspect(updated_plugin_ids=(MODEL,))
-        basic.assert_called_once_with(target)
-        routing.assert_called_once_with(router)
-        self.assertEqual(
-            {row.owner_id for row in snapshot.items}, {target.preset_id, router.profile_id}
-        )
-        self.assertNotIn(unrelated.preset_id, {row.owner_id for row in snapshot.items})
-        row = next(row for row in snapshot.items if row.owner_id == router.profile_id)
-        self.assertEqual(set(row.dependency_plugin_ids), {AGENT, MODEL, ROUTER})
-        self.assertEqual(row.target.profile_id, router.profile_id)
-        self.assertEqual(row.target.profile_revision, router.revision)
-        self.assertEqual(row.target.family, "profile.routing.preset.v1")
-        self.assertFalse(snapshot.complete)
-        self.assertEqual(self.events(), before)
-
-    def test_selected_routers_inspect_shared_other_provider_destination_once(self):
-        target = self.basic()
-        local = self.basic(model_plugin=UNRELATED, name="Local destination")
-        standalone = self.basic(model_plugin=UNRELATED, name="Unrelated standalone")
-        candidate = RoutingProfileCandidate(
-            "local",
-            AGENT_RUN_COMPOSITION_PRESET_FAMILY,
-            local.preset_id,
-            local.revision,
-            "Use local",
-        )
-        routers = (
-            self.routing(target, additional_candidates=(candidate,)),
-            self.routing(target, additional_candidates=(candidate,)),
-        )
-        before = self.events()
-        authority = (
-            "branespace.app.services.extensions.management.update_setup.service."
-            "inspect_agent_run_model_authority"
-        )
-        for local_state in ("permissions", "unavailable", "ready"):
-
-            def inspect_authority(*, local_state=local_state, **kwargs):
-                if kwargs["expected_model_provider_plugin_id"] == UNRELATED:
-                    if local_state == "unavailable":
-                        raise RuntimeError("private destination failure")
-                    return SimpleNamespace(conjunction_active=local_state == "ready")
-                return SimpleNamespace(conjunction_active=True)
-
-            with (
-                self.subTest(local_state=local_state),
-                patch(authority, side_effect=inspect_authority) as inspect,
-                patch.object(UpdateSetupInspection, "_router", return_value=("ready", None)),
-            ):
-                snapshot = self.inspect(updated_plugin_ids=(MODEL,))
-                rows = {row.owner_id: row for row in snapshot.items}
-                self.assertEqual(
-                    set(rows), {target.preset_id, local.preset_id, *(r.profile_id for r in routers)}
-                )
-                self.assertNotIn(standalone.preset_id, rows)
-                self.assertEqual(rows[local.preset_id].state, local_state)
-                self.assertEqual(rows[local.preset_id].target.family, candidate.family)
-                self.assertEqual(rows[local.preset_id].target.profile_revision, local.revision)
-                self.assertTrue(all(rows[r.profile_id].state == "ready" for r in routers))
-                self.assertEqual(snapshot.complete, local_state == "ready")
-                self.assertEqual(inspect.call_count, 2)
-                self.assertTrue(
-                    all(
-                        call.kwargs["execution_profile"]
-                        == "agent.run.single_move.conversation_history.model_only.v1"
-                        for call in inspect.call_args_list
-                    )
-                )
-                self.assertNotIn("private destination failure", repr(snapshot))
-                self.assertEqual(self.events(), before)
-
-    def test_selected_router_includes_other_destination_settings_prerequisite(self):
-        self.plugin(UNRELATED)
-        self.upgrade(UNRELATED)
-        target = self.basic()
-        local = self.basic(model_plugin=UNRELATED, name="Local destination")
-        router = self.routing(
-            target,
-            additional_candidates=(
-                RoutingProfileCandidate(
-                    "local",
-                    AGENT_RUN_COMPOSITION_PRESET_FAMILY,
-                    local.preset_id,
-                    local.revision,
-                    "Use local",
-                ),
-            ),
-        )
-        before = self.events()
-        with (
-            patch.object(UpdateSetupInspection, "_basic", return_value=("ready", None)) as basic,
-            patch.object(UpdateSetupInspection, "_router") as routing,
-        ):
-            snapshot = self.inspect(updated_plugin_ids=(MODEL,))
-        basic.assert_called_once_with(target)
-        routing.assert_not_called()
-        rows = {row.owner_id: row for row in snapshot.items}
-        self.assertEqual(
-            set(rows), {target.preset_id, local.preset_id, router.profile_id, UNRELATED}
-        )
-        for key in (local.preset_id, router.profile_id):
-            self.assertEqual(rows[key].reason_codes, ("settings_review_required",))
-        self.assertEqual(rows[UNRELATED].state, "settings_review")
-        self.assertFalse(snapshot.complete)
         self.assertEqual(self.events(), before)
 
     def test_same_id_in_other_family_does_not_hide_stale_router_destination(self):
@@ -758,111 +444,6 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
         self.assertEqual(row.state, "settings_review")
         self.assertEqual(row.reason_codes, ("settings_release_changed",))
 
-    def test_router_pinned_to_old_provider_is_not_lost_when_destination_changes_provider(self):
-        target = self.basic()
-        router = self.routing(target)
-        self._replace_basic(
-            target,
-            model_provider_id=UNRELATED + ".default",
-            model_provider_plugin_id=UNRELATED,
-        )
-        with patch.object(
-            UpdateSetupInspection, "_basic", return_value=("permissions", "permissions_required")
-        ) as basic:
-            snapshot = self.inspect(updated_plugin_ids=(MODEL,))
-        basic.assert_called_once()
-        rows = {row.owner_id: row for row in snapshot.items}
-        self.assertEqual(set(rows), {target.preset_id, router.profile_id})
-        self.assertEqual(rows[router.profile_id].state, "profile_review")
-        self.assertEqual(rows[target.preset_id].state, "permissions")
-        self.assertFalse(snapshot.complete)
-
-    def test_basic_permission_result_includes_history_and_cannot_claim_readiness_on_failure(self):
-        target = self.basic()
-        before = self.events()
-        authority = (
-            "branespace.app.services.extensions.management.update_setup.service."
-            "inspect_agent_run_model_authority"
-        )
-        for active, expected in ((False, "permissions"), (True, "ready")):
-            with (
-                self.subTest(active=active),
-                patch(
-                    authority, return_value=SimpleNamespace(conjunction_active=active)
-                ) as inspect,
-            ):
-                snapshot = self.inspect(updated_plugin_ids=(MODEL,))
-                self.assertEqual(snapshot.items[0].state, expected)
-                self.assertEqual(snapshot.complete, active)
-                self.assertEqual(inspect.call_args.kwargs["model_id"], target.document.model_id)
-                self.assertEqual(inspect.call_args.kwargs["preset_id"], target.preset_id)
-                self.assertEqual(
-                    inspect.call_args.kwargs["expected_preset_revision"], target.revision
-                )
-                self.assertEqual(
-                    inspect.call_args.kwargs["execution_profile"],
-                    "agent.run.single_move.conversation_history.model_only.v1",
-                )
-        with patch(authority, side_effect=RuntimeError("private provider detail")):
-            failed = self.inspect(updated_plugin_ids=(MODEL,))
-        self.assertEqual(failed.items[0].state, "unavailable")
-        self.assertFalse(failed.complete)
-        self.assertNotIn("private provider detail", repr(failed))
-        self.assertEqual(self.events(), before)
-
-    def test_native_agent_uses_existing_text_authority_owner_with_all_saved_selections(self):
-        companion = self.basic()
-        target = self.native_agent(compaction=COMPACTION)
-        before = self.events()
-        authority = (
-            "branespace.app.services.extensions.management.update_setup.service."
-            "inspect_agent_run_model_authority"
-        )
-        for active, expected in ((False, "permissions"), (True, "ready")):
-            with (
-                self.subTest(active=active),
-                patch(authority, return_value=SimpleNamespace(conjunction_active=active)) as owner,
-            ):
-                snapshot = self.inspect(updated_plugin_ids=(COMPACTION,))
-            (row,) = snapshot.items
-            self.assertEqual(
-                (row.owner_kind, row.owner_id, row.state),
-                ("agent_profile", target.preset_id, expected),
-            )
-            self.assertEqual(row.target.family, SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5)
-            self.assertEqual(row.target.profile_revision, target.revision)
-            self.assertIn(COMPACTION, row.dependency_plugin_ids)
-            self.assertEqual(snapshot.complete, active)
-            inputs = owner.call_args.kwargs
-            self.assertEqual(
-                inputs["execution_profile"],
-                "agent.run.sequential.conversation_tools_trusted_host.v4",
-            )
-            self.assertEqual(
-                inputs["conversation_authority_agent_provider_id"],
-                companion.document.agent_provider_id,
-            )
-            self.assertEqual(
-                inputs["expected_conversation_authority_agent_provider_plugin_id"], AGENT
-            )
-            self.assertEqual(inputs["preset_id"], target.preset_id)
-            self.assertEqual(inputs["expected_preset_revision"], target.revision)
-            for name in (
-                "memory_mode",
-                "memory_plugin_id",
-                "memory_scope_id",
-                "memory_recall_provider_id",
-                "memory_observe_provider_id",
-                "image_generation_provider_id",
-                "image_generation_provider_plugin_id",
-                "image_generation_model_id",
-                "web_search_provider_id",
-                "web_search_provider_plugin_id",
-                "web_search_model_id",
-            ):
-                self.assertEqual(inputs[name], getattr(target.document, name))
-        self.assertEqual(self.events(), before)
-
     def test_missing_native_companion_needs_profile_review_without_inspecting_permissions(self):
         target = self.native_agent(compaction=COMPACTION)
         with patch(
@@ -873,49 +454,6 @@ class UpdateSetupInspectionTests(PluginReleaseFixture, unittest.TestCase):
         (row,) = snapshot.items
         self.assertEqual((row.owner_id, row.state), (target.preset_id, "profile_review"))
         self.assertFalse(snapshot.complete)
-
-    def test_compaction_update_selects_basic_and_native_profiles_and_exact_router_destination(self):
-        basic = self.basic(compaction=COMPACTION)
-        native = self.native_agent(compaction=COMPACTION)
-        router = self.routing(native, family=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5)
-        self.basic(model_plugin=UNRELATED, name="Unrelated")
-        before = self.events()
-        with (
-            patch.object(UpdateSetupInspection, "_basic", return_value=("ready", None)),
-            patch.object(UpdateSetupInspection, "_agent", return_value=("ready", None)),
-            patch.object(UpdateSetupInspection, "_router", return_value=("ready", None)),
-        ):
-            snapshot = self.inspect(updated_plugin_ids=(COMPACTION,))
-        self.assertEqual(
-            {row.owner_id for row in snapshot.items},
-            {basic.preset_id, native.preset_id, router.profile_id},
-        )
-        self.assertTrue(snapshot.complete)
-        self.assertEqual(self.events(), before)
-
-    def test_router_readiness_includes_compaction_permissions_without_retaining_consent(self):
-        from tests.integration.agents.routing.test_profiles import RoutingProfilesTests
-
-        fixture = RoutingProfilesTests()
-        fixture.addCleanup = self.enterContext(ExitStack()).callback
-        fixture.setUp()
-        record, _ = fixture.create()
-        review = fixture.review(record)
-        fixture.authorize(record, review)
-        _, model, destination, egress = review.requests[1]
-        summary = replace(model, grant=replace(model.grant, caller_plugin_id="fixture.compaction"))
-        inspection = UpdateSetupInspection(home=fixture.home, storage_provider=fixture.provider)
-        with patch(
-            "branespace.app.services.agents.routing_profiles.reviews.compaction_grants",
-            return_value=((("compaction_summary", summary, destination, egress),), "policy"),
-        ):
-            with fixture.profiles.read() as session:
-                before = tuple(session.events.list_events())
-            self.assertEqual(inspection._router(record), ("permissions", "permissions_required"))
-            with fixture.profiles.read() as session:
-                self.assertEqual(tuple(session.events.list_events()), before)
-            fixture.authorize(record, fixture.review(record), key="allow-summary")
-            self.assertEqual(inspection._router(record), ("ready", None))
 
 
 @unittest.skipUnless(

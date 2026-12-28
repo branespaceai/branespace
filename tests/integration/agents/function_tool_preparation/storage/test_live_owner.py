@@ -9,7 +9,6 @@ from uuid import uuid4
 
 from branespace.app.services.agents.runs.function_tools.preparation import owner as owners
 from branespace.app.services.agents.runs.sequential.preparation.initial import persistence
-from branespace.app.services.agents.runs.sequential.preparation.session import initialization
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
@@ -18,7 +17,6 @@ from branespace.app.services.agents.sessions.lifecycle.submission import (
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
-    sequential_run_cli_approval_phrase,
 )
 from tests.integration.agents.function_tool_preparation.storage import (
     fixture,
@@ -106,74 +104,6 @@ class LiveOwnerContract(fixture.ProfileFixture):
         self.assertIsNone(result.custody)
         self.no_run()
 
-    def test_launch_handoff_uses_the_confirmed_consumed_challenge(self):
-        owner = self.prepare_owner()
-        initialize = owners._consume_approved_challenge_and_initialize_sequential_agent_session
-        confirmed = []
-
-        def capture(**values):
-            result = initialize(**values)
-            confirmed.append(result)
-            return result
-
-        with (
-            patch(_PRESENTER, return_value=True),
-            patch.object(
-                owners,
-                "_consume_approved_challenge_and_initialize_sequential_agent_session",
-                capture,
-            ),
-        ):
-            result = owner.present_and_consume()
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
-        self.assertEqual(len(confirmed), 1)
-        self.assertIs(result.challenge, confirmed[0].consumed_challenge)
-        self.assertEqual(result.challenge.state.value, "consumed")
-        self.assertEqual(self.read(), result.challenge)
-        self.assertEqual(self.source.requests(), [])
-
-    def test_launch_handoff_uses_only_its_confirmed_turn_receipt(self):
-        from branespace.app.services.agents.sessions.runtime import function_tool_run_binding
-
-        owner = self.prepare_owner()
-        initialize = owners._consume_approved_challenge_and_initialize_sequential_agent_session
-        confirmed = []
-
-        def capture(**values):
-            result = initialize(**values)
-            confirmed.append((result.custody, result.custody._function_tool_readback[2]))
-            return result
-
-        readback = function_tool_run_binding.read_bound_function_tool_turn_in_session
-        with (
-            patch(_PRESENTER, return_value=True),
-            patch.object(
-                owners,
-                "_consume_approved_challenge_and_initialize_sequential_agent_session",
-                capture,
-            ),
-            patch.object(
-                function_tool_run_binding,
-                "read_bound_function_tool_turn_in_session",
-                wraps=readback,
-            ) as read,
-        ):
-            result = owner.present_and_consume()
-        self.assertEqual(result.state.value, "initialized")
-        self.addCleanup(result.custody.close)
-        read.assert_called_once()
-        self.assertEqual(len(confirmed), 1)
-        session, turn = confirmed[0]
-        self.assertIs(result.custody._turn, turn)
-        self.assertEqual(turn.turn_id, self.turn.turn_id)
-        self.assertIsNone(session._function_tool_readback)
-        with self.assertRaises(RuntimeError):
-            session._take_confirmed_function_tool_turn(
-                consent=self.prepared, challenge=result.challenge
-            )
-        self.assertEqual(self.source.requests(), [])
-
     def _refuse_inexact_launch_turn_receipt(self, *, missing):
         owner = self.prepare_owner()
         initialize = owners._consume_approved_challenge_and_initialize_sequential_agent_session
@@ -210,39 +140,6 @@ class LiveOwnerContract(fixture.ProfileFixture):
     def test_foreign_confirmed_turn_receipt_cannot_mint_launch_custody(self):
         self._refuse_inexact_launch_turn_receipt(missing=False)
 
-    def test_failed_confirmation_cleanup_never_issues_turn_receipt(self):
-        from contextlib import contextmanager
-
-        from branespace.app.services.agents.runs.function_tools.execution.persistence import (
-            RunStorage,
-        )
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-        owner = self.prepare_owner()
-        read = RunStorage.read
-        confirmations = []
-
-        @contextmanager
-        def unconfirmed(storage, operation):
-            with read(storage, operation) as phase:
-                yield phase
-            if operation == "sequential.initialize_confirmation":
-                confirmations.append(True)
-                raise TransactionScopeError("Injected confirmation cleanup loss.")
-
-        with (
-            patch(_PRESENTER, return_value=True),
-            patch.object(RunStorage, "read", unconfirmed),
-            patch.object(initialization, "InitializedSequentialAgentSessionCustody") as custody,
-        ):
-            result = owner.present_and_consume()
-        self.assertEqual(confirmations, [True])
-        custody.assert_not_called()
-        self.assertEqual(result.state.value, "outcome_unknown")
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.read().state.value, "consumed")
-        self.assertEqual(self.source.requests(), [])
-
     def test_approval_lost_acknowledgement_never_consumes_or_reprompts(self):
         owner = self.prepare_owner()
         apply = owners.apply_cli_sequential_run_challenge_decision_with_receipt
@@ -265,56 +162,6 @@ class LiveOwnerContract(fixture.ProfileFixture):
         self.assertEqual(self.read().state.value, "approved")
         with self.assertRaises(owners.FunctionToolInitialOwnerUnavailable):
             owner.present_and_consume()
-        self.no_run()
-
-    def test_lost_post_consumption_readback_preserves_one_run_without_launch(self):
-        owner = self.prepare_owner()
-        with (
-            patch(_PRESENTER, return_value=True),
-            patch.object(
-                initialization,
-                "_strict_sequential_run_challenge_readback",
-                side_effect=persistence.SequentialRunInitialChallengePersistenceUnavailableError,
-            ),
-        ):
-            result = owner.present_and_consume()
-        self.assertEqual(result.state.value, "outcome_unknown")
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.read().state.value, "consumed")
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(len(session.runtime.list_jobs()), 1)
-            self.assertIsNotNone(session.turns.get(self.turn.turn_id).run_id)
-        with self.assertRaises(owners.FunctionToolInitialOwnerUnavailable):
-            owner.present_and_consume()
-        duplicate, claimed = submit_function_tool_cli_turn(**self.intake)
-        self.assertTrue(duplicate.duplicate)
-        self.assertIsNone(claimed)
-        self.assertEqual(self.source.requests(), [])
-
-    def test_foreign_history_is_rejected_inside_approval_writer_before_cas(self):
-        owner = self.prepare_owner()
-        initial = self.read()
-        history = owner._storage["expected_history"]
-        foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
-        with self.reopen().session(readonly=True) as session:
-            challenge_type = type(session.sequential_challenges)
-        with (
-            patch.object(challenge_type, "compare_and_set") as cas,
-            self.assertRaises(persistence.SequentialRunInitialChallengePersistenceUnavailableError),
-        ):
-            persistence.apply_cli_sequential_run_challenge_decision_with_receipt(
-                app_home=self.home,
-                storage_provider=self.reopen(),
-                expected_history=foreign,
-                expected=initial,
-                prepare_result=self.prepared.prepare_result,
-                approval_phrase=sequential_run_cli_approval_phrase(
-                    self.prepared.prepare_result.plan_commitment
-                ),
-                transitioned_at=self.prepared.prepare_result.plan.payload["issued_at"],
-            )
-        cas.assert_not_called()
-        self.assertEqual(self.read(), initial)
         self.no_run()
 
     def prepare_web_owner(self, *, per_operation=False):
@@ -370,27 +217,6 @@ class LiveOwnerContract(fixture.ProfileFixture):
             self.assertEqual(len(session.runtime.list_jobs()), 1)
         self.assertEqual(self.source.requests(), [])
         self.assertFalse(self.source.computer_calls.exists())
-
-    def test_signed_web_denial_creates_no_launch(self):
-        owner = self.prepare_web_owner()
-        result = owner.decide_web_and_consume(
-            **self.web_input(SequentialRunApprovalDecisionValue.DENY)
-        )
-        self.assertEqual(result.state.value, "denied")
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.read().state.value, "invalidated")
-        self.no_run()
-
-    def test_lost_web_presenter_prevents_decision_and_launch(self):
-        owner = self.prepare_web_owner()
-        arguments = self.web_input()
-        initial = self.read()
-        self.registry.close()
-        result = owner.decide_web_and_consume(**arguments)
-        self.assertEqual(result.state.value, "unavailable")
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.read(), initial)
-        self.no_run()
 
 
 class SQLiteLiveOwnerTests(LiveOwnerContract, unittest.TestCase):

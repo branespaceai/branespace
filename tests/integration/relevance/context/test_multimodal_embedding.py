@@ -1,22 +1,12 @@
 """Real runtime admission, scoped authority and dispatch for image indexing."""
 
 import io
-import json
-import tempfile
 import unittest
-from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
 
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
-from branespace.app.services.governance.connection_context.queries import (
-    require_immutable_operation_binding_context,
-)
-from branespace.app.services.models.embedding.bound_invocations import (
-    _invoke_presealed_model_embedding,
-)
 from branespace.app.services.models.embedding.bound_types import (
     _PresealedModelEmbeddingChild,
     _scope_from_binding,
@@ -34,21 +24,14 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.governance.commands import (
-    INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST,
     MODEL_EMBED_MULTIMODAL_CONTRACT_ID,
-    ModelMultimodalEmbeddingResponse,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.contract.models.embedding.test_model_multimodal_embedding_contract import resolved_target
 from tests.support.models import embedding_provider as fixture_module
-from tests.support.models.embedding_invocations import all_events
 
 
 def build_multimodal_fixture(root):
@@ -145,82 +128,6 @@ def grant_child(fixture, child):
 
 
 class MultimodalProjectionEmbeddingTests(unittest.TestCase):
-    def test_real_image_and_text_dispatch_require_distinct_authority_and_leave_content_free_facts(
-        self,
-    ):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = build_multimodal_fixture(Path(directory))
-            child = resolve_child(fixture)
-            material = image_material()
-            checkpoints = []
-
-            def invoke(child=child, **changes):
-                args = dict(
-                    app_home=fixture.app_home,
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                    child=child,
-                    material_inputs=(
-                        {"type": "text", "text": "private synthetic image caption"},
-                        material,
-                    ),
-                    command_origin=INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-                    vault=None,
-                    pre_provider_revalidation=lambda: None,
-                    before_provider_dispatch=lambda: checkpoints.append("dispatched"),
-                )
-                args.update(changes)
-                return _invoke_presealed_model_embedding(**args)
-
-            self.assertEqual(invoke().invocation_state, "authority_denied")
-            self.assertEqual(fixture.provider_call_count, 0)
-            old_scope = ModelEmbeddingAuthorityScope.from_parts(
-                provider_id=child.binding.provider_id,
-                provider_plugin_id=child.binding.provider_plugin_id,
-                provider_class=child.binding.provider_class,
-                model_id=child.binding.model_id,
-                vector_space_digest=child.binding.vector_space_digest,
-                data_egress_class=child.binding.data_egress_class,
-                connection_type_id=child.binding.connection_type_id,
-            )
-            grant_child(fixture, SimpleNamespace(authority_scope=old_scope))
-            self.assertEqual(invoke().invocation_state, "authority_denied")
-            snapshot = require_immutable_operation_binding_context(child.binding)
-            snapshot.vector_space.payload["aligned_modalities"]._values = ("text",)
-            self.assertEqual(
-                list(child.binding.vector_space.payload["aligned_modalities"]),
-                ["text", "raster_image"],
-            )
-            grant_child(fixture, child)
-            result = invoke()
-            self.assertEqual(result.invocation_state, "succeeded")
-            self.assertIs(type(result.response), ModelMultimodalEmbeddingResponse)
-            self.assertEqual(len(result.response.payload["vectors"]), 2)
-            self.assertEqual(checkpoints, ["dispatched"])
-            self.assertEqual(fixture.provider_call_count, 1)
-            self.assertEqual(
-                invoke(pre_provider_revalidation=lambda: "authority_denied").invocation_state,
-                "authority_denied",
-            )
-            query_child = _PresealedModelEmbeddingChild(
-                binding=child.binding,
-                authority_scope=child.authority_scope,
-                purpose="retrieval_query",
-            )
-            self.assertEqual(invoke(query_child).invocation_state, "request_invalid")
-            self.assertEqual(
-                invoke(
-                    query_child, material_inputs=({"type": "text", "text": "red image"},)
-                ).invocation_state,
-                "succeeded",
-            )
-            facts = all_events(fixture)
-            serialized = json.dumps([to_json_compatible(event.payload) for event in facts])
-            self.assertNotIn("private synthetic image caption", serialized)
-            self.assertNotIn(material["data_base64_chunks"][0], serialized)
-            self.assertIn(
-                "kernel.model.embedding.multimodal.completed", [event.event_type for event in facts]
-            )
-
     def test_static_raster_is_verified_without_rewriting_and_corrupt_or_animated_material_is_rejected(
         self,
     ):

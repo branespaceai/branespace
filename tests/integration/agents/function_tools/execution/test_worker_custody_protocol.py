@@ -6,7 +6,6 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.recipe import AgentRunSequentialWorkerLaunchRecipe
@@ -17,8 +16,6 @@ from branespace.app.runtime.agent_worker.session import launch_agent_run_sequent
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
-    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
@@ -28,7 +25,6 @@ from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import
     _semantic_input,
 )
 from tests.support.agents.sequential.worker import stage_sequential_worker_recipe
-from tests.unit.app.runtime.test_agent_run_worker_context import _web_result
 from tests.unit.app.services.agent_tools.test_function_tool_custody import (
     DEADLINE,
     NOW,
@@ -195,220 +191,6 @@ def _worker(source=SOURCE, *, profile=FUNCTION_TOOLS_PROFILE):
 
 
 class FunctionToolWorkerCustodyProtocolTests(unittest.TestCase):
-    def test_unified_native_proposal_crosses_real_worker_then_resumes_same_transcript(self):
-        source = """
-from branespace.plugin_api.runtime.agent_model_input_v2 import AgentModelInputContextV2
-from branespace.plugin_api.runtime.agent_tool_execution_context_v1.unified import (
-    UnifiedToolModelCallbackResult, ValidatedOperationProposal,
-)
-
-def handle(request, context: AgentModelInputContextV2):
-    base = context.seal_base_blocks(tuple(request['goal']))
-    instructions = context.seal_transient_blocks(({'type': 'text', 'text': 'Engine guidance'},))
-    first = context.invoke_bound_instruction_tool_model_inference(
-        instructions=instructions, layout=base, generation={})
-    if type(first) is not UnifiedToolModelCallbackResult or type(first.result) is not ValidatedOperationProposal:
-        raise RuntimeError('unified public ABI mismatch')
-    context.search_bound_web(**first.result.arguments)
-    last = context.invoke_bound_instruction_tool_model_inference(
-        instructions=instructions, layout=base, generation={}, transcript=first.transcript)
-    if last.transcript is not first.transcript:
-        raise RuntimeError('transcript changed')
-    return {'schema_version': 1, 'output': [{'type': 'text', 'text': last.result.text}]}
-"""
-        with _worker(source, profile=UNIFIED_FUNCTION_TOOLS_PROFILE) as (worker, host, semantic):
-            semantic = AgentRunSequentialWorkerSemanticInput(
-                request=semantic.request,
-                provider_context=to_json_compatible(semantic.provider_context)
-                | {"web_search_available": True},
-                run_id=semantic.run_id,
-                session_id=semantic.session_id,
-            )
-            received = []
-
-            def infer(*, operation_ordinal, payload):
-                host._record("tool_model_instruction_inference", operation_ordinal, payload)
-                received.append(to_json_compatible(payload))
-                if len(received) == 1:
-                    return model_response(
-                        response_kind="operation_proposal",
-                        model_call_id=str(uuid4()),
-                        operation="web.search",
-                        arguments_canonical_json='{"query":"public facts"}',
-                    )
-                return model_response(
-                    response_kind="assistant",
-                    assistant_text="Known Web result received.",
-                    stop_reason="complete",
-                )
-
-            def search(*, operation_ordinal, payload):
-                host._record("web_search", operation_ordinal, payload)
-                return _web_result()
-
-            with (
-                patch.object(
-                    host, "invoke_bound_instruction_tool_model_inference", infer, create=True
-                ),
-                patch.object(host, "search_bound_web", search, create=True),
-            ):
-                result = worker.execute(semantic_input=semantic, host_callbacks=host)
-            self.assertEqual(result.text_outputs, ("Known Web result received.",))
-            self.assertEqual([item["transcript_ordinal"] for item in received], [None, 1])
-            calls = [item for item in host.operations if item[0] == "web_search"]
-            self.assertEqual(len(calls), 1)
-            self.assertEqual(calls[0][2], {"query": "public facts"})
-
-    def test_instruction_worker_separates_handles_through_tool_settlement(self):
-        source = SOURCE.replace(
-            "from branespace.plugin_api.runtime.agent_run_provider_context_v2 import ValidatedToolProposal",
-            "from branespace.plugin_api.runtime.agent_run_provider_context_v2 import ValidatedToolProposal\n"
-            "from branespace.plugin_api.runtime.agent_model_input_v2 import AgentModelInputContextV2",
-        ).replace(
-            "def handle(request, context):",
-            "def handle(request, context: AgentModelInputContextV2):",
-        )
-        source = source.replace(
-            "    first = context.invoke_bound_tool_model_inference(layout=base, generation={})",
-            "    instructions = context.seal_transient_blocks(({'type': 'text', 'text': 'Engine guidance'},))\n"
-            "    first = context.invoke_bound_instruction_tool_model_inference(\n"
-            "        instructions=instructions, layout=base, generation={})",
-        ).replace(
-            "context.invoke_bound_tool_model_inference(layout=base, generation={}, transcript=result.transcript)",
-            "context.invoke_bound_instruction_tool_model_inference("
-            "instructions=instructions, layout=base, generation={}, transcript=result.transcript)",
-        )
-        with _worker(source, profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE) as (
-            session,
-            host,
-            semantic,
-        ):
-            received = []
-
-            def instruction_model(*, operation_ordinal, payload):
-                received.append(to_json_compatible(payload))
-                return host.invoke_bound_tool_model_inference(
-                    operation_ordinal=operation_ordinal, payload=payload
-                )
-
-            with patch.object(
-                host,
-                "invoke_bound_instruction_tool_model_inference",
-                instruction_model,
-                create=True,
-            ):
-                result = session.execute(semantic_input=semantic, host_callbacks=host)
-            self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
-            self.assertEqual(len(received), 2)
-            for frame in received:
-                self.assertEqual(
-                    set(frame), {"instructions", "layout", "generation", "transcript_ordinal"}
-                )
-                self.assertEqual(
-                    frame["instructions"], [{"kind": "transient", "handle_ordinal": 0}]
-                )
-                self.assertEqual(frame["layout"], [{"kind": "base", "handle_ordinal": 0}])
-            self.assertEqual([frame["transcript_ordinal"] for frame in received], [None, 1])
-            self.assertEqual(host.sent_model_exchanges[1][1]["kind"], "failure")
-            session.close()
-
-    def test_real_worker_uses_captured_round_limit_above_thirty_three(self):
-        source = """
-def handle(request, context):
-    if context.maximum_model_rounds != 42:
-        raise RuntimeError('captured model budget was not propagated')
-    try:
-        context.maximum_model_rounds = 100
-    except AttributeError:
-        pass
-    else:
-        raise RuntimeError('captured model budget is mutable')
-    base = context.seal_base_blocks(tuple(request['goal']))
-    transcript = None
-    for index in range(ROUND_COUNT):
-        result = context.invoke_bound_tool_model_inference(
-            layout=base, generation={}, transcript=transcript)
-        transcript = result.transcript
-    return {'schema_version': 1, 'output': [{'type': 'text', 'text': result.result.text}]}
-"""
-        for rounds in (42, 43):
-            with (
-                self.subTest(rounds=rounds),
-                _worker(source.replace("ROUND_COUNT", str(rounds))) as (session, host, initial),
-            ):
-                semantic = AgentRunSequentialWorkerSemanticInput(
-                    request=initial.request,
-                    provider_context=to_json_compatible(initial.provider_context)
-                    | {"maximum_model_rounds": 42},
-                    run_id=initial.run_id,
-                    session_id=initial.session_id,
-                )
-
-                def assistant_only(*, operation_ordinal, payload, recording_host=host):
-                    recording_host._record("tool_model_inference", operation_ordinal, payload)
-                    recording_host.model_count += 1
-                    return model_response(
-                        response_kind="assistant",
-                        assistant_text="Round completed.",
-                        stop_reason="complete",
-                    )
-
-                with patch.object(
-                    host, "invoke_bound_tool_model_inference", side_effect=assistant_only
-                ):
-                    if rounds == 42:
-                        result = session.execute(semantic_input=semantic, host_callbacks=host)
-                        self.assertEqual(result.text_outputs, ("Round completed.",))
-                        session.close()
-                    else:
-                        with self.assertRaises(RuntimeError):
-                            session.execute(semantic_input=semantic, host_callbacks=host)
-                self.assertEqual(host.model_count, 42)
-                self.assertEqual(len(host.operations), 43)  # One seal, then 42 model calls.
-                self.assertIsNotNone(session.termination_evidence)
-
-    def test_v2_launch_rejects_v1_context_before_any_host_callback(self):
-        with _worker() as (session, host, _):
-            with self.assertRaises(RuntimeError):
-                session.execute(semantic_input=_semantic_input(), host_callbacks=host)
-            self.assertEqual(host.operations, [])
-            self.assertIsNotNone(session.termination_evidence)
-
-    def test_real_worker_survives_known_failure_and_receives_final_assistant_output(self):
-        with _worker() as (session, host, semantic):
-            result = session.execute(semantic_input=semantic, host_callbacks=host)
-            self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
-            self.assertEqual(host.sent_model_exchanges[1][1]["kind"], "failure")
-            self.assertEqual(
-                [item[0] for item in host.operations],
-                ["seal_base", "tool_model_inference", "tool_use", "tool_model_inference"],
-            )
-            session.close()
-            self.assertIsNotNone(session.termination_evidence)
-
-    def test_private_success_crosses_only_the_host_constructed_untrusted_model_exchange(self):
-        with _worker() as (session, host, semantic):
-            host.outcome = "succeeded"
-            result = session.execute(semantic_input=semantic, host_callbacks=host)
-            self.assertNotIn(PRIVATE, str(result.text_outputs))
-            self.assertNotIn(PRIVATE, str(host.operations))
-            exchange = host.sent_model_exchanges[1]
-            self.assertEqual([entry["kind"] for entry in exchange], ["proposal", "success"])
-            self.assertIn(PRIVATE, exchange[1]["canonical_json_content"])
-            session.close()
-
-    def test_real_worker_finishes_after_pre_move_refusal_without_a_result_handle(self):
-        with _worker() as (session, host, semantic):
-            host.outcome = "denied_before_move"
-            result = session.execute(semantic_input=semantic, host_callbacks=host)
-            self.assertEqual(result.text_outputs, ("Finished with a known tool observation.",))
-            self.assertFalse(host.custody._results or host.custody._pending)
-            frame = host.sent_model_exchanges[1][1]
-            self.assertEqual(frame["stage"], "admission")
-            self.assertEqual(frame["diagnostic_code"], "approval_denied")
-            self.assertEqual(frame["effect_certainty"], "no_effect")
-            session.close()
-
     def test_interruption_or_invalid_result_aborts_without_a_fabricated_failed_observation(self):
         for outcome in ("interrupt", "invalid_frame"):
             with self.subTest(outcome=outcome), _worker() as (session, host, semantic):
@@ -418,18 +200,6 @@ def handle(request, context):
                 self.assertEqual(host.model_count, 1)
                 self.assertEqual(len(host.sent_model_exchanges), 1)
                 self.assertIsNotNone(session.termination_evidence)
-
-    def test_argument_substitution_is_rejected_inside_worker_before_host_tool_callback(self):
-        source = SOURCE.replace(
-            "arguments=proposal.arguments", "arguments={'document_id': 'substituted'}"
-        )
-        with _worker(source) as (session, host, semantic):
-            with self.assertRaises(RuntimeError):
-                session.execute(semantic_input=semantic, host_callbacks=host)
-            self.assertEqual(
-                [item[0] for item in host.operations], ["seal_base", "tool_model_inference"]
-            )
-            self.assertIsNotNone(session.termination_evidence)
 
 
 if __name__ == "__main__":

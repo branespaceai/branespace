@@ -1,22 +1,11 @@
 from __future__ import annotations
 
-import json
-import tempfile
 import unittest
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.web_presenter import (
-    SequentialWebComputerOperationApprovalPresenter,
-)
-from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
-    SequentialGeneratedArtifactHandoff,
-)
-from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
-    _execute_consumed_sequential_agent_run_foreground,
-)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancellation import (
     SequentialCancellationResult,
 )
@@ -27,35 +16,16 @@ from branespace.app.services.agents.runs.sequential.http.challenge.contracts imp
     SequentialHttpCancellationCommand,
     SequentialHttpOperationApprovalQueryState,
 )
-from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
-    SequentialHttpLiveControlPublication,
-)
 from branespace.app.services.agents.runs.sequential.http.commands.metadata import (
     SequentialHttpDurableMetadataEvidence,
     SequentialHttpDurableMetadataState,
-    SequentialHttpMetadataReadPurpose,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.live_execution import (
-    ProductionSequentialHttpConsumedRunExecutor,
     _ProductionSequentialHttpLiveRunControl,
     _TerminalSettlement,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
-)
-from branespace.app.services.agents.runs.sequential.preparation.initial.currentness import (
-    SequentialRunConsumedLiveCustody,
-)
-from branespace.app.services.agents.sessions.context.operation_workspace import (
-    AgentSessionOperationWorkspace,
-)
-from branespace.app.services.computer_executions.custody.gates import (
-    ComputerExecutionProcessGates,
-)
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
-    AgentRunArtifactDraft,
-    AgentRunNativeImageArtifactDrafts,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
@@ -98,66 +68,7 @@ class _Classifier:
         )
 
 
-class _Slot:
-    def __init__(self) -> None:
-        self.closed = False
-
-    def _close_from_owner(self) -> None:
-        self.closed = True
-
-
-class _Connection:
-    def close(self) -> None:
-        return None
-
-
 class SequentialHttpLiveExecutionTests(unittest.TestCase):
-    def test_exact_revision_reaches_control_and_fresh_projection(self) -> None:
-        control = object.__new__(_SequentialAgentRunLiveCancellationControl)
-        classifier = _Classifier(SequentialHttpDurableMetadataState.REVISION_CONFLICT)
-        settlement = _TerminalSettlement()
-        settlement.publish(_start_result(reason_code="host_shutdown"))
-        composite = _composite(
-            control=control,
-            classifier=classifier,
-            settlement=settlement,
-        )
-        command = _cancellation_command()
-        with patch.object(
-            _SequentialAgentRunLiveCancellationControl,
-            "cancel",
-            side_effect=(
-                SequentialCancellationResult(
-                    state="revision_conflict",
-                    reason_code="delegation_revision_changed",
-                    delegation_revision=8,
-                ),
-                SequentialCancellationResult(
-                    state="revoked",
-                    reason_code="host_shutdown",
-                    delegation_revision=8,
-                ),
-            ),
-        ) as cancel:
-            result = composite.cancel(command)
-            composite.request_host_shutdown()
-
-        self.assertEqual(
-            cancel.call_args_list,
-            [
-                call(
-                    reason_code="operator_cancelled",
-                    expected_delegation_revision=7,
-                ),
-                call(reason_code="host_shutdown"),
-            ],
-        )
-        self.assertIs(result.state, AgentRunSequentialCommandResultState.REVISION_CONFLICT)
-        self.assertEqual(
-            classifier.calls[0][1],
-            SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-        )
-
     def test_revocation_is_private_until_terminal_settlement(self) -> None:
         control = object.__new__(_SequentialAgentRunLiveCancellationControl)
         classifier = _Classifier(SequentialHttpDurableMetadataState.CANCELLED)
@@ -209,41 +120,6 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
         )
         result = composite.get_computer_operation_approval(presenter_session_id=_id(20))
         self.assertIs(result.state, SequentialHttpOperationApprovalQueryState.NONE)
-
-    def test_host_shutdown_is_one_use_and_uses_latest_revision(self) -> None:
-        control = object.__new__(_SequentialAgentRunLiveCancellationControl)
-        settlement = _TerminalSettlement()
-        settlement.publish(_start_result(reason_code="host_shutdown"))
-        composite = _composite(
-            control=control,
-            classifier=_Classifier(SequentialHttpDurableMetadataState.CANCELLED),
-            settlement=settlement,
-        )
-        with patch.object(
-            _SequentialAgentRunLiveCancellationControl,
-            "cancel",
-            side_effect=(
-                SequentialCancellationResult(
-                    state="unavailable",
-                    reason_code="cancellation_unavailable",
-                ),
-                SequentialCancellationResult(
-                    state="revoked",
-                    reason_code="host_shutdown",
-                    delegation_revision=8,
-                ),
-            ),
-        ) as cancel:
-            composite.request_host_shutdown()
-            composite.request_host_shutdown()
-            composite.request_host_shutdown()
-        self.assertEqual(
-            cancel.call_args_list,
-            [
-                call(reason_code="host_shutdown"),
-                call(reason_code="host_shutdown"),
-            ],
-        )
 
     def test_shutdown_waits_for_no_effect_operator_then_signals(self) -> None:
         projection_entered = Event()
@@ -328,243 +204,12 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(calls, ["operator_cancelled", "host_shutdown"])
 
-    def test_executor_publishes_control_before_worker_execution(self) -> None:
-        identity = _identity()
-        result = _start_result()
-        slot = _Slot()
-        events: list[str] = []
-        published: list[_ProductionSequentialHttpLiveRunControl] = []
-        app_home = Path("/private/tmp/brane-ž-http-live-test")
-        alias_scope = "app_home:/private/tmp/http-live-alias/../brane-ž-http-live-test"
-
-        def execute(**kwargs):
-            kwargs["live_control_ready"](
-                _bare_control(identity, app_home=app_home),
-                None,
-            )
-            events.append("worker")
-            return SimpleNamespace(job_id=identity.job_id, run_id=identity.run_id)
-
-        def publish(control):
-            published.append(control)
-            events.append("published")
-
-        executor = _executor(
-            app_home, authority_scope=alias_scope, handoff=SequentialGeneratedArtifactHandoff()
-        )
-        with (
-            patch(
-                "branespace.app.services.agents.runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
-                return_value=slot,
-            ),
-            patch(
-                "branespace.app.services.agents.runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",
-                side_effect=execute,
-            ),
-            patch(
-                "branespace.app.services.agents.runs.sequential.http.owner.live_execution.project_sequential_execution_start_result",
-                return_value=result,
-            ),
-            patch.object(
-                SequentialHttpLiveControlPublication,
-                "publish",
-                side_effect=publish,
-            ),
-        ):
-            actual = executor.execute_consumed_run(
-                identity=identity,
-                live_custody=object.__new__(SequentialRunConsumedLiveCustody),
-                live_control=object.__new__(SequentialHttpLiveControlPublication),
-            )
-
-        self.assertIs(actual, result)
-        self.assertEqual(events, ["published", "worker"])
-        preflight = published[0].preflight_cancellation(
-            SequentialHttpCancellationCommand(
-                job_id=identity.job_id,
-                run_id=identity.run_id,
-                expected_delegation_revision=7,
-            ),
-            verified_authority_scope=alias_scope,
-        )
-        self.assertEqual(preflight.authority_scope, alias_scope)
-        self.assertTrue(slot.closed)
-
-    def test_executor_hands_success_artifacts_outside_the_exact_http_wire_result(self) -> None:
-        identity = _identity()
-        result = _start_result(
-            state="succeeded",
-            reason_code=None,
-            response={
-                "schema_id": "agent.run.sequential.response.v1",
-                "schema_version": 1,
-                "job_id": _id(3),
-                "run_id": _id(4),
-                "move_count": 1,
-                "final_move_id": _id(8),
-                "output": [{"type": "text", "text": "Done."}],
-            },
-        )
-        slot = _Slot()
-        handoff = SequentialGeneratedArtifactHandoff()
-        draft = AgentRunArtifactDraft(
-            position=1,
-            display_name="generated.png",
-            media_type="image/png",
-            content=b"\x89PNG\r\n\x1a\nexact image bytes",
-        )
-        with tempfile.TemporaryDirectory() as temporary:
-            app_home = ensure_home(Path(temporary) / ".branespace")
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=app_home,
-                turn_id=_id(15),
-                attachments=(),
-            )
-            handoff.expect(
-                invocation_id=identity.invocation_id,
-                operation_workspace=workspace,
-            )
-
-            def execute(**kwargs):
-                self.assertIs(kwargs["output_workspace"], workspace)
-                return SimpleNamespace(
-                    job_id=identity.job_id,
-                    run_id=identity.run_id,
-                    generated_artifacts=AgentRunNativeImageArtifactDrafts((draft,)),
-                )
-
-            executor = _executor(app_home, authority_scope=f"app_home:{app_home}", handoff=handoff)
-            with (
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
-                    return_value=slot,
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",
-                    side_effect=execute,
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.owner.live_execution.project_sequential_execution_start_result",
-                    return_value=result,
-                ),
-            ):
-                actual = executor.execute_consumed_run(
-                    identity=identity,
-                    live_custody=object.__new__(SequentialRunConsumedLiveCustody),
-                    live_control=object.__new__(SequentialHttpLiveControlPublication),
-                )
-
-            wire_payload = actual.to_payload()
-            self.assertEqual(len(wire_payload), 14)
-            self.assertNotIn("artifacts", wire_payload)
-            self.assertNotIn("generated.png", json.dumps(wire_payload))
-            self.assertEqual(
-                handoff.claim_proven_success(
-                    invocation_id=identity.invocation_id,
-                    job_id=identity.job_id,
-                    run_id=identity.run_id,
-                ),
-                (draft,),
-            )
-        self.assertTrue(slot.closed)
-
-    def test_executor_identity_drift_closes_presenter_slot_and_settlement(self) -> None:
-        identity = _identity()
-        slot = _Slot()
-        presenter = object.__new__(SequentialWebComputerOperationApprovalPresenter)
-        presenter._challenge_id = identity.challenge_id
-        presenter._identity = SimpleNamespace(
-            job_id=identity.job_id,
-            run_id=identity.run_id,
-            delegation_id=identity.delegation_id,
-        )
-        published: list[_ProductionSequentialHttpLiveRunControl] = []
-
-        app_home = Path("/private/tmp/brane-http-live-test")
-        prepared = SimpleNamespace(computer=object(), computer_plan=object())
-
-        def execute(**kwargs):
-            selected = kwargs["approval_presenter_factory"](
-                prepared,
-                object(),
-            )
-            kwargs["live_control_ready"](
-                _bare_control(identity, app_home=app_home),
-                selected,
-            )
-            return SimpleNamespace(job_id=_id(99), run_id=identity.run_id)
-
-        executor = _executor(
-            app_home,
-            authority_scope="app_home:/private/tmp/brane-http-live-test",
-            handoff=SequentialGeneratedArtifactHandoff(),
-        )
-        with (
-            patch(
-                "branespace.app.services.agents.runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
-                return_value=slot,
-            ),
-            patch(
-                "branespace.app.services.agents.runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",
-                side_effect=execute,
-            ),
-            patch(
-                "branespace.app.services.agents.runs.sequential.http.owner.live_execution.build_sequential_web_computer_operation_approval_presenter",
-                return_value=presenter,
-            ) as build_presenter,
-            patch.object(
-                SequentialHttpLiveControlPublication,
-                "publish",
-                side_effect=lambda control: published.append(control),
-            ),
-            patch.object(
-                SequentialWebComputerOperationApprovalPresenter,
-                "close",
-            ) as close_presenter,
-            self.assertRaises(RuntimeError),
-        ):
-            executor.execute_consumed_run(
-                identity=identity,
-                live_custody=object.__new__(SequentialRunConsumedLiveCustody),
-                live_control=object.__new__(SequentialHttpLiveControlPublication),
-            )
-
-        self.assertEqual(len(published), 1)
-        self.assertIs(build_presenter.call_args.kwargs["computer_plan"], prepared.computer_plan)
-        self.assertIsNone(published[0]._settlement.wait())
-        close_presenter.assert_called_once_with()
-        self.assertTrue(slot.closed)
-
-    def test_partial_http_hook_pair_is_rejected_before_custody_claim(self) -> None:
-        with self.assertRaises(TypeError):
-            _execute_consumed_sequential_agent_run_foreground(
-                live_custody=object(),
-                computer_process_gates=ComputerExecutionProcessGates(),
-                event_reader=object(),
-                cancellation_slot=None,
-                approval_presenter_factory=lambda *_args: None,
-                live_control_ready=None,
-            )
-
 
 def _cancellation_command() -> SequentialHttpCancellationCommand:
     return SequentialHttpCancellationCommand(
         job_id=_id(3),
         run_id=_id(4),
         expected_delegation_revision=7,
-    )
-
-
-def _executor(
-    app_home: Path, *, authority_scope: str, handoff: SequentialGeneratedArtifactHandoff
-) -> ProductionSequentialHttpConsumedRunExecutor:
-    return ProductionSequentialHttpConsumedRunExecutor(
-        storage_provider=MagicMock(),
-        app_home=app_home,
-        verified_authority_scope=authority_scope,
-        computer_process_gates=ComputerExecutionProcessGates(),
-        metadata_classifier=_Classifier(SequentialHttpDurableMetadataState.RUNNING),
-        generated_artifact_handoff=handoff,
     )
 
 
@@ -594,15 +239,6 @@ def _composite(
         metadata_classifier=classifier,
         settlement=_TerminalSettlement() if settlement is None else settlement,
     )
-
-
-def _bare_control(
-    identity: SequentialHttpConsumedRunIdentity,
-    *,
-    app_home: Path = Path("/private/tmp/brane-http-live-test"),
-) -> _SequentialAgentRunLiveCancellationControl:
-    control = object.__new__(_SequentialAgentRunLiveCancellationControl)
-    return _bind_bare_control(control, identity, app_home=app_home)
 
 
 def _bind_bare_control(

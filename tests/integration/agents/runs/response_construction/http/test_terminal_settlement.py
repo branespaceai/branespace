@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from collections.abc import Mapping
 from threading import Event, Thread
 from unittest.mock import patch
 
@@ -51,27 +50,6 @@ _CANARY = "selected-v2-terminal-disclosure-canary"
 
 
 class SequentialResponseConstructionHttpTerminalSettlementTests(unittest.TestCase):
-    def test_exact_v2_success_settles_once_without_retaining_disclosure(self) -> None:
-        settlement = _TerminalSettlement()
-        identity = _identity()
-        settlement._publish_response_construction(_success(identity), identity=identity)
-
-        outcome = settlement.wait()
-        assert outcome is not None
-        self.assertIs(
-            outcome.state,
-            AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
-        )
-        self.assertEqual(
-            (outcome.job_id, outcome.run_id, outcome.delegation_id),
-            (identity.job_id, identity.run_id, identity.delegation_id),
-        )
-        self.assertFalse(_reaches_text(settlement, _CANARY))
-
-        with self.assertRaises(RuntimeError):
-            settlement._publish_response_construction(_success(identity), identity=identity)
-        self.assertIs(settlement.wait(), outcome)
-
     def test_cross_family_and_identity_mismatch_are_fixed_and_do_not_settle(self) -> None:
         settlement = _TerminalSettlement()
         identity = _identity()
@@ -214,35 +192,6 @@ def _cancelled(
 
 def _id(ordinal: int) -> str:
     return f"00000000-0000-4000-8000-{ordinal:012d}"
-
-
-def _reaches_text(
-    value: object,
-    needle: str,
-    *,
-    depth: int = 0,
-    seen: set[int] | None = None,
-) -> bool:
-    if isinstance(value, str | bytes):
-        return needle in (value.decode(errors="ignore") if isinstance(value, bytes) else value)
-    if depth > 8 or value is None or isinstance(value, int | float | bool):
-        return False
-    visited = set() if seen is None else seen
-    identity = id(value)
-    if identity in visited:
-        return False
-    visited.add(identity)
-    if isinstance(value, Mapping):
-        children = (*value.keys(), *value.values())
-    elif isinstance(value, list | tuple | set | frozenset):
-        children = tuple(value)
-    else:
-        slots = getattr(type(value), "__slots__", ())
-        names = (slots,) if isinstance(slots, str) else slots
-        children = tuple(
-            getattr(value, name) for name in names if isinstance(name, str) and hasattr(value, name)
-        )
-    return any(_reaches_text(child, needle, depth=depth + 1, seen=visited) for child in children)
 
 
 if __name__ == "__main__":

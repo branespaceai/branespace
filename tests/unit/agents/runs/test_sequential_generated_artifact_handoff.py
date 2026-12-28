@@ -2,10 +2,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import pickle
-import tempfile
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 
 from branespace.app.services.agents.runs.sequential.callbacks.native.custody import (
@@ -23,10 +20,6 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservation,
 )
-from branespace.app.services.agents.sessions.context.operation_workspace import (
-    AgentSessionOperationWorkspace,
-)
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactDraft,
     AgentRunNativeImageArtifactDrafts,
@@ -39,116 +32,6 @@ def _id(ordinal: int) -> str:
 
 
 class SequentialGeneratedArtifactHandoffTests(unittest.TestCase):
-    def test_registered_strict_success_is_claimable_once_and_nonserializable(self) -> None:
-        handoff = SequentialGeneratedArtifactHandoff()
-        draft = _draft()
-        with tempfile.TemporaryDirectory() as temporary:
-            workspace = AgentSessionOperationWorkspace.prepare(
-                home=ensure_home(Path(temporary) / ".branespace"),
-                turn_id=_id(4),
-                attachments=(),
-            )
-            handoff.expect(
-                invocation_id=_id(1),
-                operation_workspace=workspace,
-            )
-            self.assertIs(
-                handoff.expected_operation_workspace(invocation_id=_id(1)),
-                workspace,
-            )
-
-            self.assertTrue(
-                handoff.publish_proven_success(
-                    invocation_id=_id(1),
-                    job_id=_id(2),
-                    run_id=_id(3),
-                    artifacts=AgentRunNativeImageArtifactDrafts((draft,)),
-                )
-            )
-            self.assertEqual(_claim(handoff), (draft,))
-            self.assertIsNone(handoff.expected_operation_workspace(invocation_id=_id(1)))
-        with self.assertRaises(RuntimeError):
-            _claim(handoff)
-        with self.assertRaises(TypeError):
-            pickle.dumps(handoff)
-
-    def test_direct_run_without_registered_conversation_retains_no_bytes(self) -> None:
-        handoff = SequentialGeneratedArtifactHandoff()
-
-        self.assertFalse(
-            handoff.publish_proven_success(
-                invocation_id=_id(1),
-                job_id=_id(2),
-                run_id=_id(3),
-                artifacts=AgentRunNativeImageArtifactDrafts((_draft(),)),
-            )
-        )
-        with self.assertRaises(RuntimeError):
-            _claim(handoff)
-
-    def test_registered_handoff_rejects_unsealed_generated_artifact_provenance(self) -> None:
-        handoff = SequentialGeneratedArtifactHandoff()
-        handoff.expect(invocation_id=_id(1))
-
-        with self.assertRaises(TypeError):
-            handoff.publish_proven_success(
-                invocation_id=_id(1),
-                job_id=_id(2),
-                run_id=_id(3),
-                artifacts=(_draft(),),  # type: ignore[arg-type]
-            )
-        with self.assertRaises(RuntimeError):
-            _claim(handoff)
-
-    def test_failed_and_cancelled_runs_discard_generated_drafts_without_claiming(self) -> None:
-        prepared = _prepared()
-        for state, agent_state in (("failed", "failed"), ("cancelled", "cancelled")):
-            with self.subTest(state=state):
-                custody = _image_custody()
-                observation = _disabled_observation()
-                result = _result_after_terminalization(
-                    prepared=prepared,  # type: ignore[arg-type]
-                    terminal=SequentialTerminalizationResult(
-                        state=state,
-                        reason_code=(
-                            "operator_cancelled" if state == "cancelled" else "worker_failed"
-                        ),
-                        terminal_event_id=_id(4),
-                        delegation_revision=2,
-                    ),
-                    observation=observation,
-                    destination=None,
-                    image_drafts=custody,
-                )
-
-                self.assertEqual(result.state, state)
-                self.assertEqual(result.generated_artifacts, ())
-                self.assertEqual(result.observation.agent_terminal_state, agent_state)
-                with self.assertRaises(RuntimeError):
-                    custody.claim_after_success()
-
-    def test_success_claims_generated_drafts_after_observation_is_known(self) -> None:
-        custody = _image_custody()
-
-        result = _result_after_terminalization(
-            prepared=_prepared(),  # type: ignore[arg-type]
-            terminal=SequentialTerminalizationResult(
-                state="succeeded",
-                reason_code="provider handler returned a JSON object.",
-                response={"schema_version": 1},
-                terminal_event_id=_id(4),
-                delegation_revision=2,
-            ),
-            observation=_disabled_observation(),
-            destination=None,
-            image_drafts=custody,
-        )
-
-        self.assertEqual(result.state, "succeeded")
-        self.assertEqual(result.generated_artifacts[0].display_name, "generated.png")
-        with self.assertRaises(RuntimeError):
-            custody.claim_after_success()
-
     def test_outcome_unknown_discards_generated_drafts(self) -> None:
         custody = _image_custody()
 

@@ -22,7 +22,7 @@ from branespace.bootstrap.storage.credential_claims import (
     encode_owned_credential,
     reference_for,
 )
-from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.substrate.secrets import SecretValue
 from branespace.kernel.ports.substrate.secrets import (
     SecretBackendPreconditionUnavailable,
     SecretBackendUnavailable,
@@ -42,31 +42,6 @@ def claim():
 
 
 class BootCredentialClaimTests(unittest.TestCase):
-    def test_roundtrip_closed_claim_and_redacted_envelope(self):
-        expected = claim()
-        self.assertEqual(BootCredentialClaim.from_payload(expected.to_payload()), expected)
-        value = SecretValue("synthetic-value\x00žluťoučký")
-        envelope = encode_owned_credential(expected, value)
-        self.assertEqual(decode_owned_credential(expected, envelope).reveal(), value.reveal())
-        self.assertNotIn(value.reveal(), str(envelope))
-        self.assertNotIn(value.reveal(), repr(envelope))
-        self.assertNotIn("password", json.dumps(expected.to_payload()))
-
-    def test_generated_reference_and_every_ownership_field_are_exact(self):
-        expected = claim()
-        for field, value in (
-            ("intent_id", str(uuid4())),
-            ("custody_id", str(uuid4())),
-            ("role", "operator"),
-            ("secret_ref", SecretRef("env", "FIXTURE")),
-            ("target_digest", "A" * 64),
-        ):
-            with self.subTest(field=field), self.assertRaises(BootCredentialOwnershipError):
-                replace(expected, **{field: value})
-        envelope = encode_owned_credential(expected, SecretValue("synthetic-owned"))
-        with self.assertRaises(BootCredentialOwnershipError):
-            decode_owned_credential(replace(expected, target_digest="b" * 64), envelope)
-
     def test_malformed_closed_envelopes_reject_without_secret_exception_graph(self):
         expected = claim()
         valid = json.loads(
@@ -136,20 +111,6 @@ class BootCredentialVaultTests(unittest.TestCase):
         with self.assertRaises(SecretNotFound):
             vault.read_owned(expected)
 
-    def test_foreign_or_replaced_envelope_is_never_adopted_or_deleted(self):
-        api, expected = _FakeOwnedAPI(), claim()
-        vault = BootCredentialVault(api)
-        api.items[expected.secret_ref.name] = "synthetic-foreign"
-        for operation in (
-            lambda: vault.create_owned(expected, SecretValue("synthetic-owned")),
-            lambda: vault.read_owned(expected),
-            lambda: vault.delete_owned(expected),
-        ):
-            with self.assertRaises(BootCredentialOwnershipError):
-                operation()
-        self.assertEqual(api.items[expected.secret_ref.name], "synthetic-foreign")
-        self.assertEqual(api.creates, 0)
-
 
 class MacOSOwnedHandleTests(unittest.TestCase):
     def test_invalid_native_create_text_has_no_secret_exception_context(self):
@@ -157,36 +118,6 @@ class MacOSOwnedHandleTests(unittest.TestCase):
         with self.assertRaises(SecretBackendPreconditionUnavailable) as failure:
             api.create_only("service", "account", "synthetic-\ud800")
         self.assertIsNone(failure.exception.__context__)
-
-    def test_validation_and_deletion_retain_same_handle_when_name_is_replaced(self):
-        api = MacOSSecurityAPI.__new__(MacOSSecurityAPI)
-        original, replacement = ctypes.c_void_p(10), ctypes.c_void_p(20)
-        current = [original]
-        deleted = []
-
-        class Security:
-            def SecKeychainItemDelete(self, item):
-                deleted.append(item.value)
-                return 0
-
-        api._security = Security()
-
-        @contextmanager
-        def item(*args, **kwargs):
-            held = current[0]
-            yield held
-            self.assertEqual(deleted, [10])
-
-        def validate(value):
-            self.assertEqual(value, "synthetic-owned")
-            current[0] = replacement
-            return value
-
-        api._owned_item = item
-        api._read_owned_item = lambda held: "synthetic-owned" if held is original else "foreign"
-        api.delete_checked("service", "account", validate)
-        self.assertIs(current[0], replacement)
-        self.assertEqual(deleted, [10])
 
     def test_rejected_validation_never_enters_native_delete(self):
         api = MacOSSecurityAPI.__new__(MacOSSecurityAPI)

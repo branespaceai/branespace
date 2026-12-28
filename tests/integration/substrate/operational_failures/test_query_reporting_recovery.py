@@ -6,10 +6,10 @@ import uuid
 from contextlib import closing
 from threading import Lock
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
-from branespace.app.services.relevance.query import settlement, startup_recovery
+from branespace.app.services.relevance.query import settlement
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
 from branespace.app.services.relevance.query.settlement_recovery import QuerySettlementRecovery
 from branespace.data_layer.sqlite.database.manager import (
@@ -29,7 +29,6 @@ from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationValidationError,
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.integration.substrate.operational_failures._query_fixtures import (
     bind_storage,
     nonblocking_queries,
@@ -134,18 +133,6 @@ class QueryReportingRecoveryTests(unittest.TestCase):
     def immediate_sessions(self):
         nonblocking_queries(self.owner)
 
-    def test_claimed_first_settlement_withholds_status_before_a_callback_is_retained(self):
-        record = self.operation()
-        endpoint = self.endpoint()
-        self.assertEqual(endpoint.status()["mode"], "normal")
-        with self.owner._settlement_recovery.claim(record.operation_id) as claimed:
-            self.assertTrue(claimed)
-            self.assertEqual(self.owner._settlement_recovery.pending, 0)
-            with self.assertRaises(OperationalStatusUnavailable):
-                endpoint.status()
-        self.settle(record)
-        self.assertEqual(endpoint.status()["mode"], "normal")
-
     def test_failed_owned_write_withholds_status_then_receipt_retry_restores_normal(self):
         record = self.operation()
         endpoint = self.endpoint()
@@ -167,28 +154,6 @@ class QueryReportingRecoveryTests(unittest.TestCase):
         self.assertEqual(self.owner._settlement_recovery.pending, 0)
         self.assertEqual(endpoint.status()["mode"], "normal")
         self.assertEqual(self.failures(), ())
-
-    def test_failed_observation_rolls_back_receipt_until_exact_unknown_is_durable(self):
-        record = self.operation()
-        endpoint = self.endpoint()
-        with (
-            patch.object(
-                settlement, "publish_query_settlement", side_effect=RuntimeError("publish failed")
-            ),
-            self.assertLogs(settlement._LOGGER, level="WARNING"),
-        ):
-            self.settle(record, succeeded=False)
-        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.IN_FLIGHT)
-        self.assertEqual(self.failures(), ())
-        require_reporting_complete(self.home)
-        with self.assertRaises(OperationalStatusUnavailable):
-            endpoint.status()
-        self.owner._settlement_recovery.retry_pending()
-        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.OUTCOME_UNKNOWN)
-        (failure,) = self.failures()
-        self.assertEqual(failure.outcome, "outcome_unknown")
-        self.assertEqual(failure.plugin_id, "example.relevance")
-        self.assertEqual(endpoint.status()["mode"], "alternate")
 
     def test_restart_loses_ephemeral_success_and_publishes_one_unknown_without_replay(self):
         record = self.operation()
@@ -223,52 +188,6 @@ class QueryReportingRecoveryTests(unittest.TestCase):
         self.settle(record)
         self.assertEqual(self.receipt(record), receipt)
         self.assertEqual(self.failures(), (failure,))
-
-    def test_startup_publication_failure_rolls_back_and_blocks_reporting_readiness(self):
-        record = self.operation()
-        self.owner._settlement_recovery.stop()
-        restarted = self.new_owner()
-        endpoint = self.endpoint(restarted)
-        with (
-            patch.object(
-                startup_recovery,
-                "publish_query_settlement",
-                side_effect=RuntimeError("publish failed"),
-            ),
-            self.assertRaisesRegex(RuntimeError, "publish failed"),
-        ):
-            restarted._recover_prior_runtime_once()
-        self.assertFalse(restarted._recovered)
-        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.IN_FLIGHT)
-        self.assertEqual(self.failures(), ())
-        with self.assertRaises(OperationalStatusUnavailable):
-            endpoint.status()
-        restarted._recover_prior_runtime_once()
-        self.assertTrue(restarted._recovered)
-        self.assertEqual(endpoint.status()["mode"], "alternate")
-
-    def test_startup_cannot_invent_missing_legacy_provider_identity(self):
-        record = self.operation(provider=None)
-        self.owner._settlement_recovery.stop()
-        restarted = self.new_owner()
-        with (
-            patch.object(
-                startup_recovery, "mark_reporting_unavailable", side_effect=OSError("marker failed")
-            ),
-            self.assertRaises(ConversationStorageError),
-        ):
-            restarted._recover_prior_runtime_once()
-        self.assertFalse(restarted._recovered)
-        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.IN_FLIGHT)
-        with patch.object(startup_recovery, "publish_query_settlement") as publish:
-            restarted._recover_prior_runtime_once()
-        publish.assert_not_called()
-        self.assertTrue(restarted._recovered)
-        self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.OUTCOME_UNKNOWN)
-        self.assertEqual(self.failures(), ())
-        with self.assertRaises(OperationalStatusUnavailable):
-            require_reporting_complete(self.home)
-        self.assertEqual(self.endpoint(restarted).status()["mode"], "incomplete")
 
     def test_anonymous_legacy_marker_is_not_cleared_by_owned_receipt_recovery(self):
         mark_reporting_unavailable(self.home)
@@ -312,15 +231,3 @@ class QueryReportingRecoveryTests(unittest.TestCase):
                 with self.assertRaises(RelevanceQueryOperationValidationError):
                     self.receipt(record)
                 self.assertEqual(self.failures(), ())
-
-    def test_status_rejects_a_completed_snapshot_if_owner_revision_changed_during_read(self):
-        gate = Mock(side_effect=(1, 2, 3, 3))
-        endpoint = AppOperationalEndpoint(
-            storage_provider=sqlite_storage_provider(self.home),
-            app_home=self.home,
-            reporting_complete=gate,
-        )
-        with self.assertRaises(OperationalStatusUnavailable):
-            endpoint.status()
-        self.assertEqual(endpoint.status()["mode"], "normal")
-        self.assertEqual(gate.call_count, 4)

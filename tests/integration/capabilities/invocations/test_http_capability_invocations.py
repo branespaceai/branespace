@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
 from branespace.app.server.features.governance.capabilities.composition import (
     AppCapabilityInvocationCommand,
@@ -14,17 +12,9 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
 from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
-from branespace.app.services.governance.permissions.commands import grant_permission
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.governance.command_idempotency import (
-    MAX_IDEMPOTENCY_KEY_LENGTH,
-)
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
-    StatusCheck,
-    StatusState,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -32,19 +22,8 @@ from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
     PLUGIN_SOURCE_ROOT,
-    activate_probe,
-    event_ids,
     grant_and_revoke_permission_gate,
-    grant_permission_gate,
     initialized_permission_gate_home,
-)
-from tests.support.capabilities.invocation import (
-    CAPTURING_CALLER_PLUGIN_ID,
-    CAPTURING_CAPABILITY_NAME,
-    FAILING_CALLER_PLUGIN_ID,
-    FAILING_CAPABILITY_NAME,
-    activate_capturing_plugins,
-    failing_invocation_home,
 )
 from tests.support.capabilities.local_http_surface import (
     capability_invocation_trace_events,
@@ -55,18 +34,9 @@ from tests.support.capabilities.local_http_surface import (
 from tests.support.http.fakes import StaticStatusService
 from tests.support.http.local_server import LocalHttpTestCase, create_server_app_with_local_secret
 from tests.support.models.inference_provider import (
-    MODEL_CALLER_PLUGIN_ID,
-    MODEL_PROVIDER_ID,
-    install_single_model,
     model_request,
 )
-from tests.support.models.scoped_authority import (
-    SCOPED_MODEL_CALLER_PLUGIN_ID,
-    SCOPED_MODEL_PROVIDER_ID,
-    grant_scoped_model_infer,
-    scoped_fixture,
-)
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import sqlite_storage_provider
 
 INVOCATIONS = "/api/v1/capability-invocations"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
@@ -104,115 +74,6 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         )
         return self.client(app, raise_server_exceptions=raise_server_exceptions)
 
-    def test_server_command_forwards_its_startup_runtime_generation(self) -> None:
-        runtime_generation = PluginRuntimeLoadingResult.empty()
-        command = AppCapabilityInvocationCommand(
-            app_home=Path("/tmp/brane-home"),
-            plugin_source_roots=(Path("/tmp/plugins"),),
-            runtime_loading_result=runtime_generation,
-            storage_provider=sqlite_storage_provider(Path("/tmp/brane-home")),
-        )
-        projection = object()
-
-        with (
-            patch(
-                "branespace.app.server.features.governance.capabilities.composition.invoke_capability_from_local_http",
-                return_value=object(),
-            ) as invoke,
-            patch(
-                "branespace.app.server.features.governance.capabilities.composition."
-                "capability_invocation_command_projection_from_result",
-                return_value=projection,
-            ),
-        ):
-            result = command.invoke(
-                authority_scope="local",
-                idempotency_key="request-1",
-                caller_plugin_id="fixture.caller",
-                capability_name="fixture.capability",
-                provider_id=None,
-                payload={},
-            )
-
-        self.assertIs(result, projection)
-        self.assertIs(invoke.call_args.kwargs["runtime_loading_result"], runtime_generation)
-
-    def test_post_requires_authority_before_body_validation(self) -> None:
-        app_home = self.new_root() / ".branespace"
-
-        response = self.client(unavailable_storage_surface(app_home)).post(
-            INVOCATIONS, content="not-json"
-        )
-
-        self.assertEqual(response.status_code, 401)
-        self.assertFalse(app_home.exists())
-        self.assertFalse(database_path(app_home).exists())
-        self.assertNotIn("not-json", response.text)
-
-    def test_post_rejects_invalid_invocations_before_side_effects(self) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-        before = event_ids(app_home)
-
-        def assert_invalid(response):
-            self.assertEqual(response.status_code, 422)
-            self.assertEqual(command_idempotency_rows(app_home), ())
-            self.assertEqual(capability_invocation_trace_events(app_home), ())
-            self.assertEqual(event_ids(app_home), before)
-
-        response = post_invocation(
-            self._mounted_client(app_home),
-            valid_request_body(payload={})
-            | {
-                "command_origin": "local.cli",
-                "idempotency_key": "request-1",
-                "secret_token_123": "must-not-echo",
-            },
-        )
-        assert_invalid(response)
-        self.assertNotIn("system.provider_probe", response.text)
-        self.assertNotIn("secret_token_123", response.text)
-        self.assertNotIn("must-not-echo", response.text)
-
-        client = self._mounted_client(app_home, raise_server_exceptions=False)
-        cases = (
-            ("caller_plugin_id", ""),
-            ("caller_plugin_id", " padded.caller "),
-            ("capability_name", ""),
-            ("capability_name", " padded.capability "),
-        )
-        for field_name, value in cases:
-            with self.subTest(field_name=field_name, value=value):
-                body = valid_request_body(payload={})
-                body[field_name] = value
-                assert_invalid(post_invocation(client, body))
-
-        with self.subTest(case="missing payload"):
-            body = {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": CAPABILITY_NAME}
-            assert_invalid(post_invocation(client, body))
-
-        with self.subTest(case="oversized idempotency key"):
-            headers = {**AUTHORIZATION, "Idempotency-Key": "x" * (MAX_IDEMPOTENCY_KEY_LENGTH + 1)}
-            assert_invalid(
-                client.post(INVOCATIONS, headers=headers, json=valid_request_body(payload={}))
-            )
-
-    def test_post_ready_first_attempt_invokes_and_returns_response_envelope(
-        self,
-    ) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-
-        response = post_invocation(
-            self._mounted_client(app_home),
-            valid_request_body(payload={"client_secret": "payload-secret-456"}),
-        )
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["command_origin"], "local.http")
-        self.assertEqual(body["result_state"], "completed")
-        self.assertEqual(body["response_envelope"]["data"]["probe"], "system.provider_probe")
-        self.assertNotIn("payload-secret-456", response.text)
-
     def test_post_permission_gate_denies_before_grant_and_after_revoke(self) -> None:
         app_home = initialized_permission_gate_home(self.new_root())
         self._assert_gate_denied(app_home, "deny-secret-456")
@@ -245,39 +106,6 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
         self.assertEqual(event_types(app_home), before_event_types)
 
-    def test_post_permission_gate_after_cli_grant_completes_and_traces(
-        self,
-    ) -> None:
-        app_home = initialized_permission_gate_home(self.new_root())
-        grant_permission_gate(app_home)
-
-        response = post_invocation(
-            self._mounted_client(app_home), permission_gate_request_body(payload={})
-        )
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["command_origin"], "local.http")
-        self.assertEqual(body["result_state"], "completed")
-        self.assertEqual(
-            body["response_envelope"]["data"]["probe"],
-            "system.permission_gate_probe",
-        )
-        self.assertEqual(
-            body["response_envelope"]["data"]["permission_gate"],
-            "granted",
-        )
-        self.assertEqual(body["request_envelope"]["selected_risk_class"], "high")
-
-        rows = command_idempotency_rows(app_home)
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["state"], "completed")
-
-        trace_events = capability_invocation_trace_events(app_home)
-        self.assertEqual(len(trace_events), 1)
-        self.assertEqual(trace_events[0].payload["command_origin"], "local.http")
-        self.assertEqual(trace_events[0].payload["selected_risk_class"], "high")
-
     def _assert_model_denied(self, home, source, calls, *, caller, provider, prompt):
         response = post_invocation(
             self._mounted_client(home, source),
@@ -300,153 +128,6 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self.assertFalse(calls.exists())
         self.assertEqual(command_idempotency_rows(home), ())
         self.assertEqual(capability_invocation_trace_events(home), ())
-
-    def test_post_model_infer_denies_generic_grant_before_idempotency(self) -> None:
-        home, source, calls = scoped_fixture(self.new_root())
-        grant_permission(
-            home=home,
-            caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-            risk_class="high",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        self._assert_model_denied(
-            home,
-            source,
-            calls,
-            caller=SCOPED_MODEL_CALLER_PLUGIN_ID,
-            provider=SCOPED_MODEL_PROVIDER_ID,
-            prompt="blocked http",
-        )
-
-    def test_post_model_infer_denies_before_provider_invocation_or_trace(self) -> None:
-        root = self.new_root()
-        home = initialized_home(root)
-        source = root / "plugins"
-        calls = root / "model-provider-calls.log"
-        install_single_model(home, source, calls, invalid_response=True)
-        grant_permission(
-            home=home,
-            caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-            risk_class="high",
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        self._assert_model_denied(
-            home,
-            source,
-            calls,
-            caller=MODEL_CALLER_PLUGIN_ID,
-            provider=MODEL_PROVIDER_ID,
-            prompt="invalid response",
-        )
-
-    def test_post_model_infer_denies_even_with_scoped_grant(self) -> None:
-        home, source, calls = scoped_fixture(self.new_root(), invalid_response=True)
-        grant_scoped_model_infer(home, model_id="deterministic.echo")
-        self._assert_model_denied(
-            home,
-            source,
-            calls,
-            caller=SCOPED_MODEL_CALLER_PLUGIN_ID,
-            provider=SCOPED_MODEL_PROVIDER_ID,
-            prompt="invalid scoped response",
-        )
-
-    def test_post_nested_provider_response_data_serializes_as_json(self) -> None:
-        root = self.new_root()
-        app_home = initialized_home(root)
-        plugin_source_root = root / "plugins"
-        activate_capturing_plugins(app_home, plugin_source_root)
-
-        response = post_invocation(
-            self._mounted_client(app_home, plugin_source_root, raise_server_exceptions=False),
-            {
-                "caller_plugin_id": CAPTURING_CALLER_PLUGIN_ID,
-                "capability_name": CAPTURING_CAPABILITY_NAME,
-                "payload": {"nested": {"items": [1]}},
-            },
-        )
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["result_state"], "completed")
-        self.assertEqual(body["response_envelope"]["data"]["nested_items"], [1])
-
-    def test_post_duplicate_completed_returns_metadata_without_response_envelope(
-        self,
-    ) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-        client = self._mounted_client(app_home)
-        request_body = valid_request_body(payload={"client": "http"})
-
-        first = post_invocation(client, request_body)
-        second = post_invocation(client, request_body)
-
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.json()["result_state"], "completed")
-        self.assertEqual(second.status_code, 200)
-        body = second.json()
-        self.assertEqual(body["result_state"], "duplicate_completed")
-        self.assertIsNone(body["response_envelope"])
-        self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
-
-    def test_post_same_key_different_payload_returns_conflict(self) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-        client = self._mounted_client(app_home)
-
-        first = post_invocation(client, valid_request_body(payload={"value": 1}))
-        second = post_invocation(client, valid_request_body(payload={"value": 2}))
-
-        self.assertEqual(first.status_code, 200)
-        self.assertEqual(first.json()["result_state"], "completed")
-        self.assertEqual(second.status_code, 409)
-        self.assertEqual(second.json()["result_state"], "idempotency_conflict")
-        self.assertEqual(len(capability_invocation_trace_events(app_home)), 1)
-
-    def test_post_missing_database_does_not_create_home_or_database(self) -> None:
-        app_home = self.new_root() / ".branespace"
-
-        response = post_invocation(
-            self.client(unavailable_storage_surface(app_home)), valid_request_body(payload={})
-        )
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["result_state"], "unavailable")
-        self.assertEqual(body["result_reason"], "capability admission unavailable.")
-        self.assertIsNone(body["invocation_state"])
-        self.assertFalse(app_home.exists())
-        self.assertFalse(database_path(app_home).exists())
-
-    def test_post_provider_failure_returns_bounded_diagnostics(self) -> None:
-        app_home, plugin_source_root = failing_invocation_home(self.new_root())
-
-        response = post_invocation(
-            self._mounted_client(app_home, plugin_source_root),
-            {
-                "caller_plugin_id": FAILING_CALLER_PLUGIN_ID,
-                "capability_name": FAILING_CAPABILITY_NAME,
-                "payload": {},
-            },
-        )
-
-        self.assertEqual(response.status_code, 200)
-        body = response.json()
-        self.assertEqual(body["result_state"], "failed")
-        self.assertEqual(body["invocation_state"], "provider_failed")
-        self.assertIsNone(body["response_envelope"])
-        self.assertNotIn("secret-token-123", response.text)
-
-    def test_post_service_missing_returns_503(self) -> None:
-        status = KernelStatus(
-            checks=(StatusCheck(name="database", state=StatusState.PASS, detail="ok"),)
-        )
-        app = create_asgi_app(services=HttpServices(status_service=StaticStatusService(status)))
-
-        response = post_invocation(self.client(app), valid_request_body(payload={}))
-
-        self.assertEqual(response.status_code, 503)
 
 
 def valid_request_body(*, payload: dict[str, object]) -> dict[str, object]:

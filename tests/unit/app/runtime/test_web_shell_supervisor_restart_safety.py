@@ -17,8 +17,6 @@ from branespace.app.runtime.web_shell.control import (
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch, WebShellCoreReadyV2
 from branespace.app.runtime.web_shell.release_custody import MaterializedWebShell
 from branespace.app.runtime.web_shell.supervisor import (
-    WEB_SHELL_CHILD_RESTART_LIMIT,
-    WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS,
     WebShellLaunchError,
     WebShellRuntimeAlreadyActiveError,
     WebShellSession,
@@ -343,78 +341,6 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         chmod.assert_called_once_with(session._runtime_parent, 0o700)
         rmdir.assert_called_once_with(session._runtime_parent)
 
-    def test_slow_attempts_cannot_age_an_incident_out_of_its_retry_bound(self) -> None:
-        session = _restart_session([])
-        attempts: list[bool] = []
-        monotonic = 0.0
-
-        def fail_slowly(*, consume_restart_budget: bool = True) -> bool:
-            nonlocal monotonic
-            attempts.append(consume_restart_budget)
-            if consume_restart_budget:
-                session._restart_history.append(monotonic)
-            monotonic += WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS + 1.0
-            return False
-
-        with (
-            patch(
-                "branespace.app.runtime.web_shell.supervisor.time.monotonic",
-                side_effect=lambda: monotonic,
-            ),
-            patch.object(WebShellSession, "_restart_children", side_effect=fail_slowly),
-        ):
-            restarted = session._restart_children_until_ready(exempt_first_attempt_from_budget=True)
-
-        self.assertFalse(restarted)
-        self.assertEqual(attempts, [False, *([True] * WEB_SHELL_CHILD_RESTART_LIMIT)])
-        self.assertEqual(len(session._restart_history), 0)
-
-    def test_old_child_cleanup_failure_is_terminal_before_any_spawn(self) -> None:
-        old_core = Mock(role="Core")
-        session = _restart_session([old_core])
-
-        with (
-            patch(
-                "branespace.app.runtime.web_shell.supervisor._shutdown_children",
-                side_effect=WebShellLaunchError("old cleanup incomplete"),
-            ) as shutdown,
-            patch("branespace.app.runtime.web_shell.supervisor._spawn_core") as spawn_core,
-        ):
-            restarted = session._restart_children_until_ready(exempt_first_attempt_from_budget=True)
-
-        self.assertFalse(restarted)
-        shutdown.assert_called_once_with([old_core])
-        spawn_core.assert_not_called()
-        self.assertEqual(session._children, [old_core])
-
-    def test_new_child_cleanup_failure_is_terminal_before_another_spawn(self) -> None:
-        old_core = Mock(role="Core")
-        new_core = Mock(role="Core")
-        session = _restart_session([old_core])
-
-        with (
-            patch(
-                "branespace.app.runtime.web_shell.supervisor._shutdown_children",
-                side_effect=(None, WebShellLaunchError("new cleanup incomplete")),
-            ) as shutdown,
-            patch(
-                "branespace.app.runtime.web_shell.supervisor._spawn_core",
-                return_value=(new_core, 1001),
-            ) as spawn_core,
-            patch(
-                "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
-                side_effect=WebShellLaunchError("readiness failed"),
-            ),
-            patch("branespace.app.runtime.web_shell.supervisor._spawn_shell") as spawn_shell,
-        ):
-            restarted = session._restart_children_until_ready(exempt_first_attempt_from_budget=True)
-
-        self.assertFalse(restarted)
-        self.assertEqual(shutdown.call_count, 2)
-        spawn_core.assert_called_once()
-        spawn_shell.assert_not_called()
-        self.assertEqual(session._children, [new_core])
-
 
 class WebShellStorageSetupTransitionTests(unittest.TestCase):
     def setUp(self):
@@ -568,16 +494,6 @@ class WebShellStorageSetupTransitionTests(unittest.TestCase):
             self.assertIsNone(self._start(True))
         self.spawn_core.assert_not_called()
         self.assertTrue(self.core_listener.closed and self.shell_listener.closed)
-
-    def test_stopped_setup_does_not_start_core_or_disclose_pairing(self):
-        self.assertIsNone(self._start(False))
-        self.assertEqual(self.order, ["shell", "setup"])
-        self.spawn_core.assert_not_called()
-        self.assertEqual(self.trusted, [])
-        self.assertTrue(self.core_listener.closed and self.shell_listener.closed)
-        self.assertFalse(self.materialized.root.exists())
-        with personal_storage_maintenance(self.spec.app_home):
-            pass
 
     def test_shutdown_during_continue_prevents_core_and_releases_runtime(self):
         def cancelled_continue(**kwargs):

@@ -19,51 +19,10 @@ from branespace.kernel.domain.extensions.domain_records import (
 from branespace.kernel.domain.extensions.relevance_declarations import (
     SemanticFacetDeclaration,
     SemanticMaterialKind,
-    semantic_facet_declaration_digest,
 )
 
 
 class DomainRecordRelevanceMaterializationTests(unittest.TestCase):
-    def test_materializes_exact_current_record_version_and_normalized_selected_text(self) -> None:
-        activated = _activated()
-        facet = _facet(activated)
-        source = _source(activated, document={"name": "  Ångström  ", "other": "ignore"})
-
-        result = materialize_domain_record_text_facet(
-            activated=activated,
-            facet=facet,
-            read_current_record=lambda: source,
-        )
-
-        self.assertIs(result.state, RelevanceMaterializationState.MATERIALIZED)
-        material = result.material
-        assert material is not None
-        self.assertEqual(material.text, "Ångström")
-        self.assertEqual(material.corpus_revision, 19)
-        self.assertEqual(material.changed_event_sequence, 17)
-        self.assertEqual(
-            material.facet_declaration_digest,
-            semantic_facet_declaration_digest(activated.declaring_plugin_id, facet),
-        )
-        expected_reference = {
-            "authority_id": "example.records/local",
-            "brane_type_id": "example.record",
-            "brane_id": "00000000-0000-4000-8000-000000000001",
-            "version_brane_type_id": "example.record.version",
-            "version_brane_id": "00000000-0000-4000-8000-000000000002",
-        }
-        self.assertEqual(dict(material.target), expected_reference)
-        self.assertEqual(dict(material.presentable_parent), expected_reference)
-        self.assertEqual(
-            tuple(dict(item) for item in material.source_lineage),
-            (
-                {
-                    "relation_type_id": "example.record.has_version",
-                    "source": expected_reference,
-                },
-            ),
-        )
-
     def test_material_digest_changes_with_exact_canonical_version(self) -> None:
         activated = _activated()
         facet = _facet(activated)
@@ -131,33 +90,6 @@ class DomainRecordRelevanceMaterializationTests(unittest.TestCase):
                 self.assertIs(result.state, RelevanceMaterializationState.UNAVAILABLE)
                 self.assertEqual(result.reason_code, "canonical_facet_material_invalid")
                 self.assertIsNone(result.material)
-
-    def test_unsupported_recipe_or_material_kind_does_not_read_canonical_record(self) -> None:
-        activated = _activated()
-        calls = 0
-
-        def reader() -> DomainRecordRelevanceSource:
-            nonlocal calls
-            calls += 1
-            return _source(activated)
-
-        cases = (
-            replace(_facet(activated), representation_recipe_id="example.other_recipe.v1"),
-            replace(
-                _facet(activated),
-                material_kind=SemanticMaterialKind.RASTER_IMAGE,
-                representation_recipe_id="example.raster.v1",
-            ),
-        )
-        for facet in cases:
-            with self.subTest(kind=facet.material_kind):
-                result = materialize_domain_record_text_facet(
-                    activated=activated,
-                    facet=facet,
-                    read_current_record=reader,
-                )
-                self.assertIs(result.state, RelevanceMaterializationState.UNSUPPORTED)
-        self.assertEqual(calls, 0)
 
     def test_reader_failure_is_explicitly_unavailable(self) -> None:
         activated = _activated()

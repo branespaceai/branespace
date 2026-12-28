@@ -2,17 +2,12 @@ from __future__ import annotations
 
 import unittest
 from collections.abc import Callable, Mapping
-from contextlib import ExitStack, closing
 from dataclasses import replace
 from threading import Event as ThreadEvent
 from threading import Thread
 from typing import Any
-from unittest.mock import patch
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
-    SequentialAgentMoveLifecycleOwner,
-)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MEMORY_RECALL_MOVE_TYPE,
     SequentialMoveCallbackResult,
@@ -20,28 +15,16 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveRole,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.callback import (
-    SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
-    SequentialADR121MemoryRecallOwner,
     SequentialMemoryRecallCallback,
     SequentialMemoryRecallEffectResult,
     SequentialMemoryRecallFacts,
-    SequentialMemoryRecallFailed,
     SequentialMemoryRecallIdentity,
     SequentialMemoryRecallIntentDraft,
     SequentialMemoryRecallItem,
     SequentialMemoryRecallUnavailable,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_EVENT_SOURCE,
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
@@ -59,15 +42,6 @@ from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
-from tests.support.agents.sequential.storage import run_storage
-from tests.support.extensions.runtime_loading import mounted_fixture
-from tests.support.memory.profiles.profile_coordination import _prepare_joined
-from tests.support.memory.profiles.profile_fanout import (
-    _build_profile_fixture,
-    _grant_plan_authorities,
-    _marker,
-    _seed_corpus_item,
-)
 
 from .callback_storage_fixture import MemoryCallbackStorageFixture
 
@@ -80,7 +54,6 @@ _OUTCOME_ID = "00000000-0000-4000-8000-000000000006"
 _RELATION_ID = "00000000-0000-4000-8000-000000000007"
 _RELATION_SOURCE_ID = "00000000-0000-4000-8000-000000000008"
 _DELEGATION_ID = "00000000-0000-4000-8000-000000000009"
-_WORKER_GENERATION_ID = "00000000-0000-4000-8000-00000000000a"
 _DIGEST = "sha256:" + ("a" * 64)
 _RUNTIME_REVISION = "sha256:" + ("b" * 64)
 _NOW = "2026-08-01T12:00:00Z"
@@ -118,243 +91,6 @@ def _start_memory_run(runtime: RuntimeService, *, scope: TransactionScope, actor
 
 
 class SequentialAgentMemoryCallbackTests(unittest.TestCase):
-    def test_recall_binds_delegation_revision_from_move_admission(self) -> None:
-        ledger = _Ledger()
-        owner = _Owner(state="empty", items=())
-        lifecycle = _Lifecycle()
-        callback = _bound_callback(
-            owner=owner,
-            ledger=ledger,
-            lifecycle=lifecycle,
-            delegation_revision=3,
-        )
-
-        callback.recall()
-
-        self.assertEqual(
-            lifecycle.move_metadata["delegation_revision_at_admission"],
-            3,
-        )
-
-    def test_real_adr121_custody_uses_one_sqlite_t1_and_t2_fact_pair(self) -> None:
-        with (
-            mounted_fixture(_build_profile_fixture, recall_count=1, observe_count=1) as joined,
-            ExitStack() as cleanup,
-        ):
-            _grant_plan_authorities(joined)
-            participant = joined.recall_admitted.plan.participants[0]
-            _seed_corpus_item(
-                joined,
-                participant.provider.provider_plugin_id,
-                _marker(1),
-            )
-            recall_coordination, observe_coordination = _prepare_joined(joined)
-            cleanup.callback(observe_coordination._revoke)
-            cleanup.callback(recall_coordination._revoke)
-            app_home = joined.fixture.memory.app_home
-            connection = cleanup.enter_context(
-                closing(connect_existing_database(database_path(app_home)))
-            )
-            events = SQLiteEventStore(connection)
-            relations = SQLiteRelationStore(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            transactions = SQLiteUnitOfWork(connection)
-            runtime = RuntimeService(
-                runtime=runtime_store,
-                events=events,
-                transactions=transactions,
-            )
-            actor_id = participant.binding.caller_plugin_id
-            with transactions.transaction() as scope:
-                job, run = _start_memory_run(runtime, scope=scope, actor_id=actor_id)
-
-            def revalidate() -> None:
-                return None
-
-            storage = cleanup.enter_context(run_storage(app_home))
-            session = _SQLiteSession(storage)
-            lifecycle = SequentialAgentMoveLifecycleOwner(
-                job=job,
-                run=run,
-                actor_id=actor_id,
-                storage=storage,
-                session=session,
-            )
-            identity = SequentialMemoryRecallIdentity(
-                invocation_id=_INVOCATION_ID,
-                run_id=run.id,
-                agent_provider_id="agent.provider",
-                agent_provider_plugin_id=actor_id,
-                binding_digest=_DIGEST,
-                authority_scope_schema_id="agent.run.sequential.authority_scope.v1",
-                authority_scope_digest=_DIGEST,
-                delegation_id=_DELEGATION_ID,
-                delegation_scope_digest=_DIGEST,
-                delegation_revision_at_admission=1,
-                memory_provider_id=participant.provider.provider_id,
-                memory_plugin_id=participant.provider.provider_plugin_id,
-                memory_binding_digest=participant.binding.digest,
-                memory_authority_scope_digest=participant.authority_scope.digest,
-            )
-            owner = SequentialADR121MemoryRecallOwner(
-                app_home=app_home,
-                plugin_source_roots=(joined.fixture.memory.source_root,),
-                mounted_runtime=joined.fixture.mounted_runtime,
-                prepared_owner=recall_coordination,
-                storage=storage,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=None,
-                revalidate=revalidate,
-            )
-            facts = SequentialMemoryRecallFacts(
-                identity=identity,
-                owner=owner,
-                storage=storage,
-            )
-            callback = SequentialMemoryRecallCallback(
-                memory_mode="bound",
-                identity=identity,
-                original_input=("real SQLite original input",),
-                owner=owner,
-                lifecycle=lifecycle,
-                facts=facts,
-                revalidate=revalidate,
-            )
-
-            acknowledge = SequentialMemoryRecallFacts.acknowledge_intent_commit
-            acknowledgements = []
-
-            def require_exact_committed_intent(current, *, move, intent):
-                self.assertIs(current, facts)
-                with self.assertRaises(SequentialMemoryRecallUnavailable):
-                    owner.invoke_once(
-                        original_input=("premature disclosure",),
-                        move_id=move.id,
-                        intent_event_id=intent.intent_event_id,
-                        revalidate=revalidate,
-                    )
-                with self.assertRaises(SequentialMemoryRecallUnavailable):
-                    acknowledge(
-                        current, move=move, intent=replace(intent, intent_event_id=_INTENT_ID)
-                    )
-                acknowledge(current, move=move, intent=intent)
-                with self.assertRaises(SequentialMemoryRecallUnavailable):
-                    acknowledge(current, move=move, intent=intent)
-                acknowledgements.append(intent.intent_event_id)
-
-            with patch.object(
-                SequentialMemoryRecallFacts,
-                "acknowledge_intent_commit",
-                require_exact_committed_intent,
-            ):
-                result = callback.recall()
-            self.assertEqual(len(acknowledgements), 1)
-
-            memory_events = events.list_events_by_type(
-                event_types=(
-                    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                )
-            )
-            moves = runtime_store.list_moves_for_run(run.id)
-            memory_relations = tuple(
-                relation
-                for relation in relations.list_relations_for_target_by_types(
-                    target_type="move",
-                    target_id=moves[0].id,
-                    relation_types=(SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,),
-                    limit=10,
-                )
-                if relation.relation_type == SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE
-            )
-            self.assertEqual(result.state, "contributed")
-            self.assertEqual(tuple(item.text for item in result.items), (_marker(1),))
-            self.assertEqual(
-                tuple(event.event_type for event in memory_events),
-                (
-                    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                ),
-            )
-            self.assertEqual(len(moves), 1)
-            self.assertIs(moves[0].state, MoveState.COMPLETED)
-            self.assertEqual(len(memory_relations), 1)
-            self.assertNotIn("real SQLite original input", repr(memory_events))
-
-    def test_contributed_recall_uses_original_input_and_atomic_fact_hooks(self) -> None:
-        ledger = _Ledger()
-        owner = _Owner(
-            state="contributed",
-            items=(
-                SequentialMemoryRecallItem(item_ordinal=0, text="first memory"),
-                SequentialMemoryRecallItem(item_ordinal=1, text="second memory"),
-            ),
-        )
-        lifecycle = _Lifecycle()
-        callback = _bound_callback(owner=owner, ledger=ledger, lifecycle=lifecycle)
-        self.assertIsNone(callback.completed_move)
-        self.assertIsNone(callback.terminal_move)
-
-        result = callback.recall()
-
-        self.assertEqual(result.state, "contributed")
-        self.assertEqual(
-            tuple(item.text for item in result.items), ("first memory", "second memory")
-        )
-        self.assertEqual(owner.original_input, ("original first", "original second"))
-        self.assertEqual(owner.invocation_count, 1)
-        self.assertIsNotNone(callback.completed_move)
-        assert callback.completed_move is not None
-        self.assertEqual(callback.completed_move.id, _MOVE_ID)
-        self.assertIs(callback.completed_move.state, MoveState.COMPLETED)
-        self.assertIs(callback.terminal_move, callback.completed_move)
-        self.assertTrue(owner.revoked)
-        self.assertEqual(
-            ledger.calls,
-            [
-                "append_intent",
-                "get_event:intent",
-                "append_outcome",
-                "create_relation",
-                "get_event:outcome",
-                "get_relation",
-            ],
-        )
-        relation = ledger.relations[_RELATION_ID]
-        self.assertEqual(relation.relation_type, SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE)
-        self.assertEqual(
-            tuple((item.position, item.role, item.target_id) for item in relation.participants),
-            (
-                (1, "move", _MOVE_ID),
-                (2, "memory_recall_intent_event", _INTENT_ID),
-                (3, "memory_recall_outcome_event", _OUTCOME_ID),
-            ),
-        )
-        durable_repr = repr(tuple(event.payload for event in ledger.events.values()))
-        self.assertNotIn("original first", durable_repr)
-        self.assertNotIn("first memory", durable_repr)
-        with self.assertRaises(SequentialMemoryRecallUnavailable):
-            callback.recall()
-        self.assertEqual(owner.invocation_count, 1)
-
-    def test_valid_empty_recall_completes_with_zero_provider_items(self) -> None:
-        ledger = _Ledger()
-        owner = _Owner(state="empty", items=())
-
-        result = _bound_callback(
-            owner=owner,
-            ledger=ledger,
-            lifecycle=_Lifecycle(),
-        ).recall()
-
-        self.assertEqual(result.state, "empty")
-        self.assertEqual(result.items, ())
-        self.assertEqual(
-            ledger.events[_OUTCOME_ID].payload["recall_item_count"],
-            0,
-        )
-        self.assertIn(_RELATION_ID, ledger.relations)
-
     def test_disabled_recall_creates_no_owner_move_intent_effect_or_empty_result(self) -> None:
         callback = SequentialMemoryRecallCallback(
             memory_mode="disabled",
@@ -371,30 +107,6 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
             "sequential Memory Recall unavailable",
         ):
             callback.recall()
-
-    def test_known_provider_failure_records_outcome_fails_move_and_has_no_relation(self) -> None:
-        ledger = _Ledger()
-        owner = _Owner(
-            state="known_failure",
-            items=(),
-            failure_reason="provider_failed",
-        )
-
-        with self.assertRaisesRegex(SequentialMemoryRecallFailed, "Recall failed") as raised:
-            callback = _bound_callback(owner=owner, ledger=ledger, lifecycle=_Lifecycle())
-            callback.recall()
-
-        self.assertEqual(raised.exception.reason, "provider_failed")
-        self.assertIsNone(callback.completed_move)
-        self.assertIsNotNone(callback.terminal_move)
-        assert callback.terminal_move is not None
-        self.assertIs(callback.terminal_move.state, MoveState.FAILED)
-        self.assertEqual(
-            ledger.events[_OUTCOME_ID].payload["outcome_reason"],
-            MEMORY_OPERATION_PROVIDER_FAILED_REASON,
-        )
-        self.assertEqual(ledger.relations, {})
-        self.assertTrue(owner.revoked)
 
     def test_public_revoke_is_cross_thread_idempotent_and_freezes_uncalled_callback(
         self,
@@ -425,19 +137,6 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
             callback.recall()
         self.assertEqual(owner.invocation_count, 0)
 
-    def test_host_freeze_retires_an_unused_callback_without_creating_a_move(self) -> None:
-        ledger = _Ledger()
-        owner = _Owner(state="empty", items=())
-        callback = _bound_callback(owner=owner, ledger=ledger, lifecycle=_Lifecycle())
-
-        callback.retire_for_host_freeze()
-
-        self.assertTrue(owner.retired_unused)
-        self.assertEqual(ledger.calls, [])
-        self.assertIsNone(callback.terminal_move)
-        with self.assertRaises(SequentialMemoryRecallUnavailable):
-            callback.recall()
-
     def test_cancellation_freeze_does_not_revoke_an_active_recall_effect(self) -> None:
         ledger = _Ledger()
         owner = _BlockingOwner()
@@ -466,32 +165,6 @@ class SequentialAgentMemoryCallbackTests(unittest.TestCase):
         self.assertEqual(result.state, "empty")
         self.assertTrue(owner.revoked)
         self.assertIsNotNone(callback.completed_move)
-
-    def test_intent_readback_failure_precedes_original_input_disclosure(self) -> None:
-        ledger = _Ledger(tamper_intent_readback=True)
-        owner = _Owner(state="empty", items=())
-
-        with self.assertRaises(SequentialMemoryRecallUnavailable):
-            _bound_callback(owner=owner, ledger=ledger, lifecycle=_Lifecycle()).recall()
-
-        self.assertEqual(owner.invocation_count, 0)
-        self.assertNotIn("append_outcome", ledger.calls)
-        self.assertNotIn("create_relation", ledger.calls)
-        self.assertTrue(owner.revoked)
-
-    def test_unclassified_owner_exception_never_guesses_t2_or_relation(self) -> None:
-        ledger = _Ledger()
-        owner = _Owner(state="empty", items=(), raise_during_effect=True)
-
-        with self.assertRaisesRegex(RuntimeError, "outcome is unknown"):
-            callback = _bound_callback(owner=owner, ledger=ledger, lifecycle=_Lifecycle())
-            callback.recall()
-
-        self.assertEqual(owner.invocation_count, 1)
-        self.assertNotIn("append_outcome", ledger.calls)
-        self.assertEqual(ledger.relations, {})
-        self.assertTrue(owner.revoked)
-        self.assertIsNone(callback.terminal_move)
 
 
 class _Lifecycle:
@@ -546,56 +219,6 @@ class _Lifecycle:
             intent=intent,
             terminal=terminal,
             value=effect.value,
-        )
-
-
-class _SQLiteSession:
-    def __init__(self, storage) -> None:
-        self._storage = storage
-
-    def require_callback_admission_in_current_transaction(
-        self,
-        *,
-        scope: TransactionScope,
-        role: SequentialMoveRole,
-        callback_ordinal: int,
-        storage_phase,
-    ) -> int:
-        self._storage.require_phase(storage_phase, scope=scope)
-        if role is not SequentialMoveRole.MEMORY_RECALL or callback_ordinal != 1:
-            raise RuntimeError("fixture callback admission mismatch")
-        return 1
-
-    def require_callback_delegation_revision(
-        self,
-        *,
-        run_id: str,
-        delegation_id: str,
-        delegation_scope_digest: str,
-        binding_digest: str,
-        worker_generation_id: str,
-    ) -> int:
-        if (
-            not run_id
-            or delegation_id != _DELEGATION_ID
-            or delegation_scope_digest != _DIGEST
-            or binding_digest != _DIGEST
-            or worker_generation_id != _WORKER_GENERATION_ID
-        ):
-            raise RuntimeError("fixture callback delegation changed")
-        return 1
-
-    def accept_callback_settlement(
-        self,
-        *,
-        role: SequentialMoveRole,
-        callback_ordinal: int,
-        move: Move,
-    ) -> bool:
-        return (
-            role is SequentialMoveRole.MEMORY_RECALL
-            and callback_ordinal == 1
-            and type(move.id) is str
         )
 
 

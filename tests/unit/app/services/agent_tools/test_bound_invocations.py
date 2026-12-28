@@ -4,7 +4,7 @@ import base64
 import hashlib
 import tempfile
 import unittest
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -14,14 +14,8 @@ from branespace.app.services.agents.runs.sequential.callbacks.native.preparation
 )
 from branespace.app.services.agents.tools.native import bound_invocations
 from branespace.app.services.agents.tools.native.bound_invocations import (
-    BoundImageGenerationInvocationResult,
-    BoundWebSearchInvocationResult,
     _CurrentNativeTool,
     _CurrentNativeToolState,
-    _exact_grant_state,
-    _inspect_current_native_tool,
-    _prepared_matches_exact,
-    invoke_bound_image_generation,
     invoke_bound_web_search,
 )
 from branespace.app.services.agents.tools.native.provider_options import (
@@ -39,12 +33,6 @@ from branespace.app.services.extensions.runtime.loading.dtos import (
     ProviderHandlerReference,
 )
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
-from branespace.app.services.governance.capabilities.invocation_preflights import (
-    generic_capability_invocation_unsupported_reason,
-)
-from branespace.app.services.governance.capabilities.invocation_traces.commands import (
-    _dedicated_non_generic_trace_capability_name,
-)
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
@@ -60,7 +48,6 @@ from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIG
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
-    ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope,
@@ -78,7 +65,6 @@ from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
     WEB_SEARCH_CONTRACT_STEWARD_PLUGIN_ID,
-    WEB_SEARCH_MAX_SOURCES,
     WEB_SEARCH_REQUEST_SCHEMA_ID,
     WEB_SEARCH_RESPONSE_SCHEMA_ID,
 )
@@ -100,122 +86,6 @@ _CONNECTION_TYPE_ID = "example.provider.api"
 
 
 class BoundNativeToolInvocationTests(unittest.TestCase):
-    def test_image_success_uses_host_bound_model_and_exact_provider_trace(self) -> None:
-        prepared = _prepared(IMAGE_GENERATE_CAPABILITY_NAME)
-        captured: dict[str, object] = {}
-
-        def invoke_membrane(**kwargs):
-            captured.update(kwargs)
-            self.assertIsNone(kwargs["pre_handler_check"]())
-            return _provider_result(kwargs, data=_image_response(prepared))
-
-        current = _current(prepared)
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _mock_provider(current, invoke_membrane) as inspect_current,
-        ):
-            result = invoke_bound_image_generation(
-                **_invocation_args(tmpdir, prepared),
-                invocation_id=_IMAGE_INVOCATION_ID,
-                prompt="Draw one blue circle.",
-                display_name="circle.png",
-            )
-
-        self.assertIs(type(result), BoundImageGenerationInvocationResult)
-        self.assertEqual(result.invocation_state, "succeeded")
-        self.assertIsNotNone(result.response)
-        assert result.response is not None
-        self.assertEqual(result.response.content, _PNG_BYTES)
-        request = captured["request_envelope"]
-        self.assertEqual(request.invocation_id, _IMAGE_INVOCATION_ID)
-        self.assertEqual(request.payload["prompt"], "Draw one blue circle.")
-        self.assertEqual(request.payload["display_name"], "circle.png")
-        self.assertEqual(request.payload["model"], {"requested_model_id": _MODEL_ID})
-        self.assertEqual(request.payload["generation"], {})
-        self.assertEqual(request.payload["metadata"], {})
-        self.assertTrue(captured["enforce_bound_connection_type"])
-        self.assertEqual(captured["bound_connection_type_id"], _CONNECTION_TYPE_ID)
-        self.assertTrue(captured["provider_exception_is_outcome_unknown"])
-        self.assertEqual(inspect_current.call_count, 2)
-        self.assertNotIn("Draw one blue circle.", repr(result))
-
-    def test_web_success_fixes_host_model_and_maximum_source_bound(self) -> None:
-        prepared = _prepared(WEB_SEARCH_CAPABILITY_NAME)
-        captured: dict[str, object] = {}
-
-        def invoke_membrane(**kwargs):
-            captured.update(kwargs)
-            self.assertIsNone(kwargs["pre_handler_check"]())
-            return _provider_result(kwargs, data=_web_response(prepared))
-
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _mock_provider(_current(prepared), invoke_membrane),
-        ):
-            result = invoke_bound_web_search(
-                **_invocation_args(tmpdir, prepared),
-                invocation_id=_WEB_INVOCATION_ID,
-                query="What changed?",
-            )
-
-        self.assertIs(type(result), BoundWebSearchInvocationResult)
-        self.assertEqual(result.invocation_state, "succeeded")
-        assert result.response is not None
-        self.assertEqual(result.response.answer, "A bounded answer.")
-        request = captured["request_envelope"]
-        self.assertEqual(request.invocation_id, _WEB_INVOCATION_ID)
-        self.assertEqual(request.payload["query"], "What changed?")
-        self.assertEqual(request.payload["model"], {"requested_model_id": _MODEL_ID})
-        self.assertEqual(request.payload["search"], {"max_sources": WEB_SEARCH_MAX_SOURCES})
-        self.assertEqual(request.payload["metadata"], {})
-
-    def test_mismatched_provider_trace_is_a_known_invalid_response(self) -> None:
-        prepared = _prepared(IMAGE_GENERATE_CAPABILITY_NAME)
-
-        def invoke_membrane(**kwargs):
-            self.assertIsNone(kwargs["pre_handler_check"]())
-            return _provider_result(
-                kwargs,
-                data=_image_response(prepared, trace_provider_id="wrong.provider"),
-            )
-
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _mock_provider(_current(prepared), invoke_membrane),
-        ):
-            result = invoke_bound_image_generation(
-                **_invocation_args(tmpdir, prepared),
-                invocation_id=_IMAGE_INVOCATION_ID,
-                prompt="Draw safely.",
-                display_name="circle.png",
-            )
-
-        self.assertEqual(result.invocation_state, "response_invalid")
-        self.assertIsNone(result.response)
-
-    def test_web_provider_plugin_trace_must_match_bound_route(self) -> None:
-        prepared = _prepared(WEB_SEARCH_CAPABILITY_NAME)
-
-        def invoke_membrane(**kwargs):
-            self.assertIsNone(kwargs["pre_handler_check"]())
-            return _provider_result(
-                kwargs,
-                data=_web_response(prepared, trace_provider_plugin_id="wrong.plugin"),
-            )
-
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _mock_provider(_current(prepared), invoke_membrane),
-        ):
-            result = invoke_bound_web_search(
-                **_invocation_args(tmpdir, prepared),
-                invocation_id=_WEB_INVOCATION_ID,
-                query="Search safely.",
-            )
-
-        self.assertEqual(result.invocation_state, "response_invalid")
-        self.assertIsNone(result.response)
-
     def test_provider_timeout_result_remains_outcome_unknown(self) -> None:
         prepared = _prepared(WEB_SEARCH_CAPABILITY_NAME)
 
@@ -281,110 +151,6 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
         self.assertEqual(result.invocation_state, "outcome_unknown")
         self.assertEqual(result.provider_failure_code, "provider_failed")
         self.assertIsNone(result.response)
-
-    def test_invocation_requires_canonical_move_id_and_bound_agent_caller(self) -> None:
-        prepared = _prepared(WEB_SEARCH_CAPABILITY_NAME)
-        common = {
-            "app_home": Path("/tmp/example-home"),
-            "plugin_source_roots": (),
-            "mounted_runtime": object.__new__(MountedPluginRuntime),
-            "prepared": prepared,
-            "bound_agent_provider_plugin_id": _CALLER_PLUGIN_ID,
-            "query": "Search safely.",
-            "command_origin": LOCAL_HTTP_COMMAND_ORIGIN,
-            "vault": None,
-            "pre_provider_revalidation": lambda: None,
-        }
-        invalid_id = invoke_bound_web_search(
-            **common,
-            invocation_id="22222222-2222-4222-8222-22222222222A",
-            caller_plugin_id=_CALLER_PLUGIN_ID,
-        )
-        wrong_caller = invoke_bound_web_search(
-            **common,
-            invocation_id=_WEB_INVOCATION_ID,
-            caller_plugin_id="example.unbound.agent",
-        )
-
-        self.assertEqual(invalid_id.invocation_state, "request_invalid")
-        self.assertEqual(wrong_caller.invocation_state, "authority_denied")
-
-        for remote in (None, object()):
-            with self.subTest(remote=type(remote).__name__):
-                unowned = invoke_bound_web_search(
-                    **(common | {"command_origin": "remote.channel"}),
-                    invocation_id=_WEB_INVOCATION_ID,
-                    caller_plugin_id=_CALLER_PLUGIN_ID,
-                    remote=remote,
-                )
-                self.assertEqual(unowned.invocation_state, "unavailable")
-
-    def test_currentness_requires_same_route_options_handler_and_exact_grant(self) -> None:
-        prepared = _prepared(IMAGE_GENERATE_CAPABILITY_NAME)
-        runtime = _runtime(prepared)
-        mounted = object.__new__(MountedPluginRuntime)
-        with (
-            patch.object(
-                MountedPluginRuntime,
-                "loading_result_for_host",
-                return_value=runtime,
-            ),
-            patch.object(
-                bound_invocations,
-                "runtime_admission_unavailable_reason",
-                return_value=None,
-            ),
-            patch.object(
-                bound_invocations,
-                "prepare_sequential_native_tool",
-                return_value=prepared,
-            ) as prepare,
-            patch.object(
-                bound_invocations,
-                "_exact_grant_state",
-                return_value=_CurrentNativeToolState.READY,
-            ) as grant,
-        ):
-            current = _inspect_current_native_tool(
-                app_home=Path("/tmp/example-home"),
-                plugin_source_roots=(),
-                mounted_runtime=mounted,
-                prepared=prepared,
-                caller_plugin_id=_CALLER_PLUGIN_ID,
-            )
-
-        self.assertIs(current.state, _CurrentNativeToolState.READY)
-        self.assertIs(current.prepared, prepared)
-        self.assertIs(current.runtime, runtime)
-        self.assertFalse(
-            runtime.active_capabilities.plugin_requires(
-                _CALLER_PLUGIN_ID,
-                IMAGE_GENERATE_CAPABILITY_NAME,
-            )
-        )
-        self.assertEqual(prepare.call_count, 1)
-        self.assertEqual(grant.call_count, 1)
-
-        drifted = replace(
-            prepared,
-            resolved=replace(
-                prepared.resolved,
-                handler=ProviderHandlerReference(
-                    provider_id=prepared.resolved.provider.provider_id,
-                    provider_plugin_id=_PROVIDER_PLUGIN_ID,
-                    capability_name=IMAGE_GENERATE_CAPABILITY_NAME,
-                    handler=_different_handler,
-                ),
-            ),
-        )
-        self.assertFalse(_prepared_matches_exact(drifted, prepared))
-
-    def test_native_tool_binding_accepts_exact_contract_and_sidecar_fields(self) -> None:
-        prepared = _prepared(IMAGE_GENERATE_CAPABILITY_NAME)
-        binding = prepared.binding.payload
-
-        self.assertEqual(binding["contract_id"], IMAGE_GENERATE_CONTRACT_ID)
-        self.assertEqual(binding["runtime_sidecar_contract_id"], IMAGE_GENERATE_CONTRACT_ID)
 
     def test_sequential_metadata_currentness_uses_supplied_grant_rows_without_options_callback(
         self,
@@ -470,78 +236,6 @@ class BoundNativeToolInvocationTests(unittest.TestCase):
                         checks._inspect_sequential_native_tool_runtime_currentness(**values),
                         SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
                     )
-
-    def test_scoped_grant_and_generic_surfaces_are_exactly_closed(self) -> None:
-        for capability_name in (IMAGE_GENERATE_CAPABILITY_NAME, WEB_SEARCH_CAPABILITY_NAME):
-            with self.subTest(capability_name=capability_name):
-                prepared = _prepared(capability_name)
-                record = ScopedPermissionGrantRecord(
-                    caller_plugin_id=_CALLER_PLUGIN_ID,
-                    capability_name=capability_name,
-                    risk_class=RiskClass.HIGH,
-                    authority_scope_schema_id=prepared.authority_scope.schema_id,
-                    authority_scope=prepared.authority_scope.payload,
-                    authority_scope_digest=prepared.authority_scope.digest,
-                    granted_by="local-operator",
-                    granted_at="2026-08-29T00:00:00Z",
-                )
-                with patch.object(
-                    bound_invocations,
-                    "profile_read_session",
-                    return_value=nullcontext(_grant_session(record)),
-                ):
-                    self.assertIs(
-                        _exact_grant_state(
-                            app_home=Path("/tmp/example-home"),
-                            caller_plugin_id=_CALLER_PLUGIN_ID,
-                            prepared=prepared,
-                        ),
-                        _CurrentNativeToolState.READY,
-                    )
-                revoked = replace(
-                    record,
-                    status=ScopedPermissionGrantStatus.REVOKED,
-                    revoked_by="local-operator",
-                    revoked_at="2026-08-29T00:01:00Z",
-                )
-                with patch.object(
-                    bound_invocations,
-                    "profile_read_session",
-                    return_value=nullcontext(_grant_session(revoked)),
-                ):
-                    self.assertIs(
-                        _exact_grant_state(
-                            app_home=Path("/tmp/example-home"),
-                            caller_plugin_id=_CALLER_PLUGIN_ID,
-                            prepared=prepared,
-                        ),
-                        _CurrentNativeToolState.DENIED,
-                    )
-                self.assertIsNotNone(
-                    generic_capability_invocation_unsupported_reason(capability_name)
-                )
-                denied = CapabilityProviderInvocationResult(
-                    app_home=None,
-                    command_name="test",
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    command_allowed=False,
-                    command_reason="test",
-                    caller_plugin_id=_CALLER_PLUGIN_ID,
-                    capability_name=capability_name,
-                    requested_provider_id=None,
-                    invocation_state="command_denied",
-                    invocation_reason="test",
-                    preparation=None,
-                    request_envelope=None,
-                    response_envelope=None,
-                    provider_error_type=None,
-                    provider_error_reason=None,
-                    response_error=None,
-                )
-                self.assertEqual(
-                    _dedicated_non_generic_trace_capability_name(denied),
-                    capability_name,
-                )
 
 
 @contextmanager

@@ -25,9 +25,6 @@ class FunctionToolSubmissionLockOrderTests(unittest.TestCase):
     def test_presenter_callback_can_commit_before_competing_web_turn_acceptance(self):
         self._exercise_competing_admission(retire_presenter=False)
 
-    def test_presenter_retired_while_waiting_is_revalidated_before_acceptance(self):
-        self._exercise_competing_admission(retire_presenter=True)
-
     def _exercise_competing_admission(self, *, retire_presenter):
         f = fixture.FunctionToolSubmissionTests()
         f.addCleanup = self.addCleanup

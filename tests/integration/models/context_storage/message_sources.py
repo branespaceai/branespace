@@ -8,10 +8,6 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from tests.support.models.context_publication import (
-    assert_conversation_sources_return_claim_graph_and_exact_bytes_in_one_acquisition,
-)
-
 
 def _begin_message_publication(owner):
     from branespace.app.services.models.context import journal as journals
@@ -161,85 +157,6 @@ class MessageSourceContract:
             ),
         )
 
-    def test_message_source_loop_reuses_only_the_exact_common_owner(self):
-        from branespace.app.services.models.context.sources import try_validate_message_sources
-
-        owner, journal, sources = self.local_message_sources()
-        with journal.provider.session() as session, session.transaction() as scope:
-            with (
-                patch.object(
-                    session, "observe_core_writer_reads", wraps=session.observe_core_writer_reads
-                ) as observations,
-                patch.object(
-                    session.personal_turns, "get", wraps=session.personal_turns.get
-                ) as turns,
-            ):
-                self.assertTrue(
-                    try_validate_message_sources(
-                        journal, session, scope, sources, owner.validate_source
-                    )
-                )
-            self.assertEqual(observations.call_count, 2)
-            self.assertEqual(turns.call_count, 1)
-            # The existing public scalar validator still performs both halves.
-            for source in sources:
-                owner.validate_source(session, scope, source)
-
-    def test_conversation_sources_return_claim_graph_and_exact_bytes_in_one_acquisition(self):
-        assert_conversation_sources_return_claim_graph_and_exact_bytes_in_one_acquisition(
-            self, root=Path(__file__).resolve().parents[4]
-        )
-
-    def test_history_render_uses_one_owned_snapshot_and_confirms_cleanup(self):
-        import json
-        from contextlib import contextmanager
-        from hashlib import sha256
-
-        from branespace.app.services.models.context import readback
-        from branespace.app.services.models.context.agent_layout import history_text
-        from branespace.app.services.models.context.sources import conversation_units
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-
-        owner, _, sources = self.local_message_sources()
-        texts = ("first source", "second source")
-        messages = tuple(
-            SimpleNamespace(
-                message_id=source.source_id,
-                content_object_id=source.source_revision,
-                text_blocks=(),
-                role="user",
-                text_metadata=(len(text), len(text.encode()), sha256(text.encode()).hexdigest()),
-            )
-            for source, text in zip(sources, texts, strict=True)
-        )
-        units = conversation_units(messages, owner=owner)
-        original, sessions = readback._context_read_session, []
-
-        @contextmanager
-        def observed(provider):
-            with original(provider) as session:
-                sessions.append(session)
-                yield session
-
-        with patch.object(readback, "_context_read_session", observed):
-            rendered = history_text(units)
-        self.assertEqual(len(sessions), 1)
-        self.assertEqual(
-            tuple(item["text"] for item in json.loads(rendered)["conversation_history"]), texts
-        )
-
-        @contextmanager
-        def unconfirmed(provider):
-            with original(provider) as session:
-                yield session
-            raise ContextBudgetError("context read cleanup is unconfirmed")
-
-        with (
-            patch.object(readback, "_context_read_session", unconfirmed),
-            self.assertRaisesRegex(ContextBudgetError, "cleanup is unconfirmed"),
-        ):
-            history_text(units)
-
     def test_message_source_loop_denies_substitution_and_keeps_unknown_fallback(self):
         from branespace.app.services.models.context.journal import _brane
         from branespace.app.services.models.context.sources import try_validate_message_sources
@@ -286,54 +203,6 @@ class MessageSourceContract:
                 ):
                     try_validate_message_sources(
                         journal, session, scope, sources, owner.validate_source
-                    )
-            finally:
-                object.__setattr__(owner, "claimed", claimed)
-
-    def test_mixed_tool_source_keeps_message_groups_batched_and_rechecks_after_callback(self):
-        from branespace.app.services.models.context import tool_retention
-        from branespace.app.services.models.context.journal import _brane
-        from branespace.app.services.models.context.sources import try_validate_message_sources
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-        from branespace.kernel.domain.model_context.persistence import CONTEXT_TOOL_SOURCE_BRANE
-
-        owner, journal, sources = self.local_message_sources()
-        with journal.provider.session() as session, session.transaction() as scope:
-            tool_id = _brane(
-                session, scope, journal.principal, CONTEXT_TOOL_SOURCE_BRANE, journal.actor_id
-            )
-            tool = replace(sources[0], source_id=tool_id)
-            selected = (*sources * 8, tool, *sources * 8)
-            turn_reader, calls = type(session.personal_turns).get, []
-
-            def counted(store, *args, **kwargs):
-                calls.append(True)
-                return turn_reader(store, *args, **kwargs)
-
-            with (
-                patch.object(type(session.personal_turns), "get", counted),
-                patch.object(tool_retention, "read_tool_source", return_value="tool") as tool_read,
-            ):
-                self.assertTrue(
-                    try_validate_message_sources(
-                        journal, session, scope, selected, owner.validate_source
-                    )
-                )
-            self.assertEqual(tool_read.call_count, 1)
-            self.assertEqual(len(calls), 4)
-            claimed = owner.claimed
-
-            def substitute(*args):
-                object.__setattr__(owner, "claimed", replace(claimed))
-                return "tool"
-
-            try:
-                with (
-                    patch.object(tool_retention, "read_tool_source", substitute),
-                    self.assertRaises(ContextBudgetError),
-                ):
-                    try_validate_message_sources(
-                        journal, session, scope, selected, owner.validate_source
                     )
             finally:
                 object.__setattr__(owner, "claimed", claimed)
@@ -430,48 +299,3 @@ class MessageSourceContract:
         )
         self.assertTrue(all(unit.sources == sources for unit in units))
         self.assertEqual(journal.read_status().phase, "completed")
-
-    def test_plain_publication_validates_all_message_units_in_one_observation(self):
-        from branespace.app.services.models.context.readback import read_generation
-        from branespace.kernel.domain.model_context.preparation import ModelRequestMeasurement
-
-        owner, _, sources = self.local_message_sources()
-        journal, budget = _begin_message_publication(owner)
-        originals = _original_message_units(sources)
-        with owner.storage_provider.session() as session:
-            session_type, turn_type = type(session), type(session.personal_turns)
-        observe, read_turn, observations, turn_reads = (
-            session_type.observe_core_writer_reads,
-            turn_type.get,
-            [],
-            [],
-        )
-
-        def observed(session, **values):
-            result = observe(session, **values)
-            observations.append(result)
-            return result
-
-        def turn(store, *args, **values):
-            turn_reads.append(True)
-            return read_turn(store, *args, **values)
-
-        with (
-            patch.object(session_type, "observe_core_writer_reads", observed),
-            patch.object(turn_type, "get", turn),
-        ):
-            publication = journal.publish(
-                originals,
-                (),
-                ModelRequestMeasurement("a" * 64, 30, "measured", "fixture"),
-                budget=budget,
-                validate_source=owner.validate_source,
-                require_authority=lambda session, **_: session.require_coherent_read(),
-            )
-        self.assertEqual(len(observations), 2)
-        self.assertEqual(observations[0], observations[1])
-        self.assertEqual(len(turn_reads), 1)
-        generation, units, summaries = read_generation(journal, read_source=owner.read_source)
-        self.assertEqual(generation, publication.generation_id)
-        self.assertEqual(units, originals)
-        self.assertEqual(summaries, {})

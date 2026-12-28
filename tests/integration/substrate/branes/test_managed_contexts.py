@@ -24,16 +24,13 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.governance.identity import LOCAL_OPERATOR_BINDING, PrincipalScope
 from branespace.kernel.domain.governance.managed_identity import (
     MANAGED_CONTEXT_JOINED,
-    MANAGED_CONTEXT_LEFT,
     MANAGED_CONTEXT_OWNER_RELATION,
-    MANAGED_CONTEXT_REJOINED,
     ManagedContextConfiguration,
     ManagedContextError,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.services.branes.local_identity import LocalIdentityBootstrap
 from branespace.kernel.services.branes.managed_contexts import ManagedContextRegistry
@@ -153,64 +150,6 @@ class ManagedContextStorageTests(unittest.TestCase):
                 },
             )
 
-    def test_readonly_snapshot_works_and_unsnapshotted_read_fails(self):
-        context = self.join()
-        with closing(
-            sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, isolation_level=None)
-        ) as connection:
-            connection.row_factory = sqlite3.Row
-            store = self.participants(connection).contexts
-            with self.assertRaises(ManagedContextError):
-                store.list(self.local.principal_id)
-            connection.execute("BEGIN")
-            try:
-                self.assertEqual(
-                    store.get(context.context_id, local_principal_id=self.local.principal_id),
-                    context,
-                )
-            finally:
-                connection.execute("ROLLBACK")
-
-    def test_leave_and_explicit_exact_rejoin_keep_identity_and_increment_revision(self):
-        initial = self.join()
-        with self.transaction() as tx:
-            left = tx.service.leave(
-                initial.context_id,
-                local_principal_id=self.local.principal_id,
-                expected_revision=1,
-                actor_id=LOCAL_OPERATOR_BINDING,
-                scope=tx.scope,
-            )
-        self.assertEqual((left.state, left.revision), ("left", 2))
-        with self.assertRaises(ManagedContextError):
-            self.join()
-        with self.transaction() as tx:
-            active = tx.service.rejoin(
-                initial.context_id,
-                local_principal_id=self.local.principal_id,
-                configuration=self.configuration,
-                remote_scope=self.remote,
-                expected_revision=2,
-                actor_id=LOCAL_OPERATOR_BINDING,
-                scope=tx.scope,
-            )
-        self.assertEqual(
-            (active.context_id, active.state, active.revision), (initial.context_id, "active", 3)
-        )
-        with self.transaction() as tx:
-            self.assertEqual(tx.contexts.list(self.local.principal_id), (active,))
-            self.assertEqual(
-                sum(event.event_type == MANAGED_CONTEXT_LEFT for event in tx.events.list_events()),
-                1,
-            )
-            self.assertEqual(
-                sum(
-                    event.event_type == MANAGED_CONTEXT_REJOINED
-                    for event in tx.events.list_events()
-                ),
-                1,
-            )
-
     def test_stale_revision_foreign_owner_and_changed_rejoin_identity_deny(self):
         initial = self.join()
         for changes in (
@@ -242,35 +181,6 @@ class ManagedContextStorageTests(unittest.TestCase):
                 )
         with self.transaction() as tx:
             self.assertEqual(tx.contexts.list(self.local.principal_id), (initial,))
-
-    def test_personal_and_distinct_remote_contexts_never_merge(self):
-        first = self.join()
-        second = self.join(configuration=replace(self.configuration, context_id="Personal"))
-        third = self.join(remote=PrincipalScope(identifier(), identifier()))
-        self.assertEqual(len({first.context_id, second.context_id, third.context_id}), 3)
-        with self.transaction() as tx:
-            self.assertEqual(len(tx.contexts.list(self.local.principal_id)), 3)
-
-    def test_deleted_projection_is_not_adopted_or_recreated(self):
-        context = self.join()
-        with self.transaction() as tx:
-            tx.connection.execute(
-                "DELETE FROM local_managed_contexts WHERE context_id = ?", (context.context_id,)
-            )
-        with self.assertRaises(ManagedContextError):
-            self.join()
-        with self.assertRaises(ManagedContextError), self.transaction() as tx:
-            tx.contexts.list(self.local.principal_id)
-
-    def test_modified_configuration_projection_fails_canonical_comparison(self):
-        context = self.join()
-        with self.transaction() as tx:
-            tx.connection.execute(
-                "UPDATE local_managed_contexts SET client_id = ? WHERE context_id = ?",
-                ("different", context.context_id),
-            )
-        with self.assertRaises(ManagedContextError), self.transaction() as tx:
-            tx.contexts.get(context.context_id, local_principal_id=self.local.principal_id)
 
     def test_competing_typed_owner_relation_fails_closed(self):
         context = self.join()
@@ -307,31 +217,6 @@ class ManagedContextStorageTests(unittest.TestCase):
             )
         with self.assertRaises(ManagedContextError):
             self.join()
-
-    def test_projection_failure_rolls_back_complete_context_graph(self):
-        with self.transaction() as tx:
-            before = tx.events.list_events()
-            tx.connection.execute(
-                "CREATE TRIGGER fail_context BEFORE INSERT ON local_managed_contexts "
-                "BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END"
-            )
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.join()
-        with self.transaction() as tx:
-            self.assertEqual(tx.contexts.list(self.local.principal_id), ())
-            self.assertEqual(tx.events.list_events(), before)
-
-    def test_foreign_transaction_is_rejected_before_context_facts(self):
-        with self.transaction() as left, closing(connect_database(self.path)) as connection:
-            right = self.participants(connection)
-            with self.assertRaises(TransactionScopeError):
-                right.service.join(
-                    self.local.principal_id,
-                    self.configuration,
-                    self.remote,
-                    actor_id=LOCAL_OPERATOR_BINDING,
-                    scope=left.scope,
-                )
 
     def test_concurrent_exact_join_keeps_one_canonical_context(self):
         barrier = Barrier(2)

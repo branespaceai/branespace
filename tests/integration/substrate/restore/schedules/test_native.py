@@ -22,7 +22,7 @@ from tests.integration.substrate.restore.schedules.contract import (
     verify_native_schedule_heads,
 )
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
-from tests.integration.substrate.restore.sqlserver.test_application_contracts import (
+from tests.integration.substrate.restore.sqlserver.fixture import (
     native_fixture_execute as sqlserver_execute,
 )
 

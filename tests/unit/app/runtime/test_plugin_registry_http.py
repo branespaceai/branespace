@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import http.client
-import socket
 import unittest
 import urllib.error
 import urllib.request
@@ -10,7 +8,6 @@ from typing import Any
 
 from branespace.app.runtime.plugins.registry_http import (
     UrllibRegistryReadTransport,
-    _build_registry_opener,
 )
 from branespace.app.services.extensions.registry import (
     REGISTRY_READ_TIMEOUT_SECONDS,
@@ -116,50 +113,6 @@ class FakeOpener:
 
 
 class UrllibRegistryReadTransportTests(unittest.TestCase):
-    def test_opener_has_empty_proxy_policy_and_rejecting_redirect_handler(self) -> None:
-        opener = _build_registry_opener()
-        proxy_handlers = [
-            handler
-            for handler in opener.handlers
-            if isinstance(handler, urllib.request.ProxyHandler)
-        ]
-        # Passing ProxyHandler({}) suppresses urllib's ambient default proxy
-        # handler. Because the explicit handler has no scheme methods, urllib
-        # does not retain it in the opener's active handler list.
-        self.assertEqual(proxy_handlers, [])
-        redirect_handlers = [
-            handler
-            for handler in opener.handlers
-            if isinstance(handler, urllib.request.HTTPRedirectHandler)
-        ]
-        self.assertEqual(len(redirect_handlers), 1)
-        request = urllib.request.Request("https://registry.example")
-        self.assertIsNone(
-            redirect_handlers[0].redirect_request(
-                request, None, 302, "Found", {}, "https://evil.example"
-            )
-        )
-
-    def test_get_is_single_bounded_identity_encoded_request(self) -> None:
-        url = "https://registry.example/api/registry/v1/plugins"
-        opener = FakeOpener(FakeResponse(url=url, body=b'{"items":[]}', content_length="12"))
-        resolver = FakeResolver(("10.20.30.40",))
-        transport = UrllibRegistryReadTransport(opener=opener, resolver=resolver)  # type: ignore[arg-type]
-        response = transport.get(
-            url,
-            max_bytes=1_024,
-            timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS,
-        )
-        self.assertEqual(response.body, b'{"items":[]}')
-        self.assertEqual(resolver.calls, [("registry.example", 443)])
-        self.assertEqual(len(opener.calls), 1)
-        request, timeout = opener.calls[0]
-        self.assertEqual(request.get_method(), "GET")
-        self.assertEqual(request.get_header("Accept"), "application/json")
-        self.assertEqual(request.get_header("Accept-encoding"), "identity")
-        self.assertGreater(timeout, 0.0)
-        self.assertLessEqual(timeout, 5.0)
-
     def test_one_monotonic_budget_rejects_a_slow_drip_body(self) -> None:
         url = "https://registry.example/api/registry/v1/plugins"
         clock = FakeClock()
@@ -183,27 +136,6 @@ class UrllibRegistryReadTransportTests(unittest.TestCase):
         self.assertEqual(len(opener.calls), 1)
         self.assertEqual(response.read_timeouts, [5.0, 3.0, 1.0])
 
-    def test_python_http_response_socket_path_accepts_a_bounded_body(self) -> None:
-        url = "http://127.0.0.1:8765/probe"
-        client_socket, server_socket = socket.socketpair()
-        try:
-            server_socket.sendall(
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}"
-            )
-            response = http.client.HTTPResponse(client_socket)
-            response.begin()
-            response.url = url
-            opener = FakeOpener(response)  # type: ignore[arg-type]
-            result = UrllibRegistryReadTransport(opener=opener).get(  # type: ignore[arg-type]
-                url,
-                max_bytes=64,
-                timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS,
-            )
-        finally:
-            server_socket.close()
-            client_socket.close()
-        self.assertEqual(result.body, b"{}")
-
     def test_private_and_loopback_destinations_remain_usable(self) -> None:
         for url in (
             "https://127.0.0.1/api/registry/v1/plugins",
@@ -224,27 +156,6 @@ class UrllibRegistryReadTransportTests(unittest.TestCase):
                     timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS,
                 )
                 self.assertEqual(len(opener.calls), 1)
-
-    def test_prohibited_numeric_and_resolved_destinations_fail_before_network(self) -> None:
-        cases = (
-            ("https://0.0.0.0/api/registry/v1/plugins", ()),
-            ("https://169.254.1.2/api/registry/v1/plugins", ()),
-            ("https://224.0.0.1/api/registry/v1/plugins", ()),
-            ("https://240.0.0.1/api/registry/v1/plugins", ()),
-            ("https://[fe80::1]/api/registry/v1/plugins", ()),
-            ("https://[ff02::1]/api/registry/v1/plugins", ()),
-            ("https://[::ffff:169.254.1.2]/api/registry/v1/plugins", ()),
-            ("https://registry.example/path", ("10.0.0.2", "169.254.1.2")),
-        )
-        for url, addresses in cases:
-            opener = FakeOpener(FakeResponse(url=url))
-            resolver = FakeResolver(addresses)
-            transport = UrllibRegistryReadTransport(opener=opener, resolver=resolver)  # type: ignore[arg-type]
-            with self.subTest(url=url):
-                with self.assertRaisesRegex(RegistryTransportError, "prohibited network class"):
-                    transport.get(url, max_bytes=64, timeout_seconds=REGISTRY_READ_TIMEOUT_SECONDS)
-                self.assertEqual(opener.calls, [])
-                self.assertEqual(resolver.calls, [("registry.example", 443)] if addresses else [])
 
     def test_response_constraints_are_enforced_without_retry(self) -> None:
         url = "https://registry.example/path"

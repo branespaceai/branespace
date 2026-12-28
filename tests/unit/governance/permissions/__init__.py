@@ -1,1 +1,0 @@
-"""Structural test package."""

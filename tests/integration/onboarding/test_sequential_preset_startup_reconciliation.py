@@ -40,7 +40,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
-from tests.integration.agents.runs.composition.test_http_sequential_presets import (
+from tests.integration.agents.runs.composition.sequential_revision_fixtures import (
     _seed_default,
     _seed_preset,
 )

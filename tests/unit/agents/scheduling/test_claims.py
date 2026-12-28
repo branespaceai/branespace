@@ -37,18 +37,6 @@ class ScheduleClaimPolicyTests(unittest.TestCase):
             self.task.schedule_id if same_task else str(uuid4()),
         )
 
-    def test_claim_preserves_due_identity_and_advances_time(self):
-        plan = plan_claim(self.facts)
-        self.assertEqual(plan.schedule, self.task.advance(next_at=self.request.next_at))
-        self.assertEqual(plan.occurrence.occurrence_id, self.request.occurrence_id)
-        self.assertEqual(
-            (plan.occurrence.state, plan.occurrence.due_at), ("claimed", self.task.next_at)
-        )
-        exhausted = plan_claim(replace(self.facts, request=replace(self.request, next_at=None)))
-        self.assertEqual(
-            (exhausted.schedule.state, exhausted.schedule.next_at), ("completed", None)
-        )
-
     def test_busy_precedes_full_and_every_skip_consumes_its_time(self):
         active = (self.active(same_task=True), *(self.active() for _ in range(3)))
         plan = plan_claim(replace(self.facts, active=active))

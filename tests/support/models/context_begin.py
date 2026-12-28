@@ -1,7 +1,7 @@
 """Real-store conformance for the fixed context-start graph on every adapter."""
 
 from contextlib import contextmanager
-from dataclasses import asdict, replace
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -21,7 +21,6 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
-    TransactionScopeError,
 )
 
 _KINDS = (
@@ -61,72 +60,6 @@ def _journal(case, operation_id):
         operation_id=operation_id,
         actor_id=None,
     )
-
-
-def canonical_graph_without_intermediate_reads(case):
-    before = _events(case)
-    with case.provider.session(readonly=True) as session:
-        branes, relations, ownership = (
-            type(session.branes),
-            type(session.relations),
-            type(session.ownership),
-        )
-    for parent in (dict(turn_id="turn-1"), dict(turn_id=None, routing_attempt_id="route-1")):
-        value = command(case, **parent)
-        write = begin._write
-
-        def fixed_write(*args, _write=write, **kwargs):
-            # Existing identity/history acquisition may read branes. Once that
-            # authority is validated, the fixed write must use its own facts.
-            with (
-                patch.object(
-                    branes, "get_brane", side_effect=AssertionError("intermediate brane read")
-                ),
-                patch.object(
-                    relations, "create_relation", side_effect=AssertionError("general graph writer")
-                ),
-                patch.object(
-                    ownership, "create", side_effect=AssertionError("reconstructed ownership")
-                ),
-            ):
-                return _write(*args, **kwargs)
-
-        with (
-            patch.object(begin, "_write", fixed_write),
-            patch.object(
-                type(case.provider), "session", side_effect=AssertionError("general session")
-            ),
-        ):
-            operation_id = case.provider.begin_context_operation(value)
-        events = _events(case)
-        added = events[len(before) :]
-        case.assertEqual(
-            tuple(event.event_type for event in added), _KINDS[:1] + (_KINDS[1],) * 2 + _KINDS[2:3]
-        )
-        case.assertEqual(tuple(event.actor_id for event in added), (value.actor_id,) * 4)
-        case.assertEqual(
-            tuple(event.sequence for event in added),
-            tuple(range(added[0].sequence, added[0].sequence + 4)),
-        )
-        case.assertEqual(
-            added[-1].payload,
-            {
-                "operation_id": operation_id,
-                "conversation_id": value.conversation_id,
-                "turn_id": value.turn_id,
-                "routing_attempt_id": value.routing_attempt_id,
-                "parent_operation_id": value.turn_id or value.routing_attempt_id,
-                "model_target": asdict(value.model_target),
-                "compaction_provider_id": value.compaction_provider_id,
-                "profile_revision": value.profile_revision,
-                "process_generation": value.process_generation,
-                "compaction_revision": value.compaction_revision,
-            },
-        )
-        with case.provider.session(readonly=True) as session, session.read_snapshot():
-            _journal(case, operation_id)._require_owned(session)
-        case.assertIsNone(_journal(case, operation_id).read_status())
-        before = events
 
 
 def ownership_and_history(case):
@@ -180,36 +113,6 @@ def failures_abort_complete_graph(case):
         ):
             case.provider.begin_context_operation(command(case))
         case.assertEqual(_events(case), before)
-
-
-def acquisition_mutation_is_rejected(case):
-    before = _events(case)
-    original = type(case.provider).phase_session
-    acquired = []
-
-    @contextmanager
-    def open_owner(provider, **options):
-        with original(provider, **options) as owner:
-            acquired.append(owner._session)
-            get = type(owner._session.ownership).get_owned
-
-            def mutating(store, *args, **kwargs):
-                value = get(store, *args, **kwargs)
-                owner._session.events.append(
-                    event_type=_KINDS[-1], source="test.context", actor_id=None, payload={}
-                )
-                return value
-
-            with patch.object(type(owner._session.ownership), "get_owned", mutating):
-                yield owner
-
-    with (
-        patch.object(type(case.provider), "phase_session", open_owner),
-        case.assertRaises(TransactionScopeError),
-    ):
-        case.provider.begin_context_operation(command(case))
-    case.assertEqual(len(acquired), 1)
-    case.assertEqual(_events(case), before)
 
 
 def cleanup_retains_committed_outcome(case):

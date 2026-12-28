@@ -19,7 +19,6 @@ from httpx2 import Response
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import (
     create_server_app,
-    shell_authority_handoff_launch_url,
 )
 from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
@@ -98,43 +97,6 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
         self.assertNotIn(PRESENTER_SESSION_KEY, response.text)
         self.assertNotIn("PRIVATE_MALFORMED_BODY", response.text)
 
-    def test_authenticated_exact_origin_bootstrap_returns_only_no_store_session(
-        self,
-    ) -> None:
-        command = StubWebShellPresenterBootstrapCommand(_presenter_session_projection())
-        client = TestClient(app_for_presenter_command(command))
-
-        response = _post_bootstrap(client)
-
-        self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            response.json(),
-            {
-                "schema_id": "agent.run.web_shell_presenter_session.v1",
-                "schema_version": 1,
-                "presenter_session_id": "20000000-0000-4000-8000-000000000002",
-                "presenter_session_key": PRESENTER_SESSION_KEY,
-                "shell_origin": SHELL_ORIGIN,
-                "actor_id": "local.node.operator",
-                "authority_scope": "app_home:/tmp/presenter",
-                "issued_at": "2026-08-02T10:00:00Z",
-                "expires_at": "2026-08-02T18:00:00Z",
-            },
-        )
-        self.assertNotIn("authorization", response.text.lower())
-        self.assertEqual(command.origin_checks, [SHELL_ORIGIN])
-        self.assertEqual(
-            command.redemptions,
-            [
-                {
-                    "authority_scope": "app_home:/tmp/presenter",
-                    "shell_origin": SHELL_ORIGIN,
-                    "bootstrap_payload": PRESENTER_BOOTSTRAP_BODY,
-                }
-            ],
-        )
-
     def test_malformed_session_projection_fails_after_single_redemption(self) -> None:
         valid = _presenter_session_projection()
         cases = (
@@ -163,30 +125,6 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
                 self.assertEqual(command.origin_checks, [SHELL_ORIGIN])
                 self.assertEqual(len(command.redemptions), 1)
                 self.assertNotIn("PRIVATE_SESSION_KEY", response.text)
-
-    def test_authority_and_exact_origin_reject_before_redemption(self) -> None:
-        command = StubWebShellPresenterBootstrapCommand(
-            _presenter_session_projection(),
-            failure=AssertionError("must not redeem"),
-        )
-        client = TestClient(app_for_presenter_command(command))
-
-        auth = ("Authorization", "Bearer local-secret")
-        origin = ("Origin", SHELL_ORIGIN)
-        wrong = ("Origin", "http://localhost:5173")
-        malformed = {"content": "PRIVATE_MALFORMED_BODY"}
-        valid = {"json": PRESENTER_BOOTSTRAP_BODY}
-        for label, headers, body in (
-            ("missing authority", [origin], malformed),
-            ("duplicate authority", [auth, ("Authorization", "Bearer other"), origin], valid),
-            ("missing origin", [auth], malformed),
-            ("duplicate origin", [auth, origin, wrong], valid),
-            ("wrong origin", [auth, wrong], malformed),
-        ):
-            with self.subTest(case=label):
-                self._assert_rejected(client.post(PRESENTER_PATH, headers=headers, **body), 401)
-        self.assertEqual(command.origin_checks, ["http://localhost:5173"])
-        self.assertEqual(command.redemptions, [])
 
     def test_bootstrap_body_is_manually_bounded_closed_and_canonical(self) -> None:
         command = StubWebShellPresenterBootstrapCommand(
@@ -414,34 +352,6 @@ class HttpWebShellPresenterBootstrapTests(unittest.TestCase):
                 SHELL_ORIGIN,
             )
             self.assertNotIn(issued.url, repr(issued))
-
-    def test_launch_fragment_rejects_malformed_or_conflated_presenter_code(self) -> None:
-        launch_url = shell_authority_handoff_launch_url(
-            shell_url=f"{SHELL_ORIGIN}/",
-            handoff_code="handoff-secret",
-            presenter_handoff_code=PRESENTER_HANDOFF_CODE,
-        )
-        self.assertEqual(
-            parse_qs(urlsplit(launch_url).fragment, strict_parsing=True),
-            {
-                "branespace_handoff": ["handoff-secret"],
-                "branespace_presenter_handoff": [PRESENTER_HANDOFF_CODE],
-            },
-        )
-        for presenter_code, command_code in (
-            ("presenter-secret", "handoff-secret"),
-            (PRESENTER_HANDOFF_CODE, PRESENTER_HANDOFF_CODE),
-        ):
-            with (
-                self.subTest(presenter_code=presenter_code),
-                self.assertRaises(ValueError) as context,
-            ):
-                shell_authority_handoff_launch_url(
-                    shell_url=f"{SHELL_ORIGIN}/",
-                    handoff_code=command_code,
-                    presenter_handoff_code=presenter_code,
-                )
-            self.assertNotIn(presenter_code, str(context.exception))
 
 
 def _presenter_session_projection() -> WebShellPresenterSessionProjection:

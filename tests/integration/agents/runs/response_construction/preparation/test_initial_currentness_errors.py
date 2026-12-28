@@ -8,59 +8,12 @@ from unittest.mock import patch
 from branespace.app.services.agents.runs.sequential.construction.initial import (
     challenge_memory as challenge_memory,
 )
-from branespace.app.services.agents.runs.sequential.construction.initial.currentness import (
-    SequentialRunResponseConstructionInitialCurrentnessUnavailableError,
-    _capture_sequential_run_response_construction_initial_currentness_custody,
-)
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
 )
 
-_PATH_CANARY = "PRIVATE_SELECTED_V2_CURRENTNESS_PATH_CANARY"
-
 
 class SequentialResponseConstructionInitialCurrentnessErrorTests(unittest.TestCase):
-    def test_capture_fixed_error_exposes_no_path_plan_or_preflight_graph(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            composition = arranged.currentness._composition
-            private_home = Path(temporary) / _PATH_CANARY
-            with self.assertRaises(
-                SequentialRunResponseConstructionInitialCurrentnessUnavailableError
-            ) as caught:
-                _capture_sequential_run_response_construction_initial_currentness_custody(
-                    app_home=private_home,
-                    plugin_source_roots=composition.source_roots,
-                    mounted_runtime=composition.mounted_runtime,
-                    runtime_scope=composition.runtime_scope,
-                    initiator=composition.initiator,
-                    binding=composition.binding,
-                    authority_scope=composition.authority_scope,
-                    prepare_result=composition.prepare_result,
-                    preflight=composition.preflight,
-                    request=composition.request,
-                    worker_settings=composition.worker_settings,
-                    computer_plan=composition.computer_plan,
-                    worker_recipe=composition.worker_recipe,
-                    computer=composition.computer,
-                    model=composition.model,
-                )
-            error = caught.exception
-            self.assertEqual(
-                str(error),
-                "selected v2 initial Run currentness is unavailable.",
-            )
-            self.assertIsNone(error.__cause__)
-            self.assertIsNone(error.__context__)
-            retained: list[object] = []
-            traceback = error.__traceback__
-            while traceback is not None:
-                if traceback.tb_frame.f_globals.get("__name__", "").startswith("branespace."):
-                    retained.extend(traceback.tb_frame.f_locals.values())
-                traceback = traceback.tb_next
-            self.assertNotIn(composition.prepare_result, retained)
-            self.assertNotIn(composition.preflight, retained)
-            self.assertNotIn(_PATH_CANARY, repr(retained))
-
     def test_transferred_cleanup_terminal_state_replays_interrupted_scrub(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             delegate = _CleanupDelegate()

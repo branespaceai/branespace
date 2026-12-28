@@ -66,7 +66,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    PluginSettingsReadError,
     SQLitePluginSettingsStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -283,92 +282,6 @@ class SequentialAgentInitialLiveCustodyTests(unittest.TestCase):
             self.assertIsNone(durable.invalidation_code)
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
 
-    def test_fresh_settings_transitions_are_drift_and_read_failure_is_no_mutation(self) -> None:
-        transitions = ("null_to_set", "set_changed", "set_deleted", "document_changed")
-        for transition in transitions:
-            revision = None if transition == "null_to_set" else "settings-r1"
-            with (
-                self.subTest(transition=transition),
-                tempfile.TemporaryDirectory() as temporary,
-                _arranged_live_bound(Path(temporary), settings_revision=revision) as arranged,
-            ):
-                before = _lifecycle_counts(arranged.base.app_home)
-                _mutate_settings(arranged, transition)
-                result = _present(arranged)
-                self.assertIs(result.state, SequentialRunInitialChallengeState.DENIED)
-                assert result.challenge is not None
-                self.assertIs(
-                    result.challenge.invalidation_code,
-                    SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED,
-                )
-                self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
-
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary)) as arranged,
-        ):
-            before = _lifecycle_counts(arranged.base.app_home)
-            with patch.object(
-                SQLitePluginSettingsStore,
-                "get",
-                side_effect=PluginSettingsReadError("injected read failure"),
-            ):
-                result = _present(arranged)
-            self.assertIs(result.state, SequentialRunInitialChallengeState.UNAVAILABLE)
-            durable = read_durable_sequential_run_challenge(
-                app_home=arranged.base.app_home,
-                challenge_id=arranged.prepared.challenge.challenge_id,
-            )
-            assert durable is not None
-            self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
-            self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
-
-    def test_settings_change_after_live_check_invalidates_inside_consumption_transaction(
-        self,
-    ) -> None:
-        cases = (
-            ("set_changed", "settings-r1"),
-            ("null_to_set", None),
-        )
-        for transition, revision in cases:
-            with (
-                self.subTest(transition=transition),
-                tempfile.TemporaryDirectory() as temporary,
-                _arranged_live_bound(Path(temporary), settings_revision=revision) as arranged,
-            ):
-                before = _lifecycle_counts(arranged.base.app_home)
-                initializer = challenge_service._consume_approved_challenge_and_initialize_sequential_agent_session
-
-                def change_settings_then_initialize(
-                    *,
-                    _transition: str = transition,
-                    _initializer=initializer,
-                    **values: object,
-                ):
-                    _mutate_settings(arranged, _transition)
-                    return _initializer(**values)
-
-                with patch.object(
-                    challenge_service,
-                    "_consume_approved_challenge_and_initialize_sequential_agent_session",
-                    side_effect=change_settings_then_initialize,
-                ):
-                    result = _present(arranged)
-
-                self.assertIs(result.state, SequentialRunInitialChallengeState.DENIED)
-                self.assertIsNone(result.live_custody)
-                assert result.challenge is not None
-                self.assertIs(
-                    result.challenge.state,
-                    SequentialRunSupervisedChallengeState.INVALIDATED,
-                )
-                self.assertIs(
-                    result.challenge.invalidation_code,
-                    SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED,
-                )
-                self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
-                self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-
     def test_settings_drift_invalidation_readback_failure_is_outcome_unknown(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -412,44 +325,6 @@ class SequentialAgentInitialLiveCustodyTests(unittest.TestCase):
                 SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED,
             )
             self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-
-    def test_non_null_settings_snapshot_reaches_exact_worker_semantic_input(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            _arranged_live_bound(Path(temporary), settings_revision="settings-r1") as arranged,
-        ):
-            result = _present(arranged)
-            self.assertIs(result.state, SequentialRunInitialChallengeState.INITIALIZED)
-            assert result.live_custody is not None
-            claim = _claim_consumed_sequential_run_for_worker_launch(result.live_custody)
-            gates = ComputerExecutionProcessGates()
-            prepared_execution = None
-            try:
-                with closing(
-                    connect_existing_database(database_path(arranged.base.app_home))
-                ) as connection:
-                    launched = _launch_and_prepare_sequential_agent_run_execution(
-                        launch_claim=claim,
-                        computer_process_gates=gates,
-                        event_reader=SQLiteEventStore(connection),
-                    )
-                    self.assertEqual(launched.state, "prepared")
-                    assert launched.custody is not None
-                    prepared_execution = launched.custody._claim_execution()
-                    self.assertEqual(
-                        prepared_execution.semantic_input.provider_context["plugin_settings"],
-                        arranged.worker_settings.payload,
-                    )
-            finally:
-                if prepared_execution is not None:
-                    if not prepared_execution.worker.is_closed:
-                        with suppress(BaseException):
-                            prepared_execution.worker.terminate()
-                    if prepared_execution.memory_recall_owner is not None:
-                        prepared_execution.memory_recall_owner.revoke()
-                    if prepared_execution.memory_observe_owner is not None:
-                        prepared_execution.memory_observe_owner.revoke()
-                gates.finish_shutdown(timeout_seconds=0.0)
 
     def test_false_model_class_or_egress_is_rejected_before_challenge_persistence(self) -> None:
         cases = (

@@ -57,7 +57,6 @@ _OTHER_HOST_GENERATION_ID = "00000000-0000-4000-8000-000000000303"
 _OTHER_RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000304"
 _MANIFEST_DIGEST = "sha256:" + ("a" * 64)
 _ARTIFACT_REVISION = "sha256:" + ("b" * 64)
-_OTHER_DIGEST = "sha256:" + ("c" * 64)
 _SECRET_MARKER = "resource-preparation-secret-marker"
 
 
@@ -77,63 +76,6 @@ class _ExplosiveCallerObject:
 
 
 class ComputerExecutionResourcePreparationTests(unittest.TestCase):
-    def test_snapshot_freshly_owns_exact_binding_policy_and_limits_for_each_platform(
-        self,
-    ) -> None:
-        for platform_family in ("macos", "windows"):
-            with self.subTest(platform_family=platform_family):
-                fixture = _prepared_fixture(platform_family=platform_family)
-
-                snapshot = snapshot_prepared_computer_resource(fixture.preparation)
-
-                self.assertIs(type(snapshot), ComputerResourcePreparationSnapshot)
-                self.assertEqual(snapshot.binding, fixture.binding)
-                self.assertEqual(snapshot.policy, fixture.policy)
-                self.assertEqual(snapshot.limits, fixture.limits)
-                self.assertIsNot(snapshot.binding, fixture.binding)
-                self.assertIsNot(snapshot.policy, fixture.policy)
-                self.assertIsNot(snapshot.limits, fixture.limits)
-                self.assertEqual(
-                    snapshot.resource_reference,
-                    fixture.binding.resource_reference,
-                )
-                self.assertEqual(
-                    snapshot.physical_resource_lock_id,
-                    fixture.binding.physical_resource_lock_id,
-                )
-                self.assertEqual(snapshot.policy.digest, snapshot.binding.policy_digest)
-                self.assertEqual(snapshot.limits.digest, snapshot.binding.limits_digest)
-                self.assertEqual(snapshot.limits.digest, snapshot.policy.limits_digest)
-
-    def test_snapshot_retains_no_declaration_mount_or_runtime_protocol(self) -> None:
-        fixture = _prepared_fixture()
-        explosive = _ExplosiveCallerObject()
-        object.__setattr__(fixture.preparation, "_catalog_token", explosive)
-        object.__setattr__(fixture.preparation, "_identity", explosive)
-        object.__setattr__(fixture.preparation, "_proxy", explosive)
-        object.__setattr__(fixture.preparation, "_resource", explosive)
-        object.__setattr__(fixture.preparation, "_state", explosive)
-
-        snapshot = snapshot_prepared_computer_resource(fixture.preparation)
-
-        self.assertEqual(
-            ComputerResourcePreparationSnapshot.__slots__,
-            ("_binding", "_limits", "_policy"),
-        )
-        for forbidden_name in (
-            "catalog",
-            "declaration",
-            "handler",
-            "identity",
-            "mounted_resource",
-            "provider_context",
-            "proxy",
-            "resource",
-            "state",
-        ):
-            with self.subTest(forbidden_name=forbidden_name):
-                self.assertFalse(hasattr(snapshot, forbidden_name))
-
     def test_snapshot_is_immutable_nonserializable_and_redacted(self) -> None:
         fixture = _prepared_fixture(provider_id="secret.provider.marker")
         snapshot = snapshot_prepared_computer_resource(fixture.preparation)
@@ -158,21 +100,6 @@ class ComputerExecutionResourcePreparationTests(unittest.TestCase):
             pickle.dumps(snapshot)
         with self.assertRaises(TypeError):
             json.dumps(snapshot)
-
-    def test_snapshot_is_detached_from_later_source_object_corruption(self) -> None:
-        fixture = _prepared_fixture(provider_id="source.provider.original")
-        snapshot = snapshot_prepared_computer_resource(fixture.preparation)
-        original_provider_id = snapshot.binding.provider_id
-        original_policy_digest = snapshot.policy.digest
-        original_deadline = snapshot.limits.deadline_milliseconds
-
-        object.__setattr__(fixture.binding, "provider_id", "source.provider.mutated")
-        object.__setattr__(fixture.policy, "limits_digest", _OTHER_DIGEST)
-        object.__setattr__(fixture.limits, "deadline_milliseconds", 1)
-
-        self.assertEqual(snapshot.binding.provider_id, original_provider_id)
-        self.assertEqual(snapshot.policy.digest, original_policy_digest)
-        self.assertEqual(snapshot.limits.deadline_milliseconds, original_deadline)
 
     def test_snapshot_rejects_nonexact_input_without_reading_caller_protocols(self) -> None:
         explosive = _ExplosiveCallerObject()

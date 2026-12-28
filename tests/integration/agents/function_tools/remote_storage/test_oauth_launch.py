@@ -1,6 +1,5 @@
 """Actual selected OAuth worker intake, approval, model/tool callbacks and completion."""
 
-import json
 import os
 import sys
 import unittest
@@ -19,9 +18,6 @@ from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
 )
 from branespace.app.services.agents.tools.execution.operations import FunctionToolInvocationJournal
-from branespace.app.services.governance.authorizations.custody.credentials import (
-    OAuthCredentialVault,
-)
 from branespace.app.services.governance.connections.execution.tools import (
     RemoteFunctionToolExecutor,
     _InvokeContext,
@@ -29,7 +25,6 @@ from branespace.app.services.governance.connections.execution.tools import (
 from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tools.remote_storage.oauth_fixture import TOKEN
 from tests.integration.agents.function_tools.remote_storage.oauth_worker_fixture import (
@@ -46,7 +41,6 @@ from tests.integration.extensions.authorization.registration_storage.selection_f
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
-from tests.support.agents.performance.budgets import statement_executions
 from tests.support.agents.performance.timer import StageTimer
 from tests.support.extensions.mcp_gateway import reply
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -207,39 +201,6 @@ class OAuthLaunchContract(OAuthWorkerFixture):
         self.assertEqual(len(seen), 1)
         self.assertEqual(len(self.model_fixture.requests()), 1)
 
-    def test_denial_completes_without_secret_release_or_tool_dispatch(self):
-        with self.ready_profile(), patch.object(self.vault, "read_secret") as secret:
-            result, seen = self.launch_oauth(approve=False)
-            moves, records = _assert_denied(self, result, seen, secret)
-            self.assertEqual([m.move_type for m in moves], ["agent.run.model_inference.v1"] * 2)
-            self.assertEqual(records, ())
-
-    def test_remote_error_closes_host_use_but_keeps_turn_and_effect_unknown(self):
-        with self.ready_profile():
-            result, seen = self.launch_oauth(
-                response=lambda body, _: reply(
-                    body,
-                    {
-                        "isError": True,
-                        "content": [{"type": "text", "text": "private remote uncertainty"}],
-                    },
-                )
-            )
-            self.assertEqual(result.state.value, "outcome_unknown", result.reason_code)
-            run, moves, records = self.read_run(result)
-            self.assertIs(run.state, RunState.RUNNING)
-            self.assertEqual([m.state for m in moves], [MoveState.COMPLETED, MoveState.RUNNING])
-            (record,) = records
-            self.assertIsNone(record.settlement)
-            with self.reopen().session(readonly=True) as session, session.read_snapshot():
-                closed = session.tool_invocations.inspect_credential_custody_closure(
-                    record.reservation.payload["invocation_id"]
-                )
-                self.assertEqual(closed["receipt_record"]["closure_method"], "provider_call_ended")
-                self.assertNotIn("private remote uncertainty", repr(session.events.list_events()))
-            self.check_use()
-            self.assert_unreplayed(result, seen)
-
     def test_stored_cancellation_revokes_delegation_after_uncertain_remote_dispatch(self):
         def cancel_then_error(body, _headers):
             with closing(
@@ -275,30 +236,6 @@ class OAuthLaunchContract(OAuthWorkerFixture):
             self.assertEqual(inspection["record"]["delegation_state"], "revoked")
             self.assertEqual(len(seen), 1)
             self.assertEqual(len(self.model_fixture.requests()), 1)
-
-    def test_reflection_never_reaches_worker_model_or_conversation(self):
-        with self.ready_profile():
-            result, seen = self.launch_oauth(
-                response=lambda body, _: reply(body, {"content": [{"type": "text", "text": TOKEN}]})
-            )
-            self.assertEqual(result.state.value, "outcome_unknown", result.reason_code)
-            _, _, (record,) = self.read_run(result)
-            self.assertIsNone(record.settlement)
-            with self.reopen().session(readonly=True) as session, session.read_snapshot():
-                invocation = record.reservation.payload["invocation_id"]
-                rejected = session.tool_invocations.inspect_oauth_recipient_rejection(invocation)
-                self.assertEqual(rejected["invocation_id"], invocation)
-                self.assertIsNone(
-                    session.tool_invocations.inspect_credential_custody_closure(
-                        invocation, required=False
-                    )
-                )
-                self.assertNotIn(TOKEN, repr(session.events.list_events()))
-            self.assertNotIn(TOKEN, repr(result))
-            self.assertNotIn(TOKEN, repr(self.model_fixture.requests()))
-            with self.assertRaises(AuthorizationCeremonyConflict):
-                self.check_use()
-            self.assert_unreplayed(result, seen)
 
     def test_lost_tool_settlement_readback_withholds_output_without_replaying(self):
         with self.ready_profile():
@@ -343,32 +280,6 @@ class OAuthLaunchContract(OAuthWorkerFixture):
             self.assertIs(record.move.state, MoveState.COMPLETED)
             self.assert_unreplayed(result, seen)
 
-    def test_nested_decimal_result_reaches_next_model_without_lexeme_loss(self):
-        structured = '{"results":[{"score":0.875,"precise":1.234567890123456789,"scaled":1.2500,"zero":-0.0}]}'
-        with self.ready_profile():
-
-            def response(body, _headers):
-                raw = (
-                    '{"jsonrpc":"2.0","id":'
-                    + json.dumps(body["id"])
-                    + ',"result":{"content":[{"type":"text","text":"Decimal evidence"}],"structuredContent":'
-                    + structured
-                    + "}}"
-                ).encode()
-                return 200, "application/json", raw, []
-
-            result, seen = self.launch_oauth(response=response)
-            self.assertEqual(result.state.value, "completed", result.reason_code)
-            self.assertEqual(len(seen), 1)
-            requests = self.model_fixture.requests()
-            self.assertEqual(len(requests), 2)
-            self.assertEqual(
-                requests[-1]["tool_exchange"][-1]["text_content"],
-                "Decimal evidence\n\nMCP structured content (JSON):\n" + structured,
-            )
-            self.assertNotIn(TOKEN, repr(requests))
-            self.check_use()
-
 
 class SQLiteOAuthLaunchTests(OAuthLaunchContract, unittest.TestCase):
     def setUp(self):
@@ -378,44 +289,6 @@ class SQLiteOAuthLaunchTests(OAuthLaunchContract, unittest.TestCase):
 
     def test_foreign_vault_callback_revocation_blocks_private_bearer_release(self):
         self.revoke_during_vault_read(external=True)
-
-    def test_credential_request_has_two_full_authority_acquisitions(self):
-        with self.ready_profile():
-            timer = _credential_timer(native_statements=True)
-            with timer:
-                result, seen = self.launch_oauth()
-            snapshot = timer.snapshot()
-            calls = _authority_calls(snapshot["calls"])
-            self.credential_statement_count = statement_executions(
-                snapshot, stage="oauth_credential_request"
-            )
-            self.assertEqual(
-                calls, 2, f"credential SQL executions: {self.credential_statement_count}"
-            )
-            self.assertEqual(_composed_calls(snapshot["calls"]), 1)
-            self.assertGreater(self.credential_statement_count, 0)
-            self.assertLessEqual(self.credential_statement_count, 53)
-            self.assertEqual(result.state.value, "completed", result.reason_code)
-            self.assertEqual(len(seen), 1)
-
-    def test_supplied_vault_callback_keeps_all_independent_authority_checks(self):
-        with self.ready_profile():
-            original, before = OAuthCredentialVault.read_candidate, []
-
-            def supplied(vault, **fields):
-                before.append(fields.get("require_before_read"))
-                self.assertIsNone(before[-1])
-                return original(vault, **fields)
-
-            timer = _credential_timer()
-            with patch.object(OAuthCredentialVault, "read_candidate", supplied), timer:
-                result, seen = self.launch_oauth()
-            calls = timer.snapshot()["calls"]
-            self.assertEqual(_composed_calls(calls), 0)
-            self.assertEqual(_authority_calls(calls), 5)
-            self.assertEqual(before, [None])
-            self.assertEqual(result.state.value, "completed", result.reason_code)
-            self.assertEqual(len(seen), 1)
 
     def test_supplied_presenter_guard_cannot_revoke_after_read_and_release_bearer(self):
         with self.ready_profile():

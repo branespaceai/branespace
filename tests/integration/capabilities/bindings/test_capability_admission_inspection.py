@@ -3,71 +3,21 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
-from unittest.mock import patch
 
-from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.capabilities.admissions import inspect_capability_admission
-from branespace.app.services.governance.capabilities.admissions.observations import (
-    PermissionAdmissionObservation,
-)
-from branespace.app.services.governance.capabilities.invocations.queries import (
-    revalidate_prepared_invocation,
-)
-from branespace.app.services.governance.permissions.commands import grant_permission
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import (
-    database_path,
-)
-from branespace.kernel.domain.capabilities.capability_invocations import (
-    CapabilityInvocationRequestEnvelope,
-)
-from branespace.kernel.domain.capabilities.capability_routing import (
-    CapabilityRouteValidationError,
-)
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.governance.permissions import PermissionValidationError
-from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from tests.support.capabilities.admission import (
-    BROWSER_PROVIDER_ID,
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
-    EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT,
     GRANT_MATCHED_REASON,
-    HIGH_CALLER_PLUGIN_ID,
-    HIGH_CAPABILITY_NAME,
-    HIGH_PROVIDER_ID,
     HIGH_RISK_REASON,
-    LOW_RISK_REASON,
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
     PERMISSION_GATE_PROVIDER_ID,
     PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
-    PROVIDER_ID,
-    PROVIDER_PLUGIN_ID,
-    RUNTIME_OBSERVATION_EVENT_TYPE,
-    RUNTIME_PROBE_PLUGIN_ID,
-    SECOND_HIGH_PROVIDER_ID,
-    SECOND_HIGH_PROVIDER_PLUGIN_ID,
-    activate_capability_fixtures,
-    activate_diagnostic_providers,
-    activate_probe,
-    broken_runtime_home,
-    event_types,
     grant_and_revoke_permission_gate,
-    grant_keys,
-    grant_permission_gate,
-    high_risk_inputs,
     initialized_permission_gate_home,
-    lifecycle_states,
-    mismatched_provider_home,
-    remove_canonical_grant_projection,
-    single_probe_home,
-    write_caller_fixture,
 )
-from tests.support.plugins.lifecycle import write_manifest as _write_manifest
-from tests.support.substrate.home import initialized_home
 
 _GATE_SELECTION = (
     PERMISSION_GATE_PROVIDER_ID,
@@ -95,83 +45,6 @@ def _inspect(home: Path, **changes):
 
 
 class CapabilityAdmissionInspectionTests(unittest.TestCase):
-    def test_unissued_supplied_facts_cannot_trigger_fallback_reads_or_runtime_loading(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = Path(tmpdir) / "not-created"
-            request = CapabilityInvocationRequestEnvelope(
-                invocation_id="invocation-1",
-                command_name="kernel.capability_invocations.invoke",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                requested_provider_id=PROVIDER_ID,
-                selected_provider_id=PROVIDER_ID,
-                selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
-                selected_capability_name=CAPABILITY_NAME,
-                selected_risk_class="low",
-                payload={},
-            )
-            prepared = SimpleNamespace(
-                preparation=SimpleNamespace(app_home=home),
-                plugin_source_roots=(),
-                runtime_loading_result=None,
-                _storage_provider=None,
-            )
-            with (
-                patch(
-                    "branespace.app.services.governance.capabilities.admissions.queries."
-                    "load_plugin_runtime_providers",
-                    side_effect=AssertionError("Invalid supplied facts loaded a runtime"),
-                ),
-                patch(
-                    "branespace.app.services.governance.permissions.storage.read_permission_grants",
-                    side_effect=AssertionError("Invalid supplied facts opened storage"),
-                ),
-            ):
-                result = revalidate_prepared_invocation(
-                    prepared=prepared, request_envelope=request, _permission_observation=object()
-                )
-            self.assertEqual(result.preparation_state, "unavailable")
-            self.assertEqual(result.preflight.admission_state, "unavailable")
-            self.assertIsNone(result.request_envelope)
-            self.assertFalse(home.exists())
-
-    def test_permission_observation_requires_reader_issued_facts_and_actual_phase(self):
-        with self.assertRaisesRegex(PermissionGrantReadError, "Current permission facts"):
-            PermissionAdmissionObservation.from_current_facts(
-                facts=SimpleNamespace(permissions=()),
-                phase=object(),
-                home=Path("/unused"),
-                provider=object(),
-                runtime=object(),
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-            )
-
-    def test_invalid_caller_id_rejects_before_home_creation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            with self.assertRaisesRegex(
-                PermissionValidationError,
-                "caller_plugin_id must not be empty or padded.",
-            ):
-                _inspect(app_home, caller_plugin_id=" padded ")
-
-            self.assertFalse(app_home.exists())
-
-    def test_invalid_provider_id_rejects_before_home_creation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            with self.assertRaisesRegex(
-                CapabilityRouteValidationError,
-                "provider_id must not be empty or padded.",
-            ):
-                _inspect(app_home, provider_id=" padded ")
-
-            self.assertFalse(app_home.exists())
-
     def _assert_unavailable(self, result) -> None:
         self.assertFalse(result.admission_available)
         self.assertEqual(result.admission_state, "unavailable")
@@ -180,87 +53,6 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         self.assertIsNone(result.route_reason)
         self.assertIsNone(result.permission_allowed)
         self.assertIsNone(result.permission_reason)
-
-    def test_missing_database_unavailable_without_creating_database(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-
-            result = _inspect(app_home)
-
-            self.assertEqual(result.app_home, app_home.resolve())
-            self.assertEqual(result.caller_plugin_id, CALLER_PLUGIN_ID)
-            self.assertEqual(result.capability_name, CAPABILITY_NAME)
-            self.assertIsNone(result.requested_provider_id)
-            self.assertEqual(result.database_error, "Permission persistence is unavailable.")
-            self.assertIsNone(result.grant_read_error)
-            self._assert_unavailable(result)
-            self.assertEqual(result.provider_count, 0)
-            self.assertEqual(result.provider_omitted_count, 0)
-            self.assertIsNone(result.selected_provider_id)
-            self.assertFalse(result.caller_active)
-            self.assertFalse(result.caller_declares_capability)
-            self.assertEqual(result.providers, ())
-            self.assertFalse(database_path(result.app_home).exists())
-
-    def test_repo_local_provider_and_caller_probe_admits_low_risk_capability(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-            before_grants = grant_keys(app_home)
-
-            result = _inspect(app_home)
-
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
-            self.assertEqual(grant_keys(app_home), before_grants)
-
-            self.assertTrue(result.admission_available)
-            self.assertEqual(result.admission_state, "admitted")
-            self.assertEqual(result.admission_reason, LOW_RISK_REASON)
-            self.assertEqual(result.route_state, "selected")
-            self.assertEqual(result.route_reason, "exactly one provider matched capability.")
-            self.assertEqual(result.provider_count, 1)
-            self.assertEqual(result.provider_omitted_count, 0)
-            self.assertEqual(result.selected_provider_id, PROVIDER_ID)
-            self.assertEqual(result.selected_provider_plugin_id, PROVIDER_PLUGIN_ID)
-            self.assertEqual(result.selected_capability_name, CAPABILITY_NAME)
-            self.assertEqual(result.selected_risk_class, "low")
-            self.assertTrue(result.permission_allowed)
-            self.assertEqual(result.permission_reason, LOW_RISK_REASON)
-            self.assertTrue(result.caller_active)
-            self.assertTrue(result.caller_declares_capability)
-            self.assertEqual(
-                tuple(provider.provider_id for provider in result.providers),
-                (PROVIDER_ID,),
-            )
-
-    def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            runtime_snapshot = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-
-            with (
-                runtime_snapshot,
-                patch(
-                    "branespace.app.services.governance.capabilities.admissions.queries."
-                    "load_plugin_runtime_providers",
-                    side_effect=AssertionError("runtime loader must not be called"),
-                ),
-            ):
-                result = inspect_capability_admission(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    capability_name=CAPABILITY_NAME,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                    runtime_loading_result=runtime_snapshot,
-                )
-
-        self.assertEqual(result.admission_state, "admitted")
-        self.assertEqual(result.selected_provider_id, PROVIDER_ID)
 
     def _assert_high_risk_selection(self, result, selection, *, allowed: bool) -> None:
         reason = GRANT_MATCHED_REASON if allowed else HIGH_RISK_REASON
@@ -283,19 +75,6 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         self.assertTrue(result.caller_active)
         self.assertTrue(result.caller_declares_capability)
 
-    def test_repo_local_permission_gate_probe_denies_before_grant_then_admits_after_cli_grant(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_permission_gate_home(tmpdir)
-            denied = _inspect(app_home, **_GATE_INPUTS)
-            self._assert_high_risk_selection(denied, _GATE_SELECTION, allowed=False)
-
-            grant_permission_gate(app_home)
-
-            admitted = _inspect(app_home, **_GATE_INPUTS)
-            self._assert_high_risk_selection(admitted, _GATE_SELECTION, allowed=True)
-
     def test_repo_local_permission_gate_probe_denies_after_revoked_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_permission_gate_home(tmpdir)
@@ -315,182 +94,6 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
         self.assertIsNone(result.permission_reason)
         self.assertTrue(result.caller_active)
         self.assertTrue(result.caller_declares_capability)
-
-    def test_multiple_providers_without_explicit_provider_are_not_routed_ambiguous(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(initialized_home(Path(tmpdir)), second_provider=True)
-
-            result = _inspect(**inputs)
-
-            self._assert_not_routed(
-                result, "ambiguous", "capability has multiple active providers.", providers=2
-            )
-            self.assertEqual(
-                tuple(provider.provider_id for provider in result.providers),
-                (HIGH_PROVIDER_ID, SECOND_HIGH_PROVIDER_ID),
-            )
-
-    def test_explicit_high_risk_provider_denies_without_grant_then_admits_after_cli_grant(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(initialized_home(Path(tmpdir)), second_provider=True)
-
-            selection = (
-                SECOND_HIGH_PROVIDER_ID,
-                SECOND_HIGH_PROVIDER_PLUGIN_ID,
-                HIGH_CAPABILITY_NAME,
-            )
-            denied = _inspect(**inputs, provider_id=SECOND_HIGH_PROVIDER_ID)
-            self._assert_high_risk_selection(denied, selection, allowed=False)
-
-            grant_permission(
-                home=inputs["home"],
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            admitted = _inspect(**inputs, provider_id=SECOND_HIGH_PROVIDER_ID)
-
-            self._assert_high_risk_selection(admitted, selection, allowed=True)
-
-    def test_unknown_provider_id_is_not_routed_invalid_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
-
-            result = _inspect(**inputs, provider_id="ai.branespace.fixture.missing.default")
-
-            self._assert_not_routed(
-                result, "invalid_provider", "requested provider is not active.", providers=1
-            )
-
-    def test_provider_capability_mismatch_is_not_routed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root = mismatched_provider_home(Path(tmpdir), with_caller=True)
-
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                provider_id=BROWSER_PROVIDER_ID,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self._assert_not_routed(
-                result,
-                "capability_mismatch",
-                "requested provider does not provide requested capability.",
-                providers=1,
-            )
-
-    def test_source_discovery_error_is_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            missing_source_root = root / "missing-plugins"
-
-            result = _inspect(app_home, plugin_source_roots=(missing_source_root,))
-
-            self._assert_unavailable(result)
-            self.assertEqual(result.source_error_count, 1)
-            self.assertEqual(result.source_conflict_count, 0)
-            self.assertEqual(result.provider_count, 0)
-            self.assertEqual(result.providers, ())
-
-    def test_source_conflict_is_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            plugin_id = "ai.branespace.fixture.conflicted"
-            for name in ("conflicted_one", "conflicted_two"):
-                _write_manifest(
-                    plugin_source_root / name,
-                    plugin_id=plugin_id,
-                    entrypoint=f"{name}:register",
-                    provides=[{"name": CAPABILITY_NAME, "risk_class": "low"}],
-                    requires=[],
-                )
-
-            result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
-
-            self._assert_unavailable(result)
-            self.assertEqual(result.source_error_count, 0)
-            self.assertEqual(result.source_conflict_count, 1)
-            self.assertEqual(result.provider_count, 0)
-            self.assertEqual(result.providers, ())
-
-    def test_runtime_import_failure_for_requested_capability_is_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root = broken_runtime_home(Path(tmpdir))
-
-            result = _inspect(app_home, plugin_source_roots=(plugin_source_root,))
-
-            self._assert_unavailable(result)
-            self.assertEqual(result.runtime_failed_import_count, 1)
-            self.assertEqual(result.runtime_failed_entrypoint_count, 0)
-            self.assertEqual(result.runtime_failed_provider_validation_count, 0)
-
-    def test_grant_read_failure_is_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            remove_canonical_grant_projection(
-                app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                risk_class="low",
-            )
-
-            result = _inspect(app_home)
-
-            self._assert_unavailable(result)
-            self.assertIsNotNone(result.grant_read_error)
-            self.assertEqual(
-                result.grant_read_error,
-                "Permission grants contradict canonical authority or are unavailable.",
-            )
-
-    def test_provider_diagnostics_cap_at_50_with_omitted_count(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            total_provider_count = EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT + 5
-            write_caller_fixture(plugin_source_root)
-            provider_ids = activate_diagnostic_providers(
-                app_home, plugin_source_root, total_provider_count
-            )
-            activate_capability_fixtures(app_home, plugin_source_root, (HIGH_CALLER_PLUGIN_ID,))
-
-            result = _inspect(
-                home=app_home,
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self._assert_not_routed(
-                result,
-                "ambiguous",
-                "capability has multiple active providers.",
-                providers=total_provider_count,
-            )
-            self.assertEqual(len(result.providers), EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT)
-            self.assertEqual(result.provider_omitted_count, 5)
-            self.assertEqual(
-                tuple(provider.provider_id for provider in result.providers),
-                tuple(sorted(provider_ids)[:EXPECTED_PROVIDER_DIAGNOSTIC_LIMIT]),
-            )
-
-    def test_admission_inspection_does_not_trigger_runtime_observations(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = single_probe_home(Path(tmpdir), RUNTIME_PROBE_PLUGIN_ID)
-
-            _inspect(app_home)
-
-            self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
 
 
 if __name__ == "__main__":

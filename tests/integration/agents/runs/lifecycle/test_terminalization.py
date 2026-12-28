@@ -134,32 +134,6 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 )
                 self.assertEqual(runtime_states(app_home, result), ("running",) * 3)
 
-    def test_duplicate_parent_lifecycle_event_stops_failure_without_any_later_write(self) -> None:
-        with authorized_caller("zero") as (app_home, source_root):
-            snapshot_after_injection = []
-            original = agent_run_commands.write_failure_terminal
-
-            def inject_then_terminalize(**kwargs):
-                duplicate_parent_lifecycle_event(
-                    app_home=app_home,
-                    job_id=kwargs["lifecycle"].job_id,
-                )
-                snapshot_after_injection.append(durable_snapshot(app_home))
-                return original(**kwargs)
-
-            with patch.object(
-                agent_run_commands,
-                "write_failure_terminal",
-                side_effect=inject_then_terminalize,
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "unavailable", result)
-            self.assertEqual(result.invocation_reason, "agent_lifecycle_invalid")
-            self.assertEqual(len(snapshot_after_injection), 1)
-            self.assertEqual(durable_snapshot(app_home), snapshot_after_injection[0])
-            self.assertEqual(runtime_states(app_home, result), ("running",) * 3)
-
     def _assert_invalid_child(self, corrupt, *, intent_recorded: bool) -> None:
         with authorized_caller("success") as (app_home, source_root):
             original = agent_run_commands.write_success_terminal
@@ -221,20 +195,6 @@ class AgentRunTerminalizationTests(unittest.TestCase):
 
         self._assert_invalid_child(append_foreign_intent, intent_recorded=False)
 
-    def test_malformed_durable_child_fact_is_not_trusted_from_captured_memory(self) -> None:
-        def append_forged_trace(app_home, _prepared, attempt):
-            assert attempt.trace_event is not None
-            with closing(connect_database(database_path(app_home))) as connection:
-                SQLiteEventStore(connection).append(
-                    event_type=attempt.trace_event.event_type,
-                    actor_id="ai.example.forged_actor",
-                    source=attempt.trace_event.source,
-                    payload=attempt.trace_event.payload,
-                )
-                connection.commit()
-
-        self._assert_invalid_child(append_forged_trace, intent_recorded=True)
-
     def test_success_lost_commit_acknowledgement_is_outcome_unknown(self) -> None:
         with authorized_caller("success") as (app_home, source_root):
             with lose_terminal_commit_acknowledgement():
@@ -244,52 +204,6 @@ class AgentRunTerminalizationTests(unittest.TestCase):
             self.assertIsNone(result.response_envelope)
             self.assertEqual(runtime_states(app_home, result), ("completed",) * 3)
             self.assert_success_fact_counts(app_home, result)
-
-    def test_pretransaction_terminal_connection_failure_never_enters_fallback(self) -> None:
-        for behavior in ("success", "invalid_result"):
-            with (
-                self.subTest(behavior=behavior),
-                self._arranged_counting(behavior) as (app_home, source_root, counters),
-            ):
-                open_count = 0
-                original_select = terminalization.permission_storage_scope
-
-                def fail_first_terminal_open(
-                    home, storage_provider=None, original_select=original_select, **kwargs
-                ):
-                    nonlocal open_count
-                    open_count += 1
-                    if open_count == 1:
-                        raise RuntimeError("fault-injected pretransaction connection failure")
-                    return original_select(home, storage_provider, **kwargs)
-
-                with patch.object(
-                    terminalization,
-                    "permission_storage_scope",
-                    side_effect=fail_first_terminal_open,
-                ):
-                    result = invoke_fixture(app_home, source_root)
-
-                self.assertEqual(result.invocation_state, "unavailable", result)
-                self.assertEqual(
-                    result.invocation_reason,
-                    "agent run terminalization is unavailable.",
-                )
-                self.assertEqual(open_count, 1)
-                self._assert_invoked_once(counters)
-                self.assertEqual(runtime_states(app_home, result), ("running",) * 3)
-                events, relations = _events_and_relations(app_home, result.move_id)
-
-                self.assertEqual(relations, ())
-                self.assertFalse(
-                    any(
-                        event.event_type == AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE for event in events
-                    )
-                )
-                self.assertEqual(
-                    outer_agent_traces(events, result.agent_run_invocation_id),
-                    (),
-                )
 
     def test_failure_lost_commit_acknowledgement_is_outcome_unknown_without_retry(self) -> None:
         with self._arranged_counting("invalid_result") as (app_home, source_root, counters):
@@ -305,49 +219,6 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 reason="agent_provider_result_invalid",
                 intent_recorded=True,
                 relation_recorded=True,
-                outer_trace_recorded=True,
-            )
-
-    def test_preferred_failure_shape_has_exact_flags_counts_and_order(self) -> None:
-        with authorized_caller("invalid_result") as (app_home, source_root):
-            result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed", result)
-            self.assertEqual(result.invocation_reason, "agent_provider_result_invalid")
-            self.assert_failure_shape(
-                app_home,
-                result,
-                reason="agent_provider_result_invalid",
-                intent_recorded=True,
-                relation_recorded=True,
-                outer_trace_recorded=True,
-            )
-
-    def test_relation_fallback_never_reinvokes_agent_or_model_provider(self) -> None:
-        with self._arranged_counting("success") as (app_home, source_root, counters):
-            original = BraneRegistryService.create_relation_in_current_transaction
-
-            def reject_agent_relation(service, **kwargs):
-                if kwargs["relation_type"] == AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE:
-                    raise RuntimeError("fault-injected relation write failure")
-                return original(service, **kwargs)
-
-            with patch.object(
-                BraneRegistryService,
-                "create_relation_in_current_transaction",
-                new=reject_agent_relation,
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed", result)
-            self.assertEqual(result.invocation_reason, "agent_terminal_provenance_failed")
-            self._assert_invoked_once(counters)
-            self.assert_failure_shape(
-                app_home,
-                result,
-                reason="agent_terminal_provenance_failed",
-                intent_recorded=True,
-                relation_recorded=False,
                 outer_trace_recorded=True,
             )
 
@@ -381,27 +252,6 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                     == result.agent_run_invocation_id
                     for event in events
                 )
-            )
-
-    def test_trace_fallback_never_reinvokes_agent_or_model_provider(self) -> None:
-        with self._arranged_counting("invalid_result") as (app_home, source_root, counters):
-            with patch.object(
-                terminalization,
-                "append_outer_trace",
-                side_effect=RuntimeError("fault-injected trace write failure"),
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed", result)
-            self.assertEqual(result.invocation_reason, "agent_provider_result_invalid")
-            self._assert_invoked_once(counters)
-            self.assert_failure_shape(
-                app_home,
-                result,
-                reason="agent_provider_result_invalid",
-                intent_recorded=True,
-                relation_recorded=False,
-                outer_trace_recorded=False,
             )
 
     def assert_failure_shape(

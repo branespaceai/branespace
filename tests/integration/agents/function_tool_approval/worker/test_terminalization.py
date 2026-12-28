@@ -6,7 +6,6 @@ import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
@@ -22,21 +21,10 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.fact_inte
     SequentialTerminalIntegrityError,
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
-    SequentialAgentRunTerminalIntegrityFence,
     _mint_clean_sequential_worker_termination_proof,
     _mint_known_sequential_worker_termination_proof,
 )
-from branespace.app.services.governance.connections.network.policy import (
-    RemoteNetworkPolicyUnavailable,
-)
-from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
-    CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-)
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SequentialRunDelegationState,
-)
-from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture
 from tests.integration.agents.function_tool_approval.worker import (
     test_remote_worker as worker_fixture,
@@ -157,60 +145,6 @@ class FunctionToolTerminalizationTests(host_fixture.HostedWorkerFixture, unittes
             )
         self.assertIs(h.store.get_run(h.run.id).state, RunState.RUNNING)
 
-    def test_actual_model_tool_model_run_closes_once_after_clean_worker_and_frozen_callbacks(self):
-        provider_result, _, seen = self.h.execute()
-        self.assertEqual(len(seen), 1)
-        values = self.terminal_values() | {"provider_result": provider_result}
-        terminalizer = self.terminalizer()
-        h = self.f.h
-        snapshot = self.host.freeze()
-        self.require_facts(terminalizer, snapshot)
-        result = terminalizer.terminalize_success(**values)
-        self.assertEqual(
-            (result.state, result.reason_code),
-            ("succeeded", "provider handler returned a JSON object."),
-        )
-        self.assertEqual(result.response["move_count"], 3)
-        self.assertIs(h.store.get_job(h.job.id).state, JobState.COMPLETED)
-        self.assertIs(h.store.get_run(h.run.id).state, RunState.COMPLETED)
-        self.assertTrue(
-            all(move.state is MoveState.COMPLETED for move in h.store.list_moves_for_run(h.run.id))
-        )
-        with h.run_storage.read("test_terminal_delegation") as phase:
-            self.assertIs(
-                phase.session.sequential_delegations.get(h.claim.delegation.delegation_id).state,
-                SequentialRunDelegationState.CLOSED,
-            )
-        self.assertIsNotNone(h.events.get_event(result.terminal_event_id))
-        repeated = terminalizer.terminalize_success(**values)
-        self.assertEqual(repeated.state, "unavailable")
-        self.assertEqual(repeated.reason_code, "structural_invalid")
-        outer = tuple(
-            event
-            for event in h.events.list_events_by_type(
-                event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,)
-            )
-            if event.payload["invocation_id"] == h.claim.job.payload["invocation_id"]
-        )
-        self.assertEqual(tuple(event.id for event in outer), (result.terminal_event_id,))
-
-    def test_known_no_effect_tool_failure_still_completes_run(self):
-        with patch.object(
-            self.f.executor._network, "require_current", side_effect=RemoteNetworkPolicyUnavailable
-        ):
-            provider_result, _, seen = self.h.execute()
-        self.assertEqual(seen, [])
-        values = self.terminal_values()
-        result = self.terminalizer().terminalize_success(**values, provider_result=provider_result)
-        self.assertEqual(result.state, "succeeded")
-        self.assertIs(self.f.h.store.get_run(self.f.h.run.id).state, RunState.COMPLETED)
-        tool = self.host.freeze().records[1]
-        settlement = self.f.h.events.get_event(tool.terminal.terminal_event_ids[0])
-        self.assertEqual(
-            (settlement.payload["settlement"], settlement.payload["effect_certainty"]),
-            ("failed", "no_effect"),
-        )
-
     def test_call_then_budget_rejection_share_one_proposal_order_and_complete(self):
         self.f.responses = [self.f.proposal(), self.f.proposal(), worker_fixture.FINAL]
         provider_result, _, seen = self.h.execute()
@@ -239,35 +173,6 @@ class FunctionToolTerminalizationTests(host_fixture.HostedWorkerFixture, unittes
         self.assertEqual(result.state, "succeeded")
         self.assertEqual(result.response["move_count"], 4)
 
-    def test_failed_provisional_readback_rolls_back_and_withholds_the_answer(self):
-        self.f.responses = [worker_fixture.FINAL]
-        provider_result = self.run_worker()
-        values = self.terminal_values()
-        terminalizer = self.terminalizer()
-        with patch.object(
-            SequentialAgentRunTerminalIntegrityFence,
-            "require_terminal_readback",
-            side_effect=RuntimeError("synthetic provisional read failure"),
-        ):
-            result = terminalizer.terminalize_success(**values, provider_result=provider_result)
-        self.assertEqual(result.state, "unavailable")
-        self.assertIsNone(result.response)
-        self.assertIsNone(result.terminal_event_id)
-        self.assertIs(self.f.h.store.get_run(self.f.h.run.id).state, RunState.RUNNING)
-        self.assertEqual(len(self.f.h.requests()), 1)
-
-    def test_denied_proposal_and_later_disabled_proposal_complete_without_tool_move(self):
-        self.f.responses = [self.f.proposal(), self.f.proposal(), worker_fixture.FINAL]
-        provider_result, receipt, seen = self.h.execute(decision="deny")
-        self.assertEqual((receipt.state, seen), ("denied", []))
-        values = self.terminal_values()
-        result = self.terminalizer().terminalize_success(**values, provider_result=provider_result)
-        self.assertEqual(result.state, "succeeded")
-        self.assertEqual(result.response["move_count"], 3)
-        self.assertTrue(
-            all(record.role.value == "model_inference" for record in self.host.freeze().records)
-        )
-
     def test_unknown_remote_effect_cannot_be_closed_as_a_worker_failure(self):
         with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
             self.h.execute(behavior=lambda body, _: reply(body, {"isError": True, "content": []}))
@@ -279,90 +184,3 @@ class FunctionToolTerminalizationTests(host_fixture.HostedWorkerFixture, unittes
             self.f.h.store.list_moves_for_run(self.f.h.run.id)[-1].state, MoveState.RUNNING
         )
         self.assertIsNone(result.terminal_event_id)
-
-    def test_invalid_model_result_retains_fatal_failure_closure(self):
-        self.f.responses = [worker_fixture.FINAL | {"unexpected": "private invalid result"}]
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.run_worker()
-        values = self.terminal_values(clean=False)
-        result = self.terminalizer().terminalize_failure(
-            **values, reason_code="model_inference_failed"
-        )
-        self.assertEqual((result.state, result.reason_code), ("failed", "model_inference_failed"))
-        self.assertIs(self.f.h.store.get_run(self.f.h.run.id).state, RunState.FAILED)
-        self.assertIsNone(result.response)
-
-    def test_orphan_foreign_and_pending_tool_facts_cannot_enter_terminal_snapshot(self):
-        provider_result, _, _ = self.h.execute()
-        values = self.terminal_values()
-        snapshot, terminalizer, h = self.host.freeze(), self.terminalizer(), self.f.h
-        invocation = next(iter(self.f.journal._records.values()))
-        settlement = h.events.get_event(invocation.settlement_event_id)
-        reserved = h.events.get_event(invocation.reservation_event_id)
-        for event, source, payload in (
-            (settlement, settlement.source, dict(settlement.payload)),
-            (reserved, "synthetic.foreign_source", dict(reserved.payload)),
-            (
-                settlement,
-                settlement.source,
-                dict(settlement.payload) | {"invocation_id": str(uuid4())},
-            ),
-        ):
-            with (
-                self.subTest(
-                    event=event.event_type,
-                    source=source,
-                    orphan=payload["invocation_id"]
-                    != invocation.reservation.payload["invocation_id"],
-                ),
-                self.assertRaises(SequentialTerminalIntegrityError),
-                terminalizer._terminal_writer("completed") as (phase, fence),
-            ):
-                # Inject historical corruption past the current append guard;
-                # the terminal fence must independently reject canonical facts.
-                with patch(
-                    "branespace.data_layer.sqlite.substrate.events.store.project_resource_event"
-                ):
-                    phase.session.events.append(
-                        event_type=event.event_type,
-                        source=source,
-                        actor_id=event.actor_id,
-                        payload=payload,
-                    )
-                self.require_facts_in_transaction(phase, fence, snapshot)
-        original = invocation.reservation.approval.payload
-        pending = ToolOperationApproval(
-            dict(original)
-            | {
-                "approval_id": str(uuid4()),
-                "challenge_id": str(uuid4()),
-                "state": "prepared",
-                "revision": 1,
-                "source_model_move_id": snapshot.records[-1].move.id,
-                "proposal_id": str(uuid4()),
-                "presenter_decision_proof_digest": None,
-            }
-        )
-        with (
-            self.assertRaises(SequentialTerminalIntegrityError),
-            terminalizer._terminal_writer("completed") as (phase, fence),
-        ):
-            fence._function_tools._approvals.create_prepared(scope=phase.scope, approval=pending)
-            self.require_facts_in_transaction(phase, fence, snapshot)
-        # A substituted live lifecycle receipt cannot identify the real Tool fact.
-        tool = snapshot.records[1]
-        substituted = replace(
-            snapshot,
-            records=(
-                snapshot.records[0],
-                replace(tool, intent=replace(tool.intent, intent_event_id=str(uuid4()))),
-                snapshot.records[2],
-            ),
-        )
-        with self.assertRaises(SequentialTerminalIntegrityError):
-            self.require_facts(terminalizer, substituted)
-        self.assertIs(h.store.get_run(h.run.id).state, RunState.RUNNING)
-        self.assertEqual(
-            terminalizer.terminalize_success(**values, provider_result=provider_result).state,
-            "succeeded",
-        )

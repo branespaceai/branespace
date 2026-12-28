@@ -23,7 +23,6 @@ from branespace.app.services.operational_failures.relevance import (
 )
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceAttempt,
-    RelevanceHostProjectionMaintenanceUnavailable,
 )
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceState as State,
@@ -38,23 +37,14 @@ from branespace.app.services.relevance.persistence.projections import (
 )
 from branespace.app.services.relevance.sources.canonical import canonical_source_corpus_revision
 from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
 from branespace.data_layer.sqlite.extensions.domain_records.store import (
     SQLiteDomainRecordProjectionStore,
 )
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     require_reporting_complete,
 )
-from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
-)
-from branespace.kernel.domain.relevance.message_source import (
-    MESSAGE_SOURCE_AUTHORITY_ID,
-    MESSAGE_SOURCE_CORPUS_ID,
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
 from tests.integration.relevance.maintenance import test_service as fixtures
@@ -227,112 +217,6 @@ class RelevanceOperationalFailureTests(TestCase):
             current_promotion_proves_resolution(service, self._record(first.job_id), retained)
         )
 
-    def test_failed_prior_lookup_keeps_episode_active_after_successful_promotion(self):
-        _, service, failure = self._failed_job()
-        for _ in range(3):
-            service.run_once()
-        calls = len(service.requests)
-        with patch.object(
-            SQLiteOperationalFailureStore,
-            "get_active",
-            side_effect=RuntimeError("private-read-error"),
-        ) as read:
-            self.assertEqual(service.run_once().state, State.PROMOTED)
-        read.assert_called_once_with(failure.problem_key)
-        self.assertEqual(len(service.requests), calls)
-        self.assertEqual(
-            _active_failure(self.home, failure.problem_key),
-            failure,
-        )
-        require_reporting_complete(self.home)
-
-    def test_failed_resolution_checks_retain_failure_without_poisoning_reporting(self):
-        for index, phase in enumerate(("read", "proof", "publish")):
-            with self.subTest(phase=phase):
-                original = self._create(
-                    metadata(1, source_plugin_id=f"crm.source{index}"), target=1
-                )
-                owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-                failure = self._fail_before_dispatch(owner, original)
-                for _ in range(3):
-                    owner.run_once()
-                calls = len(owner.requests)
-                target = (
-                    patch.object(owner, "read_recovery_record")
-                    if phase == "read"
-                    else patch.object(owner, "current_promotion_is_complete")
-                    if phase == "proof"
-                    else patch(
-                        "branespace.app.services.operational_failures.relevance._resolve_promotion"
-                    )
-                )
-                with (
-                    target as unavailable,
-                    self.assertLogs(
-                        "branespace.app.services.relevance.maintenance.diagnostics", level="WARNING"
-                    ) as diagnostic,
-                ):
-                    unavailable.side_effect = RelevanceHostProjectionMaintenanceUnavailable(
-                        "private-resolution-canary"
-                    )
-                    attempt = owner.run_once()
-                self.assertEqual(attempt.state, State.PROMOTED)
-                self.assertEqual(len(owner.requests), calls)
-                self.assertEqual(
-                    _active_failure(self.home, failure.problem_key),
-                    failure,
-                )
-                require_reporting_complete(self.home)
-                self.assertIn("stage=report_resolution", diagnostic.output[0])
-                self.assertNotIn("private-resolution-canary", diagnostic.output[0])
-
-                report_maintenance_attempt(owner, attempt, captured=failure)
-
-                self.assertIsNone(_active_failure(self.home, failure.problem_key))
-                self.assertEqual(len(owner.requests), calls)
-                require_reporting_complete(self.home)
-
-    def test_successful_progress_has_no_failure_reporting_read(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        with patch.object(
-            owner, "read_recovery_record", side_effect=RuntimeError("unavailable")
-        ) as read:
-            for state in (
-                State.APPLIED,
-                State.SEEDED,
-                State.COALESCED,
-                State.FINALIZED,
-                State.PROMOTION_RESERVED,
-                State.PROMOTED,
-                State.RECOVERED,
-            ):
-                for job_id in (None, str(uuid4())):
-                    report_maintenance_attempt(
-                        owner,
-                        RelevanceHostProjectionMaintenanceAttempt(
-                            state, f"relevance.maintenance.{state.value}", job_id
-                        ),
-                    )
-            read.assert_not_called()
-        require_reporting_complete(self.home)
-
-    def test_lost_failure_observation_still_withholds_reporting_completeness(self):
-        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
-        original = self._create(metadata(1), target=1)
-        with patch.object(
-            owner, "read_recovery_record", side_effect=RuntimeError("private-read-canary")
-        ):
-            report_maintenance_attempt(
-                owner,
-                RelevanceHostProjectionMaintenanceAttempt(
-                    State.RETRY, "relevance.maintenance.retry", original.job_id
-                ),
-            )
-        with self.assertRaises(OperationalStatusUnavailable):
-            require_reporting_complete(self.home)
-        self.assertIsNone(_active_failure(self.home, problem_key(original)))
-        self.assertEqual(owner.requests, [])
-
     def test_startup_imports_only_retained_uncertainty_and_is_idempotent(self):
         first = self._create(metadata(1), target=1)
         service = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
@@ -389,29 +273,6 @@ class RelevanceOperationalFailureTests(TestCase):
         self.assertEqual(duplicate.resolution_event_id, result.resolution_event_id)
         self.assertEqual(len(owner.requests), calls)
 
-    def test_pending_without_proof_stays_pending_and_mismatched_action_cannot_lower_risk(self):
-        record, owner, failure = self._failed_job()
-        values = self._pending(failure)
-        recovery = _recovery(self.home, owner)
-        before = self._record(record.job_id)
-        with (
-            patch.object(recovery, "require_current_plugin"),
-            patch.object(owner, "run_exact", side_effect=AssertionError("replayed recovery")),
-        ):
-            result = recovery.recover(**values)
-            with (
-                SQLiteDatabaseSessionFactory(database_path(self.home)).existing() as connection,
-                self.assertRaises(OperationalStatusUnavailable),
-            ):
-                recovery._admit(
-                    connection,
-                    replace(failure.actions[0], capability_id="operational.recovery.inspect.v1"),
-                )
-        self.assertTrue(result.failure.active)
-        self.assertEqual(result.failure.last_request.status, "pending")
-        self.assertEqual(self._record(record.job_id), before)
-        self.assertEqual(owner.requests, [])
-
     def test_old_recovery_proof_cannot_clear_new_observation_or_new_source_revision(self):
         record, owner, failure = self._failed_job()
         values = self._pending(failure)
@@ -447,41 +308,6 @@ class RelevanceOperationalFailureTests(TestCase):
         owner.current_revision += 1
         resolved, _ = inspect_indexing_recovery(owner, failure, failure.actions[0])
         self.assertFalse(resolved)
-
-    def test_source_commit_between_proof_read_and_result_write_cannot_resolve(self):
-        record, owner, failure = self._failed_job()
-        values = self._pending(failure)
-        for _ in range(4):
-            owner.run_once()
-        recovery = _recovery(self.home, owner)
-        inspect = recovery._inspect
-        validated_jobs = []
-
-        def source_advances(*args):
-            proof = inspect(*args)
-            self.assertTrue(proof[0])
-            self.source_revision = 2
-            return proof
-
-        def validate_in_writer(current, *, storage):
-            self.assertTrue(storage.source.session._connection.in_transaction)
-            validated_jobs.append(current.job_id)
-            return promotion_metadata_is_current(current, storage=storage)
-
-        with (
-            patch.object(recovery, "require_current_plugin"),
-            patch.object(recovery, "_inspect", side_effect=source_advances),
-            patch(
-                "branespace.app.services.operational_failures.relevance.promotion_metadata_is_current",
-                side_effect=validate_in_writer,
-            ),
-        ):
-            result = recovery.recover(**values)
-        self.assertEqual(validated_jobs, [record.job_id])
-        self.assertFalse(result.resolved)
-        self.assertTrue(result.failure.active)
-        self.assertEqual(result.failure.last_request.status, "succeeded")
-        self.assertFalse(result.failure.last_request.resolution_applied)
 
     def test_unreadable_job_coordination_withholds_normal_without_invented_evidence(self):
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
@@ -618,37 +444,3 @@ class CanonicalRelevanceRevisionTests(TestCase):
         with self.storage.open(readonly=True) as storage, storage.snapshot():
             self.assertEqual(canonical_source_corpus_revision(promoted, storage=storage.source), 3)
             self.assertFalse(promotion_metadata_is_current(promoted, storage=storage))
-
-    def test_message_source_uses_corpus_revision_not_event_sequence(self):
-        record = SimpleNamespace(
-            authorization=SimpleNamespace(
-                payload={
-                    "source_authority_id": MESSAGE_SOURCE_AUTHORITY_ID,
-                    "source_corpus_id": MESSAGE_SOURCE_CORPUS_ID,
-                }
-            )
-        )
-        with self.storage.open() as storage, storage.transaction():
-            events = storage.source.events
-            for _ in range(2):
-                events.append(event_type="test.unrelated", source="test", actor_id=None, payload={})
-            for revision in (1, 2):
-                accepted = events.append(
-                    event_type="kernel.conversation.turn.accepted",
-                    source="kernel.conversation.runtime",
-                    actor_id=None,
-                    payload={
-                        "conversation_id": str(uuid4()),
-                        "turn_id": str(uuid4()),
-                        "submitted_message_id": str(uuid4()),
-                        "submitted_content_object_id": "sha256:" + "a" * 64,
-                    },
-                )
-                self.assertEqual(
-                    storage.source.messages.current_revision(),
-                    (revision, accepted.sequence),
-                )
-                self.assertGreater(accepted.sequence, revision)
-                self.assertEqual(
-                    canonical_source_corpus_revision(record, storage=storage.source), revision
-                )

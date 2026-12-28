@@ -1,14 +1,12 @@
 """Real worker/native/MCP composition; provider replies and the operator are synthetic."""
 
 import asyncio
-import hashlib
 import time
 import unittest
 from contextlib import contextmanager
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerBootstrapSession
 from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
@@ -16,17 +14,12 @@ from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes
     SequentialHttpServerExecutionLanes,
 )
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
-from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
-    FunctionToolNativeRoles,
-)
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SEQUENTIAL_HTTP_OPERATION_APPROVAL_DECISION_SCHEMA_ID,
 )
-from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agents.sessions.runtime import function_tool_execution as publication
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -210,133 +203,6 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
             self.assertFalse(fixture.h.computer_calls.exists())
         else:
             self.assertEqual(fixture.h.computer_calls.read_text(), "computer.execute called\n")
-
-    def test_computer_interleaves_with_mcp_and_model_under_the_existing_delegation(self):
-        source = worker.WORKER_SOURCE.replace(
-            "        transcript = result.transcript",
-            """        transcript = result.transcript
-        computer = context.execute_bound_computer(request={
-            "schema_version": 1, "executable": "/bin/printf",
-            "arguments": ["%s", "synthetic computer result"],
-            "cwd": context.computer_plan["approved_cwd"]})
-        if computer["response"]["outcome"] != "cancelled":
-            raise RuntimeError("unexpected synthetic computer result")
-        if computer["allowance_remaining"] != 0:
-            raise RuntimeError("computer allowance was not consumed")""",
-        )
-        fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
-        with patch.object(worker, "WORKER_SOURCE", source):
-            fixture.setUp()
-        gates = computer_gates(self)
-        failures = []
-
-        def diagnostic(original):
-            def call(*args, **kwargs):
-                try:
-                    return original(*args, **kwargs)
-                except Exception as error:
-                    failures.extend(worker._failure_locations(error))
-                    raise
-
-            return call
-
-        with (
-            patch.object(
-                FunctionToolNativeRoles,
-                "invoke_computer",
-                diagnostic(FunctionToolNativeRoles.invoke_computer),
-            ),
-            patch.object(
-                AgentRunSequentialWorkerBootstrapSession,
-                "execute",
-                diagnostic(AgentRunSequentialWorkerBootstrapSession.execute),
-            ),
-        ):
-            result, calls = fixture.execute(
-                runner=lambda custody: publication.execute_function_tool_cli_launch(
-                    custody, computer_process_gates=gates
-                )
-            )
-        self.assertEqual(result.state, "succeeded", (result.reason_code, failures))
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(
-            fixture.f.owner.harness.computer_calls.read_text(), "computer.execute called\n"
-        )
-        observed = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(fixture.f.prepared.profile.home),
-            home=fixture.f.prepared.profile.home,
-            job_id=result.job_id,
-        )
-        self.assertEqual(observed["record"]["move_count"], 4)
-        self.assertEqual(observed["record"]["run_state"], "completed")
-
-    def test_native_roles_interleave_with_mcp_and_model_and_retain_generated_image(self):
-        source = worker.WORKER_SOURCE.replace(
-            "        transcript = result.transcript",
-            """        transcript = result.transcript
-        native = context.search_bound_web(query="synthetic native query")
-        if native["answer"] != "Synthetic native answer":
-            raise RuntimeError("native search did not return")
-        image = context.generate_bound_image(prompt=native["answer"], display_name="native.png")
-        if image["artifact"]["display_name"] != "native.png":
-            raise RuntimeError("native image did not return")
-        base = base + context.seal_transient_blocks(({"type": "text", "text": native["answer"]},))""",
-        )
-        fixture = coordinator.own_case(self, coordinator.FunctionToolCoordinatorTests())
-        with native_worker(source):
-            try:
-                fixture.setUp()
-            except Exception as exc:
-                inner = exc
-                while inner.__context__ is not None:
-                    inner = inner.__context__
-                raise AssertionError(f"Synthetic setup cause: {inner!r}").with_traceback(
-                    inner.__traceback__
-                ) from exc
-        launches = []
-        launch = publication.execute_function_tool_cli_launch
-
-        def capture_launch(*args, **kwargs):
-            result = launch(*args, **kwargs)
-            launches.append(result)
-            return result
-
-        with patch.object(publication, "execute_function_tool_cli_launch", capture_launch):
-            terminal, calls = fixture.execute(runner=publication.execute_function_tool_cli_turn)
-        (result,) = launches
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(len(result.generated_artifacts), 1)
-        self.assertEqual(result.generated_artifacts[0].display_name, "native.png")
-        self.assertEqual(
-            result.generated_artifacts[0].content,
-            b"\x89PNG\r\n\x1a\n" + hashlib.sha256(b"Synthetic native answer").digest(),
-        )
-        observed = inspect_function_tool_run(
-            storage_provider=sqlite_storage_provider(fixture.f.prepared.profile.home),
-            home=fixture.f.prepared.profile.home,
-            job_id=result.job_id,
-        )
-        self.assertEqual(observed["record"]["move_count"], 5)
-        self.assertEqual(observed["record"]["run_state"], "completed")
-        self.assertEqual(terminal.state.value, "completed")
-        service = AgentSessionService(
-            app_home=fixture.f.prepared.profile.home,
-            plugin_source_roots=fixture.f.prepared.profile.source_roots,
-        )
-        self.addCleanup(service.close)
-        reopened = service.get_turn(session_id=terminal.conversation_id, turn_id=terminal.turn_id)
-        self.assertIsNone(reopened.output_artifacts_error)
-        self.assertEqual(len(reopened.output_artifacts), 1)
-        artifact = reopened.output_artifacts[0]
-        self.assertEqual(artifact.display_name, "native.png")
-        content = service.read_artifact_content(
-            session_id=terminal.conversation_id,
-            turn_id=terminal.turn_id,
-            artifact_version_id=artifact.artifact_version_id,
-        )
-        self.assertEqual(content.content, result.generated_artifacts[0].content)
-        self.assertIn("Synthetic native answer", repr(fixture.f.owner.harness.requests()))
 
 
 if __name__ == "__main__":

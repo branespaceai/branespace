@@ -68,8 +68,6 @@ NOW = datetime(2026, 7, 22, 12, 0, 2, tzinfo=UTC)
 ISSUED_AT = "2026-07-22T12:00:00Z"
 APPROVED_AT = "2026-07-22T12:00:01Z"
 EXPIRES_AT = "2026-07-22T12:05:00Z"
-PREPARE_ISSUED_AT = "2026-07-22T12:00:02Z"
-PREPARE_EXPIRES_AT = "2026-07-22T12:05:02Z"
 
 HOST_GENERATION_ID = "00000000-0000-4000-8000-000000000101"
 CHALLENGE_ID = "00000000-0000-4000-8000-000000000102"
@@ -84,7 +82,6 @@ MANIFEST_DIGEST = "sha256:" + ("a" * 64)
 ARTIFACT_REVISION = "sha256:" + ("b" * 64)
 HOST_PRINCIPAL_REVISION = "host-current-user-service-fixture"
 
-SECRET_TOKEN_MARKER = "token-marker-must-not-leak"
 REQUEST_PATH_MARKER = "/tmp/request-path-must-not-leak"
 PROVIDER_EXCEPTION_MARKER = "provider-exception-must-not-leak"
 OUTPUT_MARKER = b"provider-output-must-not-leak"

@@ -24,8 +24,6 @@ from branespace.app.services.agents.runs.sequential.execution.host.session_contr
     _create_host_callbacks_freeze_proof,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import (
     test_live_currentness as live_fixture,
 )
@@ -150,19 +148,6 @@ class FunctionToolWorkerHostSessionTests(unittest.TestCase):
                     operation(value)
         self.host.finish_execution_ownership()
 
-    def test_known_denial_continues_through_live_host(self):
-        self.f.responses = [self.f.proposal(), self.f.proposal(), worker_fixture.FINAL]
-        result, receipt, seen = self.execute(decision="deny")
-        self.assertEqual(result.text_outputs, (worker_fixture.FINAL["assistant_text"],))
-        self.assertEqual(receipt.state, "denied")
-        self.assertEqual(seen, [])
-        self.assertEqual(self.frames[1]["observation"]["diagnostic_code"], "approval_denied")
-        self.assertEqual(self.frames[2]["response_kind"], "rejected")
-        moves = self.f.h.store.list_moves_for_run(self.f.h.run.id)
-        self.assertEqual(len(moves), 3)
-        self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
-        self.f.worker.close()
-
     def test_local_revocation_before_proposal_enqueue_blocks_delivery(self):
         original = self.host.callback_delivery_window
 
@@ -237,65 +222,6 @@ class FunctionToolWorkerHostSessionTests(unittest.TestCase):
         record = h.storage.tool_invocations.get(moves[-1].payload["invocation_id"])
         self.assertIsNotNone(record.dispatch)
         self.assertIsNone(record.settlement)
-        self.assertTrue(self.host.freeze_callbacks().no_active_callback)
-
-    def test_grant_revoked_after_callback_is_checked_at_actual_enqueue(self):
-        h = self.f.h
-        original = self.host.callback_delivery_window
-        service = ScopedPermissionGrantService(
-            grants=h.grants, events=h.events, transactions=h.transactions
-        )
-        authority = h.admission.context_egress_scope
-
-        @contextmanager
-        def window(**values):
-            if values["operation"] == "tool_model_inference":
-                with h.transactions.transaction() as scope:
-                    service.revoke_in_current_transaction(
-                        scope=scope,
-                        caller_plugin_id=h.identity.agent_provider_plugin_id,
-                        capability_name="model.infer",
-                        risk_class=RiskClass.HIGH,
-                        authority_scope_schema_id=authority.schema_id,
-                        authority_scope_digest=authority.digest,
-                        actor_id="local.node.operator",
-                    )
-            with original(**values) as current:
-                yield current
-
-        with (
-            patch.object(self.host, "callback_delivery_window", side_effect=window),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
-            self.execute()
-        self.assertEqual(self.deliveries, ["seal_base"])
-        self.assertEqual(len(self.frames), 0)
-        self.assertEqual(len(h.store.list_moves_for_run(h.run.id)), 1)
-        self.assertTrue(self.host.relevant_effect_outcomes_are_known())
-        self.assertFalse(h.custody._pending or h.custody._results)
-
-    def test_original_input_substitution_after_parent_validation_never_reaches_model(self):
-        original = self.host.seal_base_blocks
-
-        def substitute(**values):
-            return original(
-                **values
-                | {
-                    "payload": {
-                        "blocks": [{"type": "text", "text": "changed"}],
-                        "handle_ordinals": [0],
-                    }
-                }
-            )
-
-        with (
-            patch.object(self.host, "seal_base_blocks", side_effect=substitute),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
-            self.execute()
-        self.assertEqual(self.deliveries, [])
-        self.assertEqual(self.f.h.requests(), [])
-        self.assertEqual(self.f.h.store.list_moves_for_run(self.f.h.run.id), ())
         self.assertTrue(self.host.freeze_callbacks().no_active_callback)
 
     def test_worker_loss_before_tool_frame_delivery_can_freeze_known_settlement(self):

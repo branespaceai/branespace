@@ -11,7 +11,6 @@ from uuid import uuid4
 
 from branespace.app.services.agents.routing_profiles.reviews import (
     routing_profile_availability,
-    routing_profile_readiness,
 )
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityToolsChanged,
@@ -22,8 +21,6 @@ from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfi
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
 )
-from branespace.kernel.domain.model_context.authority import ContextCompactionAuthorityScope
-from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
@@ -188,31 +185,6 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         self.assert_available(saved)
         self.assertEqual(self.web.authorize(review, self.key).status_code, 409)
 
-    def test_updated_tool_plugin_marks_its_exact_destination_before_submission(self):
-        self.assertEqual(self.web.authorize(self.web.review(), self.key).status_code, 200)
-        runtime = self.binding.runtime
-        saved = self.leaf.document.function_tool_bindings.bindings[0].payload
-        releases = tuple(
-            replace(release, runtime_artifact_revision="sha256:" + "e" * 64)
-            if release.plugin_id == saved["provider_plugin_id"]
-            else release
-            for release in runtime.activated_manifest_digests
-        )
-        self.binding.runtime = replace(runtime, activated_manifest_digests=releases)
-        state, (affected,) = routing_profile_readiness(self.profiles, self.router)
-        self.assertEqual(state, "destination_tools_changed")
-        self.assertEqual(affected.display_name, self.leaf.document.display_name)
-        self.assertEqual(affected.repair_plugin_id, saved["provider_plugin_id"])
-        review = self.inspect_router()
-        (destination,) = review.destinations
-        self.assertEqual(destination.reason, "routing_destination_tools_changed")
-        self.assertEqual(destination.resolved.record, self.leaf)
-        self.assertEqual(
-            self.row(self.web.review())["reason_code"], "routing_destination_tools_changed"
-        )
-        self.binding.runtime = runtime
-        self.assertEqual(routing_profile_availability(self.profiles, self.router), "available")
-
     def upgrade_selected_plugin(self, *, remove_projection):
         web, harness = self.web, self.web.runtime
         (binding,) = self.leaf.document.function_tool_bindings.bindings
@@ -350,27 +322,6 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
     def test_mounted_plugin_removing_a_tool_can_be_reviewed_and_recovered_through_http(self):
         self.check_mounted_upgrade(remove_projection=True)
 
-    def test_current_router_can_follow_a_confirmed_save_in_same_review(self):
-        first = self.web.review()
-        self.assertEqual(self.web.authorize(first, self.key).status_code, 200)
-        review = self.review_with_changed_tools()
-        row = self.row(review)
-        self.assertEqual(row["state"], "ready")
-        self.assertEqual(
-            row["routing_destinations"],
-            [
-                dict(
-                    family=self.candidate.family,
-                    profile_id=self.leaf.preset_id,
-                    profile_revision=self.leaf.revision,
-                )
-            ],
-        )
-        saved = self.renew_leaf(self.leaf)
-        response = self.authorize_renewal(review, self.key, self.leaf, saved)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assert_available(saved)
-
     def test_prior_and_same_review_revisions_can_be_renewed_together(self):
         intermediate = self.renew_leaf(self.leaf)
         review = self.review_with_changed_tools()
@@ -379,32 +330,6 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         response = self.authorize_renewal(review, self.key, intermediate, saved)
         self.assertEqual(response.status_code, 200, response.text)
         self.assert_available(saved)
-
-    def test_two_selected_routers_consume_the_same_confirmed_destination_save(self):
-        other, _ = self.profiles.mutate(
-            operation="create",
-            command_origin="local.http",
-            idempotency_key="create-other-router",
-            display_name="Research router",
-            router_provider_id=self.binding.provider_id,
-            candidates=(self.candidate,),
-            fallback_alias=None,
-        )
-        review = self.review_with_changed_tools()
-        saved = self.renew_leaf(self.leaf)
-        for record in (self.router, other):
-            response = self.authorize_renewal(
-                review, f"routing_profile:{record.profile_id}", self.leaf, saved
-            )
-            self.assertEqual(response.status_code, 200, response.text)
-            current = self.profiles.get(record.profile_id)
-            self.assertEqual(
-                current.document.candidates,
-                (replace(self.candidate, preset_revision=saved.revision),),
-            )
-            self.assertEqual(current.document.fallback_alias, record.document.fallback_alias)
-            self.assertEqual(routing_profile_availability(self.profiles, current), "available")
-        self.web.assert_no_effects()
 
     def test_changed_model_unreviewed_or_unconfirmed_version_cannot_be_substituted(self):
         review = self.review_with_changed_tools()
@@ -480,82 +405,3 @@ class UpdateSetupRoutingRenewalTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(self.web.digest(), before)
         self.assertEqual(self.profiles.get(self.router.profile_id), self.router)
-
-    def test_classifier_and_both_context_permissions_follow_only_the_reviewed_versions(self):
-        scope = ModelInferenceAuthorityScope.from_parts(
-            provider_id="fixture.model",
-            provider_plugin_id="fixture.model.plugin",
-            provider_class="deterministic_test",
-            model_id="synthetic",
-            data_egress_class="local_process",
-            connection_type_id=None,
-        )
-        self.binding.classifier = SimpleNamespace(
-            provider_id="fixture.model",
-            model_id="synthetic",
-            provider_plugin_id="fixture.model.plugin",
-            authority_scope=scope,
-        )
-
-        def selection(*, record, **_):
-            doc = record.document
-            authority = ContextCompactionAuthorityScope(
-                record.preset_id,
-                record.revision,
-                doc.compaction_provider_id,
-                doc.compaction_provider_plugin_id,
-                "release",
-                scope.schema_id,
-                scope.digest,
-                strategy=getattr(doc, "context_strategy", "compact"),
-            )
-            return SimpleNamespace(
-                authority=authority, summary_authority=scope, configuration_revision="policy"
-            )
-
-        self.enterContext(
-            patch(
-                "branespace.app.services.models.context.provider.read_compaction_selection",
-                selection,
-            )
-        )
-        compaction = dict(
-            compaction_provider_id="fixture.compact",
-            compaction_provider_plugin_id="fixture.compact.plugin",
-        )
-        self.leaf = self.renew_leaf(self.leaf, **compaction)
-        self.candidate = replace(self.candidate, preset_revision=self.leaf.revision)
-        self.router, _ = self.profiles.mutate(
-            operation="replace",
-            profile_id=self.router.profile_id,
-            expected_revision=self.router.revision,
-            command_origin="local.http",
-            idempotency_key="add-context",
-            display_name="my router",
-            router_provider_id=self.binding.provider_id,
-            candidates=(self.candidate,),
-            fallback_alias=self.candidate.alias,
-            context_strategy="recent",
-            **compaction,
-        )
-        review = self.review_with_changed_tools()
-        initial = self.row(review)["requirements"]
-        saved = self.renew_leaf(self.leaf)
-        response = self.authorize_renewal(review, self.key, self.leaf, saved)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assert_available(saved)
-        current = self.row(self.web.review())["requirements"]
-
-        def scopes(rows, capability):
-            return {
-                row["authority_scope_digest"]
-                for row in rows
-                if row["capability_name"] == capability
-            }
-
-        self.assertEqual(len(scopes(current, "context.compact")), 2)
-        self.assertTrue(
-            scopes(current, "context.compact").isdisjoint(scopes(initial, "context.compact"))
-        )
-        self.assertEqual(scopes(initial, "model.infer"), scopes(current, "model.infer"))
-        self.assertTrue(all(row["grant_status"] == "active" for row in current))

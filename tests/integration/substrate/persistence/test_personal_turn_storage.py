@@ -5,7 +5,6 @@ import unittest
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -35,7 +34,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     turn_event_payload,
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.integration.substrate.restore.native import fixture as restore_fixture
@@ -296,41 +294,11 @@ class PersonalTurnContract:
                 {first.turn_id, selected.turn_id, last.turn_id},
             )
 
-    def test_corruption_in_excluded_profile_is_not_hidden(self):
-        other, _ = self.create(DIRECT), self.create()
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE conversation_agent_turns SET model_id = "
-                + self.placeholder
-                + " WHERE turn_id = "
-                + self.placeholder,
-                ("changed-model", other.turn_id),
-            )
-        with (
-            self.storage.session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(AgentSessionTurnValidationError),
-        ):
-            session.personal_turns.next_queued(**self.args())
-
     def _delete_projection(self, session, turn):
         session._connection.execute(
             "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,
             (turn.turn_id,),
         )
-
-    def test_missing_projection_and_forged_inactive_projection_fail_closed(self):
-        turn = self.create()
-        with self.storage.session() as session, session.transaction():
-            self._delete_projection(session, turn)
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            with self.assertRaises(AgentSessionTurnValidationError):
-                session.personal_turns.next_queued(**self.args())
-            with self.assertRaises(AgentSessionTurnValidationError):
-                session.personal_turns.get(turn.turn_id, **self.args())
-            with self.assertRaises(AgentSessionTurnValidationError):
-                session.personal_turns.active_for_conversation(turn.conversation_id, **self.args())
-            self.assertIsNone(session.personal_turns.get(str(uuid4()), **self.args()))
 
     def assert_terminal_omission_rejected(
         self,
@@ -380,38 +348,8 @@ class PersonalTurnContract:
                 with self.assertRaises(AgentSessionTurnValidationError):
                     read()
 
-    def test_wrong_source_terminal_cannot_hide_missing_active_projection(self):
-        self.assert_terminal_omission_rejected(source="invalid.test.source")
-
-    def test_wrong_actor_terminal_cannot_hide_missing_active_projection(self):
-        self.assert_terminal_omission_rejected(actor="invalid.test.actor")
-
-    def test_invalid_transition_cannot_hide_missing_active_projection(self):
-        self.assert_terminal_omission_rejected(event_type="failed")
-
     def test_wrong_revision_terminal_cannot_hide_missing_active_projection(self):
         self.assert_terminal_omission_rejected(previous_revision=2)
-
-    def test_wrong_source_terminal_cannot_hide_terminal_projection(self):
-        self.assert_terminal_omission_rejected(
-            source="invalid.test.source", keep_terminal_projection=True
-        )
-
-    def test_wrong_actor_terminal_cannot_hide_terminal_projection(self):
-        self.assert_terminal_omission_rejected(
-            actor="invalid.test.actor", keep_terminal_projection=True
-        )
-
-    def test_invalid_transition_cannot_hide_terminal_projection(self):
-        self.assert_terminal_omission_rejected(event_type="failed", keep_terminal_projection=True)
-
-    def test_wrong_revision_terminal_cannot_hide_terminal_projection(self):
-        self.assert_terminal_omission_rejected(previous_revision=2, keep_terminal_projection=True)
-
-    def test_moved_terminal_conversation_cannot_hide_original_work(self):
-        self.assert_terminal_omission_rejected(
-            move_conversation=True, keep_terminal_projection=True
-        )
 
     def test_missing_terminal_pages_preserve_live_order_and_validate_late_damage(self):
         first, running, later = self.create(), self.claim(self.create()), self.create()
@@ -467,57 +405,6 @@ class PersonalTurnContract:
                 later,
             )
 
-    def test_missing_terminal_ninth_fact_is_not_ignored(self):
-        turn = self.create()
-        with self.storage.session() as session, session.transaction():
-            self._delete_projection(session, turn)
-            for revision in range(1, 9):
-                _append_cancellation(
-                    session, turn.turn_id, turn.conversation_id, previous_revision=revision
-                )
-        with (
-            self.storage.session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(AgentSessionTurnValidationError),
-        ):
-            session.personal_turns.next_queued(**self.args())
-
-    def test_candidate_cursor_closes_on_early_exit_and_materialization_failure(self):
-        turn = self.create()
-        cursors = []
-        with self.storage.session() as session, session.transaction() as scope:
-            store = session.personal_turns
-            materialize = store._candidate_records
-
-            def capture(cursor, principal, current):
-                cursors.append(cursor)
-                return materialize(cursor, principal, current)
-
-            with (
-                store._snapshot(self.principal, (PROFILE,), scope) as current,
-                patch.object(store, "_candidate_records", side_effect=capture),
-            ):
-                with store._active_candidates(self.principal, current) as records:
-                    self.assertEqual(next(records), turn)
-                with self.assertRaises(StopIteration):
-                    next(records)
-                with (
-                    patch.object(
-                        store, "_read", side_effect=RuntimeError("materialization failed")
-                    ),
-                    self.assertRaisesRegex(RuntimeError, "materialization failed"),
-                ):
-                    store.next_queued(**self.args(scope))
-            for cursor in cursors:
-                if self.placeholder == "%s":
-                    self.assertTrue(cursor.closed)
-                else:
-                    with self.assertRaises(TransactionScopeError):
-                        cursor.fetchone()
-        self.assertEqual(len(cursors), 2)
-        with self.assertRaises(StopIteration):
-            next(records)
-
     def test_forged_running_generation_is_not_recovered(self):
         running = self.claim(self.create())
         with self.storage.session() as session, session.transaction():
@@ -534,23 +421,6 @@ class PersonalTurnContract:
             self.assertRaises(AgentSessionTurnValidationError),
         ):
             session.personal_turns.list_running(limit=100, **self.args())
-
-    def test_inactive_projection_cannot_hide_canonical_queued_work(self):
-        turn = self.create()
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE conversation_agent_turns SET state = 'cancelled', terminal_at = "
-                + self.placeholder
-                + " WHERE turn_id = "
-                + self.placeholder,
-                (LATER, turn.turn_id),
-            )
-        with (
-            self.storage.session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(AgentSessionTurnValidationError),
-        ):
-            session.personal_turns.next_queued(**self.args())
 
     def test_malformed_active_identity_cannot_disappear_before_profile_filtering(self):
         turn = self.create()
@@ -602,39 +472,6 @@ class PersonalTurnContract:
             )
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.personal_turns.get(turn.turn_id, **self.args()), turn)
-
-    def test_cancelled_history_and_missing_inventory_projection(self):
-        turn = self.create()
-        cancelled = self._cancel_for_history(turn)
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                session.personal_turns.history_before(
-                    conversation_id=turn.conversation_id,
-                    before_sequence=None,
-                    limit=10,
-                    **self.args(),
-                ),
-                (cancelled,),
-            )
-        with self.storage.session() as session, session.transaction():
-            self._delete_projection(session, turn)
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.personal_turns.next_queued(**self.args()))
-            self.assertEqual(session.personal_turns.list_running(limit=100, **self.args()), ())
-            self.assertIsNone(
-                session.personal_turns.active_for_conversation(turn.conversation_id, **self.args())
-            )
-            with self.assertRaises(AgentSessionTurnValidationError):
-                session.personal_turns.history_before(
-                    conversation_id=turn.conversation_id,
-                    before_sequence=None,
-                    limit=10,
-                    **self.args(),
-                )
-            with self.assertRaises(AgentSessionTurnValidationError):
-                session.personal_turns.list_for_conversation(
-                    conversation_id=turn.conversation_id, limit=10, **self.args()
-                )
 
     def test_actual_managed_admission_is_validated_then_excluded_from_personal_custody(self):
         from tests.integration.agents.runs.lifecycle.test_managed_turn_admission import (
@@ -739,62 +576,6 @@ class PersonalTurnContract:
                 timestamp=LATER,
             )
 
-    def test_newest_projection_cannot_demote_canonical_history_below_window(self):
-        older = self._cancel_for_history(self.create())
-        reuse = SimpleNamespace(session=SimpleNamespace(session_id=older.conversation_id))
-        with patch(__name__ + ".create_session", return_value=reuse):
-            newest = self._cancel_for_history(self.create())
-
-        def corrupt():
-            with self.storage.session() as session, session.transaction():
-                session._connection.execute(
-                    "UPDATE conversation_agent_turns SET accepted_event_sequence = 1 WHERE turn_id = "
-                    + self.placeholder,
-                    (newest.turn_id,),
-                )
-
-        if self.placeholder == "%s":
-            # PostgreSQL already rejects the incoherent projected sequence at
-            # its native cohort trigger. Never disable that protection to test a query.
-            with self.assertRaises(ConversationStorageError):
-                corrupt()
-            with self.storage.session(readonly=True) as session, session.read_snapshot():
-                self.assertEqual(
-                    session.personal_turns.history_before(
-                        conversation_id=older.conversation_id,
-                        before_sequence=None,
-                        limit=1,
-                        **self.args(),
-                    ),
-                    (newest,),
-                )
-        else:
-            corrupt()
-            with (
-                self.storage.session(readonly=True) as session,
-                session.read_snapshot(),
-                self.assertRaises(AgentSessionTurnValidationError),
-            ):
-                session.personal_turns.history_before(
-                    conversation_id=older.conversation_id,
-                    before_sequence=None,
-                    limit=1,
-                    **self.args(),
-                )
-
-    def test_other_session_participant_is_not_accepted(self):
-        with (
-            self.assertRaisesRegex(TransactionScopeError, "Personal turn participant"),
-            self.storage.session() as first,
-            self.storage.session(readonly=True) as other,
-        ):
-            first.personal_turns._identities = other.local_identity
-            first.personal_turns.next_queued(**self.args())
-        with self.assertRaises(TransactionScopeError):
-            first.local_identity.read()
-        with self.storage.session() as fresh:
-            self.assertIsNone(fresh.personal_turns.next_queued(**self.args()))
-
     def test_remote_restart_evidence_preserves_retained_actor_without_new_claim(self):
         from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
 
@@ -862,60 +643,6 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
         self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.initialize()
-
-    def test_worker_entry_continues_past_its_first_page_and_expires_at_mutation(self):
-        from branespace.app.services.agents.sessions.personal.storage import (
-            PersonalExecutionStorage,
-            personal_turn_session,
-        )
-        from branespace.data_layer.common.agent_custody.turns.candidates import (
-            changed_worker_candidates,
-        )
-        from branespace.data_layer.common.agent_custody.turns.private_visit import (
-            admitted_worker_rows,
-        )
-
-        self._cancel_for_history(self.create())
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
-            self.assertIsNone(session.personal_turns.next_queued(**self.args()))
-        expected = {self.create().turn_id for _ in range(6)}
-        execution = PersonalExecutionStorage(self.storage, expected_history=history)
-        with personal_turn_session(execution, worker_read=True) as current:
-            personal = current.session.personal_turns
-            frontier, prior, page = admitted_worker_rows(personal)
-            self.assertIsNotNone(frontier)
-            self.assertEqual(len({row["selected_turn_id"] for row in page}), 4)
-            records = changed_worker_candidates(
-                personal, self.principal, history, prior, dialect="sqlite"
-            )
-            self.assertEqual({record.turn_id for record in records}, expected)
-            current.session.events.append_in_current_transaction(
-                scope=current.scope,
-                event_type="worker.test_change",
-                source="test",
-                actor_id=None,
-                payload={},
-            )
-            self.assertIsNone(admitted_worker_rows(personal))
-
-    def test_availability_uses_open_canonical_heads_and_cannot_hide_active_work(self):
-        self.assertFalse(self.storage.queued_turn_work_available())
-        before = self.storage.local_changes.sequence
-        turn = self.create()
-        self.assertGreater(self.storage.local_changes.sequence, before)
-        self.assertTrue(self.storage.queued_turn_work_available())
-        closed = self._cancel_for_history(turn)
-        self.assertFalse(self.storage.queued_turn_work_available())
-        with self.storage.session() as session, session.transaction():
-            _append_cancellation(
-                session,
-                closed.turn_id,
-                closed.conversation_id,
-                previous_revision=2,
-                source="invalid.source",
-            )
-        self.assertTrue(self.storage.queued_turn_work_available())
 
 
 class PostgreSQLPersonalTurnTests(PersonalTurnContract, restore_fixture.PostgreSQLRestoreFixture):

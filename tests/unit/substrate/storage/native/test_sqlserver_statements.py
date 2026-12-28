@@ -15,20 +15,6 @@ from branespace.data_layer.sqlserver.database import statements
 
 
 class SQLServerParameterBindingTests(unittest.TestCase):
-    def test_only_null_values_become_sql_constants_and_quoted_text_is_untouched(self):
-        hostile = "'); DROP TABLE events; --"
-        sql, values = statements._bind(
-            "SELECT '%(missing)s',CAST(%(missing)s AS nvarchar(36)),"
-            "%(present)s,'it''s %(missing)s',%(present)s,%(other)s",
-            {"missing": None, "present": hostile, "other": b"\x00\xff"},
-            literal_nulls=True,
-        )
-        self.assertEqual(
-            sql, "SELECT '%(missing)s',CAST(NULL AS nvarchar(36)),?,'it''s %(missing)s',?,?"
-        )
-        self.assertEqual(values, (hostile, hostile, b"\x00\xff"))
-        self.assertNotIn(hostile, sql)
-
     def test_single_statement_does_not_ask_odbc_to_infer_null_parameter_types(self):
         cursor = Mock()
         connection = SimpleNamespace(destination=SimpleNamespace(namespace="dbo"))

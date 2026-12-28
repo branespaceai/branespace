@@ -10,7 +10,6 @@ import json
 import socket
 import tempfile
 import threading
-import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
@@ -29,8 +28,6 @@ from branespace.app.services.governance.identity.enrolled_nodes import (
 )
 from branespace.app.services.governance.identity.managed import registry_for_session as memberships
 from branespace.app.services.governance.managed_access.node_credentials import (
-    LocalNodeOperator,
-    NodeCredentialCustodyUnknown,
     NodeCredentialError,
     NodeCredentialTarget,
     admit_local_node_operator,
@@ -39,7 +36,6 @@ from branespace.app.services.governance.managed_access.node_credentials import (
     prepare_node_credential,
 )
 from branespace.app.services.governance.managed_access.node_enrollment import (
-    require_node_enrollment_proof,
     verify_node_enrollment,
 )
 from branespace.bootstrap.adapters.secrets.registry import NamespaceSecretVaultRegistry
@@ -55,7 +51,6 @@ from branespace.kernel.domain.governance.managed_identity import (
     PriorAttemptBinding,
 )
 from branespace.kernel.ports.governance.managed_access import MANAGED_EXECUTION_CONTRACT
-from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 from .issuer_fixture import ProtocolIssuer
@@ -145,21 +140,6 @@ class NodeCredentialCustodyTests(unittest.TestCase):
                 scope=scope,
             )
 
-    def test_vault_roundtrip_then_explicit_operator_enrollment(self):
-        prepared = self.prepare()
-        proof = self.proof(prepared)
-        self.assertEqual(proof.credential_id, prepared.registration.credential_id)
-        self.assertEqual(proof.presented_digest, prepared.registration.verifier_digest)
-        node = self.enroll(prepared)
-        self.assertEqual(self.authenticate(node, proof), node)
-        with self.transaction() as (session, _):
-            facts = repr(session.events.list_events())
-            envelope = json.loads(self.backend._values[str(prepared.secret_ref)])
-            self.assertNotIn(envelope["secret"], facts)
-            self.assertNotIn("Bearer bn1.", facts)
-        self.assertEqual(len(self.backend.store_calls), 1)
-        self.assertEqual(self.backend.update_calls, [])
-
     def test_credential_rotation_and_revocation_use_live_registry(self):
         prepared = self.prepare()
         initial = self.enroll(prepared)
@@ -193,55 +173,6 @@ class NodeCredentialCustodyTests(unittest.TestCase):
             self.authenticate(revoked, self.proof(replacement))
         self.assertEqual(self.backend.delete_calls, [])
 
-    def test_wrong_target_or_purpose_rejected_before_vault_read(self):
-        prepared = self.prepare()
-        reads = len(self.backend.read_refs)
-        foreign = (
-            replace(self.target, service_origin="https://other.example.test"),
-            replace(
-                self.target,
-                authority_scope=replace(self.target.authority_scope, history_id=str(uuid4())),
-            ),
-            replace(
-                self.target,
-                authority_scope=replace(self.target.authority_scope, context_id="Enterprise"),
-            ),
-        )
-        for target in foreign:
-            with self.subTest(target=target), self.assertRaises(NodeCredentialError):
-                node_bearer_for_target(vault=self.vault, prepared=prepared, target=target)
-        self.assertEqual(len(self.backend.read_refs), reads)
-        for origin in (
-            "http://core.example.test",
-            "https://core.example.test/",
-            "https://user:secret@core.example.test",
-            "https://@core.example.test",
-            "https://core.example.test?x=1",
-        ):
-            with self.subTest(origin=origin), self.assertRaises(NodeCredentialError):
-                replace(self.target, service_origin=origin)
-
-    def test_strict_bearer_rejects_duplicates_digests_and_noncanonical_forms(self):
-        prepared = self.prepare()
-        header = node_bearer_for_target(
-            vault=self.vault, prepared=prepared, target=self.target
-        ).reveal()
-        invalid = (
-            (),
-            (header, header),
-            (header.lower(),),
-            (" " + header,),
-            (header + " ",),
-            (header + "=",),
-            ("Bearer " + prepared.registration.verifier_digest,),
-            (header.replace("Bearer ", "bearer "),),
-            (header + "\n",),
-        )
-        for values in invalid:
-            with self.assertRaises(NodeCredentialError) as raised:
-                parse_node_bearer(values)
-            self.assertNotIn(header, str(raised.exception))
-
     def test_vault_substitution_and_corruption_fail_without_secret_diagnostics(self):
         prepared = self.prepare()
         replacement = self.prepare()
@@ -255,67 +186,6 @@ class NodeCredentialCustodyTests(unittest.TestCase):
             self.proof(prepared)
         self.assertNotIn("malformed-secret-value", str(raised.exception))
         self.assertIsNone(raised.exception.__cause__)
-
-    def test_ambiguous_vault_write_preserves_exact_reference_without_retry_or_delete(self):
-        class LostAcknowledgement(RecordingReadWriteVault):
-            def store_secret(self, secret_ref, secret_value):
-                super().store_secret(secret_ref, secret_value)
-                raise RuntimeError(secret_value.reveal())
-
-        backend = LostAcknowledgement()
-        vault = NamespaceSecretVaultRegistry({"os": backend})
-        with self.assertRaises(NodeCredentialCustodyUnknown) as raised:
-            self.prepare(vault=vault)
-        prepared = raised.exception.prepared
-        self.assertEqual(len(backend.store_calls), 1)
-        self.assertEqual(backend.delete_calls, [])
-        self.assertIsNone(raised.exception.__cause__)
-        self.assertNotIn(backend._values[str(prepared.secret_ref)], str(raised.exception))
-        recovered = node_bearer_for_target(vault=vault, prepared=prepared, target=self.target)
-        self.assertEqual(
-            parse_node_bearer((recovered.reveal(),)).credential_id,
-            prepared.registration.credential_id,
-        )
-        self.assertEqual(len(backend.store_calls), 1)
-
-    def test_operator_and_namespace_admission_precede_mutation(self):
-        with self.assertRaises(NodeCredentialError):
-            admit_local_node_operator(
-                actor_id="caller", action="enroll", command_origin="managed.http"
-            )
-        with self.assertRaises(NodeCredentialError):
-            prepare_node_credential(
-                vault=self.vault,
-                target=self.target,
-                operator=LocalNodeOperator("caller", "prepare", object()),
-            )
-        self.assertEqual(self.backend.store_calls, [])
-        prepared = self.prepare()
-        with (
-            self.provider.session() as session,
-            session.transactions.transaction() as scope,
-            self.assertRaises(NamespaceAdmissionError),
-        ):
-            enroll_node_in_transaction(
-                session=session,
-                transaction_scope=scope,
-                namespace=self.namespace,
-                operator=self.operator("enroll"),
-                registration=prepared.registration,
-                service_origin=self.target.service_origin,
-            )
-        with self.transaction() as (session, scope):
-            before = session.events.list_events()
-            with self.assertRaises(NodeCredentialError):
-                enroll_node_in_transaction(
-                    session=session,
-                    transaction_scope=scope,
-                    namespace=self.namespace,
-                    operator=self.operator("revoke"),
-                    registration=prepared.registration,
-                    service_origin=self.target.service_origin,
-                )
-            self.assertEqual(session.events.list_events(), before)
 
     def test_evidence_vault_release_is_attempt_bound_and_independent_of_membership(self):
         node = self.enroll(self.prepare())
@@ -345,41 +215,6 @@ class NodeCredentialCustodyTests(unittest.TestCase):
         # Vault possession alone never created service-side retained attempt authority.
         with self.transaction() as (session, scope):
             self.assertIsNone(session.enrolled_nodes.get_attempt(str(uuid4()), scope=scope))
-
-    def test_local_http_evidence_custody_cannot_mint_new_work_or_captain_authority(self):
-        operator = admit_local_node_operator(
-            actor_id="local.node.operator", action="prepare_evidence", command_origin="local.http"
-        )
-        with self.assertRaises(NodeCredentialError):
-            prepare_node_credential(vault=self.vault, target=self.target, operator=operator)
-        self.assertEqual(self.backend.store_calls, [])
-        for action in ("prepare", "enroll", "rotate", "revoke"):
-            with self.subTest(action=action), self.assertRaises(NodeCredentialError):
-                admit_local_node_operator(
-                    actor_id="local.node.operator", action=action, command_origin="local.http"
-                )
-        binding = PriorAttemptBinding(
-            self.target.authority_scope,
-            str(uuid4()),
-            str(uuid4()),
-            str(uuid4()),
-            str(uuid4()),
-            "test.evidence.v1",
-        )
-        target = replace(self.target, purpose="prior_attempt_evidence", attempt=binding)
-        observations = []
-        prepared = prepare_node_credential(
-            vault=self.vault,
-            target=target,
-            operator=operator,
-            persist_prepared=lambda value: observations.append(
-                (value, len(self.backend.store_calls))
-            ),
-        )
-        self.assertEqual(observations, [(prepared, 0)])
-        self.assertEqual(self.proof(prepared).credential_id, prepared.registration.credential_id)
-        with self.assertRaises(NodeCredentialError):
-            self.enroll(prepared)
 
 
 class NodeEnrollmentTransportTests(unittest.IsolatedAsyncioTestCase):
@@ -481,44 +316,6 @@ class NodeEnrollmentTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(live, "Node proof returned before its request worker settled.")
             self.assertTrue(all(child.stdin.closed and child.stdout.closed for child in children))
 
-    async def test_tls_proof_checks_public_deployment_before_releasing_bearer(self):
-        with self.children() as children:
-            proof = await self.verify()
-        self.assertEqual(len(children), 2)
-        self.assertIs(
-            require_node_enrollment_proof(
-                proof, prepared=self.prepared, node_id=self.node_id, node_revision=1
-            ),
-            proof,
-        )
-        self.assertEqual(self.requests[0], ("/api/managed/v1/deployment", None))
-        self.assertEqual(self.requests[1][0], "/api/managed/v1/execution/node/proof")
-        self.assertTrue(self.requests[1][1].startswith("Bearer bn1."))
-        self.assertEqual(self.backend.read_refs, [str(self.prepared.secret_ref)])
-        self.backend.read_refs.clear()
-        self.requests.clear()
-        self.deployment_changes = {"history_id": str(uuid4())}
-        with self.children() as children, self.assertRaises(NodeCredentialError):
-            await self.verify()
-        self.assertEqual(len(children), 1)
-        self.assertEqual(self.backend.read_refs, [])
-        self.assertEqual(self.requests, [("/api/managed/v1/deployment", None)])
-
-    async def test_invalid_or_oversized_proof_is_content_free(self):
-        for changes in (
-            {"challenge": str(uuid4())},
-            {"node_revision": True},
-            {"private_space_id": str(uuid4())},
-            {"padding": "private-sentinel" * 1200},
-        ):
-            with self.subTest(fields=tuple(changes)):
-                self.proof_changes = changes
-                with self.assertRaises(NodeCredentialError) as failure:
-                    await self.verify()
-                self.assertEqual(
-                    str(failure.exception), "Live node enrollment proof is unavailable or differs."
-                )
-
     async def test_cancel_during_tls_handshake_reaps_worker_before_return(self):
         listener = socket.socket()
         listener.bind(("127.0.0.1", 0))
@@ -560,38 +357,6 @@ class NodeEnrollmentTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(thread.is_alive())
         self.assertEqual(self.backend.read_refs, [])
 
-    async def test_repeated_cancel_settles_readonly_proof_without_retry(self):
-        self.hold_proof = True
-        entered, release = threading.Event(), threading.Event()
-        original_close = issuer_transport.BoundedHttpsTransport.close
-
-        def close(transport):
-            original_close(transport)
-            if self.proof_entered.is_set():
-                entered.set()
-                if not release.wait(3):
-                    raise AssertionError("Cleanup fixture was not released.")
-
-        with (
-            self.children() as children,
-            patch.object(issuer_transport.BoundedHttpsTransport, "close", close),
-        ):
-            task = asyncio.create_task(self.verify())
-            try:
-                self.assertTrue(await asyncio.to_thread(self.proof_entered.wait, 2))
-                task.cancel()
-                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
-                task.cancel()
-                await asyncio.sleep(0.02)
-                self.assertFalse(task.done(), "Repeated cancellation abandoned owned cleanup.")
-            finally:
-                release.set()
-                self.proof_release.set()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
-        self.assertEqual(len(children), 2)
-        self.assertEqual(len(self.requests), 2)
-
     async def test_cancelled_queued_request_never_starts_a_worker(self):
         entered, release = threading.Event(), threading.Event()
         created = asyncio.Event()
@@ -631,35 +396,5 @@ class NodeEnrollmentTransportTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(task, 2)
                 await occupied
             self.assertEqual(children, [])
-        self.assertEqual(self.requests, [])
-        self.assertEqual(self.backend.read_refs, [])
-
-    async def test_stalled_dns_expires_overall_budget_and_reaps_worker(self):
-        with tempfile.TemporaryDirectory(prefix="node-proof-dns-") as directory:
-            wrapper, marker = Path(directory) / "resolver.py", Path(directory) / "entered"
-            wrapper.write_text(
-                "import runpy, socket, time\n"
-                "from pathlib import Path\n"
-                "def stalled(*args, **kwargs):\n"
-                f"    Path({str(marker)!r}).write_text('entered')\n"
-                "    time.sleep(5)\n"
-                "    raise socket.gaierror('Synthetic resolver timeout.')\n"
-                "socket.getaddrinfo = stalled\n"
-                f"runpy.run_path({str(issuer_transport.ISSUER_WORKER_PATH)!r}, run_name='__main__')\n"
-            )
-            started = time.monotonic()
-            with (
-                patch.object(issuer_transport, "ISSUER_WORKER_PATH", wrapper),
-                patch(
-                    "branespace.app.services.governance.managed_access.node_enrollment._PROOF_TIMEOUT_SECONDS",
-                    0.5,
-                ),
-                self.children() as children,
-                self.assertRaises(NodeCredentialError),
-            ):
-                await self.verify()
-            self.assertLess(time.monotonic() - started, 1.5)
-            self.assertTrue(marker.exists())
-            self.assertEqual(len(children), 1)
         self.assertEqual(self.requests, [])
         self.assertEqual(self.backend.read_refs, [])

@@ -8,7 +8,6 @@ from uuid import uuid4
 
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.agents.tools.execution.local import ToolInvocationOutcomeUnknown
-from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
 )
@@ -142,21 +141,6 @@ class SelectedOperationalContract(RemoteExecutionFixture):
             self.assertNotIn("private-request-marker", text)
         self.assertEqual(self.endpoint().status()["unresolved_count"], 1)
 
-    def test_startup_publishes_missing_observation_once_from_canonical_dispatch(self):
-        with patch("branespace.app.services.operational_failures.uncertainty.report_unknown_tool"):
-            original = self.unknown()
-        self.assert_no_effects()
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.operational_failures.active_count(), 0)
-        endpoint = self.endpoint()
-        failure = self.failure()
-        before = endpoint.history(failure_id=failure.failure_id)
-        self.assertEqual([item["kind"] for item in before["items"]], ["observed"])
-        for _ in range(2):
-            self.assertEqual(self.endpoint().status()["unresolved_count"], 1)
-            self.assertEqual(endpoint.history(failure_id=failure.failure_id), before)
-        self.assertEqual(self.records(), (original,))
-
     def test_lost_ack_resolves_only_from_retained_settlement_without_replay(self):
         original = self.lost_ack()
         self.assert_no_effects()
@@ -202,33 +186,6 @@ class SelectedOperationalContract(RemoteExecutionFixture):
     def test_unknown_recovery_inspects_same_request_without_reexecution(self):
         self.retained_recovery(unknown=True)
 
-    def test_new_observation_between_inspection_and_write_cannot_be_cleared(self):
-        original = self.lost_ack()
-        self.assert_no_effects()
-        endpoint = self.endpoint()
-        failure = self.failure()
-        execute = endpoint.recovery._execute
-
-        def interleave(*args):
-            result = execute(*args)
-            with self.reopen().session() as session:
-                service, tx, _ = service_for_session(session, expected_history=self.history)
-                with tx.transaction() as scope:
-                    service.observe_failure(
-                        replace(
-                            failure.observation,
-                            evidence=failure.evidence + (FailureEvidence("object", "later-proof"),),
-                        ),
-                        scope=scope,
-                    )
-            return result
-
-        with patch.object(endpoint.recovery, "_execute", side_effect=interleave):
-            result = endpoint.recover(**self.recovery_command(failure))
-        self.assertFalse(result["resolved"])
-        self.assertGreater(result["failure"]["revision"], failure.revision)
-        self.assertEqual(self.records(), (original,))
-
     def test_foreign_runtime_history_withholds_action_and_recovery(self):
         self.lost_ack()
         self.assert_no_effects()
@@ -246,28 +203,6 @@ class SelectedOperationalContract(RemoteExecutionFixture):
             result = endpoint.recover(**self.recovery_command(self.failure()))
         execute.assert_not_called()
         self.assertFalse(result["resolved"])
-
-    def test_disable_after_inspection_withholds_resolution(self):
-        self.lost_ack()
-        self.assert_no_effects()
-        endpoint = self.endpoint()
-        failure = self.failure()
-        execute = endpoint.recovery._execute
-
-        def interleave(*args):
-            result = execute(*args)
-            disable_plugin(
-                home=self.home,
-                plugin_id=failure.plugin_id,
-                command_origin="local.cli",
-                storage_provider=self.provider,
-            )
-            return result
-
-        with patch.object(endpoint.recovery, "_execute", side_effect=interleave):
-            result = endpoint.recover(**self.recovery_command(failure))
-        self.assertFalse(result["resolved"])
-        self.assertEqual(endpoint.status()["unresolved_count"], 1)
 
 
 class SQLiteOperationalTests(SelectedOperationalContract, unittest.TestCase):

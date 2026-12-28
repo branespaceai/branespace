@@ -21,14 +21,7 @@ from branespace.app.services.agents.runs.function_tools.inspection.runs import (
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     prepare_function_tool_cli_initial_run,
 )
-from branespace.app.services.agents.sessions.contracts.errors import (
-    AgentSessionOutcomeUnknown,
-    AgentSessionUnavailable,
-)
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agents.sessions.runtime import (
-    function_tool_execution as turn_execution,
-)
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
     execute_function_tool_web_turn,
@@ -244,51 +237,6 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
             terminal.assert_not_called()
         return result, seen, receipt
 
-    def test_web_consent_worker_tool_approval_and_mcp_publish_one_canonical_turn(self):
-        terminal, seen, receipt = self.execute()
-        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual(terminal.turn_id, self.turn.turn_id)
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(len(self.h.requests()), 2)
-        service = AgentSessionService(
-            app_home=self.h.home, plugin_source_roots=self.f.prepared.profile.source_roots
-        )
-        self.addCleanup(service.close)
-        self.assertEqual(
-            service._turn_view(terminal).output_text_blocks,
-            (worker_fixture.FINAL["assistant_text"],),
-        )
-        inspected = _inspect(self.h.home, terminal)
-        self.assertEqual(inspected["classification"], "completed")
-        self.assertEqual(inspected["record"]["move_count"], 3)
-        self.assertEqual(inspected["record"]["known_attempt_count"], 1)
-        self.assertIsNone(
-            self.f.registry.resolve_tool_operation_session(
-                job_id=terminal.job_id, presenter_session_id=self.session.presenter_session_id
-            )
-        )
-        self.assertTrue(self.presenter._closed)
-        self.assertIsNone(self.initialized.custody._prepared)
-        self.assertNotIn(self.session.presenter_session_key, repr(self.h.requests()))
-        self.assertNotIn(self.session.presenter_session_key, repr(self.h.events.list_events()))
-        self.assertEqual(len(self.hosts), 1)
-        self.assertIsNone(self.hosts[0]._original_input)
-        self.assertFalse(self.hosts[0]._callbacks._custody._results)
-        self.assertEqual(receipt.state, "approved")
-
-    def test_web_tool_denial_returns_to_the_model_without_an_mcp_effect(self):
-        terminal, seen, receipt = self.execute(decision="deny")
-        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual(seen, [])
-        self.assertEqual(len(self.h.requests()), 2)
-        self.assertEqual(receipt.state, "denied")
-        inspected = _inspect(self.h.home, terminal)
-        self.assertEqual(inspected["classification"], "completed")
-        self.assertEqual(inspected["record"]["move_count"], 2)
-        self.assertEqual(inspected["record"]["known_unsuccessful_count"], 1)
-        self.assertTrue(inspected["record"]["completed_with_tool_limitations"])
-        self.assertTrue(self.presenter._closed)
-
     def test_uncertain_web_mcp_effect_keeps_the_running_prefix_without_model_continuation(self):
         terminal, seen, _ = self.execute(
             behavior=lambda body, _: reply(body, {"isError": True, "content": []})
@@ -313,33 +261,6 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
                 self.initialized.custody, presenter_ready=lambda **_: None
             )
         self.assertEqual(len(self.h.requests()), 1)
-
-    def test_failed_web_presenter_delivery_retires_the_child_without_launching_work(self):
-        received = []
-
-        def unavailable(*, presenter, session):
-            received.append((presenter, session))
-            raise RuntimeError("fixture_presenter_delivery_unavailable")
-
-        terminal = execute_function_tool_web_turn(
-            self.initialized.custody, presenter_ready=unavailable
-        )
-        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertEqual(len(received), 1)
-        presenter, session = received[0]
-        self.assertTrue(presenter._closed)
-        self.assertIsNone(
-            self.f.registry.resolve_tool_operation_session(
-                job_id=terminal.job_id, presenter_session_id=session.presenter_session_id
-            )
-        )
-        self.assertEqual(self.h.requests(), [])
-        self.assertFalse(self.h.computer_calls.exists())
-        self.assertIsNone(self.initialized.custody._prepared)
-        inspected = _inspect(self.h.home, terminal)
-        self.assertEqual(inspected["record"]["move_count"], 0)
-        self.assertEqual(inspected["record"]["run_state"], "running")
-        self.assertIsNone(terminal.output_message_id)
 
 
 class FunctionToolCoordinatorTests(unittest.TestCase):
@@ -414,33 +335,6 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "^function_tool_coordinator_unavailable$"):
             execute_function_tool_cli_launch(self.initialized.custody)
 
-    def test_denial_returns_to_model_and_closes_without_a_tool_move(self):
-        result, seen = self.execute(decision=False)
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(seen, [])
-        self.assertEqual(len(self.displays), 1)
-        inspection = _inspect(self.f.prepared.profile.home, result)
-        self.assertEqual(inspection["classification"], "completed")
-        self.assertEqual(inspection["record"]["move_count"], 2)
-        self.assertEqual(inspection["record"]["known_attempt_count"], 1)
-        self.assertEqual(inspection["record"]["known_unsuccessful_count"], 1)
-        self.assertTrue(inspection["record"]["completed_with_tool_limitations"])
-
-    def test_invalid_model_result_closes_the_actual_failed_move_without_output(self):
-        self.responses = [worker_fixture.FINAL | {"unexpected": "disposable invalid output"}]
-        result, seen = self.execute(runner=execute_function_tool_cli_turn)
-        self.assertIs(result.state, AgentSessionTurnState.FAILED)
-        self.assertIsNone(result.output_message_id)
-        self.assertEqual(seen, [])
-        self.assertEqual(self.displays, [])
-        inspection = _inspect(self.f.prepared.profile.home, result)
-        self.assertEqual(inspection["classification"], "failed")
-        self.assertEqual(inspection["record"]["move_count"], 1)
-        self.assertEqual(inspection["record"]["run_state"], "failed")
-        self.assertEqual(inspection["record"]["turn_state"], "failed")
-        self.assertEqual(result.move_id, inspection["record"]["moves"]["items"][-1]["move_id"])
-        self.assertEqual(self.hosts[0]._execution_state().execution_phase, "finished")
-
     def test_uncertain_remote_effect_keeps_the_actual_running_prefix_without_retry(self):
         result, seen = self.execute(
             behavior=lambda body, _: reply(body, {"isError": True, "content": []}),
@@ -464,27 +358,6 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             execute_function_tool_cli_launch(self.initialized.custody)
         self.assertEqual(len(seen), 1)
 
-    def test_revoked_leaf_after_consent_retires_launch_without_a_move_or_effect(self):
-        owner = self.f.owner
-        inspection = owner.grants.inspect()
-        leaf = next(value for value in inspection.requirements if value.role == "leaf_effect")
-        owner.grants.revoke(
-            requirement_id=leaf.requirement_id,
-            expected_preset_revision=inspection.preset_revision,
-            expected_grant_revision=leaf.grant_revision,
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
-        result, seen = self.execute()
-        self.assertEqual(result.state, "outcome_unknown")
-        self.assertIsNone(result.response)
-        self.assertEqual(seen, [])
-        self.assertEqual(self.hosts, [])
-        inspection = _inspect(self.f.prepared.profile.home, result)
-        self.assertEqual(inspection["record"]["move_count"], 0)
-        self.assertEqual(owner.harness.requests(), [])
-        self.assertIsNone(self.initialized.custody._prepared)
-
     def _new_service(self):
         return cli_service(self, self.f.prepared.profile.home)
 
@@ -496,121 +369,3 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             response_payload=result.response,
             agent_run_invocation_id=turn.agent_run_invocation_id,
         )
-
-    def test_completed_run_publishes_its_object_backed_answer_and_turn_graph(self):
-        with patch.object(
-            FunctionToolWorkerHostSession, "terminal_cancellation_requested"
-        ) as check:
-            completed, _ = self.execute(runner=execute_function_tool_cli_turn)
-        check.assert_not_called()
-        self.assertIs(completed.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual(completed.revision, 4)
-        self.assertIsNotNone(completed.output_message_id)
-        service = self._new_service()
-        self.assertEqual(
-            service._turn_view(completed).output_text_blocks,
-            (worker_fixture.FINAL["assistant_text"],),
-        )
-        inspection = _inspect(self.f.prepared.profile.home, completed)
-        self.assertEqual(inspection["classification"], "completed")
-        self.assertEqual(inspection["record"]["turn_state"], "completed")
-        self.assertEqual(inspection["record"]["turn_terminal_event_id"], completed.latest_event_id)
-
-    def test_cancellation_after_run_closure_withholds_output_and_preserves_known_run(self):
-        turn = self.initialized.custody._turn
-        result, _ = self.execute()
-        self.assertEqual(result.state, "succeeded")
-        service = self._new_service()
-        cancel_cli_turn(service, turn, self.f.prepared.profile.home)
-        cancelled = self.publish(turn, result)
-        self.assertIs(cancelled.state, AgentSessionTurnState.CANCELLED)
-        self.assertIsNone(cancelled.output_message_id)
-        self.assertEqual(cancelled.revision, 5)
-        inspection = _inspect(self.f.prepared.profile.home, result)
-        self.assertEqual(inspection["classification"], "completed")
-        self.assertEqual(inspection["record"]["turn_state"], "cancelled")
-        self.assertEqual(inspection["record"]["run_state"], "completed")
-        self.assertEqual(inspection["record"]["known_attempt_count"], 1)
-
-    def test_publication_acknowledgement_loss_reads_back_without_republishing(self):
-        complete = AgentSessionService.complete_sequential_turn
-
-        def lost(service, **values):
-            complete(service, **values)
-            raise AgentSessionOutcomeUnknown("disposable publication acknowledgement loss")
-
-        with patch.object(
-            AgentSessionService, "complete_sequential_turn", autospec=True, side_effect=lost
-        ) as publish:
-            terminal, seen = self.execute(runner=execute_function_tool_cli_turn)
-        self.assertEqual(publish.call_count, 1)
-        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual(terminal.revision, 4)
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(len(self.f.owner.harness.requests()), 2)
-
-    def test_missing_run_readback_preserves_binding_without_inventing_a_tail(self):
-        inspect = turn_execution._inspect_bound_run
-        inspected = 0
-
-        def missing_once(home, claimed, **storage):
-            nonlocal inspected
-            inspected += 1
-            return None if inspected == 1 else inspect(home, claimed, **storage)
-
-        with patch.object(turn_execution, "_inspect_bound_run", side_effect=missing_once):
-            terminal, seen = self.execute(
-                behavior=lambda body, _: reply(body, {"isError": True, "content": []}),
-                runner=execute_function_tool_cli_turn,
-            )
-        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertIsNone(terminal.move_id)
-        self.assertEqual(len(seen), 1)
-        inspection = _inspect(self.f.prepared.profile.home, terminal)
-        self.assertEqual(inspection["classification"], "outcome_unknown")
-        self.assertEqual(inspection["record"]["move_count"], 2)
-        self.assertIsNotNone(inspection["record"]["active_move_id"])
-        self.assertIsNotNone(inspection["record"]["quarantined_resource"])
-        self.assertIsNone(terminal.output_message_id)
-
-    def test_terminal_readback_loss_releases_no_answer_or_reexecution(self):
-        turn = self.initialized.custody._turn
-        complete = AgentSessionService.complete_sequential_turn
-        committed = []
-
-        def lost_reply(service, **values):
-            terminal = complete(service, **values)
-            committed.append(terminal.latest_event_id)
-            raise AgentSessionOutcomeUnknown("disposable publication acknowledgement loss")
-
-        with (
-            patch.object(AgentSessionService, "complete_sequential_turn", lost_reply),
-            patch.object(turn_execution, "inspect_function_tool_run", return_value=None),
-            self.assertRaises(AgentSessionOutcomeUnknown),
-        ):
-            self.execute(runner=execute_function_tool_cli_turn)
-        inspection = _inspect(self.f.prepared.profile.home, turn)
-        self.assertEqual(committed, [inspection["record"]["turn_terminal_event_id"]])
-        self.assertEqual(inspection["classification"], "completed")
-        self.assertEqual(inspection["record"]["turn_state"], "completed")
-        self.assertEqual(inspection["record"]["known_attempt_count"], 1)
-        self.assertEqual(len(self.f.owner.harness.requests()), 2)
-        with self.assertRaises(RuntimeError):
-            execute_function_tool_cli_turn(self.initialized.custody)
-
-    def test_publication_failure_keeps_completed_run_known_and_withholds_output(self):
-        with patch.object(
-            AgentSessionService,
-            "complete_sequential_turn",
-            side_effect=AgentSessionUnavailable("disposable pre-publication failure"),
-        ) as publish:
-            terminal, seen = self.execute(runner=execute_function_tool_cli_turn)
-        self.assertEqual(publish.call_count, 1)
-        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertIsNone(terminal.output_message_id)
-        self.assertEqual(len(seen), 1)
-        inspection = _inspect(self.f.prepared.profile.home, terminal)
-        self.assertEqual(inspection["classification"], "completed")
-        self.assertEqual(inspection["record"]["run_state"], "completed")
-        self.assertEqual(inspection["record"]["turn_state"], "outcome_unknown")
-        self.assertEqual(inspection["record"]["known_attempt_count"], 1)

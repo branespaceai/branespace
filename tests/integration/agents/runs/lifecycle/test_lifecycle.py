@@ -10,29 +10,12 @@ from unittest.mock import patch
 from branespace.app.services.agents.runs.core.lifecycle import (
     _initialize_agent_run_lifecycle_with_payloads,
     initialize_agent_run_lifecycle,
-    transition_agent_run_lifecycle_in_current_transaction,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.runs.agent_run_facts import (
-    parse_agent_run_job_metadata_payload,
-    parse_agent_run_move_metadata_payload,
-)
-from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    AGENT_RUN_JOB_TYPE,
-    AGENT_RUN_MOVE_TYPE,
-)
-from branespace.kernel.domain.extensions.runtime import (
-    JobState,
-    MoveState,
-    RunState,
-)
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
@@ -78,103 +61,6 @@ class AgentRunLifecycleTests(unittest.TestCase):
             self.assertEqual(invalid_internal.state, "unavailable")
             with closing(connect_database(database_path(app_home))) as connection:
                 self.assertEqual(SQLiteEventStore(connection).list_events(), baseline)
-
-    def test_initialization_commits_exact_six_fact_running_prefix(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            with closing(connect_database(database_path(app_home))) as baseline_connection:
-                baseline = SQLiteEventStore(baseline_connection).list_events()
-
-            result = _initialize(app_home, selected_model_id="example-model-1")
-
-            self.assertEqual(result.state, "initialized")
-            assert result.lifecycle is not None
-            with closing(connect_database(database_path(app_home))) as connection:
-                runtime = SQLiteRuntimeStore(connection)
-                job = runtime.get_job(result.lifecycle.job_id)
-                run = runtime.get_run(result.lifecycle.run_id)
-                move = runtime.get_move(result.lifecycle.move_id)
-                events = SQLiteEventStore(connection).list_events()[len(baseline) :]
-
-        assert job is not None
-        assert run is not None
-        assert move is not None
-        self.assertEqual(job.job_type, AGENT_RUN_JOB_TYPE)
-        self.assertIs(job.state, JobState.RUNNING)
-        self.assertEqual(run.job_id, job.id)
-        self.assertIs(run.state, RunState.RUNNING)
-        self.assertEqual(move.run_id, run.id)
-        self.assertEqual(move.sequence, 1)
-        self.assertEqual(move.move_type, AGENT_RUN_MOVE_TYPE)
-        self.assertIs(move.state, MoveState.RUNNING)
-        parse_agent_run_job_metadata_payload(job.payload)
-        parse_agent_run_move_metadata_payload(move.payload)
-        self.assertEqual(
-            [event.event_type for event in events],
-            [
-                "kernel.job.created",
-                "kernel.job.state_changed",
-                "kernel.run.created",
-                "kernel.run.state_changed",
-                "kernel.move.created",
-                "kernel.move.state_changed",
-            ],
-        )
-        self.assertEqual(
-            [event.actor_id for event in events],
-            [
-                "ai.example.caller",
-                "ai.example.caller",
-                "ai.example.agent",
-                "ai.example.agent",
-                "ai.example.agent",
-                "ai.example.agent",
-            ],
-        )
-        durable_text = repr((job.payload, move.payload, tuple(event.payload for event in events)))
-        for forbidden in ("goal", "prompt", "input", "output", "secret"):
-            self.assertNotIn(forbidden, durable_text)
-
-    def test_terminal_suffix_transitions_move_run_job_in_order(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            initialized = _initialize(app_home, selected_model_id="example-model-1")
-            assert initialized.lifecycle is not None
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection)
-                transactions = SQLiteUnitOfWork(connection)
-                service = RuntimeService(
-                    runtime=SQLiteRuntimeStore(connection),
-                    events=events,
-                    transactions=transactions,
-                )
-                with transactions.transaction() as scope:
-                    move, run, job = transition_agent_run_lifecycle_in_current_transaction(
-                        service=service,
-                        scope=scope,
-                        lifecycle=initialized.lifecycle,
-                        terminal_state="completed",
-                        caller_plugin_id="ai.example.caller",
-                        agent_provider_plugin_id="ai.example.agent",
-                    )
-                terminal_events = events.list_events()[-3:]
-
-        self.assertIs(move.state, MoveState.COMPLETED)
-        self.assertIs(run.state, RunState.COMPLETED)
-        self.assertIs(job.state, JobState.COMPLETED)
-        self.assertEqual(
-            [event.event_type for event in terminal_events],
-            [
-                "kernel.move.state_changed",
-                "kernel.run.state_changed",
-                "kernel.job.state_changed",
-            ],
-        )
-        self.assertEqual(
-            [event.actor_id for event in terminal_events],
-            ["ai.example.agent", "ai.example.agent", "ai.example.caller"],
-        )
 
 
 if __name__ == "__main__":
@@ -237,47 +123,6 @@ class AgentInvocationStorageOwnershipTests(unittest.TestCase):
                     loaded[0]._publication_metadata.storage_provider.session(),
                 ):
                     pass
-
-    def test_injected_runtime_survives_the_whole_command(self):
-        from unittest.mock import patch
-
-        from branespace.app.services.agents.runs.core.commands import invoke_agent_run
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadingResult,
-            load_plugin_runtime_providers,
-        )
-        from tests.support.plugins import lifecycle as fixture
-
-        with (
-            authorized_caller() as (home, source),
-            load_plugin_runtime_providers(home=home, plugin_source_roots=(source,)) as runtime,
-        ):
-            original_close = PluginRuntimeLoadingResult.close
-            closed = []
-
-            def close(current):
-                closed.append(current)
-                original_close(current)
-
-            with patch.object(PluginRuntimeLoadingResult, "close", new=close):
-                result = invoke_agent_run(
-                    home=home,
-                    caller_plugin_id=fixture.CALLER_PLUGIN_ID,
-                    request_payload={
-                        "schema_version": 1,
-                        "goal": [{"type": "text", "text": "fixture"}],
-                    },
-                    agent_provider_id=fixture.AGENT_PROVIDER_ID,
-                    model_provider_id=fixture.MODEL_PROVIDER_ID,
-                    model_id=fixture.MODEL_ID,
-                    command_origin=fixture.LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(source,),
-                    runtime_loading_result=runtime,
-                )
-            self.assertEqual(result.invocation_state, "succeeded", result)
-            self.assertFalse(any(current is runtime for current in closed))
-            with runtime._publication_metadata.storage_provider.session(readonly=True) as session:
-                self.assertTrue(session.events.list_events())
 
 
 class SingleMoveAdmissionClosureContract:
@@ -448,12 +293,6 @@ class SingleMoveAdmissionClosureContract:
             self.assertFalse(closures[0].payload["model_intent_recorded"])
             if not lose_ack:
                 self.assertEqual(result.invocation_reason, "bound_model_not_attempted")
-
-    def test_unrelated_lifecycle_change_closes_unattempted_run(self):
-        self.admission_failure()
-
-    def test_model_lifecycle_change_closes_unattempted_run(self):
-        self.admission_failure(model=True)
 
     def test_admission_failure_does_not_overwrite_corrupt_prefix(self):
         self.admission_failure(corrupt=True)

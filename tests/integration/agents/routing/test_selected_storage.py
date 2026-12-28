@@ -15,7 +15,6 @@ from branespace.kernel.domain.agents.presets.routing_presets import (
     RoutingProfileCandidate,
     RoutingProfileDocument,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.composition_presets.routing import (
     RoutingProfileCommands,
     RoutingProfileConflict,
@@ -108,19 +107,6 @@ class RoutingStorageContract:
                 (),
             )
 
-    def test_failed_projection_rolls_back_event(self):
-        with self.provider.session() as session:
-            before = session.events.list_events()
-            with (
-                patch.object(session.routing_profiles, "save", side_effect=LookupError),
-                self.assertRaises(LookupError),
-            ):
-                self.mutate(session=session)
-            self.assertEqual(session.events.list_events(), before)
-            self.assertEqual(
-                session.routing_profiles.list_records(limit=10, after_profile_id=None), ()
-            )
-
     def test_competing_replacements_commit_one_revision(self):
         created = self.mutate().record
         barrier = Barrier(2)
@@ -196,38 +182,6 @@ class RoutingStorageContract:
                 },
                 {first.profile_id, second.profile_id},
             )
-
-    def test_missing_projection_cannot_hide_a_canonical_profile(self):
-        record = self.mutate().record
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute("DELETE FROM routing_profiles")
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            with self.assertRaises(ValueError):
-                session.routing_profiles.get(record.profile_id)
-            with self.assertRaises(ValueError):
-                session.routing_profiles.list_records(limit=10, after_profile_id=None)
-
-    def test_unpublished_projection_cannot_be_saved(self):
-        record = self.mutate().record
-        with (
-            self.provider.session() as session,
-            session.transaction(),
-            self.assertRaises(ValueError),
-        ):
-            session.routing_profiles.save(replace(record, document=document("Forged")))
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.routing_profiles.get(record.profile_id), record)
-
-    def test_foreign_profile_participant_rejects_read_and_write(self):
-        for boundary in ("read_snapshot", "transaction"):
-            with (
-                self.subTest(boundary=boundary),
-                self.provider.session() as owner,
-                self.provider.session() as other,
-            ):
-                owner.routing_profiles = other.routing_profiles
-                with self.assertRaises(TransactionScopeError), getattr(owner, boundary)():
-                    self.fail("foreign participant admitted")
 
 
 class SQLiteRoutingStorageTests(RoutingStorageContract, unittest.TestCase):

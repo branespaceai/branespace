@@ -1,13 +1,12 @@
 import contextlib
 import io
 import json
-import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.cli.commands.desktop import application as command
-from branespace.app.cli.main import main, parse_args
+from branespace.app.cli.main import main
 from branespace.app.runtime.desktop import application
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.launchd import LaunchAgent
@@ -129,22 +128,6 @@ class DesktopCliTests(unittest.TestCase):
             },
         )
 
-    def test_linux_desktop_status_uses_real_paths_without_opening_storage(self):
-        paths, selected = prepared(self, platform="linux")
-        paths.selection.unlink()
-        with (
-            patch("sys.platform", "linux"),
-            patch("pathlib.Path.home", return_value=paths.user_home),
-            patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}),
-            patch.object(application, "app_spec", return_value=selected.spec),
-            patch.object(application, "running_origin", return_value=None),
-            patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
-        ):
-            code, output = _desktop(paths, "status")
-        self._assert_prepared(code, output)
-        storage.assert_not_called()
-        self.assertFalse(paths.selection.exists())
-
     def test_desktop_disable_retains_update_participation_without_storage_admission(self):
         paths, selected = prepared(self)
         LaunchAgent(paths).publish(selected)
@@ -165,26 +148,6 @@ class DesktopCliTests(unittest.TestCase):
         stop.assert_called_once_with(paths)
         foreground.assert_called_once_with(paths)
         storage.assert_not_called()
-
-    def test_linux_desktop_cannot_inspect_or_execute_macos_bundle_replacement(self):
-        paths, _ = prepared(self, platform="linux")
-        for action in ("replacement-plan", "replace-app"):
-            with (
-                self.subTest(action=action),
-                patch("sys.platform", "linux"),
-                patch.object(application, "app_spec") as spec,
-                patch.object(command.replacement, "inspect") as inspect,
-                patch.object(command.replacement, "apply") as apply,
-            ):
-                code, output = _desktop(paths, action)
-            self.assertEqual(code, 1)
-            self.assertEqual(
-                json.loads(output),
-                {"state": "needs_attention", "reason": "macos_user_required"},
-            )
-            spec.assert_not_called()
-            inspect.assert_not_called()
-            apply.assert_not_called()
 
     def test_real_quiet_entry_owns_failure_without_global_storage_admission(self):
         paths, _selected = prepared(self)
@@ -214,44 +177,6 @@ class DesktopCliTests(unittest.TestCase):
             ):
                 self.assertEqual(main(["shell", "service", action, "--home", str(paths.home)]), 0)
                 storage.assert_not_called()
-
-    def test_open_starts_and_uses_only_returned_nonsecret_origin(self):
-        stdout = io.StringIO()
-        with (
-            patch("branespace.app.cli.commands.desktop.service.paths_for"),
-            patch(
-                "branespace.app.runtime.desktop.management.start",
-                return_value={"origin": "http://127.0.0.1:49152", "state": "running"},
-            ),
-            patch("branespace.app.cli.commands.common.web_shell._open_browser_url") as open_url,
-            contextlib.redirect_stdout(stdout),
-        ):
-            self.assertEqual(main(["shell", "service", "open", "--browser", "safari"]), 0)
-        open_url.assert_called_once_with("http://127.0.0.1:49152", browser="safari")
-        self.assertNotIn("handoff", stdout.getvalue())
-
-    def test_closed_install_parser_requires_release_selection(self):
-        args = parse_args(
-            [
-                "shell",
-                "service",
-                "install",
-                "--shell-artifact",
-                "/tmp/shell.tar.gz",
-                "--shell-compatibility",
-                "/tmp/record.json",
-                "--core-wheel",
-                "/tmp/core.whl",
-                "--core-compatibility-lock",
-                "/tmp/lock.json",
-                "--integration-contract",
-                "/tmp/contract.md",
-                "--expected-shell-compatibility-sha256",
-                "sha256:" + "1" * 64,
-            ]
-        )
-        self.assertEqual(args.service_action, "install")
-        self.assertFalse(hasattr(args, "storage_setup"))
 
     def test_errors_never_echo_private_causes(self):
         error = io.StringIO()

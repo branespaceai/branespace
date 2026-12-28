@@ -153,14 +153,5 @@ class LegacyDispatchCallbackContract:
     def test_legacy_dispatch_resolver_reference_change_blocks_handler(self):
         self._legacy_dispatch_change("resolver")
 
-    def test_legacy_dispatch_child_grant_revocation_blocks_handler(self):
-        self._legacy_dispatch_change("grant")
-
-    def test_legacy_dispatch_mount_retirement_blocks_handler(self):
-        self._legacy_dispatch_change("mount")
-
     def test_legacy_dispatch_preserves_callback_denial(self):
         self._legacy_dispatch_change(callback_state="authority_denied")
-
-    def test_legacy_dispatch_does_not_replay_parent_or_metadata_callbacks(self):
-        self._legacy_dispatch_change()

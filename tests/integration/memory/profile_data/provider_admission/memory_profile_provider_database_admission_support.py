@@ -36,10 +36,6 @@ def _read_recall_items(database):
     return tuple(candidate.item.memory_id for candidate in database.read_page())
 
 
-class _FatalProbe(BaseException):
-    pass
-
-
 class MemoryProfileProviderDatabaseAdmissionSupport:
     def _assert_provider_unavailable(self, work: object) -> None:
         with self.assertRaises(MemoryCorpusUnavailable) as raised:
@@ -110,30 +106,6 @@ def _activate_recall_database(custody, recall, admitted_lane, admission):
         admitted_lane=admitted_lane,
         admission=admission,
     )
-
-
-def _activate_recall_database_with_terminal_claim(joined: object):
-    recall, observe, custody, admitted_lane = _claim_one_recall_lane(joined)
-    admission = _prepare_recall_database(custody, recall, admitted_lane)
-    terminal_claim = (
-        custody._activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
-            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-            prepared_owner=recall,
-            corpus_binding=_recall_corpus_binding(admitted_lane),
-            admitted_lane=admitted_lane,
-            admission=admission,
-        )
-    )
-    rows = custody._with_profile_provider_database_transaction_for_claimed_effect(
-        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-        prepared_owner=recall,
-        admitted_lane=admitted_lane,
-        admission=admission,
-        work=_read_recall_items,
-    )
-    if rows != ():
-        raise AssertionError("unexpected Recall provider-database rows")
-    return recall, observe, custody, admitted_lane, admission, terminal_claim
 
 
 def _exercise_recall_database_lane(

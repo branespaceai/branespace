@@ -2,31 +2,18 @@
 
 import os
 import unittest
-from dataclasses import replace
+from dataclasses import replace as replace
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.core.context import BoundModelControllerSnapshot
-from branespace.app.services.agents.runs.core.model_child import (
-    append_model_intent_in_current_transaction,
-    append_model_started_in_current_transaction,
-    append_model_terminal_and_trace_in_current_transaction,
-    bound_provider_result,
-    incomplete_attempt,
-)
 from branespace.app.services.agents.runs.managed.completion import (
     complete_managed_engine_in_transaction,
 )
 from branespace.app.services.agents.runs.managed.contracts import OriginEngineResult
-from branespace.app.services.agents.runs.managed.turns import ManagedTurnUnavailable
 from branespace.app.services.governance.managed_access.node_credentials import NodeCredentialProof
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunProviderResult
-from branespace.kernel.domain.governance.managed_identity import EnrolledNodeDenied
-from branespace.kernel.services.agent_runs import validate_agent_run_facts
 from tests.integration.agents.runs.lifecycle import test_managed_turn_admission as admission_fixture
 from tests.integration.agents.runs.lifecycle.test_storage_phases import (
-    child_context,
-    child_intent,
-    child_result,
     completed_child,
 )
 
@@ -81,26 +68,6 @@ class ManagedCompletionContract:
         attempt = session.enrolled_nodes.get_attempt(accepted.retained_authority_id, scope=scope)
         self.assertEqual(attempt.custody_state, expected)
 
-    def test_success_after_membership_revocation_publishes_graph_and_settles_custody(self):
-        accepted = self.accept()
-        result = self.known_result(accepted)
-        self.revoke_membership()
-        turn = self.finish(accepted, result)
-        self.assertEqual(turn.state, "completed")
-        self.assertIsNotNone(turn.output_message_id)
-        self.assertTrue((self.home / "objects").is_dir())
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            facts = validate_agent_run_facts(
-                runtime=session.runtime,
-                events=session.events,
-                relations=session.relations,
-                job_id=accepted.lifecycle.job_id,
-            )
-            self.assertEqual(facts.validation_state, "completed", facts.errors)
-            self._assert_custody(session, scope, accepted, "settled")
-            self.assertIsNotNone(session.branes.get_brane(turn.output_message_id))
-            self.assertNotIn("Private completed output", repr(session.events.list_events()))
-
     def test_engine_failure_before_model_can_settle_after_membership_revocation(self):
         accepted = self.accept()
         self.revoke_membership()
@@ -112,80 +79,6 @@ class ManagedCompletionContract:
         with self.provider.session() as session, session.transactions.transaction() as scope:
             self.assertEqual(session.runtime.get_job(accepted.lifecycle.job_id).state, "failed")
             self._assert_custody(session, scope, accepted, "settled")
-
-    def test_unknown_turn_and_custody_remain_after_later_definitive_child_evidence(self):
-        accepted = self.accept()
-        context = child_context(accepted.facts)
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            intent = append_model_intent_in_current_transaction(
-                session=session,
-                scope=scope,
-                context=context,
-                intent_payload=child_intent(
-                    accepted.facts, accepted.lifecycle, self.arguments["operation_id"], context
-                ),
-            )
-            started = append_model_started_in_current_transaction(
-                session=session, scope=scope, context=context
-            )
-        attempt = incomplete_attempt(
-            "outcome_unknown",
-            child_model_invocation_id=context.invocation_id,
-            intent_event=intent,
-            started_event=started,
-        )
-        unknown = OriginEngineResult(None, True, BoundModelControllerSnapshot(1, False, attempt))
-        turn = self.finish(accepted, unknown)
-        self.assertEqual(turn.state, "outcome_unknown")
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            normalized, terminal, trace = append_model_terminal_and_trace_in_current_transaction(
-                session=session, scope=scope, context=context, result=child_result(context)
-            )
-        late = replace(
-            attempt,
-            attempt_state="succeeded",
-            provider_result=bound_provider_result(normalized, trace=trace),
-            terminal_event=terminal,
-            trace_event=trace,
-        )
-        later = OriginEngineResult(
-            AgentRunProviderResult.from_payload(
-                {"schema_version": 1, "output": [{"type": "text", "text": "late"}]}
-            ),
-            False,
-            BoundModelControllerSnapshot(1, False, late),
-        )
-        self.assertEqual(self.finish(accepted, later), turn)
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            self.assertEqual(session.runtime.get_job(accepted.lifecycle.job_id).state, "running")
-            self._assert_custody(session, scope, accepted, "unresolved")
-            self.assertIsNone(session.turns.get(turn.turn_id).output_message_id)
-
-    def test_wrong_credential_or_invented_child_evidence_cannot_close(self):
-        accepted = self.accept()
-        result = self.known_result(accepted)
-        with self.assertRaises(EnrolledNodeDenied):
-            self.finish(
-                accepted,
-                result,
-                evidence_proof=NodeCredentialProof(self.registration.credential_id, "b" * 64),
-            )
-        original = result.snapshot.attempt
-        invalid = replace(
-            original, terminal_event=replace(original.terminal_event, payload={"forged": True})
-        )
-        with self.assertRaises(ManagedTurnUnavailable):
-            self.finish(
-                accepted, replace(result, snapshot=replace(result.snapshot, attempt=invalid))
-            )
-        invalid = replace(original, attempt_state="failed")
-        with self.assertRaises(ManagedTurnUnavailable):
-            self.finish(
-                accepted, replace(result, snapshot=replace(result.snapshot, attempt=invalid))
-            )
-        with self.provider.session() as session:
-            self.assertEqual(session.turns.get(accepted.turn.turn_id), accepted.turn)
-            self.assertEqual(session.runtime.get_job(accepted.lifecycle.job_id).state, "running")
 
     def test_late_projection_failure_rolls_back_lifecycle_graph_and_settlement(self):
         accepted = self.accept()

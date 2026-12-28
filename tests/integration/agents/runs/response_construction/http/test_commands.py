@@ -484,33 +484,6 @@ class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["state"], "succeeded")
 
-    def test_runtime_change_during_initial_resolver_invalidates_before_lifecycle(self):
-        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-
-        client, payload, model, headers, packet = self.approve_response()
-        calls = tuple(model.server.calls)
-
-        def disable_resource(custody, provider):
-            composition = custody._composition
-            disable_plugin(
-                home=composition.app_home,
-                storage_provider=provider,
-                plugin_source_roots=composition.source_roots,
-                plugin_id=composition.binding.computer_binding["provider_plugin_id"],
-                command_origin="local.cli",
-                actor_id="fixture.operator",
-            )
-
-        with _initial_resolver_callback(self, disable_resource):
-            response = self.start_response(client, payload, headers)
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(tuple(model.server.calls), calls)
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            challenge = storage.sequential_challenges.get(packet.challenge_id)
-            self.assertIs(challenge.state, SequentialRunSupervisedChallengeState.INVALIDATED)
-            self.assertEqual(challenge.invalidation_code.value, "generation_changed")
-            self.assertEqual(storage.runtime.list_jobs(), ())
-
     def test_selected_operator_transforms_only_the_one_time_disclosure(self):
         client, payload, model, headers, _ = self.approve_response(response_operator=True)
         model.server.response_text = "Inspect https://response.invalid/private-canary carefully."

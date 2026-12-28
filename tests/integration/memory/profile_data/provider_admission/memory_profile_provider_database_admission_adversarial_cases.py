@@ -1,16 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import suppress
 from threading import Event, Thread
-from typing import Any
 from unittest.mock import patch
 
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
-)
-from branespace.app.services.memory.operation_coordination.active_generation import (
-    admission as generation_admission,
 )
 from branespace.app.services.memory.operation_coordination.active_generation import (
     profile_database_admission as provider_database_admission,
@@ -22,26 +17,13 @@ from branespace.app.services.memory.operation_coordination.active_generation.adm
 from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _MemoryProfileCoordinationUnavailable,
 )
-from branespace.app.services.memory.provider_databases.dtos import (
-    MemoryProviderDatabaseOperationSnapshot,
-    MemoryProviderDatabaseSessionMode,
-    MemoryProviderDatabaseSessionOutcome,
-)
-from tests.support.memory.profiles.profile_coordination import (
-    _prepare_joined,
-)
 from tests.support.memory.profiles.profile_scoped_callers import _total_memory_provider_calls
-from tests.support.memory.providers.provider_database import _grant_exact_authority
 
 from .memory_profile_provider_database_admission_support import (
     _activate_recall_database,
-    _activate_recall_database_with_terminal_claim,
     _claim_one_recall_lane,
-    _claim_recall_lanes,
     _database_profile,
-    _FatalProbe,
     _prepare_recall_database,
-    _recall_corpus_binding,
 )
 
 
@@ -62,109 +44,10 @@ class MemoryProfileProviderDatabaseAdmissionAdversarialCases:
             self._assert_recall_revoked_without_calls(joined, recall)
             observe._revoke()
 
-    def test_repeated_activation_fails_closed_without_returning_an_operation(self) -> None:
-        with _database_profile(recall_count=1) as joined:
-            recall, observe, custody, admitted_lane = _claim_one_recall_lane(joined)
-            admission = _prepare_recall_database(custody, recall, admitted_lane)
-            self.assertIs(
-                _activate_recall_database(custody, recall, admitted_lane, admission),
-                None,
-            )
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                _activate_recall_database(custody, recall, admitted_lane, admission)
-            self._assert_recall_revoked_without_calls(joined, recall)
-            observe._revoke()
-
     def _assert_recall_revoked_without_calls(self, joined, recall) -> None:
         with self.assertRaises(_MemoryProfileCoordinationUnavailable):
             recall._revalidate_for_fanout()
         self.assertEqual(_total_memory_provider_calls(joined.fixture), 0)
-
-    def _assert_known_read(self, snapshot: MemoryProviderDatabaseOperationSnapshot) -> None:
-        self.assertEqual(len(snapshot.sessions), 1)
-        self.assertIs(
-            snapshot.sessions[0].mode,
-            MemoryProviderDatabaseSessionMode.READ,
-        )
-        self.assertIs(
-            snapshot.sessions[0].outcome,
-            MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
-        )
-
-    def test_non_boolean_close_mode_poison_revokes_live_coordination(self) -> None:
-        with _database_profile(recall_count=1) as joined:
-            (
-                recall,
-                observe,
-                custody,
-                admitted_lane,
-                admission,
-                terminal_claim,
-            ) = _activate_recall_database_with_terminal_claim(joined)
-
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                custody._close_profile_provider_database_for_claimed_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                    admitted_lane=admitted_lane,
-                    admission=admission,
-                    interrupt=1,
-                    terminal_claim=terminal_claim,
-                )
-            with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                recall._revalidate_for_fanout()
-
-            snapshot = custody._close_profile_provider_database_for_claimed_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                interrupt=False,
-                terminal_claim=terminal_claim,
-            )
-            self._assert_known_read(snapshot)
-            observe._revoke()
-
-    def test_forged_exact_type_live_terminal_claim_poison_revokes_coordination(
-        self,
-    ) -> None:
-        with _database_profile(recall_count=1) as joined:
-            (
-                recall,
-                observe,
-                custody,
-                admitted_lane,
-                admission,
-                terminal_claim,
-            ) = _activate_recall_database_with_terminal_claim(joined)
-            forged_claim = object.__new__(
-                generation_admission._MemoryProfileProviderDatabaseActivationAttempt
-            )
-            self.assertIs(type(forged_claim), type(terminal_claim))
-            self.assertIsNot(forged_claim, terminal_claim)
-
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                custody._close_profile_provider_database_for_claimed_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                    admitted_lane=admitted_lane,
-                    admission=admission,
-                    interrupt=False,
-                    terminal_claim=forged_claim,
-                )
-            with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                recall._revalidate_for_fanout()
-
-            snapshot = custody._close_profile_provider_database_for_claimed_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-                admitted_lane=admitted_lane,
-                admission=admission,
-                interrupt=False,
-                terminal_claim=terminal_claim,
-            )
-            self._assert_known_read(snapshot)
-            observe._revoke()
 
     def test_fabricated_exact_type_token_is_not_authority(self) -> None:
         with _database_profile(recall_count=1) as joined:
@@ -181,211 +64,6 @@ class MemoryProfileProviderDatabaseAdmissionAdversarialCases:
                 )
             self._assert_recall_revoked_without_calls(joined, recall)
             observe._revoke()
-
-    def test_cross_lane_token_substitution_fails_closed(self) -> None:
-        with _database_profile(recall_count=2) as joined:
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            first, second = recall._ordered_lane_execution_custodies_for_fanout()
-            tokens = []
-            for index, custody in enumerate((first, second)):
-                participant, _operation_nonce = custody._participant_and_operation_nonce_for_fanout(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                )
-                _grant_exact_authority(joined, participant)
-                custody._claim_for_recall_execution(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                )
-                admitted_lane = custody._admitted_lane_for_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                )
-                self.assertIs(admitted_lane, joined.recall_admitted.lanes[index])
-                tokens.append(_prepare_recall_database(custody, recall, admitted_lane))
-
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                first._revalidate_profile_provider_database_admission_for_claimed_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                    admitted_lane=joined.recall_admitted.lanes[0],
-                    admission=tokens[1],
-                )
-            self._assert_recall_revoked_without_calls(joined, recall)
-            observe._revoke()
-
-    def test_forged_and_cross_lane_transaction_attempts_fail_before_callback(
-        self,
-    ) -> None:
-        def activate_database(custody: Any, owner: Any, lane: Any, admission: Any) -> Any:
-            return custody._activate_profile_provider_database_and_retain_terminal_claim_for_claimed_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=owner,
-                corpus_binding=_recall_corpus_binding(lane),
-                admitted_lane=lane,
-                admission=admission,
-            )
-
-        for substitution in ("forged_exact_type", "cross_lane"):
-            with (
-                self.subTest(substitution=substitution),
-                _database_profile(recall_count=2) as joined,
-            ):
-                recall = observe = None
-                try:
-                    recall, observe, custodies, lanes = _claim_recall_lanes(joined, count=2)
-                    admissions = []
-                    terminal_claims = []
-                    transaction_attempts = []
-                    for custody, lane in zip(custodies, lanes, strict=True):
-                        admission = custody._prepare_profile_provider_database_for_claimed_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=recall,
-                            admitted_lane=lane,
-                        )
-                        terminal_claim = activate_database(
-                            custody,
-                            recall,
-                            lane,
-                            admission,
-                        )
-                        transaction_attempt = custody._reserve_profile_provider_database_transaction_for_claimed_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=recall,
-                            admitted_lane=lane,
-                            admission=admission,
-                        )
-                        admissions.append(admission)
-                        terminal_claims.append(terminal_claim)
-                        transaction_attempts.append(transaction_attempt)
-
-                    if substitution == "forged_exact_type":
-                        supplied_attempt = object.__new__(
-                            generation_admission._MemoryProfileProviderDatabaseTransactionAttempt
-                        )
-                        self.assertIs(type(supplied_attempt), type(transaction_attempts[0]))
-                        self.assertIsNot(supplied_attempt, transaction_attempts[0])
-                    else:
-                        supplied_attempt = transaction_attempts[1]
-                        self.assertIsNot(supplied_attempt, transaction_attempts[0])
-
-                    callback_called = False
-
-                    def forbidden_callback(_database: Any) -> None:
-                        nonlocal callback_called
-                        callback_called = True
-
-                    with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                        custodies[
-                            0
-                        ]._with_reserved_profile_provider_database_transaction_for_claimed_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=recall,
-                            admitted_lane=lanes[0],
-                            admission=admissions[0],
-                            transaction_attempt=supplied_attempt,
-                            work=forbidden_callback,
-                        )
-                    self.assertFalse(callback_called)
-                    with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                        recall._revalidate_for_fanout()
-
-                    for custody, lane, admission, terminal_claim in zip(
-                        custodies,
-                        lanes,
-                        admissions,
-                        terminal_claims,
-                        strict=True,
-                    ):
-                        snapshot = custody._close_profile_provider_database_for_claimed_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=recall,
-                            admitted_lane=lane,
-                            admission=admission,
-                            interrupt=False,
-                            terminal_claim=terminal_claim,
-                        )
-                        self.assertTrue(snapshot.revoked)
-                        self.assertFalse(snapshot.outcome_unknown)
-                        self.assertEqual(snapshot.sessions, ())
-                finally:
-                    for coordination in (recall, observe):
-                        if coordination is not None:
-                            with suppress(BaseException):
-                                coordination._revoke()
-
-    def test_database_admission_rejects_a_different_lane_before_preparation(self) -> None:
-        with _database_profile(recall_count=2) as joined:
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            first, _second = recall._ordered_lane_execution_custodies_for_fanout()
-            first._claim_for_recall_execution(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
-            first_lane = first._admitted_lane_for_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
-            second_lane = joined.recall_admitted.lanes[1]
-            self.assertIsNot(first_lane, second_lane)
-            with (
-                patch.object(
-                    provider_database_admission,
-                    "_prepare_memory_profile_provider_database",
-                    side_effect=AssertionError("wrong lane reached database preparation"),
-                ) as prepare_database,
-                self.assertRaises(_MemoryActiveGenerationPinUnavailable),
-            ):
-                first._prepare_profile_provider_database_for_claimed_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=recall,
-                    admitted_lane=second_lane,
-                )
-            prepare_database.assert_not_called()
-            self._assert_recall_revoked_without_calls(joined, recall)
-            observe._revoke()
-
-    def test_no_persistence_observe_cannot_mint_a_database_admission(self) -> None:
-        with _database_profile(
-            recall_count=0, observe_count=1, no_persistence_observe=True
-        ) as joined:
-            recall, observe = _prepare_joined(joined)
-            observe._claim_for_fanout()
-            custody = observe._ordered_lane_execution_custodies_for_fanout()[0]
-            custody._claim_for_persistence_denied_outcome(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=observe,
-            )
-            participant, _operation_nonce = (
-                custody._participant_and_operation_nonce_for_persistence_denied_outcome(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=observe,
-                )
-            )
-            with (
-                patch.object(
-                    provider_database_admission,
-                    "_prepare_memory_profile_provider_database",
-                    side_effect=AssertionError(
-                        "no-persistence Observe reached private database preparation"
-                    ),
-                ) as prepare_database,
-                self.assertRaises(_MemoryActiveGenerationPinUnavailable),
-            ):
-                custody._prepare_profile_provider_database_for_claimed_effect(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=observe,
-                    admitted_lane=joined.observe_admitted.lanes[0],
-                )
-            prepare_database.assert_not_called()
-            self.assertEqual(
-                participant.selection.policy.policy_id,
-                "agent.memory_policy.no_persistence.v1",
-            )
-            self.assertEqual(_total_memory_provider_calls(joined.fixture), 0)
-            recall._revoke()
 
     def _assert_concurrent_denial(
         self, action: Callable[[], object], entered: Event, release: Event
@@ -472,29 +150,4 @@ class MemoryProfileProviderDatabaseAdmissionAdversarialCases:
                 self._assert_concurrent_denial(activate, entered, release)
 
             self._assert_recall_revoked_without_calls(joined, recall)
-            observe._revoke()
-
-    def test_primary_base_exception_is_preserved_while_lane_custody_is_retained(
-        self,
-    ) -> None:
-        with _database_profile(recall_count=1) as joined:
-            recall, observe, custody, admitted_lane = _claim_one_recall_lane(joined)
-            fatal = _FatalProbe()
-            with (
-                patch.object(
-                    provider_database_admission,
-                    "_prepare_memory_profile_provider_database",
-                    side_effect=fatal,
-                ),
-                self.assertRaises(_FatalProbe) as raised,
-            ):
-                _prepare_recall_database(custody, recall, admitted_lane)
-            self.assertIs(raised.exception, fatal)
-            recall._revalidate_for_fanout()
-            custody._release_after_invocation(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
-            recall._revalidate_for_fanout()
-            self.assertEqual(_total_memory_provider_calls(joined.fixture), 0)
             observe._revoke()

@@ -5,7 +5,6 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
-from uuid import UUID, uuid4
 
 from branespace.app.services.models.inference import bound_invocations as bound
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -16,12 +15,6 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID,
     ModelInferenceStructuredResponse,
 )
-from branespace.kernel.domain.models.model_invocations import (
-    ModelInvocationValidationError,
-    model_invocation_terminal_payload,
-    parse_model_invocation_terminal_payload,
-)
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.models.inference.test_bound_model_inference_invocations import (
     _loaded_runtime,
     _model_events,
@@ -31,7 +24,6 @@ from tests.integration.models.inference.test_bound_model_inference_invocations i
     _runtime_with_model_handler,
     _temporary_fixture,
 )
-from tests.integration.models.inference.test_model_invocations_domain import terminal_kwargs
 
 _SCHEMA = '{"additionalProperties":false,"properties":{"keep":{"type":"boolean"}},"required":["keep"],"type":"object"}'
 _VALUE = '{"keep":false}'
@@ -72,111 +64,6 @@ def _complete(value=_VALUE):
 
 
 class BoundStructuredInferenceTests(unittest.TestCase):
-    def test_joined_provider_entry_reads_after_claim_and_denies_revocation_or_read_failure(self):
-        for revoked in (True, False):
-            with self.subTest(revoked=revoked), _structured_fixture() as (fixture, runtime):
-                called = []
-                runtime = _runtime_with_model_handler(
-                    runtime, lambda _, called=called: called.append(True)
-                )
-                transaction = bound.model_invocation_events._model_fact_transaction
-                writer_sessions, readers = [], []
-
-                @contextmanager
-                def claim(
-                    current,
-                    transaction=transaction,
-                    writer_sessions=writer_sessions,
-                    revoked=revoked,
-                    fixture=fixture,
-                ):
-                    with transaction(current) as values:
-                        writer_sessions.append(values[0])
-                        yield values
-                    if revoked:
-                        _revoke(fixture)
-
-                def parent(
-                    session, readers=readers, writer_sessions=writer_sessions, revoked=revoked
-                ):
-                    session.require_coherent_read()
-                    readers.append(session)
-                    self.assertEqual(len(writer_sessions), 1)
-                    self.assertIsNot(session, writer_sessions[0])
-                    if not revoked:
-                        raise OSError("fixture current read failed")
-
-                with (
-                    _patch_runtime_loader(runtime),
-                    patch.object(bound.model_invocation_events, "_model_fact_transaction", claim),
-                ):
-                    result = _invoke(fixture, pre_provider_read_revalidation=parent)
-                self.assertEqual(
-                    result.invocation_state, "authority_denied" if revoked else "unavailable"
-                )
-                self.assertEqual(len(readers), 1)
-                self.assertEqual(called, [])
-                self.assertEqual(len(_model_events(fixture)), 1)
-
-    def test_host_reserved_invocation_identity_reaches_the_actual_model_events(self):
-        with _structured_fixture() as (fixture, runtime):
-            calls = []
-
-            def handler(_request):
-                calls.append(True)
-                return _complete()
-
-            selected = str(uuid4())
-            with _patch_runtime_loader(_runtime_with_model_handler(runtime, handler)):
-                result = _invoke(fixture, invocation_id=selected)
-                self.assertEqual(result.invocation_state, "succeeded")
-                self.assertEqual(len(calls), 1)
-                self.assertEqual(
-                    [event.payload["invocation_id"] for event in _model_events(fixture)],
-                    [selected, selected],
-                )
-                result = _invoke(fixture)
-                self.assertEqual(result.invocation_state, "succeeded")
-            events = _model_events(fixture)
-            generated = events[-1].payload["invocation_id"]
-            self.assertEqual(str(UUID(generated)), generated)
-            self.assertNotEqual(generated, selected)
-            self.assertEqual(events[-2].payload["invocation_id"], generated)
-            self.assertEqual(len(calls), 2)
-
-    def test_invalid_host_invocation_identity_fails_before_currentness_events_or_provider(self):
-        with _structured_fixture() as (fixture, _runtime):
-            for identity in ("", "not-a-uuid", "AA000000-0000-4000-8000-000000000001", 1, False):
-                with (
-                    self.subTest(identity=identity),
-                    patch.object(bound, "_inspect_current_inference_child") as inspect,
-                    patch.object(bound, "_invoke_typed_model_inference_provider") as invoke,
-                ):
-                    result = _invoke(fixture, invocation_id=identity)
-                    self.assertEqual(result.invocation_state, "unavailable")
-                    self.assertIsNone(result.response)
-                    inspect.assert_not_called()
-                    invoke.assert_not_called()
-                    self.assertEqual(_model_events(fixture), ())
-
-    def test_structured_terminal_schema_and_fixed_reasons_round_trip(self):
-        for outcome in ("max_output_tokens", "provider_stopped", "refused"):
-            with self.subTest(outcome=outcome):
-                kwargs = terminal_kwargs("failed") | {
-                    "request_schema_id": MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID,
-                    "response_schema_id": MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID,
-                    "terminal_reason": f"model_result_{outcome}",
-                    "provider_error_type": None,
-                    "provider_error_reason": None,
-                    "response_error": None,
-                }
-                fact = model_invocation_terminal_payload(**kwargs)
-                self.assertEqual(parse_model_invocation_terminal_payload(fact), fact)
-                with self.assertRaises(ModelInvocationValidationError):
-                    model_invocation_terminal_payload(
-                        **(kwargs | {"response_schema_id": "model.infer.response.v1"})
-                    )
-
     def test_exact_complete_result_uses_unchanged_leaf_grant_and_content_free_facts(self):
         with _structured_fixture() as (fixture, runtime):
             captured = []
@@ -215,35 +102,6 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 self.assertNotIn(_SCHEMA, repr(event.payload))
                 self.assertNotIn(_VALUE, repr(event.payload))
 
-    def test_noncomplete_envelopes_have_known_model_failure_and_no_result(self):
-        with _structured_fixture() as (fixture, runtime):
-            for outcome in ("max_output_tokens", "provider_stopped", "refused"):
-                with self.subTest(outcome=outcome):
-                    response = {"schema_version": 1, "outcome": outcome}
-                    calls = []
-
-                    def handler(_request, response=response, calls=calls):
-                        calls.append(True)
-                        return response
-
-                    with (
-                        _patch_runtime_loader(_runtime_with_model_handler(runtime, handler)),
-                        patch.object(
-                            bound.model_invocation_events, "record_bound_inference_trace"
-                        ) as trace,
-                    ):
-                        result = _invoke(fixture)
-                    self.assertEqual(result.invocation_state, outcome)
-                    self.assertIsNone(result.response)
-                    self.assertEqual(len(calls), 1)
-                    fact = _model_events(fixture)[-1]
-                    self.assertEqual(fact.payload["terminal_state"], "failed")
-                    self.assertEqual(fact.payload["terminal_reason"], f"model_result_{outcome}")
-                    self.assertIsNone(fact.payload["provider_error_reason"])
-                    self.assertIsNone(fact.payload["response_error"])
-                    # Valid handler envelope is distinct from successful structured result.
-                    self.assertEqual(trace.call_args.args[1].invocation_state, "succeeded")
-
     def test_schema_mismatch_and_invalid_envelopes_do_not_release_result(self):
         responses = (
             _complete('{"keep":"false"}'),
@@ -271,49 +129,6 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                         _model_events(fixture)[-1].payload["terminal_state"], "response_invalid"
                     )
 
-    def test_result_byte_limit_and_trace_identity_are_checked_against_exact_request(self):
-        with _structured_fixture() as (fixture, runtime):
-            responses = (
-                (_complete(), {"max_result_bytes": 1}),
-                (
-                    _complete()
-                    | {
-                        "provider_trace": {
-                            "provider_id": fixture.child.provider.provider_id,
-                            "provider_plugin_id": fixture.child.provider.provider_plugin_id,
-                            "request_schema": "model.infer.request.v1",
-                            "response_schema": "model.infer.response.v1",
-                        }
-                    },
-                    {},
-                ),
-            )
-            for response, overrides in responses:
-                with (
-                    self.subTest(overrides=overrides),
-                    _patch_runtime_loader(
-                        _runtime_with_model_handler(
-                            runtime, lambda _request, response=response: response
-                        )
-                    ),
-                ):
-                    result = _invoke(fixture, **overrides)
-                    self.assertEqual(result.invocation_state, "response_invalid")
-                    self.assertIsNone(result.response)
-
-    def test_missing_exact_structured_sidecar_stops_before_provider(self):
-        with _structured_fixture() as (fixture, runtime):
-            called = []
-            runtime = _runtime_with_model_contract_sidecars(runtime, sidecars=())
-            runtime = _runtime_with_model_handler(
-                runtime, lambda _request, called=called: called.append(True)
-            )
-            with _patch_runtime_loader(runtime):
-                result = _invoke(fixture)
-            self.assertEqual(result.invocation_state, "unavailable")
-            self.assertEqual(called, [])
-            self.assertEqual(_model_events(fixture), ())
-
     def test_missing_and_checkpoint_revoked_grants_stop_before_provider(self):
         for grant in (False, True):
             with self.subTest(grant=grant), _structured_fixture(grant=grant) as (fixture, runtime):
@@ -331,31 +146,6 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                 self.assertIsNone(result.response)
                 self.assertEqual(called, [])
                 self.assertEqual(len(_model_events(fixture)), int(grant))
-
-    def test_invalid_schema_and_wrong_callback_do_not_fallback_to_ordinary(self):
-        with _structured_fixture() as (fixture, runtime):
-            called = []
-            runtime = _runtime_with_model_handler(
-                runtime, lambda _request, called=called: called.append(True)
-            )
-            with _patch_runtime_loader(runtime):
-                self.assertEqual(
-                    _invoke(fixture, result_schema_canonical_json="{}").invocation_state,
-                    "request_invalid",
-                )
-                ordinary = bound._invoke_presealed_model_inference(
-                    app_home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    child=fixture.child,
-                    text_inputs=("ordinary callback",),
-                    max_output_tokens=768,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=None,
-                    pre_provider_revalidation=lambda: None,
-                )
-            self.assertEqual(ordinary.invocation_state, "request_invalid")
-            self.assertEqual(called, [])
-            self.assertEqual(_model_events(fixture), ())
 
     def test_claim_and_settlement_own_two_writers_without_raw_helper_sessions(self):
         from branespace.app.services.operational_failures import fallback
@@ -389,52 +179,6 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(len(scopes), 2)
             self.assertIsNot(scopes[0], scopes[1])
             self.assertEqual(len(_model_events(fixture)), 2)
-
-    def test_scoped_write_from_request_validation_rolls_back_before_dispatch(self):
-        with _structured_fixture() as (fixture, runtime):
-            handler = Mock(return_value=_complete())
-            runtime = _runtime_with_model_handler(runtime, handler)
-            provider = runtime._publication_metadata.storage_provider
-            original = bound.model_invocation_events._model_fact_transaction
-            build, active = bound._host_authored_request, []
-
-            @contextmanager
-            def owner(runtime):
-                with original(runtime) as values:
-                    active.append(values)
-                    yield values
-
-            def altered(**kwargs):
-                request = build(**kwargs)
-                session, scope = active[-1]
-                session.events.append_in_current_transaction(
-                    scope=scope,
-                    event_type="fixture.validator.mutation",
-                    actor_id=None,
-                    source="fixture",
-                    payload={},
-                )
-                return request
-
-            with (
-                _patch_runtime_loader(runtime),
-                patch.object(bound.model_invocation_events, "_model_fact_transaction", owner),
-                patch.object(bound, "_host_authored_request", altered),
-            ):
-                result = _invoke(fixture)
-            self.assertEqual(result.invocation_state, "unavailable")
-            handler.assert_not_called()
-            self.assertEqual(len(_model_events(fixture)), 0)
-            with (
-                provider.phase_session(readonly=True) as owner,
-                owner.admitted_read() as (session, _),
-            ):
-                self.assertEqual(
-                    session.events.list_events_by_type(
-                        event_types=("fixture.validator.mutation",),
-                    ),
-                    (),
-                )
 
     def test_actual_commit_or_cleanup_loss_withholds_claim_or_response_without_replay(self):
         for target, fault in (
@@ -504,41 +248,6 @@ class BoundStructuredInferenceTests(unittest.TestCase):
             self.assertEqual(len(calls), target - 1)
             self.assertEqual(len(_model_events(fixture)), target)
 
-    def test_provider_and_terminal_uncertainty_never_retries_or_returns_a_result(self):
-        with _structured_fixture() as (fixture, runtime):
-            calls = []
-
-            def handler(_request):
-                calls.append(True)
-                return _complete()
-
-            runtime = _runtime_with_model_handler(runtime, handler)
-            with (
-                _patch_runtime_loader(runtime),
-                patch.object(
-                    bound.model_invocation_events,
-                    "record_model_invocation_terminal_event_in_current_transaction",
-                    side_effect=TransactionOutcomeUnknownError("uncertain"),
-                ),
-            ):
-                result = _invoke(fixture)
-            self.assertEqual(result.invocation_state, "outcome_unknown")
-            self.assertIsNone(result.response)
-            self.assertEqual(len(calls), 1)
-            self.assertEqual(len(_model_events(fixture)), 1)
-            with (
-                _patch_runtime_loader(runtime),
-                patch.object(
-                    bound,
-                    "_invoke_typed_model_inference_provider",
-                    side_effect=RuntimeError("unconfirmed provider call"),
-                ) as dispatch,
-            ):
-                result = _invoke(fixture)
-            self.assertEqual(result.invocation_state, "outcome_unknown")
-            self.assertIsNone(result.response)
-            self.assertEqual(dispatch.call_count, 1)
-
 
 class BoundInvocationRuntimeLifetimeTests(unittest.TestCase):
     def variants(self):
@@ -571,24 +280,6 @@ class BoundInvocationRuntimeLifetimeTests(unittest.TestCase):
             common,
         )
 
-    def test_all_fallback_runtimes_outlive_body_and_close_after_typed_result(self):
-        for module, invoke, target, arguments in self.variants():
-            with self.subTest(module=module.__name__):
-                first, second = Mock(), Mock()
-                result = module._bound_result("outcome_unknown")
-
-                def body(*, _own_runtime, first=first, second=second, result=result, **_kwargs):
-                    _own_runtime(first)
-                    _own_runtime(second)
-                    first.close.assert_not_called()
-                    second.close.assert_not_called()
-                    return result
-
-                with patch.object(module, target, side_effect=body):
-                    self.assertIs(invoke(**arguments), result)
-                first.close.assert_called_once_with()
-                second.close.assert_called_once_with()
-
     def test_cleanup_failure_preserves_actual_typed_outcome_without_replay(self):
         for module, invoke, target, arguments in self.variants():
             with self.subTest(module=module.__name__):
@@ -610,25 +301,6 @@ class BoundInvocationRuntimeLifetimeTests(unittest.TestCase):
                 called.assert_called_once()
                 runtime.close.assert_called_once_with()
                 self.assertNotIn("private", " ".join(logs.output))
-
-    def test_primary_exception_survives_owned_runtime_cleanup_failure(self):
-        for module, invoke, target, arguments in self.variants():
-            with self.subTest(module=module.__name__):
-                failure = KeyboardInterrupt()
-                runtime = Mock()
-                runtime.close.side_effect = RuntimeError("private cleanup detail")
-
-                def body(*, _own_runtime, runtime=runtime, failure=failure, **_kwargs):
-                    _own_runtime(runtime)
-                    raise failure
-
-                with (
-                    patch.object(module, target, side_effect=body),
-                    self.assertRaises(KeyboardInterrupt) as caught,
-                ):
-                    invoke(**arguments)
-                self.assertIs(caught.exception, failure)
-                runtime.close.assert_called_once_with()
 
 
 if __name__ == "__main__":

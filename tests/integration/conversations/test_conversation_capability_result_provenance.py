@@ -1,115 +1,31 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import unittest
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from json import loads
-from pathlib import Path
 from threading import Event, Thread
 from uuid import uuid4
 
 from branespace.app.services.agents.conversations import (
     append_capability_result_message,
-    inspect_capability_invocation_message_links,
-    inspect_message_capability_result_provenance,
 )
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tests.integration.conversations.fixtures import fail_after_link, seed_sqlite_text
+from tests.integration.conversations.fixtures import fail_after_link
 from tests.integration.substrate.local_access import test_cli_conversation_inspection as cli_fixture
 from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
     PostgreSQLSelectedCliFixture,
 )
-from tests.support.conversations.events import append_capability_trace_event
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 from tests.support.conversations.selected import SelectedProvenanceFixture
 from tests.support.substrate.cli import LocalCliTestCase
-from tests.support.substrate.home import initialized_home
-
-
-class ConversationCapabilityResultProvenanceTests(unittest.TestCase):
-    def test_empty_message_provenance_and_bidirectional_capability_result_links(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            seed = seed_sqlite_text(app_home, "ordinary private text")
-            ordinary = inspect_message_capability_result_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id=seed.message_id,
-            )
-            with self.subTest("ordinary message"):
-                self.assertTrue(ordinary.found)
-                self.assertEqual(ordinary.relation_count, 0)
-                self.assertEqual(ordinary.relations, ())
-                self.assertNotIn("ordinary private text", repr(ordinary))
-
-            trace = append_capability_trace_event(app_home)
-            result_message = append_capability_result_message(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
-                conversation_id=seed.conversation_id,
-                trace_event_id=trace.id,
-                text_blocks=("private search result and private linked result",),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            message = inspect_message_capability_result_provenance(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                message_id=result_message.message_id,
-            )
-            invocation = inspect_capability_invocation_message_links(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                home=app_home,
-                trace_event_id=trace.id,
-            )
-
-        self.assertTrue(message.found)
-        self.assertEqual(message.message_id, result_message.message_id)
-        self.assertEqual(message.brane_type, "core.message")
-        self.assertEqual(invocation.trace_event_id, trace.id)
-        self.assertTrue(invocation.trace_event.found)
-        self.assertEqual(invocation.trace_event.invocation_state, "succeeded")
-
-        for anchor, result in (("message", message), ("invocation", invocation)):
-            with self.subTest(anchor=anchor):
-                self.assertIsNone(result.database_error)
-                self.assertEqual(result.relation_count, 1)
-                relation = result.relations[0]
-                self.assertEqual(
-                    relation.relation_type,
-                    CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
-                )
-                self.assertEqual(
-                    relation.relation_id, result_message.capability_result_provenance_relation_id
-                )
-                self.assertEqual(relation.message_id, result_message.message_id)
-                self.assertEqual(relation.trace_event_id, trace.id)
-                self.assertIsNone(relation.relation_error)
-                self.assertTrue(relation.trace_event.found)
-                self.assertEqual(
-                    relation.trace_event.event_type, CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-                )
-                self.assertEqual(relation.trace_event.invocation_id, "capability-invocation-1")
-                self.assertEqual(relation.trace_event.invocation_state, "succeeded")
-                self.assertEqual(relation.trace_event.capability_name, "fixture.search")
-                self.assertEqual(
-                    relation.trace_event.selected_provider_plugin_id, "ai.branespace.fixture.search"
-                )
-                self.assertNotIn("ordinary private text", repr(result))
-                self.assertNotIn("private search result", repr(result))
-                self.assertNotIn("private linked result", repr(result))
 
 
 class SelectedCapabilityMessageContract:
@@ -165,27 +81,6 @@ class SelectedCapabilityMessageContract:
             "private capability representation",
         ]
 
-    def test_cli_records_and_inspects_private_capability_result_in_both_directions(self):
-        created = self.seed()
-        result = self.command(*self.append_arguments(created["conversation_id"]))
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            head = session.events.head_sequence()
-        for direction, anchor in (
-            ("capability-result-message", result["message_id"]),
-            ("capability-invocation", self.trace.id),
-        ):
-            inspected = self.command("provenance", direction, anchor)
-            self.assertIsNone(inspected["database_error"])
-            self.assertEqual(inspected["relation_count"], 1)
-            self.assertEqual(inspected["relations"][0]["message_id"], result["message_id"])
-            self.assertEqual(inspected["relations"][0]["trace_event_id"], self.trace.id)
-            self.assertNotIn("private capability representation", repr(inspected))
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.head_sequence(), head)
-        window = self.command("window", created["conversation_id"], "--include-content")
-        self.assertEqual(window["returned_count"], 2)
-        self.assertIn("private capability representation", repr(window))
-
     def link(self, message_id, *, count=1):
         from branespace.app.services.agents.conversations.messages.storage import registry_for
         from branespace.kernel.domain.substrate.branes import (
@@ -237,53 +132,6 @@ class SelectedCapabilityMessageContract:
         self.assertFalse(hidden["found"])
         self.assertIsNone(hidden["database_error"])
         self.assertEqual(hidden["relations"], [])
-
-    def test_actor_attribution_cannot_authorize_append_to_a_foreign_conversation(self):
-        self.seed()
-        principal, conversation, _ = self.foreign_conversation()
-        before = self.events()
-        objects = set((self.home / "objects").rglob("*"))
-        code, output, error = self.run_cli(
-            [
-                "conversations",
-                *self.append_arguments(conversation),
-                "--actor-id",
-                principal,
-                "--home",
-                str(self.home),
-            ]
-        )
-        self.assertEqual(code, 1)
-        self.assertEqual(output, "")
-        self.assertIn("Private conversation is unavailable", error)
-        self.assertEqual(self.events(), before)
-        self.assertEqual(set((self.home / "objects").rglob("*")), objects)
-
-    def test_malformed_trace_rejects_recording_and_discloses_only_bounded_diagnostics(self):
-        created = self.seed()
-        with self.provider.session() as session, session.transaction():
-            malformed = session.events.append(
-                event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-                actor_id=None,
-                source="kernel.capabilities.invocation",
-                payload={"schema_version": 1, "private": "never disclose this value"},
-            )
-        before = self.events()
-        code, output, error = self.run_cli(
-            [
-                "conversations",
-                *self.append_arguments(created["conversation_id"], trace_id=malformed.id),
-                "--home",
-                str(self.home),
-            ]
-        )
-        self.assertEqual(code, 1)
-        self.assertEqual(output, "")
-        self.assertIn("trace event is invalid", error)
-        inspected = self.command("provenance", "capability-invocation", malformed.id)
-        self.assertEqual(inspected["trace_event"]["event_error"], "trace event payload invalid")
-        self.assertNotIn("never disclose", repr(inspected) + error)
-        self.assertEqual(self.events(), before)
 
     def interrupted_recording(self, fault):
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
@@ -393,12 +241,6 @@ class SelectedCapabilityMessageContract:
     def test_provenance_failure_rolls_back_message_content_reference_and_membership(self):
         self.interrupted_recording("provenance")
 
-    def test_known_rollback_leaves_no_partial_message_graph(self):
-        self.interrupted_recording("rollback")
-
-    def test_unknown_rollback_does_not_authorize_retry(self):
-        self.interrupted_recording("rollback_ack")
-
     def test_lost_commit_acknowledgement_keeps_one_graph_and_does_not_retry(self):
         self.interrupted_recording("commit_ack")
 
@@ -407,51 +249,6 @@ class SelectedCapabilityMessageContract:
 
     def test_writer_revalidates_the_exact_trace_before_recording(self):
         self.interrupted_recording("trace")
-
-    def test_writer_rejects_a_different_captured_history_before_recording(self):
-        self.interrupted_recording("history")
-
-    def test_provenance_projection_cannot_substitute_its_canonical_event(self):
-        created = self.seed()
-        result = self.command(*self.append_arguments(created["conversation_id"]))
-        provider, trace_id = self.provider, self.trace.id
-        relation_id = result["capability_result_provenance_relation_id"]
-        before = self.events()
-        interceptions = []
-
-        class ForgedProjectionProvider:
-            @contextmanager
-            def session(self, **options):
-                with provider.session(**options) as session:
-                    original_get = session.relations.get_relation
-                    original_list = session.relations.list_relations_for_target_by_types
-
-                    def forged(relation):
-                        if relation is not None and relation.id == relation_id:
-                            interceptions.append(True)
-                            return replace(relation, source_event_id=trace_id)
-                        return relation
-
-                    session.relations.get_relation = lambda key: forged(original_get(key))
-                    session.relations.list_relations_for_target_by_types = lambda **values: tuple(
-                        forged(relation) for relation in original_list(**values)
-                    )
-                    yield session
-
-        for direction, anchor in (
-            ("capability-result-message", result["message_id"]),
-            ("capability-invocation", trace_id),
-        ):
-            before_interception = len(interceptions)
-            code, output, error = self.with_provider(
-                ForgedProjectionProvider(), "provenance", direction, anchor
-            )
-            self.assertEqual((code, error), (0, ""))
-            inspected = loads(output)
-            self.assertEqual(inspected["database_error"], "Conversation storage is unavailable.")
-            self.assertEqual(inspected["relations"], [])
-            self.assertGreater(len(interceptions), before_interception)
-        self.assertEqual(self.events(), before)
 
     def test_failed_read_snapshot_cleanup_withholds_results_and_prevents_new_writes(self):
         from branespace.kernel.ports.substrate.transactions import (

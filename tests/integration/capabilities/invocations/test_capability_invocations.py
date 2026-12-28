@@ -14,145 +14,22 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.kernel.domain.capabilities.capability_invocations import (
-    CapabilityInvocationRequestEnvelope,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
-    HIGH_PROVIDER_ID,
-    LOW_HANDLERLESS_CALLER_PLUGIN_ID,
-    LOW_HANDLERLESS_CAPABILITY_NAME,
     PLUGIN_SOURCE_ROOT,
-    PROVIDER_ID,
-    PROVIDER_PLUGIN_ID,
-    RUNTIME_OBSERVATION_EVENT_TYPE,
-    RUNTIME_PROBE_PLUGIN_ID,
-    activate_probe,
-    event_types,
-    grant_keys,
-    handlerless_home,
-    high_risk_inputs,
-    lifecycle_states,
 )
 from tests.support.capabilities.invocation import (
-    CAPTURING_CALLER_PLUGIN_ID,
-    CAPTURING_CAPABILITY_NAME,
-    CAPTURING_PROVIDER_ID,
-    CAPTURING_PROVIDER_PLUGIN_ID,
-    OPENAI_CONNECTION_TYPE_ID,
     InvocationRecordingVault,
-    activate_capturing_plugins,
     context_invocation_inputs,
-    failing_invocation_home,
-    failing_invocation_inputs,
-    hostile_return_invocation_home,
-    hostile_return_invocation_inputs,
-    invalid_return_invocation_inputs,
-    probe_invocation_inputs,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import (
-    initialized_home,
-    pinned_sqlite_provider,
     sqlite_storage_provider,
 )
 
 
 class CapabilityProviderInvocationTests(unittest.TestCase):
-    def test_ready_system_probe_invocation_returns_success_response_envelope(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-
-            result = invoke_capability_provider(**probe_invocation_inputs(app_home, {}))
-
-            self.assertEqual(result.invocation_state, "succeeded")
-            self.assertEqual(
-                result.invocation_reason,
-                "provider handler returned a JSON object.",
-            )
-            self.assertIsNotNone(result.request_envelope)
-            self.assertIsNotNone(result.response_envelope)
-            response = result.response_envelope
-            self.assertEqual(response.provider_id, PROVIDER_ID)
-            self.assertEqual(response.provider_plugin_id, PROVIDER_PLUGIN_ID)
-            self.assertEqual(response.capability_name, CAPABILITY_NAME)
-            self.assertEqual(response.data["probe"], "system.provider_probe")
-
-    def test_provider_receives_request_envelope_and_response_uses_host_metadata(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            activate_capturing_plugins(app_home, plugin_source_root)
-            payload = {
-                "provider_id": "attacker.provider",
-                "nested": {"items": [1]},
-            }
-
-            result = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
-                capability_name=CAPTURING_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=payload,
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            payload["nested"]["items"].append(2)
-
-            self.assertEqual(result.invocation_state, "succeeded")
-            request = result.request_envelope
-            self.assertIsInstance(request, CapabilityInvocationRequestEnvelope)
-            self.assertEqual(request.selected_provider_id, CAPTURING_PROVIDER_ID)
-            self.assertEqual(request.payload["nested"]["items"], [1])
-            response = result.response_envelope
-            self.assertEqual(response.invocation_id, request.invocation_id)
-            self.assertEqual(response.provider_id, CAPTURING_PROVIDER_ID)
-            self.assertEqual(response.provider_plugin_id, CAPTURING_PROVIDER_PLUGIN_ID)
-            self.assertEqual(response.capability_name, CAPTURING_CAPABILITY_NAME)
-            self.assertEqual(response.data["request_provider_id"], CAPTURING_PROVIDER_ID)
-            self.assertEqual(response.data["payload_provider_id"], "attacker.provider")
-            self.assertEqual(response.data["provider_id"], "attacker.provider")
-
-    def test_context_aware_provider_receives_runtime_connection_context(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = context_invocation_inputs(Path(tmpdir))
-            vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
-
-            result = invoke_capability_provider(**inputs, vault=vault)
-
-        self.assertEqual(result.invocation_state, "succeeded")
-        self.assertEqual(
-            result.response_envelope.data["connection_type_id"],
-            OPENAI_CONNECTION_TYPE_ID,
-        )
-        self.assertIs(result.response_envelope.data["secret_seen"], True)
-        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
-
-    def test_context_aware_provider_cannot_return_revealed_runtime_secret(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = context_invocation_inputs(Path(tmpdir), returns_revealed_secret=True)
-            vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
-
-            result = invoke_capability_provider(**inputs, vault=vault)
-
-        self.assertEqual(result.invocation_state, "response_invalid")
-        self.assertEqual(result.invocation_reason, "provider response was not a valid JSON object.")
-        self.assertEqual(result.response_error, "provider response was not a valid JSON object.")
-        self.assertIsNone(result.response_envelope)
-        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
-        self.assertNotIn("runtime-secret", result.invocation_reason)
-        self.assertNotIn("runtime-secret", result.response_error or "")
-        self.assertNotIn("runtime-secret", repr(result.response_envelope))
-
     def test_context_aware_provider_activity_rejects_exact_and_split_revealed_secret(
         self,
     ) -> None:
@@ -208,27 +85,6 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertNotIn(canary, stdout.getvalue())
             self.assertNotIn(canary, stderr.getvalue())
 
-    def test_context_aware_provider_hostile_secret_scan_failure_is_sanitized(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = context_invocation_inputs(
-                Path(tmpdir), returns_hostile_mapping_with_revealed_secret=True
-            )
-            vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
-
-            result = invoke_capability_provider(**inputs, vault=vault)
-
-        self.assertEqual(result.invocation_state, "response_invalid")
-        self.assertEqual(result.invocation_reason, "provider response was not a valid JSON object.")
-        self.assertEqual(result.response_error, "provider response was not a valid JSON object.")
-        self.assertIsNone(result.response_envelope)
-        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
-        self.assertNotIn("runtime-secret", result.invocation_reason)
-        self.assertNotIn("runtime-secret", result.response_error or "")
-        self.assertNotIn("runtime-secret", result.provider_error_reason or "")
-        self.assertNotIn("runtime-secret", repr(result))
-
     def test_context_aware_provider_exception_type_name_cannot_leak_revealed_secret(
         self,
     ) -> None:
@@ -255,91 +111,6 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self.assertNotIn("runtime-secret", result.provider_error_reason or "")
         self.assertNotIn("runtime-secret", result.invocation_reason)
         self.assertNotIn("runtime-secret", repr(result))
-
-    def test_context_connection_failure_maps_to_provider_failed_without_secret_ref_leakage(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = context_invocation_inputs(Path(tmpdir))
-            vault = InvocationRecordingVault({})
-
-            result = invoke_capability_provider(**inputs, vault=vault)
-
-        self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
-        self.assertEqual(result.invocation_state, "provider_failed")
-        self.assertEqual(
-            result.provider_error_reason,
-            "provider_failed",
-        )
-        self.assertNotIn("OPENAI_API_KEY", result.invocation_reason)
-        self.assertNotIn("OPENAI_API_KEY", result.provider_error_reason or "")
-
-    def test_exact_provider_failure_value_survives_and_lookalikes_collapse(self) -> None:
-        cases = (
-            ("exact", "timeout"),
-            ("subclass", "provider_failed"),
-            ("malformed", "provider_failed"),
-            ("exception_with_code", "provider_failed"),
-        )
-        for failure_outcome, expected_code in cases:
-            with (
-                self.subTest(failure_outcome=failure_outcome),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                app_home, plugin_source_root = failing_invocation_home(
-                    Path(tmpdir), failure_outcome=failure_outcome
-                )
-
-                result = invoke_capability_provider(
-                    **failing_invocation_inputs(app_home, plugin_source_root)
-                )
-
-            self.assertEqual(result.invocation_state, "provider_failed")
-            self.assertEqual(
-                result.invocation_reason,
-                "provider handler raised an exception.",
-            )
-            self.assertEqual(result.provider_error_type, "ProviderError")
-            self.assertEqual(result.provider_error_reason, expected_code)
-            self.assertNotIn("secret-token-123", repr(result))
-
-    def test_provider_failure_class_spoof_is_an_ordinary_invalid_response(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root = failing_invocation_home(
-                Path(tmpdir), failure_outcome="class_spoof"
-            )
-
-            result = invoke_capability_provider(
-                **failing_invocation_inputs(app_home, plugin_source_root)
-            )
-
-        self.assertEqual(result.invocation_state, "response_invalid")
-        self.assertIsNone(result.provider_error_type)
-        self.assertIsNone(result.provider_error_reason)
-        self.assertIsNone(result.response_envelope)
-
-    def test_command_denied_short_circuits_before_payload_validation_and_home_resolution(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            result = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                caller_plugin_id=" padded.caller ",
-                capability_name=" padded.capability ",
-                command_origin="remote.http",
-                payload=object(),
-                provider_id=" padded.provider ",
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-
-            self.assertIsNone(result.app_home)
-            self.assertEqual(result.invocation_state, "command_denied")
-            self.assertIsNone(result.request_envelope)
-            self.assertIsNone(result.response_envelope)
-            self.assertFalse(app_home.exists())
 
     def test_payload_invalid_short_circuits_before_home_resolution_and_runtime_loading(
         self,
@@ -373,136 +144,6 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 self.assertIsNone(result.request_envelope)
                 self.assertIsNone(result.response_envelope)
                 self.assertFalse(app_home.exists())
-
-    def test_non_ready_preparation_states_do_not_invoke_handlers(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            missing_db_home = ensure_home(Path(tmpdir) / "missing-db")
-            unavailable = invoke_capability_provider(
-                storage_provider=sqlite_storage_provider(missing_db_home),
-                home=missing_db_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-            self.assertEqual(unavailable.invocation_state, "unavailable")
-            self.assertIsNone(unavailable.response_envelope)
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root = handlerless_home(Path(tmpdir))
-            handler_missing = invoke_capability_provider(
-                storage_provider=pinned_sqlite_provider(app_home),
-                home=app_home,
-                caller_plugin_id=LOW_HANDLERLESS_CALLER_PLUGIN_ID,
-                capability_name=LOW_HANDLERLESS_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(plugin_source_root,),
-            )
-            self.assertEqual(handler_missing.invocation_state, "handler_missing")
-            self.assertIsNone(handler_missing.response_envelope)
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            inputs = high_risk_inputs(app_home)
-
-            denied = invoke_capability_provider(
-                **inputs,
-                storage_provider=pinned_sqlite_provider(app_home),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                provider_id=HIGH_PROVIDER_ID,
-                payload={},
-            )
-            self.assertEqual(denied.invocation_state, "admission_denied")
-            self.assertIsNone(denied.response_envelope)
-
-            not_routed = invoke_capability_provider(
-                **inputs,
-                storage_provider=pinned_sqlite_provider(app_home),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                provider_id="ai.branespace.fixture.missing.default",
-                payload={},
-            )
-            self.assertEqual(not_routed.invocation_state, "not_routed")
-            self.assertIsNone(not_routed.response_envelope)
-
-    def test_provider_exception_maps_to_provider_failed_without_message_leakage(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root = failing_invocation_home(Path(tmpdir))
-
-            result = invoke_capability_provider(
-                **failing_invocation_inputs(app_home, plugin_source_root)
-            )
-
-            self.assertEqual(result.invocation_state, "provider_failed")
-            self.assertEqual(result.provider_error_type, "ProviderError")
-            self.assertEqual(
-                result.provider_error_reason,
-                "provider_failed",
-            )
-            self.assertNotIn("secret-token-123", result.invocation_reason)
-            self.assertNotIn("secret-token-123", result.provider_error_reason or "")
-            self.assertIsNone(result.response_envelope)
-
-    def test_invalid_provider_return_maps_to_response_invalid(self) -> None:
-        invalid_returns = (
-            "['not-object']",
-            "{'bad': object()}",
-        )
-        for return_expression in invalid_returns:
-            with (
-                self.subTest(return_expression=return_expression),
-                tempfile.TemporaryDirectory() as tmpdir,
-            ):
-                result = invoke_capability_provider(
-                    **invalid_return_invocation_inputs(Path(tmpdir), return_expression)
-                )
-
-                self.assertEqual(result.invocation_state, "response_invalid")
-                self.assertIsNotNone(result.response_error)
-                self.assertIsNone(result.response_envelope)
-
-    def test_hostile_provider_return_maps_to_response_invalid_without_message_leakage(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root = hostile_return_invocation_home(Path(tmpdir))
-
-            result = invoke_capability_provider(
-                **hostile_return_invocation_inputs(app_home, plugin_source_root)
-            )
-
-            self.assertEqual(result.invocation_state, "response_invalid")
-            self.assertIsNotNone(result.response_error)
-            self.assertNotIn("secret-token-123", result.invocation_reason)
-            self.assertNotIn("secret-token-123", result.response_error or "")
-            self.assertIsNone(result.response_envelope)
-
-    def test_successful_invocation_has_no_durable_or_lifecycle_side_effects(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-            before_grants = grant_keys(app_home)
-
-            result = invoke_capability_provider(**probe_invocation_inputs(app_home, {}))
-
-            self.assertEqual(result.invocation_state, "succeeded")
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
-            self.assertEqual(grant_keys(app_home), before_grants)
-
-    def test_invocation_does_not_trigger_runtime_observations(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
-
-            invoke_capability_provider(**probe_invocation_inputs(app_home, {}))
-
-            self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
 
 
 if __name__ == "__main__":

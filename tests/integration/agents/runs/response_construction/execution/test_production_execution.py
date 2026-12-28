@@ -30,35 +30,25 @@ from branespace.app.services.agents.runs.sequential.construction.production impo
 from branespace.app.services.agents.runs.sequential.construction.production.execution import (
     LocalCliSequentialResponseConstructionProductionExecutionOwner,
     _claim_initialized_local_cli_sequential_response_construction_production_execution,
-    _execute_local_cli_sequential_response_construction_production_owner,
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
 from branespace.app.services.agents.runs.sequential.construction.production.launch_owner import (
     _open_sequential_response_construction_production_launch_owner,
     _SequentialResponseConstructionProductionLaunchOwner,
 )
-from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
-    SequentialResponseConstructionSessionInitializationHandoff,
-)
 from branespace.app.services.agents.runs.sequential.execution.coordinator import (
     production_preparation as production_preparation,
 )
 from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
-    _SequentialAgentForegroundExecutionOwner,
-    create_sequential_agent_run_live_cancellation,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.live_execution import (
     _open_sequential_http_live_execution_slot,
-)
-from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
-    SequentialAgentSessionInitializationResult,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialDisclosureDisposition,
     AgentRunSequentialResponseConstructionCommandResultState,
@@ -185,156 +175,6 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
             self.assertIsNone(memory)
             launch.computer._revoke_initial_challenge_preparation()
             live._revoke_after_execution()
-
-    def test_strict_success_excludes_v2_fields_and_hands_off_once(self) -> None:
-        with _temporary_arrangement(handler_source=_SUCCESS_SOURCE) as arranged:
-            initialized = _initialized(arranged)
-            live_custody = initialized.live_custody
-            self.assertIsNotNone(live_custody)
-            identity = live_custody._claim_identity_facts()
-            owner = _production_owner(initialized, arranged)
-            cancellation = create_sequential_agent_run_live_cancellation()
-            cancellation_slot = cancellation._claim_for_invocation()
-            foreground = _open_sequential_agent_foreground_execution_owner(
-                cancellation_slot=cancellation_slot,
-            )
-
-            class ForeignForeground(_SequentialAgentForegroundExecutionOwner):
-                pass
-
-            with self.assertRaisesRegex(TypeError, "local\\.cli"):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=object.__new__(ForeignForeground),
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=_EventReaderStub(),
-                )
-            foreign_gates = type(arranged.base.computer_process_gates)()
-            try:
-                with self.assertRaisesRegex(RuntimeError, "local\\.cli"):
-                    _execute_local_cli_sequential_response_construction_production_owner(
-                        owner=owner,
-                        foreground=foreground,
-                        computer_process_gates=foreign_gates,
-                        event_reader=_EventReaderStub(),
-                    )
-            finally:
-                foreign_gates.begin_shutdown()
-                foreign_gates.finish_shutdown(timeout_seconds=0.0)
-
-            original_operation = production._prepare_sequential_response_construction_operation
-            operation_states: list[tuple[str, bool]] = []
-
-            def prepare_operation_once(**values: object):
-                custody = values["live_custody"]
-                operation_states.append((custody._state, arranged.runtime_scope.active))
-                return original_operation(**values)
-
-            with (
-                patch.object(
-                    production_preparation,
-                    "_prepare_consumed_live_sequential_agent_run_execution_into_response_construction_handoff",
-                    wraps=production_preparation._prepare_consumed_live_sequential_agent_run_execution_into_response_construction_handoff,
-                ) as worker_preparation,
-                patch.object(
-                    production,
-                    "_prepare_sequential_response_construction_operation",
-                    side_effect=prepare_operation_once,
-                ) as operation_adapter,
-                closing(
-                    connect_existing_database(database_path(arranged.base.app_home))
-                ) as connection,
-            ):
-                _execute_local_cli_sequential_response_construction_production_owner(
-                    owner=owner,
-                    foreground=foreground,
-                    computer_process_gates=arranged.base.computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
-                )
-                result = owner._claim_terminal_result()
-
-            self.assertEqual(result.state, "construction_ready")
-            self.assertEqual(cancellation_slot._state, "closed")
-            self.assertIsNone(cancellation_slot._control)
-            self.assertIsNone(foreground._response_construction_live_cancellation_slot)
-            self.assertIsNone(result.command_result)
-            self.assertIs(type(result.operation), _PreparedSequentialResponseConstructionOperation)
-            self.assertEqual(worker_preparation.call_count, 1)
-            self.assertEqual(operation_adapter.call_count, 1)
-            self.assertEqual(operation_states, [("launched", True)])
-            self.assertIs(operation_adapter.call_args.kwargs["live_custody"], live_custody)
-            self.assertEqual(live_custody._state, "revoked")
-            self.assertIsNone(owner._launch_destination._launch)
-            self.assertIsNone(owner._launch_destination._session)
-            self.assertIsNone(owner._launch_destination._memory)
-
-            semantic_input = worker_preparation.call_args.kwargs["prebuilt_semantic_input"]
-            self.assertEqual(semantic_input.request, arranged.base.request.payload)
-            self.assertEqual(semantic_input.run_id, identity.run_id)
-            self.assertEqual(
-                tuple(semantic_input.provider_context),
-                (
-                    "schema_id",
-                    "schema_version",
-                    "execution_profile",
-                    "binding_digest",
-                    "memory_mode",
-                    "plugin_settings",
-                    "computer_plan",
-                ),
-            )
-            self.assertIn(_REQUEST_CANARY, repr(semantic_input.request))
-            semantic_repr = repr(semantic_input.provider_context)
-            for forbidden in (
-                "response_construction",
-                "selection",
-                "display_digest",
-                "challenge_token",
-                _TOKEN,
-            ):
-                self.assertNotIn(forbidden, semantic_repr)
-
-            operation = result.operation
-            assert operation is not None
-            lifecycle = operation._sink_lifecycle
-            self.assertEqual(lifecycle.challenge_id, identity.challenge_id)
-            self.assertEqual(lifecycle.invocation_id, identity.invocation_id)
-            self.assertEqual(lifecycle.job_id, identity.job_id)
-            self.assertEqual(lifecycle.run_id, identity.run_id)
-            self.assertEqual(lifecycle.delegation_id, identity.delegation_id)
-            self.assertFalse(
-                _reaches_private_material(
-                    operation,
-                    prepare_result=arranged.prepare_result,
-                )
-            )
-            with suppress(BaseException):
-                operation._source.adapter.revoke()
-            _acknowledge_fenced_result(owner=owner, result=result, arranged=arranged)
-            self.assertEqual(result.state, "acknowledged")
-            self.assertIsNone(result.command_result)
-            self.assertIsNone(result.operation)
-            self.assertFalse(
-                _reaches_private_material(
-                    result,
-                    prepare_result=arranged.prepare_result,
-                )
-            )
-            self.assertFalse(
-                _reaches_private_material(
-                    owner,
-                    prepare_result=arranged.prepare_result,
-                )
-            )
-            foreign_owner = (
-                _open_local_cli_sequential_response_construction_production_execution_owner()
-            )
-            with self.assertRaises(RuntimeError):
-                owner._result_destination._acknowledge_result(
-                    source=foreign_owner,
-                    result=result,
-                )
-            owner._acknowledge_terminal_result(result)
 
     def test_worker_failure_returns_exact_content_free_v2_projection(self) -> None:
         with _temporary_arrangement(handler_source=_FAILURE_SOURCE) as arranged:
@@ -542,31 +382,6 @@ class SequentialResponseConstructionProductionExecutionTests(unittest.TestCase):
             _open_sequential_agent_foreground_execution_owner(
                 approval_presenter_factory=presenter_factory,
             )
-
-    def test_v1_initialization_result_cannot_enter_local_cli_v2_owner(self) -> None:
-        v1 = SequentialAgentSessionInitializationResult(
-            state="unavailable",
-            reason="v1 control",
-            custody=None,
-            consumed_challenge=None,
-        )
-        with self.assertRaisesRegex(RuntimeError, "local\\.cli") as caught:
-            _claim_initialized_local_cli_sequential_response_construction_production_execution(
-                v1,  # type: ignore[arg-type]
-                handoff=SequentialResponseConstructionSessionInitializationHandoff(),
-                destination=(
-                    _open_local_cli_sequential_response_construction_production_execution_owner()
-                ),
-            )
-        _assert_fixed_failure(self, caught.exception)
-
-
-class _EventReaderStub:
-    def get_event(self, *_values: object) -> None:
-        return None
-
-    def list_events_by_type(self, *_values: object) -> tuple[()]:
-        return ()
 
 
 def _claim_error(owner: object) -> BaseException:

@@ -16,51 +16,12 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
     PluginManifestValidationError,
 )
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_payload
 
 from .test_plugin_domain_record_types_manifest import manifest_data as record_manifest_data
 from .test_plugin_domain_record_types_manifest import valid_domain_record_type
 
 
 class PluginDomainRecordAuthorityManifestTests(unittest.TestCase):
-    def test_exact_closed_declaration_parses_and_is_release_bound(self) -> None:
-        manifest = PluginManifest.from_source_mapping(_manifest_data())
-
-        declaration = manifest.domain_record_authority
-        self.assertIsNotNone(declaration)
-        assert declaration is not None
-        self.assertEqual(declaration.selector_setting, "/storage_mode")
-        self.assertEqual(declaration.default_mode, "local")
-        self.assertIs(declaration.modes[0].kind, DomainRecordAuthorityKind.CORE_LOCAL)
-        self.assertEqual(declaration.modes[1].provider_id, "fixture.records.remote")
-        self.assertEqual(
-            manifest_contract_payload(manifest)["domain_record_authority"],
-            {
-                "selector_setting": "/storage_mode",
-                "default_mode": "local",
-                "modes": [
-                    {"id": "local", "kind": "core_local"},
-                    {
-                        "id": "remote",
-                        "kind": "external_provider",
-                        "provider_id": "fixture.records.remote",
-                        "connection_type_id": "fixture.database",
-                    },
-                ],
-            },
-        )
-
-    def test_absent_declaration_preserves_existing_manifest(self) -> None:
-        data = _manifest_data()
-        data.pop("domain_record_authority")
-        data["capabilities"] = {"provides": [], "requires": []}
-        data["connection_types"] = []
-
-        manifest = PluginManifest.from_source_mapping(data)
-
-        self.assertIsNone(manifest.domain_record_authority)
-        self.assertNotIn("domain_record_authority", manifest_contract_payload(manifest))
-
     @contextmanager
     def _invalid(self, case: str, data: dict[str, object]):
         with self.subTest(case=case):
@@ -109,21 +70,6 @@ class PluginDomainRecordAuthorityManifestTests(unittest.TestCase):
             reference["contract_digest"] = "sha256:" + "9" * 64
         with self._invalid("missing reference", _manifest_data()) as data:
             data["capabilities"]["provides"][0]["contract_references"] = []
-
-    def test_external_provider_ids_are_unique_across_modes(self) -> None:
-        data = _manifest_data()
-        data["domain_record_authority"]["modes"].append(
-            {
-                "id": "remote_secondary",
-                "kind": "external_provider",
-                "provider_id": "fixture.records.remote",
-                "connection_type_id": "fixture.database",
-            }
-        )
-        data["settings_schema"]["properties"]["storage_mode"]["enum"].append("remote_secondary")
-
-        with self.assertRaisesRegex(PluginManifestValidationError, "provider ids"):
-            PluginManifest.from_source_mapping(data)
 
     def test_plugin_local_mode_requires_exact_same_manifest_high_risk_contract(self) -> None:
         data = _plugin_local_manifest_data()

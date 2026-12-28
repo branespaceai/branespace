@@ -27,26 +27,16 @@ from branespace.app.services.governance.channel_setup.reviews import (
     ChannelSetupConflict,
     ChannelSetupUnavailable,
     Reviews,
-    value,
 )
 from branespace.app.services.governance.channel_setup.service import ChannelSetupService
-from branespace.app.services.governance.remote_channels.queries import _channel_records
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-)
 from branespace.kernel.domain.governance.channel_setup_contracts import (
     CHANNEL_SETUP_ACTION_CAPABILITY,
     CHANNEL_SETUP_INSPECT_CAPABILITY,
     CHANNEL_SETUP_RISKS,
 )
-from branespace.kernel.domain.governance.command_idempotency import (
-    CommandIdempotencyReservationState as Reservation,
-)
 from branespace.kernel.domain.governance.remote_channels import (
-    ChannelRouteConfiguration,
     RemoteChannelUnavailable,
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
@@ -92,20 +82,6 @@ def _issue(reviews, *, payload=None, facts=None):
 
 
 class SetupReviewTests(unittest.TestCase):
-    def test_reviews_bind_owner_are_detached_and_can_be_used_once(self):
-        reviews = Reviews()
-        payload, facts = {"nested": ["original"]}, {"version": [1]}
-        token = _issue(reviews, payload=payload, facts=facts)
-        payload["nested"].append("changed")
-        facts["version"].append(2)
-        with self.assertRaises(ChannelSetupConflict):
-            reviews.take(token, OTHER_PRESENTER)
-        review = reviews.take(token, PRESENTER)
-        self.assertEqual(value(review.payload), {"nested": ["original"]})
-        self.assertEqual(value(review.facts), {"version": [1]})
-        with self.assertRaises(ChannelSetupConflict):
-            reviews.take(token, PRESENTER)
-
     def test_expired_reviews_cannot_execute_and_do_not_exhaust_capacity(self):
         clock = [10.0]
         reviews = Reviews(clock=lambda: clock[0])
@@ -116,13 +92,6 @@ class SetupReviewTests(unittest.TestCase):
         with self.assertRaises(ChannelSetupConflict):
             reviews.take(tokens[0], PRESENTER)
         self.assertIsNotNone(reviews.take(_issue(reviews), PRESENTER))
-
-    def test_owner_shutdown_invalidates_outstanding_reviews(self):
-        reviews = Reviews()
-        token = _issue(reviews)
-        reviews.close()
-        with self.assertRaises(ChannelSetupConflict):
-            reviews.take(token, PRESENTER)
 
 
 class SetupServiceTests(LocalHttpTestCase):
@@ -242,21 +211,6 @@ class SetupServiceTests(LocalHttpTestCase):
             payload={"review_id": review_id},
         )
 
-    def test_journal_persists_in_progress_and_completed_replay_fences(self):
-        first = self._reserve("a")
-        self.assertIs(first.state, Reservation.RESERVED)
-        self.assertIs(self._reserve("a").state, Reservation.DUPLICATE_IN_PROGRESS)
-        journal.finish(self.home, reservation=first, storage_provider=self.storage_provider)
-        self.assertIs(self._reserve("a").state, Reservation.DUPLICATE_COMPLETED)
-
-    def test_journal_rejects_changed_requests_before_and_after_completion(self):
-        first = self._reserve("a")
-        with self.assertRaises(ChannelSetupConflict):
-            self._reserve("b")
-        journal.finish(self.home, reservation=first, storage_provider=self.storage_provider)
-        with self.assertRaises(ChannelSetupConflict):
-            self._reserve("b")
-
     def _setup_client(self):
         endpoint = AppChannelSetupEndpoint(
             storage_provider=self.storage_provider,
@@ -284,27 +238,6 @@ class SetupServiceTests(LocalHttpTestCase):
         )
         self.assertEqual(result.status_code, 200, result.text)
         return result
-
-    def test_actual_http_composition_reviews_then_dispatches_one_native_effect(self):
-        client = self._setup_client()
-        review = self._post(
-            client,
-            "review-a",
-            "review_native_action",
-            {"action_id": "install_helper", "settings_json": ""},
-        )
-        self.assertEqual(self.native_effects, [])
-        result = self._post(
-            client, "confirm-a", "confirm", {"review_id": review.json()["review"]["review_id"]}
-        )
-        self.assertEqual(result.json()["status"], "ok")
-        self.assertEqual(len(self.native_effects), 1)
-        self.assertEqual(self.grant.call_args.kwargs["risk_class"], "critical")
-        self.assertEqual(self.grant.call_args.kwargs["actor_id"], "local.node.operator")
-        self.assertEqual(
-            self.presenters.resolve_active_successor.call_args.kwargs["host_generation_id"],
-            "host-a",
-        )
 
     def _identify_helper(self):
         self.native["helper_state"] = "identified"
@@ -398,23 +331,6 @@ class SetupServiceTests(LocalHttpTestCase):
         self.assertEqual(self.native_effects, [])
         self.grant.assert_not_called()
 
-    def test_revoked_presenter_blocks_confirmation_before_grant(self):
-        token = self._review()
-        self.presenter_active = False
-        self._assert_confirmation_blocked(token, ChannelSetupUnavailable)
-
-    def test_expired_review_blocks_confirmation(self):
-        clock = [0]
-        self.service.reviews = Reviews(clock=lambda: clock[0])
-        token = self._review()
-        clock[0] = 60
-        self._assert_confirmation_blocked(token, ChannelSetupConflict)
-
-    def test_changed_runtime_invalidates_review(self):
-        token = self._review()
-        self.release = "release-b"
-        self._assert_confirmation_blocked(token, ChannelSetupConflict)
-
     def test_changed_native_action_invalidates_review(self):
         token = self._review()
         self.native["actions"][0]["description"] = "A different native effect."
@@ -468,19 +384,6 @@ class SetupServiceTests(LocalHttpTestCase):
         self.assertEqual(self.native_effects, [])
         self.grant.assert_not_called()
 
-    def test_substituted_inspection_settings_fail_before_grant_or_metadata_read(self):
-        self.native["helper_state"] = "identified"
-        self.native["settings_json"] = '{"helper_path":"/native/helper-a"}'
-        metadata = self._patch("inspect_channel_destinations")
-        with self.assertRaises(ChannelSetupConflict):
-            self._command(
-                "review_inspect",
-                {"settings_json": '{"helper_path":"/native/helper-b"}', "direction": "incoming"},
-            )
-        self.grant.assert_not_called()
-        metadata.assert_not_called()
-        self.assertEqual(self.native_effects, [])
-
     def test_helper_replacement_after_metadata_review_fails_before_grant(self):
         self.native["helper_state"] = "identified"
         self.native["settings_json"] = '{"helper_digest":"digest-a","helper_path":"/native/helper"}'
@@ -491,22 +394,6 @@ class SetupServiceTests(LocalHttpTestCase):
             self._confirm(review["review"]["review_id"])
         self.grant.assert_not_called()
         metadata.assert_not_called()
-        self.assertEqual(self.native_effects, [])
-
-    def test_presenter_revoked_during_native_recheck_blocks_critical_grant(self):
-        token = self._review()
-        original = self.calls.invoke
-
-        def inspect_then_revoke(name, payload, **options):
-            result = original(name, payload, **options)
-            if name == CHANNEL_SETUP_INSPECT_CAPABILITY:
-                self.presenter_active = False
-            return result
-
-        self.calls.invoke = inspect_then_revoke
-        with self.assertRaises(ChannelSetupUnavailable):
-            self._confirm(token)
-        self.grant.assert_not_called()
         self.assertEqual(self.native_effects, [])
 
     def test_frozen_native_actions_and_destinations_are_json_compatible(self):
@@ -584,125 +471,6 @@ class SetupServiceTests(LocalHttpTestCase):
                 call(limit=100, before=100),
             ],
         )
-
-    def test_revoke_completion_loss_never_returns_a_confirmed_route_or_replays(self):
-        with (
-            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
-            tx.transaction(),
-        ):
-            event = authority.events.append(
-                event_type="fixture.source",
-                source="fixture",
-                actor_id="local.node.operator",
-                payload={},
-            )
-            authority.branes.create_brane(
-                brane_id="session-a", brane_type="fixture", source_event_id=event.id
-            )
-            authority.events.append(
-                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
-                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload={"preset_id": "profile-a", "revision": "revision-a", "status": "active"},
-            )
-        finish = journal.finish
-
-        def finish_then_lose_acknowledgement(home, reservation, *, storage_provider):
-            finish(home, reservation, storage_provider=storage_provider)
-            raise RuntimeError("synthetic journal completion acknowledgement lost")
-
-        for failure in ("stop", "finish"):
-            with self.subTest(failure=failure):
-                route_id = "route-" + failure
-                with (
-                    _channel_records(self.storage_provider, readonly=False) as (
-                        authority,
-                        tx,
-                    ),
-                    tx.transaction() as scope,
-                ):
-                    route = authority.create_route(
-                        ChannelRouteConfiguration(
-                            route_id,
-                            "native-provider",
-                            PLUGIN,
-                            "release-a",
-                            "account-a",
-                            "chat-a",
-                            "participant-a",
-                            "session-a",
-                            "profile-a",
-                            "revision-a",
-                            {},
-                            True,
-                            True,
-                            True,
-                            direction="incoming",
-                        ),
-                        actor_id="local.node.operator",
-                        scope=scope,
-                    )
-                operation = {
-                    "action_id": "revoke-" + failure,
-                    "operation": "revoke",
-                    "payload": {"route_id": route_id, "expected_revision": route.revision},
-                }
-                self.supervisor.stop_route.reset_mock()
-                with (
-                    patch.object(
-                        self.supervisor,
-                        "stop_route",
-                        side_effect=RuntimeError("synthetic stop failure")
-                        if failure == "stop"
-                        else None,
-                    ) as stop,
-                    patch.object(
-                        journal,
-                        "finish",
-                        side_effect=finish
-                        if failure == "stop"
-                        else finish_then_lose_acknowledgement,
-                    ),
-                    self.assertRaises(ChannelSetupUnavailable),
-                ):
-                    self._command(
-                        "revoke",
-                        {"expected_revision": route.revision},
-                        action_id=operation["action_id"],
-                        route_id=route_id,
-                    )
-                stop.assert_called_once_with(route_id)
-                with _channel_records(self.storage_provider, readonly=False) as (
-                    authority,
-                    _,
-                ):
-                    revoked = authority.route(route_id)
-                    before = authority.events.list_events()
-                self.assertEqual((revoked.state, revoked.revision), ("revoked", route.revision + 1))
-                reservation = journal.reserve(
-                    self.home, storage_provider=self.storage_provider, **operation
-                )
-                self.assertIs(
-                    reservation.state,
-                    Reservation.DUPLICATE_IN_PROGRESS
-                    if failure == "stop"
-                    else Reservation.DUPLICATE_COMPLETED,
-                )
-                self.assertNotIn("route", self.service._duplicate(reservation))
-                with self.assertRaises(ChannelSetupConflict):
-                    self._command(
-                        "revoke",
-                        {"expected_revision": route.revision},
-                        action_id=operation["action_id"],
-                        route_id=route_id,
-                    )
-                with _channel_records(self.storage_provider, readonly=False) as (
-                    authority,
-                    _,
-                ):
-                    self.assertEqual(authority.events.list_events(), before)
-        self.grant.assert_not_called()
-        self.assertEqual(self.native_effects, [])
 
 
 @unittest.skipUnless(

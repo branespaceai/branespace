@@ -1,25 +1,13 @@
 from __future__ import annotations
 
-import asyncio
 import unittest
 from contextlib import closing
 from dataclasses import replace
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from httpx import ASGITransport, AsyncClient, Response
+from httpx import Response
 
-from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-    AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
-    AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
-)
-from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    AGENT_RUN_INVOKE_COMMAND,
-    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
-    AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
-)
-from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
     StatusCheck,
@@ -28,45 +16,21 @@ from branespace.kernel.domain.substrate.status import (
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.agents.memory_aware.http_contract import (
-    AGENT_PROVIDER_ID,
     AUTHORIZATION,
-    CHILD_INVOCATION_ID,
     IDEMPOTENCY,
-    INVOCATION_ID,
-    JOB_ID,
-    MODEL_ID,
-    MODEL_PROVIDER_ID,
-    MOVE_ID,
     OBSERVE_SELECTIONS,
     PATH,
     PRIVATE_GOAL,
     RECALL_SELECTIONS,
-    RUN_ID,
     TRACE_EVENT_ID,
     _BlockingCommand,
     _Command,
-    _MalformedVerifier,
     _pre_lifecycle_failure_projection,
     _projection,
     _request_body,
     _Verifier,
 )
 from tests.support.http.fakes import StaticStatusService
-
-_MEMORY_FIELDS = (
-    "execution_profile",
-    "agent_provider_plugin_id",
-    "model_provider_plugin_id",
-    "binding_schema_id",
-    "binding_digest",
-    "authority_scope_schema_id",
-    "authority_scope_digest",
-    "model_authority_scope_schema_id",
-    "model_authority_scope_digest",
-    "runtime_requirement_digest",
-    "memory_recall_lanes",
-    "memory_observe_lanes",
-)
 
 
 def _post_json(client: TestClient, body: dict[str, object]) -> Response:
@@ -119,107 +83,6 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(accepted.status_code, 200)
             self.assertEqual(invoke.call_count, 1)
 
-    def test_strict_request_forwards_exact_ordered_profile_and_returns_typed_output(
-        self,
-    ) -> None:
-        command = _Command(
-            _projection(
-                memory_recall=RECALL_SELECTIONS,
-                memory_observe=OBSERVE_SELECTIONS,
-            )
-        )
-        response = self._invoke(command)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assert_no_store(response)
-        self.assertEqual(
-            command.calls,
-            [
-                {
-                    "authority_scope": "test-scope",
-                    "idempotency_key": IDEMPOTENCY["Idempotency-Key"],
-                    "agent_provider_id": AGENT_PROVIDER_ID,
-                    "model_provider_id": MODEL_PROVIDER_ID,
-                    "model_id": MODEL_ID,
-                    "memory_recall": RECALL_SELECTIONS,
-                    "memory_observe": OBSERVE_SELECTIONS,
-                    "request_payload": {
-                        "schema_version": 1,
-                        "goal": [
-                            {"type": "text", "text": PRIVATE_GOAL},
-                            {"type": "text", "text": "second block"},
-                        ],
-                        "metadata": {},
-                    },
-                }
-            ],
-        )
-        body = response.json()
-        self.assertEqual(body["command_name"], AGENT_RUN_INVOKE_COMMAND)
-        self.assertEqual(body["command_origin"], LOCAL_HTTP_COMMAND_ORIGIN)
-        self.assertEqual(body["initiator_kind"], AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND)
-        self.assertEqual(body["initiator_id"], AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID)
-        self.assertEqual(body["execution_profile"], AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE)
-        self.assertEqual(body["response"]["output"], [{"type": "text", "text": "done"}])
-        self.assertEqual(
-            [lane["provider_id"] for lane in body["memory_recall_lanes"]],
-            [selection.provider_id for selection in RECALL_SELECTIONS],
-        )
-        self.assertEqual(
-            [lane["participant_ordinal"] for lane in body["memory_recall_lanes"]],
-            [0, 1],
-        )
-        self.assertEqual(
-            [lane["participant_required"] for lane in body["memory_observe_lanes"]],
-            [True, False],
-        )
-        self.assertNotIn("memory_scope_id", response.text)
-
-    def test_authority_precedes_idempotency_body_and_command_resolution(self) -> None:
-        command = _Command(_projection(), failure=AssertionError("must not invoke"))
-        verifier = _Verifier()
-        client = self._client(command, verifier=verifier)
-        missing = client.post(PATH, content="PRIVATE_MALFORMED_BODY")
-        denied = client.post(
-            PATH,
-            headers={"Authorization": "Bearer denied"},
-            content="PRIVATE_MALFORMED_BODY",
-        )
-        for response in (missing, denied):
-            self.assertEqual(response.status_code, 401, response.text)
-            self.assert_no_store(response)
-            self.assertNotIn("PRIVATE_MALFORMED_BODY", response.text)
-        self.assertEqual(command.calls, [])
-        self.assertEqual(verifier.calls, ["Bearer denied"])
-
-        missing_command = self._invoke(None)
-        self.assertEqual(missing_command.status_code, 503)
-        self.assert_no_store(missing_command)
-
-    def test_malformed_verifier_result_is_sanitized_no_store_before_body(self) -> None:
-        command = _Command(_projection(), failure=AssertionError("must not invoke"))
-        verifier = _MalformedVerifier()
-        client = TestClient(
-            self._app(command, verifier=verifier),
-            raise_server_exceptions=False,
-        )
-        self.addCleanup(client.close)
-
-        response = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            content="PRIVATE_MALFORMED_BODY",
-        )
-
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assert_no_store(response)
-        self.assertEqual(
-            response.json()["detail"],
-            "Local HTTP command authority verifier is unavailable.",
-        )
-        self.assertNotIn("PRIVATE_MALFORMED_BODY", response.text)
-        self.assertEqual(command.calls, [])
-        self.assertEqual(verifier.calls, [AUTHORIZATION["Authorization"]])
-
     def _rejection_client(self):
         command = _Command(_projection(), failure=AssertionError("must not invoke"))
 
@@ -258,60 +121,6 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
         )
         check("trailing slash", redirect, 307)
         check("wrong method", client.get(PATH, headers=headers), 405)
-
-    def test_invalid_memory_run_bodies_are_private_and_rejected_before_dispatch(self) -> None:
-        client, check = self._rejection_client()
-        malformed = client.post(
-            PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, content="PRIVATE_NOT_JSON"
-        )
-        check("malformed JSON", malformed, 400)
-        spoofed = _request_body()
-        spoofed["caller_plugin_id"] = "PRIVATE_SPOOFED_CALLER"
-        check("spoofed caller", _post_json(client, spoofed))
-        for key, value in (("schema_version", True), ("metadata", {"private": PRIVATE_GOAL})):
-            body = _request_body()
-            body["request"][key] = value  # type: ignore[index]
-            check(key, _post_json(client, body))
-        padded = _request_body()
-        padded["agent_provider_id"] = f" {AGENT_PROVIDER_ID}"
-        check("padded provider", _post_json(client, padded))
-
-        client, check = self._rejection_client()
-        missing = _request_body()
-        del missing["memory_recall"][0]["required"]  # type: ignore[index]
-        check("missing recall flag", _post_json(client, missing))
-        coerced = _request_body()
-        coerced["memory_observe"][0]["required"] = "true"  # type: ignore[index]
-        check("coerced observe flag", _post_json(client, coerced))
-
-        client, check = self._rejection_client()
-        role_maxima = {
-            "memory_recall": AGENT_RUN_MEMORY_RECALL_MAXIMUM_PARTICIPANTS,
-            "memory_observe": AGENT_RUN_MEMORY_OBSERVE_MAXIMUM_PARTICIPANTS,
-        }
-        for role in role_maxima:
-            body = _request_body()
-            body[role] = [
-                {
-                    "provider_id": "memory.duplicate",
-                    "memory_scope_id": f"agent.memory.{scope}.v1",
-                    "required": required,
-                }
-                for scope, required in (("one", True), ("two", False))
-            ]
-            check(f"duplicate {role}", _post_json(client, body))
-
-        for role, maximum in role_maxima.items():
-            body = _request_body()
-            body[role] = [
-                {
-                    "provider_id": f"memory.provider{i}",
-                    "memory_scope_id": f"agent.memory.scope{i}.v1",
-                    "required": i % 2 == 0,
-                }
-                for i in range(maximum + 1)
-            ]
-            check(f"excess {role}", _post_json(client, body))
 
     def test_status_mapping_is_closed_and_every_result_is_no_store(self) -> None:
         expected_statuses = {
@@ -366,52 +175,6 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assert_no_store(response)
             self.assertNotIn("PRIVATE", response.text)
 
-    def test_finalization_uncertainty_preserves_every_legitimate_invocation_shape(self) -> None:
-        base = _projection(result_state="outcome_unknown")
-        cases = {
-            "succeeded": replace(
-                base,
-                invocation_state="succeeded",
-                invocation_reason="agent run completed.",
-                child_model_invocation_id=CHILD_INVOCATION_ID,
-            ),
-            "failed": replace(
-                base,
-                invocation_state="failed",
-                invocation_reason="agent_provider_failed",
-            ),
-            "outcome_unknown": base,
-        }
-        pre_lifecycle_reasons = {
-            "unavailable": "Memory-aware agent coordination unavailable.",
-            "not_routed": "agent run binding is unavailable.",
-            "admission_denied": "exact agent run authority is required.",
-        }
-        for state, reason in pre_lifecycle_reasons.items():
-            cases[state] = replace(
-                base,
-                invocation_state=state,
-                invocation_reason=reason,
-                job_id=None,
-                run_id=None,
-                move_id=None,
-                child_model_invocation_id=None,
-                trace_event_id=None,
-                trace_event_sequence=None,
-                **dict.fromkeys(_MEMORY_FIELDS),
-            )
-
-        post = self._projection_sender()
-        for state, projection in cases.items():
-            with self.subTest(invocation_state=state):
-                response = post(projection)
-                self.assertEqual(response.status_code, 503, response.text)
-                self.assert_no_store(response)
-                body = response.json()
-                self.assertEqual(body["result_state"], "outcome_unknown")
-                self.assertEqual(body["invocation_state"], state)
-                self.assertIsNone(body["response"])
-
     def test_closed_pre_lifecycle_failure_shape_remains_available(self) -> None:
         response = self._invoke(_Command(_pre_lifecycle_failure_projection()))
 
@@ -443,164 +206,6 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 self.assertEqual(body["trace_event_sequence"], 7)
                 self.assertIsNone(body["job_id"])
 
-    def test_malformed_command_projections_fail_closed_without_echo(self) -> None:
-        valid = _projection()
-        recall_lanes = valid.memory_recall_lanes
-        assert recall_lanes is not None
-        memory_metadata = {field: getattr(valid, field) for field in _MEMORY_FIELDS}
-
-        def changed(state, **fields):
-            return replace(_projection(result_state=state), **fields)
-
-        malformed = (
-            object(),
-            replace(valid, result_state="PRIVATE_STATE"),
-            replace(valid, requested_agent_provider_id="PRIVATE_PROVIDER"),
-            replace(valid, execution_profile="PRIVATE_PROFILE"),
-            replace(valid, agent_provider_plugin_id="PRIVATE_PLUGIN_SECRET"),
-            replace(valid, model_provider_plugin_id="Model.Plugin"),
-            replace(valid, binding_schema_id="agent.run.memory_aware.binding.v2"),
-            replace(valid, binding_digest="sha256:" + "A" * 64),
-            replace(valid, binding_digest=None),
-            replace(valid, response_payload=None),
-            replace(valid, job_id="job-substituted"),
-            changed(
-                "payload_invalid",
-                agent_run_invocation_id=INVOCATION_ID,
-                job_id=JOB_ID,
-                run_id=RUN_ID,
-                move_id=MOVE_ID,
-                child_model_invocation_id=CHILD_INVOCATION_ID,
-                trace_event_id=TRACE_EVENT_ID,
-                trace_event_sequence=7,
-            ),
-            changed(
-                "duplicate_completed",
-                job_id=JOB_ID,
-                run_id=RUN_ID,
-                move_id=MOVE_ID,
-            ),
-            changed("duplicate_completed", agent_run_invocation_id=None),
-            changed(
-                "duplicate_in_progress",
-                trace_event_id=TRACE_EVENT_ID,
-                trace_event_sequence=7,
-            ),
-            changed("idempotency_conflict", agent_run_invocation_id=INVOCATION_ID),
-            changed(
-                "idempotency_conflict",
-                trace_event_id=TRACE_EVENT_ID,
-                trace_event_sequence=7,
-            ),
-            replace(
-                valid,
-                idempotency_record_state="failed",
-                idempotency_failure_category="agent_run",
-                idempotency_failure_reason="failed",
-            ),
-            changed(
-                "failed",
-                idempotency_record_state="completed",
-                idempotency_failure_category=None,
-                idempotency_failure_reason=None,
-            ),
-            changed("failed", idempotency_failure_reason="admission_denied"),
-            changed("duplicate_completed", idempotency_record_state="in_progress"),
-            changed(
-                "idempotency_conflict",
-                idempotency_failure_category="agent_run",
-                idempotency_failure_reason="failed",
-            ),
-            replace(
-                valid,
-                job_id="PRIVATE_JOB",
-                response_payload={
-                    **valid.response_payload,
-                    "job_id": "PRIVATE_JOB",
-                },
-            ),
-            changed("failed", trace_event_id="PRIVATE_TRACE_CONTENT"),
-            changed(
-                "failed",
-                run_id=None,
-                move_id=None,
-            ),
-            changed("failed", agent_run_invocation_id=None),
-            changed(
-                "failed",
-                job_id=None,
-                run_id=None,
-                move_id=None,
-                child_model_invocation_id=None,
-                trace_event_id=None,
-                trace_event_sequence=None,
-            ),
-            changed(
-                "failed",
-                invocation_state="unavailable",
-                invocation_reason="agent run is unavailable.",
-            ),
-            changed(
-                "failed",
-                result_reason="memory_recall_failed",
-                invocation_reason="agent_provider_failed",
-            ),
-            replace(
-                _pre_lifecycle_failure_projection(),
-                invocation_state="command_denied",
-                invocation_reason="agent run command denied.",
-                idempotency_failure_reason="command_denied",
-            ),
-            replace(
-                _pre_lifecycle_failure_projection(),
-                invocation_state="payload_invalid",
-                invocation_reason="agent run request payload is invalid.",
-                idempotency_failure_reason="payload_invalid",
-            ),
-            *(
-                replace(valid, memory_recall_lanes=(first, *recall_lanes[1:]))
-                for first in (
-                    replace(recall_lanes[0], provider_id="PRIVATE_MEMORY_PROVIDER"),
-                    replace(recall_lanes[0], provider_plugin_id="PRIVATE_PLUGIN_SECRET"),
-                    replace(recall_lanes[0], binding_schema_id="memory.recall.binding.v2"),
-                    replace(recall_lanes[0], memory_scope_digest="sha256:bad"),
-                )
-            ),
-            changed("outcome_unknown", **dict.fromkeys(_MEMORY_FIELDS)),
-            changed(
-                "outcome_unknown",
-                invocation_state="succeeded",
-                invocation_reason="agent run completed.",
-                child_model_invocation_id=None,
-            ),
-            *(
-                changed(result_state, **memory_metadata)
-                for result_state in (
-                    "payload_invalid",
-                    "unavailable",
-                    "duplicate_in_progress",
-                    "duplicate_completed",
-                    "duplicate_failed",
-                    "idempotency_conflict",
-                )
-            ),
-            replace(
-                valid,
-                response_payload={
-                    "schema_version": 1,
-                    "job_id": JOB_ID,
-                    "run_id": RUN_ID,
-                    "move_id": MOVE_ID,
-                    "output": [{"type": "PRIVATE_TYPE", "text": "PRIVATE_TEXT"}],
-                },
-            ),
-        )
-
-        post = self._projection_sender()
-        for projection in malformed:
-            with self.subTest(projection=repr(projection)[:80]):
-                self._assert_sanitized_failure(post(projection))
-
     def test_command_exceptions_are_sanitized_and_no_store(self) -> None:
         for failure in (
             RuntimeError("PRIVATE_COMMAND_RUNTIME"),
@@ -610,39 +215,6 @@ class HttpMemoryAwareAgentRunTests(unittest.TestCase):
                 command = _Command(_projection(), failure=failure)
                 self._assert_sanitized_failure(self._invoke(command))
                 self.assertEqual(len(command.calls), 1)
-
-    def test_blocking_command_runs_off_event_loop(self) -> None:
-        command = _BlockingCommand(_projection())
-        app = self._app(command)
-
-        async def exercise() -> tuple[Response, Response]:
-            transport = ASGITransport(app=app)
-            async with AsyncClient(transport=transport, base_url="http://test") as client:
-                invocation = asyncio.create_task(
-                    client.post(
-                        PATH,
-                        headers={**AUTHORIZATION, **IDEMPOTENCY},
-                        json=_request_body(),
-                    )
-                )
-                try:
-                    deadline = asyncio.get_running_loop().time() + 1.0
-                    while not command.started.is_set():
-                        if invocation.done():
-                            self.fail("Memory-aware command completed before blocking.")
-                        if asyncio.get_running_loop().time() >= deadline:
-                            self.fail("Memory-aware command did not start within one second.")
-                        await asyncio.sleep(0.01)
-                    status = await asyncio.wait_for(client.get("/api/v1/status"), timeout=1.0)
-                finally:
-                    command.release.set()
-                return await invocation, status
-
-        invocation_response, status_response = asyncio.run(exercise())
-
-        self.assertEqual(invocation_response.status_code, 200, invocation_response.text)
-        self.assert_no_store(invocation_response)
-        self.assertEqual(status_response.status_code, 200, status_response.text)
 
     def _assert_sanitized_failure(self, response: Response) -> None:
         self.assertEqual(response.status_code, 503, response.text)

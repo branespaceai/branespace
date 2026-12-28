@@ -55,20 +55,10 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
     resource_risk_class = "low"
     initial = SelectedRefreshContract.initial
 
-    def test_changed_proof_after_resource_guard_reacquires_canonical_facts(self):
-        from .resource_retention import verify_changed_resource_guard_proof
-
-        verify_changed_resource_guard_proof(self)
-
     def test_closed_resource_read_releases_leases_and_reacquires_authority_facts(self):
         from .closed_resource_reads import verify_closed_resource_read
 
         verify_closed_resource_read(self)
-
-    def test_closed_resource_read_failure_retires_its_operation_owner(self):
-        from .closed_resource_reads import verify_closed_read_failure
-
-        verify_closed_read_failure(self)
 
     def test_closed_resource_read_does_not_publish_before_native_cleanup(self):
         from .closed_resource_reads import verify_closed_read_cleanup
@@ -84,47 +74,6 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
         from .closed_resource_reads import verify_closed_permission_evidence
 
         verify_closed_permission_evidence(self)
-
-    def test_closed_permission_admission_releases_custody_and_rechecks_revocation(self):
-        from branespace.app.services.governance.permissions.storage import (
-            read_permission_grants,
-            read_published_permission_grants,
-        )
-        from branespace.data_layer.common.transactions.phase import DeferredStorageSession
-        from branespace.kernel.domain.governance.permissions import PermissionGrantStatus
-
-        with self.ready_resource():
-            runtime = self.mounted.loading_result_for_host(
-                app_home=self.home, source_roots=self.roots
-            )
-            provider = runtime._publication_metadata.storage_provider
-            values = dict(
-                home=self.home,
-                storage_provider=provider,
-                runtime_loading_result=runtime,
-                caller_plugin_id=self.source_id.rsplit(".", 1)[0],
-                capability_name="document.read",
-            )
-            expected = read_permission_grants(**values, status=PermissionGrantStatus.ACTIVE)
-            self.assertEqual(len(expected), 1)
-            with patch.object(
-                DeferredStorageSession,
-                "admitted_read",
-                side_effect=AssertionError("Fixed permission read used callback phase"),
-            ):
-                actual = read_published_permission_grants(**values)
-            self.assertEqual(actual, expected)
-            self.assertEqual(self.active_storage_leases(provider), 0)
-            revoke_permission(
-                home=self.home,
-                storage_provider=provider,
-                caller_plugin_id=values["caller_plugin_id"],
-                capability_name="document.read",
-                risk_class=self.resource_risk_class,
-                command_origin="local.cli",
-            )
-            self.assertEqual(read_published_permission_grants(**values), ())
-            self.assertEqual(self.active_storage_leases(provider), 0)
 
     def test_closed_permission_observation_keeps_exact_selectors_and_host_lifetime(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -363,42 +312,6 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             self.assertNotIn("typed.synthetic.renewed", durable)
             self.assertNotIn("Authorized document", durable)
 
-    def test_ordinary_capability_call_uses_its_exact_oauth_context(self):
-        with self.ready_resource() as (before, vault):
-            with self.observe_effect_leases(vault) as effects:
-                invoked, socket, expected = self.invoke_resource(vault, replay=True)
-            self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
-            self.assertEqual(dict(invoked.response_envelope.data), expected)
-            self.assertEqual(len(socket.sent), 1)
-            self.assertIn(b"Bearer synthetic-before-refresh", socket.sent[0])
-            self.assert_effects_released(effects)
-            self.assertEqual(
-                [item.invocation_state for item in self.resource_traces()],
-                ["reserved", "dispatch_started", "succeeded"],
-            )
-            self.assertEqual(self.inspect().pointer, before.pointer)
-            self.assert_resource_settled(before.pointer["binding_digest"])
-
-    def test_typed_read_accepts_only_the_scopes_actually_returned(self):
-        resource, server = self.documents()
-        with (
-            patch.object(
-                self,
-                "documents",
-                return_value=(resource, dict(server, scopes_supported=["offline_access", "read"])),
-            ),
-            self.ready_resource(granted_scope="read") as (current, vault),
-        ):
-            self.assertEqual(
-                list(current.approvals[-1].payload["parents"]["requested_scopes"]),
-                ["offline_access", "read"],
-            )
-            self.assertEqual(list(current.binding["granted_scopes"]), ["read"])
-            invoked, socket, expected = self.invoke_resource(vault)
-            self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
-            self.assertEqual(dict(invoked.response_envelope.data), expected)
-            self.assertEqual(len(socket.sent), 1)
-
     def test_fixed_direct_partial_projection_failure_aborts_entire_command(self):
         from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
             ProjectionAccess,
@@ -423,27 +336,6 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
             self.assertEqual(self.resource_traces(), ())
             self.assertEqual(self.inspect().pointer, before.pointer)
             self.assert_resource_settled(before.pointer["binding_digest"])
-
-    def test_expired_initial_observation_cannot_begin_token_maintenance(self):
-        from branespace.app.services.governance.authorizations.lifecycle import refresh
-        from branespace.app.services.governance.capabilities.invocations import oauth
-
-        reserve = oauth._DirectInvocation.reserve
-
-        def expired(owner):
-            owner.deadline_ns = 0
-            return reserve(owner)
-
-        with (
-            self.ready_resource(expires_in=110) as (_, vault),
-            patch.object(oauth._DirectInvocation, "reserve", expired),
-            patch.object(refresh, "refresh_oauth_authorization") as maintenance,
-        ):
-            invoked, socket, _ = self.invoke_resource(vault)
-            self.assertEqual(maintenance.call_count, 0)
-            self.assertNotEqual(invoked.invocation_state, "succeeded")
-            self.assertEqual(socket.sent, [])
-            self.assertEqual(self.resource_traces(), ())
 
     def test_custom_prehandler_revocation_retains_fresh_generic_admission(self):
         from branespace.app.services.governance.authorizations.lifecycle import refresh
@@ -560,58 +452,6 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                 storage_provider=self.provider,
             )
         )
-
-    def test_unavailable_history_entry_preserves_original_denial(self):
-        from dataclasses import replace
-        from uuid import uuid4
-
-        def change_history(prepared):
-            runtime = prepared.runtime_loading_result
-            publication = runtime._publication_metadata
-            history_id = str(uuid4())
-            history = replace(
-                publication.history,
-                history_id=history_id,
-                identity=replace(publication.history.identity, history_id=history_id),
-            )
-            changed = replace(
-                publication,
-                history=history,
-                cursor=replace(publication.cursor, history_id=history_id),
-            )
-            object.__setattr__(runtime, "_publication_metadata", changed)
-
-        self._assert_entry_parent_denial(change_history)
-
-    def test_failed_entry_acquisition_is_never_retried_when_generic_classification_is_ready(self):
-        from branespace.app.services.governance.authorizations.lifecycle import refresh
-        from branespace.data_layer.common.authorization_journal.resource.observation import (
-            ResourcePhaseReader,
-        )
-
-        invoke, unavailable = invoke_prepared_capability_provider, []
-
-        def inspect_admission(prepared):
-            result = invoke(prepared)
-            prepared._oauth_admission.require_available(
-                prepared.request_envelope, prepared.runtime_loading_result
-            )
-            unavailable.append(True)
-            return result
-
-        with (
-            self.ready_resource() as (_, vault),
-            patch(__name__ + ".invoke_prepared_capability_provider", inspect_admission),
-            patch.object(
-                ResourcePhaseReader, "acquire", side_effect=RuntimeError("injected read failure")
-            ) as read,
-            patch.object(refresh, "refresh_oauth_authorization") as maintenance,
-        ):
-            invoked, socket, _ = self.invoke_resource(vault)
-            self.assertEqual((read.call_count, maintenance.call_count), (1, 0))
-            self.assertEqual(unavailable, [True])
-            self.assertEqual(invoked.invocation_state, "provider_failed")
-            self.assertEqual(socket.sent, [])
 
     def _assert_entry_parent_denial(self, change):
         from branespace.app.services.governance.authorizations.lifecycle import refresh
@@ -821,44 +661,3 @@ class SelectedDirectResourceContract(CallbackRecoveryFixture):
                 )
             self.assertEqual(completed.lifecycle.state, "disconnected")
             self.assertEqual(completed.disconnects[-1].request, requests[0])
-
-    def test_direct_invocation_refreshes_before_resource_dispatch_without_changing_authority(self):
-        with self.ready_resource(expires_in=90) as (before, vault):
-            with (
-                self.observe_effect_leases(vault) as effects,
-                self.network(
-                    (
-                        dict(
-                            access_token="typed.synthetic.renewed",
-                            refresh_token="typed.synthetic.rotated",
-                            token_type="Bearer",
-                            expires_in=3600,
-                        ),
-                    )
-                ),
-            ):
-                invoked, socket, expected = self.invoke_resource(vault)
-            self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
-            self.assertEqual(dict(invoked.response_envelope.data), expected)
-            self.assert_effects_released(effects)
-            self.assertEqual(len(self.sockets), 1)
-            self.assertEqual(len(socket.sent), 1)
-            self.assertIn(b"Bearer typed.synthetic.renewed", socket.sent[0])
-            self.assertNotIn(b"Bearer synthetic-before-refresh", socket.sent[0])
-            after = self.inspect()
-            self.assertEqual(after.binding, before.binding)
-            self.assertEqual(
-                after.pointer["bundle_revision"], before.pointer["bundle_revision"] + 1
-            )
-            traces = self.resource_traces()
-            self.assertEqual(
-                [item.invocation_state for item in traces],
-                ["reserved", "dispatch_started", "succeeded"],
-            )
-            self.assertEqual(
-                traces[-1].protected_resource_invocation["reservation"]["oauth_fences"][
-                    "credential_revision"
-                ],
-                after.pointer["bundle_revision"],
-            )
-            self.assert_resource_settled(after.pointer["binding_digest"])

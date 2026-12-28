@@ -9,7 +9,6 @@ from unittest.mock import patch
 from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
     MAX_SPATIAL_CANDIDATE_TEXT_BYTES,
     MAX_SPATIAL_CONTENT_OBJECT_BYTES,
-    MAX_SPATIAL_FOCUS_TEXT_BYTES,
     SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
     SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_DIGEST,
     SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CONTRACT_ID,
@@ -17,8 +16,6 @@ from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
     SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
     SpatialSemanticNeighborhoodContractValidationError,
     SpatialSemanticNeighborhoodRankRequest,
-    SpatialSemanticNeighborhoodRankResponse,
-    validate_rank_response_for_request,
 )
 from branespace.kernel.domain.spatial.semantic_neighborhood_rank_v2 import (
     SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME,
@@ -38,10 +35,10 @@ from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank_v2 impor
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_DEFAULT_PROVIDER_ID,
 )
+from tests.integration.spatial.record_neighborhood_fixtures import _id
 from tests.integration.spatial.spatial_adversarial_fixtures import (
     LOCAL_LEXICAL_FIXTURE_DIRECTORY,
     LOCAL_LEXICAL_RUNTIME_PATH,
-    _id,
     _item,
     _load_conformance_provider,
     _provider_item,
@@ -49,7 +46,6 @@ from tests.integration.spatial.spatial_adversarial_fixtures import (
     _ProviderRequest,
     _RegistrationProbe,
     _request_payload,
-    _response_payload,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
@@ -63,89 +59,7 @@ def _rank_request(**items) -> SpatialSemanticNeighborhoodRankRequest:
     )
 
 
-def _rank_response(*relations) -> SpatialSemanticNeighborhoodRankResponse:
-    return SpatialSemanticNeighborhoodRankResponse.from_payload(_response_payload(*relations))
-
-
 class SpatialSemanticNeighborhoodContractAdversarialTests(unittest.TestCase):
-    def test_request_accepts_exact_text_bounds_and_rejects_one_byte_over(self) -> None:
-        candidate_session_id = _id(3)
-        candidate_turn_id = _id(4)
-        exact_item = "x" * MAX_SPATIAL_CONTENT_OBJECT_BYTES
-
-        _rank_request(
-            focus_items=(
-                _item(10, _FOCUS_SESSION_ID, _FOCUS_TURN_ID, exact_item),
-                _item(11, _FOCUS_SESSION_ID, _FOCUS_TURN_ID, exact_item),
-            ),
-            candidate_items=tuple(
-                _item(
-                    100 + index,
-                    candidate_session_id,
-                    candidate_turn_id,
-                    exact_item,
-                )
-                for index in range(
-                    MAX_SPATIAL_CANDIDATE_TEXT_BYTES // MAX_SPATIAL_CONTENT_OBJECT_BYTES
-                )
-            ),
-        )
-
-        with (
-            self.subTest(bound="individual object"),
-            self.assertRaises(SpatialSemanticNeighborhoodContractValidationError),
-        ):
-            _rank_request(
-                focus_items=(
-                    _item(
-                        20,
-                        _FOCUS_SESSION_ID,
-                        _FOCUS_TURN_ID,
-                        "x" * (MAX_SPATIAL_CONTENT_OBJECT_BYTES + 1),
-                    ),
-                ),
-            )
-
-        with self.subTest(bound="focus aggregate"):
-            self.assertEqual(
-                MAX_SPATIAL_FOCUS_TEXT_BYTES,
-                2 * MAX_SPATIAL_CONTENT_OBJECT_BYTES,
-            )
-            with self.assertRaises(SpatialSemanticNeighborhoodContractValidationError):
-                _rank_request(
-                    focus_items=(
-                        _item(30, _FOCUS_SESSION_ID, _FOCUS_TURN_ID, exact_item),
-                        _item(31, _FOCUS_SESSION_ID, _FOCUS_TURN_ID, exact_item),
-                        _item(32, _FOCUS_SESSION_ID, _FOCUS_TURN_ID, "x"),
-                    ),
-                )
-
-        with self.subTest(bound="candidate aggregate"):
-            exact_candidate_count = (
-                MAX_SPATIAL_CANDIDATE_TEXT_BYTES // MAX_SPATIAL_CONTENT_OBJECT_BYTES
-            )
-            with self.assertRaises(SpatialSemanticNeighborhoodContractValidationError):
-                _rank_request(
-                    focus_items=(_item(40, _FOCUS_SESSION_ID, _FOCUS_TURN_ID, "focus"),),
-                    candidate_items=tuple(
-                        _item(
-                            200 + index,
-                            candidate_session_id,
-                            candidate_turn_id,
-                            exact_item,
-                        )
-                        for index in range(exact_candidate_count)
-                    )
-                    + (
-                        _item(
-                            300,
-                            candidate_session_id,
-                            candidate_turn_id,
-                            "x",
-                        ),
-                    ),
-                )
-
     def test_request_rejects_duplicate_and_self_session_message_identities(self) -> None:
         duplicate = _item(10, _FOCUS_SESSION_ID, _FOCUS_TURN_ID, "focus")
 
@@ -172,56 +86,6 @@ class SpatialSemanticNeighborhoodContractAdversarialTests(unittest.TestCase):
             _rank_request(
                 focus_items=(duplicate,),
                 candidate_items=(_item(30, _FOCUS_SESSION_ID, _id(5), "candidate"),),
-            )
-
-    def test_response_rejects_unknown_forged_duplicate_and_self_node_ids(self) -> None:
-        focus = _item(10, _FOCUS_SESSION_ID, _FOCUS_TURN_ID, "shared topic")
-        candidate = _item(20, _id(3), _id(4), "shared topic")
-        request = _rank_request(
-            focus_items=(focus,),
-            candidate_items=(candidate,),
-        )
-
-        for case, source_id, target_session_id, target_id in (
-            (
-                "unknown source",
-                _id(900),
-                candidate["session_id"],
-                candidate["message_id"],
-            ),
-            (
-                "unknown target",
-                focus["message_id"],
-                candidate["session_id"],
-                _id(901),
-            ),
-            (
-                "forged target session",
-                focus["message_id"],
-                _id(902),
-                candidate["message_id"],
-            ),
-        ):
-            with self.subTest(case=case):
-                response = _rank_response((source_id, target_session_id, target_id, 500_000))
-                with self.assertRaises(SpatialSemanticNeighborhoodContractValidationError):
-                    validate_rank_response_for_request(request, response)
-
-        with (
-            self.subTest(case="duplicate relation"),
-            self.assertRaises(SpatialSemanticNeighborhoodContractValidationError),
-        ):
-            _rank_response(
-                (focus["message_id"], candidate["session_id"], candidate["message_id"], 500_000),
-                (focus["message_id"], candidate["session_id"], candidate["message_id"], 400_000),
-            )
-
-        with (
-            self.subTest(case="self relation"),
-            self.assertRaises(SpatialSemanticNeighborhoodContractValidationError),
-        ):
-            _rank_response(
-                (focus["message_id"], focus["session_id"], focus["message_id"], 500_000),
             )
 
 

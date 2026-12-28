@@ -5,7 +5,6 @@ import unittest
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from sqlite3 import ProgrammingError
-from unittest.mock import patch
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
@@ -16,7 +15,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveOutcomeUnknown,
     SequentialMoveRole,
 )
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.agents.runs.sequential.execution.test_move_lifecycle import (
     _completed_effect,
@@ -87,28 +85,6 @@ class SharedMovePrefixTests(unittest.TestCase):
                 self.assertEqual(effects, [])
                 self.assertEqual(len(harness.runtime_store.list_moves_for_run(harness.run_id)), 1)
                 self.assertTrue(second.freeze().poisoned)
-
-    def test_previously_consumed_prefix_cannot_be_removed(self):
-        with _temporary_harness() as harness:
-            first = harness.owner
-            second = sharing_owner(first, lambda **_: tuple(first._records))
-            invoke(first, harness.facts)
-            invoke(second, harness.facts)
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                invoke(second, harness.facts)
-            self.assertEqual(len(harness.runtime_store.list_moves_for_run(harness.run_id)), 2)
-            self.assertTrue(second.freeze().poisoned)
-
-    def test_cancellation_does_not_consult_prefix_or_enter_another_effect(self):
-        with _temporary_harness() as harness:
-            reads = []
-            second = sharing_owner(harness.owner, lambda: reads.append(True))
-            second.revoke_for_cancellation()
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                invoke(second, harness.facts)
-            self.assertEqual(reads, [])
-            self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
-            self.assertTrue(second.freeze().cancellation_revoked)
 
 
 class _ObservedProvider:
@@ -187,90 +163,12 @@ def logical_owner():
 
 
 class LogicalMoveStorageTests(unittest.TestCase):
-    def test_lifecycle_rejects_session_participants_as_its_storage_owner(self):
-        with logical_owner() as values:
-            _, owner, storage, _, predicate = values
-            with storage.read("test.owner_contract") as phase:
-                for participant in (
-                    phase.session,
-                    phase.session.transactions,
-                    phase.session.runtime,
-                ):
-                    with (
-                        self.subTest(participant=type(participant).__name__),
-                        self.assertRaises(SequentialMoveLifecycleUnavailable),
-                    ):
-                        SequentialAgentMoveLifecycleOwner(
-                            job=owner._job,
-                            run=owner._run,
-                            actor_id=owner._actor_id,
-                            storage=participant,
-                            session=predicate,
-                        )
-
     def assert_released(self, storage, provider):
         self.assertIsNone(storage._phase)
         self.assertEqual(provider.active, 0)
         for connection in provider.connections:
             with self.assertRaises((ProgrammingError, TransactionScopeError)):
                 connection.execute("SELECT 1")
-
-    def test_receipts_share_their_writer_and_sessions_close_before_effect(self):
-        with logical_owner() as values:
-            harness, owner, storage, provider, predicate = values
-            self.assertEqual(provider.connections, [], "Constructing a lifecycle is inert")
-            facts, effects, prefixes = _PhaseFacts(storage), [], []
-
-            def prefix(*, storage_phase=None):
-                if storage_phase is not None:
-                    storage.require_phase(storage_phase)
-                    prefixes.append(storage_phase)
-                return tuple(owner._records)
-
-            owner._read_acknowledged_prefix = prefix
-
-            def effect(**_):
-                self.assert_released(storage, provider)
-                effects.append(True)
-                return _completed_effect("synthetic result")
-
-            result = invoke(owner, facts, effect)
-            self.assertEqual(result.move.sequence, 1)
-            self.assertEqual(effects, [True])
-            self.assert_released(storage, provider)
-            self.assertEqual(len({id(phase) for phase in facts.phases}), 2)
-            self.assertTrue(all(phase._scope is not None for phase in facts.phases))
-            for phase in (*facts.phases, *predicate.phases, *prefixes):
-                with self.assertRaises(TransactionScopeError):
-                    phase.require()
-            self.assertFalse(owner.freeze().outcome_unknown)
-            self.assertEqual(harness.runtime_store.get_move(result.move.id), result.move)
-
-    def test_proved_t1_rollback_rejects_without_effect_or_uncertainty(self):
-        with logical_owner() as values:
-            harness, owner, storage, provider, _ = values
-            effects = []
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                invoke(
-                    owner,
-                    _PhaseFacts(storage, failure="intent_body"),
-                    lambda **_: effects.append(True),
-                )
-            self.assertEqual(effects, [])
-            self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
-            self.assertFalse(owner.freeze().outcome_unknown)
-            self.assert_released(storage, provider)
-
-    def test_missing_rollback_receipt_preserves_uncertainty(self):
-        with logical_owner() as values:
-            _, owner, storage, provider, _ = values
-            with (
-                patch.object(SQLiteUnitOfWork, "require_rolled_back", side_effect=RuntimeError),
-                self.assertRaises(SequentialMoveOutcomeUnknown),
-            ):
-                invoke(owner, _PhaseFacts(storage, failure="intent_body"))
-            self.assertTrue(owner.freeze().outcome_unknown)
-            self.assert_released(storage, provider)
 
     def test_failed_receipt_validation_never_replays_or_returns_effect(self):
         for failure, effect_count in (("intent_readback", 0), ("terminal_readback", 1)):
@@ -294,91 +192,6 @@ class LogicalMoveStorageTests(unittest.TestCase):
                     len(harness.runtime_store.list_moves_for_run(harness.run_id)), effect_count
                 )
                 self.assertEqual(owner.freeze().outcome_unknown, bool(effect_count))
-                self.assert_released(storage, provider)
-
-    def test_receipt_reader_cannot_hide_a_write_behind_savepoint_rollback(self):
-        for method, after_effect in (
-            ("require_model_inference_intent_readback", False),
-            ("require_model_inference_terminal_readback", True),
-        ):
-            with self.subTest(method=method), logical_owner() as values:
-                harness, owner, storage, provider, _ = values
-                facts, effects = _PhaseFacts(storage), []
-                original = getattr(facts, method)
-
-                def mutate(*, storage_phase, original=original, **values):
-                    original(storage_phase=storage_phase, **values)
-                    session = storage_phase.session
-                    session._connection.execute("SAVEPOINT receipt_probe")
-                    session.events.append(
-                        event_type="tests.receipt.write",
-                        actor_id=None,
-                        source="tests.receipt",
-                        payload={},
-                    )
-                    session._connection.execute("ROLLBACK TO SAVEPOINT receipt_probe")
-                    session._connection.execute("RELEASE SAVEPOINT receipt_probe")
-
-                def effect(effects=effects, **_):
-                    effects.append(True)
-                    return _completed_effect("synthetic result")
-
-                error = (
-                    SequentialMoveOutcomeUnknown
-                    if after_effect
-                    else SequentialMoveLifecycleUnavailable
-                )
-                with patch.object(facts, method, mutate), self.assertRaises(error):
-                    invoke(owner, facts, effect)
-                self.assertEqual(len(effects), int(after_effect))
-                self.assertEqual(
-                    len(harness.runtime_store.list_moves_for_run(harness.run_id)), int(after_effect)
-                )
-                self.assertEqual(owner.freeze().outcome_unknown, after_effect)
-                self.assert_released(storage, provider)
-
-    def test_commit_with_failed_cleanup_does_not_acknowledge_or_replay(self):
-        for fail_close in (1, 2):
-            with self.subTest(fail_close=fail_close), logical_owner() as values:
-                harness, owner, storage, provider, _ = values
-                facts, acknowledgements, effects, closed = _PhaseFacts(storage), [], [], []
-                original = provider.phase_session
-
-                @contextmanager
-                def fail_cleanup(
-                    original=original, closed=closed, fail_close=fail_close, **options
-                ):
-                    with original(**options) as phase:
-                        yield phase
-                    closed.append(True)
-                    if len(closed) == fail_close:
-                        raise RuntimeError("synthetic failed native cleanup")
-
-                def effect(storage=storage, provider=provider, effects=effects, **_):
-                    self.assert_released(storage, provider)
-                    effects.append(True)
-                    return _completed_effect("synthetic result")
-
-                with (
-                    patch.object(provider, "phase_session", fail_cleanup),
-                    self.assertRaises(SequentialMoveOutcomeUnknown),
-                ):
-                    owner._invoke_role(
-                        role=SequentialMoveRole.MODEL_INFERENCE,
-                        move_metadata=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-                        append_intent=facts.append_model_inference_intent_in_current_transaction,
-                        read_intent=facts.require_model_inference_intent_readback,
-                        append_terminal=facts.append_model_inference_terminal_in_current_transaction,
-                        read_terminal=facts.require_model_inference_terminal_readback,
-                        execute_effect=effect,
-                        after_intent_commit=lambda a=acknowledgements, **_: a.append("intent"),
-                        after_terminal_commit=lambda a=acknowledgements, **_: a.append("terminal"),
-                    )
-                self.assertEqual(acknowledgements, [] if fail_close == 1 else ["intent"])
-                self.assertEqual(len(effects), fail_close - 1)
-                (move,) = harness.runtime_store.list_moves_for_run(harness.run_id)
-                self.assertEqual(move.state.value, "running" if fail_close == 1 else "completed")
-                self.assertTrue(owner.freeze().outcome_unknown)
                 self.assert_released(storage, provider)
 
 

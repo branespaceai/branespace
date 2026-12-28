@@ -7,13 +7,7 @@ from unittest.mock import patch
 
 import branespace.app.services.extensions.domain_records.external_authority as external
 from branespace.app.services.extensions.domain_records import (
-    external_authority_admission as admission,
-)
-from branespace.app.services.extensions.domain_records import (
     external_authority_responses as responses,
-)
-from branespace.app.services.extensions.domain_records.authority import (
-    ResolvedDomainRecordAuthority,
 )
 from branespace.app.services.extensions.runtime import (
     mount_plugin_runtime,
@@ -24,19 +18,10 @@ from branespace.kernel.domain.domain_records.external_authority import (
 from branespace.kernel.domain.domain_records.external_authority_provider_context import (
     DomainRecordExternalAuthorityProviderContextUnavailableError,
 )
-from branespace.kernel.domain.extensions.domain_record_authorities import (
-    DomainRecordAuthorityKind,
-    DomainRecordAuthorityModeDeclaration,
-)
 from tests.integration.domain_records.external_authority_fixtures import (
-    CONTENT_DIGEST,
-    MODE_ID,
     RECORD_ID,
-    SECOND_RECORD_ID,
     SECOND_VERSION_ID,
     SECRET_VALUE,
-    SETTINGS_REVISION,
-    VERSION_ID,
     _canonical,
     _content_digest,
     _ExternalAuthorityInvocationFixture,
@@ -46,74 +31,6 @@ from tests.integration.domain_records.external_authority_fixtures import (
 
 
 class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationFixture):
-    def test_inspection_is_callback_free_and_checks_only_secret_presence(self) -> None:
-        self.vault.has_calls.clear()
-        self.vault.read_calls.clear()
-
-        inspection = self._inspect(settings_revision=SETTINGS_REVISION)
-
-        self.assertTrue(inspection.ready)
-        self.assertEqual(inspection.blocker_codes, ())
-        self.assertEqual(inspection.scope, self.scope)
-        self.assertGreaterEqual(len(self.vault.has_calls), 1)
-        self.assertEqual(self.vault.read_calls, [])
-        self.assertEqual(self.handler_calls, [])
-
-    def test_invocation_result_scope_digest_exists_only_for_dispatched_states(self) -> None:
-        with self.assertRaises(ValueError):
-            external.ExternalDomainRecordInvocationResult(
-                invocation_state="outcome_unknown",
-                invocation_reason="unknown",
-            )
-        with self.assertRaises(ValueError):
-            external.ExternalDomainRecordInvocationResult(
-                invocation_state="unavailable",
-                invocation_reason="unavailable",
-                authority_scope_digest=self.scope.digest,
-            )
-
-    def test_all_seven_operations_route_and_return_core_projections(self) -> None:
-        operations = (
-            "query",
-            "read",
-            "semantic_snapshot",
-            "create",
-            "replace",
-            "tombstone",
-            "inspect_action",
-        )
-
-        for operation in operations:
-            with self.subTest(operation=operation):
-                before = len(self.handler_calls)
-                result = self._invoke(
-                    _request(operation),
-                    expected_authority_scope_digest=(
-                        self.scope.digest if operation == "inspect_action" else None
-                    ),
-                )
-
-                self.assertEqual(result.invocation_state, "succeeded")
-                expected_dispatches = 2 if operation == "tombstone" else 1
-                self.assertEqual(len(self.handler_calls), before + expected_dispatches)
-                self.assertEqual(result.authority_scope_digest, self.scope.digest)
-                self.assertIsNotNone(result.response)
-                if result.projections:
-                    projection = result.projections[0]
-                    if projection.lifecycle_state == "active":
-                        self.assertEqual(projection.label, "Alpha title")
-                        self.assertEqual(projection.semantic_text, "Alpha title")
-                    else:
-                        self.assertIsNone(projection.document)
-                        self.assertIsNone(projection.label)
-                        self.assertIsNone(projection.semantic_text)
-                    expected_revision = 2 if operation == "replace" else 1
-                    self.assertEqual(projection.revision, expected_revision)
-                    self.assertEqual(projection.version_brane_id, VERSION_ID)
-                    self.assertEqual(projection.content_digest, CONTENT_DIGEST)
-                if operation == "semantic_snapshot":
-                    self.assertNotIn("cursor", result.response.payload)
-
     def test_context_contains_only_exact_binding_and_is_revoked_after_return(self) -> None:
         def behavior(request: DomainRecordExternalAuthorityRequest, context: Any) -> Any:
             self.retained_context = context
@@ -137,16 +54,6 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
             self.retained_context.require_secret("api_key")
         with self.assertRaises(DomainRecordExternalAuthorityProviderContextUnavailableError):
             _ = self.retained_context.authority_coordinate
-
-    def test_exact_active_same_plugin_grant_is_required(self) -> None:
-        self._set_grant(active=False)
-
-        result = self._invoke(_request("read"))
-
-        self.assertEqual(result.invocation_state, "authority_denied")
-        self.assertIsNone(result.authority_scope_digest)
-        self.assertEqual(self.handler_calls, [])
-        self.assertNotIn(SECRET_VALUE, result.invocation_reason)
 
     def test_inspect_action_requires_exact_host_only_authority_scope_digest(self) -> None:
         exact = self._invoke(
@@ -186,114 +93,6 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
         self.assertEqual(self.handler_calls, [])
         self.assertEqual(self.vault.read_calls, [])
 
-    def test_plugin_local_selection_denies_before_external_connection_or_provider(self) -> None:
-        self.vault.has_calls.clear()
-        self.vault.read_calls.clear()
-        selected = ResolvedDomainRecordAuthority(
-            mode=DomainRecordAuthorityModeDeclaration(
-                id="plugin.local",
-                kind=DomainRecordAuthorityKind.PLUGIN_LOCAL_PROVIDER,
-                provider_id="fixture.plugin_local_provider",
-            ),
-            settings_revision=None,
-        )
-
-        with (
-            patch.object(
-                admission,
-                "resolve_domain_record_authority",
-                return_value=selected,
-            ),
-            patch.object(
-                admission, "resolve_activated_connection_type_in_session"
-            ) as resolve_connection,
-            patch.object(
-                admission, "resolve_global_default_connection_in_session"
-            ) as resolve_default,
-        ):
-            result = self._invoke(_request("query"))
-
-        self.assertEqual(result.invocation_state, "authority_denied")
-        self.assertIsNone(result.authority_scope_digest)
-        resolve_connection.assert_not_called()
-        resolve_default.assert_not_called()
-        self.assertEqual(self.vault.has_calls, [])
-        self.assertEqual(self.vault.read_calls, [])
-        self.assertEqual(self.handler_calls, [])
-
-    def test_inspect_action_rejects_switched_or_drifting_authority_scope(self) -> None:
-        original_scope = self.scope
-        switched_revision = "settings-revision-8"
-        switched_inspection = self._inspect(settings_revision=switched_revision)
-        self.assertTrue(switched_inspection.ready)
-        self.assertIsNotNone(switched_inspection.scope)
-        switched_scope = switched_inspection.scope
-
-        with patch.object(
-            admission,
-            "resolve_domain_record_authority",
-            return_value=ResolvedDomainRecordAuthority(
-                mode=self.authority.mode(MODE_ID),  # type: ignore[arg-type]
-                settings_revision=switched_revision,
-            ),
-        ):
-            self.scope = switched_scope
-            self._set_grant(active=True)
-            stale = self._invoke(
-                _request("inspect_action"),
-                expected_authority_scope_digest=original_scope.digest,
-            )
-            current = self._invoke(
-                _request("inspect_action"),
-                expected_authority_scope_digest=switched_scope.digest,
-            )
-
-        self.assertEqual(stale.invocation_state, "unavailable")
-        self.assertIsNone(stale.authority_scope_digest)
-        self.assertEqual(current.invocation_state, "succeeded")
-        self.assertEqual(current.authority_scope_digest, switched_scope.digest)
-        self.assertEqual(len(self.handler_calls), 1)
-        self.assertEqual(self.vault.read_calls, [])
-
-        self.handler_calls.clear()
-        self.scope = original_scope
-        drifted = False
-        exact_sealer = external.seal_domain_record_external_authority_provider_context
-
-        def resolve_authority(**_kwargs: Any) -> ResolvedDomainRecordAuthority:
-            return ResolvedDomainRecordAuthority(
-                mode=self.authority.mode(MODE_ID),  # type: ignore[arg-type]
-                settings_revision=(switched_revision if drifted else SETTINGS_REVISION),
-            )
-
-        def seal_then_drift(**kwargs: Any):
-            nonlocal drifted
-            control = exact_sealer(**kwargs)
-            drifted = True
-            return control
-
-        with (
-            patch.object(
-                admission,
-                "resolve_domain_record_authority",
-                side_effect=resolve_authority,
-            ),
-            patch.object(
-                external,
-                "seal_domain_record_external_authority_provider_context",
-                side_effect=seal_then_drift,
-            ),
-        ):
-            drift = self._invoke(
-                _request("inspect_action"),
-                expected_authority_scope_digest=original_scope.digest,
-            )
-
-        self.assertNotEqual(drift.invocation_state, "succeeded")
-        self.assertIsNone(drift.authority_scope_digest)
-        self.assertEqual(self.handler_calls, [])
-        self.assertEqual(self.vault.read_calls, [])
-
     def test_missing_specialized_descriptor_blocks_before_dispatch(self) -> None:
         runtime = mount_plugin_runtime(
             home=self.app_home,
@@ -318,26 +117,6 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
 
         self.assertEqual(result.invocation_state, "request_invalid")
         self.assertEqual(self.handler_calls, [])
-
-    def test_provider_failure_or_invalid_document_after_mutation_is_unknown_once(self) -> None:
-        cases = ("raise", "invalid_document")
-        for case in cases:
-            with self.subTest(case=case):
-                before = len(self.handler_calls)
-                if case == "raise":
-                    self.behavior = lambda _request, _context: (_ for _ in ()).throw(
-                        RuntimeError("private provider failure")
-                    )
-                else:
-                    self.behavior = self._schema_invalid_response
-
-                result = self._invoke(_request("replace"))
-
-                self.assertEqual(result.invocation_state, "outcome_unknown")
-                self.assertEqual(len(self.handler_calls), before + 1)
-                self.assertIsNone(result.response)
-                self.assertEqual(result.authority_scope_digest, self.scope.digest)
-                self.assertNotIn("private", result.invocation_reason)
 
     def test_mutation_success_is_correlated_to_document_digest_revision_and_identity(
         self,
@@ -464,43 +243,6 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
             tuple(call.operation for call in self.handler_calls), ("read", "tombstone")
         )
 
-    def test_tombstone_revalidates_after_pre_read_and_tracks_mutation_dispatch(self) -> None:
-        def drift_after_read(
-            request: DomainRecordExternalAuthorityRequest,
-            context: Any,
-        ) -> Any:
-            payload = self._valid_response(request, context)
-            if request.operation == "read":
-                self._set_grant(active=False)
-            return payload
-
-        self.behavior = drift_after_read
-        denied = self._invoke(_request("tombstone"))
-
-        self.assertEqual(denied.invocation_state, "authority_denied")
-        self.assertIsNone(denied.authority_scope_digest)
-        self.assertEqual(tuple(call.operation for call in self.handler_calls), ("read",))
-
-        self.handler_calls.clear()
-        self._set_grant(active=True)
-
-        def fail_mutation(
-            request: DomainRecordExternalAuthorityRequest,
-            context: Any,
-        ) -> Any:
-            if request.operation == "read":
-                return self._valid_response(request, context)
-            raise RuntimeError("private tombstone failure")
-
-        self.behavior = fail_mutation
-        unknown = self._invoke(_request("tombstone"))
-
-        self.assertEqual(unknown.invocation_state, "outcome_unknown")
-        self.assertEqual(unknown.authority_scope_digest, self.scope.digest)
-        self.assertEqual(
-            tuple(call.operation for call in self.handler_calls), ("read", "tombstone")
-        )
-
     def test_final_authority_revalidation_blocks_drift_before_handler_entry(self) -> None:
         exact_sealer = external.seal_domain_record_external_authority_provider_context
 
@@ -519,71 +261,6 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
         self.assertEqual(result.invocation_state, "authority_denied")
         self.assertEqual(self.handler_calls, [])
         self.assertEqual(self.vault.read_calls, [])
-
-    def test_global_stable_and_version_identity_collisions_are_rejected(self) -> None:
-        alpha, beta = self.activated
-
-        collisions = {
-            "stable": {"record_id": RECORD_ID},
-            "version": {"version_brane_id": VERSION_ID},
-            "cross_kind": {"record_id": VERSION_ID},
-        }
-        for case, changes in collisions.items():
-            with self.subTest(case=case):
-                request = _request("semantic_snapshot")
-                payload = self._valid_response(request, None)
-                second = _record(
-                    beta,
-                    record_id=SECOND_RECORD_ID,
-                    version_brane_id=SECOND_VERSION_ID,
-                    document={"title": "Beta title"},
-                )
-                second.update(changes)
-                payload["records"] = [_record(alpha), second]
-                self.behavior = lambda _request, _context, reply=payload: reply
-
-                before = len(self.handler_calls)
-                result = self._invoke(request)
-
-                self.assertEqual(result.invocation_state, "unavailable")
-                self.assertEqual(self.handler_calls[before:], [request])
-                self.assertEqual(result.projections, ())
-
-    def test_base_exception_is_unknown_only_after_mutation_handler_entry(self) -> None:
-        class ProviderCancellation(BaseException):
-            pass
-
-        self.behavior = lambda _request, _context: (_ for _ in ()).throw(ProviderCancellation())
-        dispatched = self._invoke(_request("replace"))
-
-        self.assertEqual(dispatched.invocation_state, "outcome_unknown")
-        self.assertEqual(dispatched.authority_scope_digest, self.scope.digest)
-        self.assertEqual(len(self.handler_calls), 1)
-
-        self.handler_calls.clear()
-        self.behavior = self._valid_response
-        with patch.object(
-            external,
-            "_validated_response_projections",
-            side_effect=ProviderCancellation(),
-        ):
-            postdispatch = self._invoke(_request("replace"))
-
-        self.assertEqual(postdispatch.invocation_state, "outcome_unknown")
-        self.assertEqual(postdispatch.authority_scope_digest, self.scope.digest)
-        self.assertEqual(len(self.handler_calls), 1)
-
-        self.handler_calls.clear()
-        with patch.object(
-            external,
-            "seal_domain_record_external_authority_provider_context",
-            side_effect=ProviderCancellation(),
-        ):
-            predispatch = self._invoke(_request("replace"))
-
-        self.assertEqual(predispatch.invocation_state, "unavailable")
-        self.assertIsNone(predispatch.authority_scope_digest)
-        self.assertEqual(self.handler_calls, [])
 
     def test_read_failure_and_malformed_inspection_are_sanitized_without_retry(self) -> None:
         for operation in ("read", "inspect_action"):

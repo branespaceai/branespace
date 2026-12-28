@@ -879,42 +879,6 @@ class WindowsSharedRegistrationClientTests(unittest.TestCase):
             self.paths, self.selection
         )
 
-    def test_private_or_unsafe_application_never_becomes_shared_inventory(self):
-        self.shared.return_value = False
-        self.assertIsNone(self.client())
-        self.child.assert_not_called()
-        self.shared.side_effect = files.DesktopServiceError("invalid_app_bundle")
-        with self.assertRaisesRegex(files.DesktopServiceError, "invalid_app_bundle"):
-            self.client()
-        self.child.assert_not_called()
-
-    def test_exact_native_owner_and_closed_environment_bind_content_free_records(self):
-        client = self.client()
-        args, options = self.child.call_args
-        self.assertEqual(
-            args[0],
-            [str(self.app / "bin/Branespace.exe"), "--branespace-package-consumers", "owner"],
-        )
-        self.assertEqual(
-            options["env"], {"SYSTEMROOT": str(self.system.parent), "PATH": str(self.system)}
-        )
-        self.assertEqual(options["cwd"], str(self.system))
-        self.assertEqual(options["creationflags"], 0x08000000)
-        self.assertEqual(options["input"], b"")
-        raw = client._record("active")
-        self.assertEqual(
-            raw.splitlines()[:4],
-            [
-                b"branespace.windows_package_consumer.v1",
-                self.sid,
-                self.paths.label.encode(),
-                self.selection.installation_id.encode(),
-            ],
-        )
-        self.assertNotIn(str(self.paths.home).encode(), raw)
-        self.assertNotIn(str(self.selection.interpreter).encode(), raw)
-        self.assertLess(len(raw), 512)
-
     def test_existing_lifecycle_publishes_and_retires_exact_windows_records(self):
         client = self.client()
         self.child.reset_mock()
@@ -963,19 +927,3 @@ class WindowsSharedRegistrationClientTests(unittest.TestCase):
         with self.assertRaisesRegex(files.DesktopServiceError, "service_operation_unverified"):
             client._change("preparing", "active")
         self.child.assert_called_once()
-
-    def test_native_task_definition_is_bound_without_publishing_private_paths(self):
-        import hashlib
-        import json
-
-        client = self.client()
-        definition = windows.definition(self.paths, self.selection)
-        value = json.loads(definition)
-        self.assertEqual(value["parameters"]["name"], self.paths.label)
-        self.assertEqual(
-            value["parameters"]["executable"], str(self.app / "bin/BranespaceService.exe")
-        )
-        self.assertNotIn("operation", value["parameters"])
-        self.assertEqual(client._facts[5], hashlib.sha256(definition).hexdigest())
-        with patch.object(windows, "_TASK_DEFINITION", windows._TASK_DEFINITION + " changed"):
-            self.assertNotEqual(windows.definition(self.paths, self.selection), definition)

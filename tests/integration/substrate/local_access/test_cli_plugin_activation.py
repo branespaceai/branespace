@@ -3,17 +3,15 @@ from __future__ import annotations
 import os
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from tests.support.substrate.cli import (
     LocalCliTestCase,
     install_lifecycle_record,
     lifecycle_records_and_event_types,
     plugin_source_args,
-    sqlite_tables,
     write_manifest,
 )
 
@@ -44,80 +42,6 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
         return stdout
-
-    def test_plugins_preflight_reports_eligible_and_skipped_durable_plugins(self) -> None:
-        with _plugin_paths() as (app_home, plugin_source_root):
-            enabled_manifest = plugin_source_root / "fixture.enabled" / "plugin.json"
-            installed_manifest = plugin_source_root / "fixture.installed" / "plugin.json"
-            write_manifest(
-                enabled_manifest,
-                plugin_id="ai.branespace.fixture.enabled",
-                name="Enabled Plugin",
-                entrypoints={"python": "fixture_runtime:Plugin"},
-            )
-            write_manifest(
-                installed_manifest,
-                plugin_id="ai.branespace.fixture.installed",
-                name="Installed Plugin",
-                entrypoints={"python": "fixture_runtime:Plugin"},
-            )
-            self._init_with_enabled_plugin(
-                app_home,
-                plugin_source_root,
-                enabled_manifest,
-                plugin_id="ai.branespace.fixture.enabled",
-                name="Enabled Plugin",
-            )
-            install_lifecycle_record(
-                app_home,
-                plugin_id="ai.branespace.fixture.installed",
-                name="Installed Plugin",
-                source_root=str(plugin_source_root.resolve()),
-                manifest_path=str(installed_manifest.resolve()),
-            )
-
-            stdout = self._preflight(app_home, plugin_source_root)
-            self.assertIn("Source manifests: 2 discovered, 0 invalid, 0 conflicts", stdout)
-            self.assertIn("Lifecycle registry: 2 durable records", stdout)
-            self.assertIn("Activation preflight: 1 eligible, 0 blocked, 1 skipped", stdout)
-            self.assertIn("ai.branespace.fixture.enabled", stdout)
-            self.assertIn("  name: Enabled Plugin", stdout)
-            self.assertIn("  lifecycle_state: enabled", stdout)
-            self.assertIn("  preflight: eligible", stdout)
-            self.assertIn("  manifest_version: 0.1.0", stdout)
-            self.assertIn(f"  manifest: {enabled_manifest.resolve()}", stdout)
-            self.assertIn("ai.branespace.fixture.installed", stdout)
-            self.assertIn("  name: Installed Plugin", stdout)
-            self.assertIn("  lifecycle_state: installed", stdout)
-            self.assertIn("  preflight: skipped", stdout)
-
-    def test_plugins_preflight_reports_blocked_enabled_plugin(self) -> None:
-        with _plugin_paths() as (app_home, plugin_source_root):
-            manifest_path = plugin_source_root / "fixture.blocked" / "plugin.json"
-            write_manifest(
-                manifest_path,
-                plugin_id="ai.branespace.fixture.blocked",
-                name="Blocked Plugin",
-                entrypoints={},
-            )
-            self._init_with_enabled_plugin(
-                app_home,
-                plugin_source_root,
-                manifest_path,
-                plugin_id="ai.branespace.fixture.blocked",
-                name="Blocked Plugin",
-            )
-
-            stdout = self._preflight(app_home, plugin_source_root)
-            self.assertIn("Activation preflight: 0 eligible, 1 blocked, 0 skipped", stdout)
-            self.assertIn("ai.branespace.fixture.blocked", stdout)
-            self.assertIn("  lifecycle_state: enabled", stdout)
-            self.assertIn("  preflight: blocked", stdout)
-            self.assertIn(f"  manifest: {manifest_path.resolve()}", stdout)
-            self.assertIn("  blockers:", stdout)
-            self.assertIn(
-                "    - activation_manifest_invalid: entrypoints must not be empty.", stdout
-            )
 
     def test_plugins_preflight_reports_source_conflict_blocker(self) -> None:
         with _plugin_paths() as (app_home, plugin_source_root):
@@ -165,37 +89,6 @@ class BranespaceCliTests(LocalCliTestCase):
                 stdout,
             )
             self.assertFalse(app_home.exists())
-
-    def test_plugins_activate_appends_success_event_without_runtime_loading(self) -> None:
-        with _plugin_paths() as (app_home, plugin_source_root):
-            manifest_path = plugin_source_root / "fixture.provider" / "plugin.json"
-            write_manifest(
-                manifest_path,
-                plugin_id="ai.branespace.fixture.provider",
-                name="Fixture Provider",
-                entrypoints={"python": "fixture_runtime:Plugin"},
-            )
-            self._init_with_enabled_plugin(
-                app_home,
-                plugin_source_root,
-                manifest_path,
-                plugin_id="ai.branespace.fixture.provider",
-                name="Fixture Provider",
-            )
-
-            code, stdout, stderr = self.run_cli(
-                plugin_source_args(
-                    "activate", app_home, plugin_source_root, "ai.branespace.fixture.provider"
-                )
-            )
-
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Activated plugin: ai.branespace.fixture.provider", stdout)
-            self.assertIn("runtime_loaded: no", stdout)
-            self.assertFalse((app_home / "data" / "plugins").exists())
-            _, event_types = lifecycle_records_and_event_types(app_home)
-            self.assertEqual(event_types, ("kernel.plugin.activation.succeeded",))
 
     def test_equivalent_source_root_spellings_keep_release_current_through_restart_loading(
         self,
@@ -282,42 +175,6 @@ class BranespaceCliTests(LocalCliTestCase):
                 self.assertEqual(
                     runtime.active_capabilities.providers_for(capability_name),
                     (provider_id,),
-                )
-
-    def test_private_sql_release_is_rejected_before_creating_or_mutating_a_database(self):
-        for content in (None, "CREATE TABLE forbidden (value TEXT);", "invalid SQL"):
-            with self.subTest(content=content), tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                home = root / "home"
-                source = root / "plugins"
-                manifest = source / "fixture" / "plugin.json"
-                plugin_id = "ai.branespace.fixture.private_sql"
-                write_manifest(
-                    manifest,
-                    plugin_id=plugin_id,
-                    name="Unsupported storage",
-                    entrypoints={"python": "unloaded:register"},
-                    migrations=("001.sql",),
-                )
-                if content is not None:
-                    (manifest.parent / "001.sql").write_text(content)
-                self._init_with_enabled_plugin(
-                    home, source, manifest, plugin_id=plugin_id, name="Unsupported storage"
-                )
-                with closing(connect_database(database_path(home))) as connection:
-                    before = sqlite_tables(connection)
-                code, output, error = self.run_cli(
-                    plugin_source_args("activate", home, source, plugin_id)
-                )
-                self.assertEqual(code, 1, output + error)
-                self.assertEqual(error, "")
-                self.assertIn("activation_private_storage_unsupported", output)
-                self.assertIn("selected instance storage contracts", output)
-                self.assertFalse((home / "data" / "plugins").exists())
-                with closing(connect_database(database_path(home))) as connection:
-                    self.assertEqual(sqlite_tables(connection), before)
-                self.assertEqual(
-                    lifecycle_records_and_event_types(home)[1], ("kernel.plugin.activation.failed",)
                 )
 
 

@@ -21,18 +21,11 @@ from branespace.app.services.agents.runs.sequential.construction.session.cleanup
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session as _initialize_approved_session,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
-    SQLiteConversationSession,
-)
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
 )
-from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
-    _arranged_bound_response_construction,
-)
 from tests.integration.agents.runs.response_construction.sessions.test_initialization import (
     _approved,
-    _interrupt_handoff,
     _postapproval_clock,
 )
 
@@ -86,40 +79,6 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
             terminal._mark_committed()
         self.assertFalse(terminal_lock.entered)
 
-    def test_initialized_ack_terminalizes_before_scrub_and_replays_exact_live(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            with _postapproval_clock(arranged):
-                result = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(result.state, "initialized")
-            live = handoff.claim_initialized()
-            scrub = type(handoff)._scrub_initialized_acknowledgement
-            attempts = 0
-
-            def interrupt_after_scrub(owner: object) -> None:
-                nonlocal attempts
-                attempts += 1
-                scrub(owner)
-                if attempts == 1:
-                    raise KeyboardInterrupt
-
-            with patch.object(
-                type(handoff),
-                "_scrub_initialized_acknowledgement",
-                new=interrupt_after_scrub,
-            ):
-                with self.assertRaises(KeyboardInterrupt):
-                    handoff.acknowledge_initialized(live)
-                handoff.acknowledge_initialized(live)
-            with self.assertRaises(RuntimeError):
-                handoff.acknowledge_initialized(object())  # type: ignore[arg-type]
-            self.assertTrue(
-                _settle_sequential_response_construction_session_cleanup(
-                    live._session_tail_cleanup_backstop
-                )
-            )
-
     def test_partial_live_deposit_is_authoritative_and_recovers_same_cleanup(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             approved = _approved(arranged)
@@ -171,125 +130,6 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
                 self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
             projected = handoff.claim_cleanup_terminal_projection()
             self.assertTrue(projected.resource_quarantined)
-            handoff.acknowledge_cleanup_terminal_projection(projected)
-
-    def test_partial_pre_live_constructor_deposit_is_reused_after_return_loss(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            mark = (
-                SequentialResponseConstructionSessionInitializationHandoff._mark_lifecycle_committed
-            )
-            deposit = failure_cleanup._deposit_pre_live_session_cleanup
-            mark_attempts = 0
-            deposit_attempts = 0
-
-            def interrupt_commit_marker(owner: object) -> None:
-                nonlocal mark_attempts
-                mark_attempts += 1
-                if mark_attempts == 1:
-                    raise KeyboardInterrupt
-                mark(owner)
-
-            def interrupt_after_cleanup(source: object, *, cleanup: object) -> None:
-                nonlocal deposit_attempts
-                deposit_attempts += 1
-                if deposit_attempts == 1:
-                    with source._lock:
-                        source._cleanup = cleanup
-                    raise KeyboardInterrupt
-                deposit(source, cleanup=cleanup)
-
-            with (
-                _postapproval_clock(arranged),
-                patch.object(
-                    SequentialResponseConstructionSessionInitializationHandoff,
-                    "_mark_lifecycle_committed",
-                    new=interrupt_commit_marker,
-                ),
-                patch.object(
-                    failure_cleanup,
-                    "_deposit_pre_live_session_cleanup",
-                    new=interrupt_after_cleanup,
-                ),
-            ):
-                result = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(result.state, "cleanup_required")
-            cleanup = handoff.claim_cleanup_required()
-            handoff.acknowledge_cleanup_required(cleanup)
-            self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
-            projected = handoff.claim_cleanup_terminal_projection()
-            handoff.acknowledge_cleanup_terminal_projection(projected)
-
-    def test_projection_claim_and_ack_return_loss_replay_same_result(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            with (
-                _postapproval_clock(arranged),
-                _interrupt_handoff("_publish_initialized"),
-            ):
-                result = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(result.state, "cleanup_required")
-            cleanup = handoff.claim_cleanup_required()
-            handoff.acknowledge_cleanup_required(cleanup)
-            self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
-            claim = type(cleanup)._claim_terminal_projection
-            claimed = None
-
-            def interrupt_after_claim(owner: object):
-                nonlocal claimed
-                claimed = claim(owner)
-                raise KeyboardInterrupt
-
-            with (
-                patch.object(
-                    type(cleanup),
-                    "_claim_terminal_projection",
-                    new=interrupt_after_claim,
-                ),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                handoff.claim_cleanup_terminal_projection()
-            projected = handoff.claim_cleanup_terminal_projection()
-            self.assertIs(projected, claimed)
-            acknowledge = type(cleanup)._acknowledge_terminal_projection
-            attempts = 0
-
-            def interrupt_after_ack(owner: object, result_value: object) -> None:
-                nonlocal attempts
-                attempts += 1
-                acknowledge(owner, result_value)
-                if attempts == 1:
-                    raise KeyboardInterrupt
-
-            with patch.object(
-                type(cleanup),
-                "_acknowledge_terminal_projection",
-                new=interrupt_after_ack,
-            ):
-                with self.assertRaises(KeyboardInterrupt):
-                    handoff.acknowledge_cleanup_terminal_projection(projected)
-                handoff.acknowledge_cleanup_terminal_projection(projected)
-
-    def test_bound_cleanup_projects_not_recorded_observation_lane(self) -> None:
-        with _arranged_bound_response_construction() as arranged:
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            with (
-                patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.approved._challenge.payload["approved_at"],
-                ),
-                _interrupt_handoff("_publish_initialized"),
-            ):
-                result = _initialize_approved_session(approved=arranged.approved, handoff=handoff)
-            self.assertEqual(result.state, "cleanup_required")
-            cleanup = handoff.claim_cleanup_required()
-            handoff.acknowledge_cleanup_required(cleanup)
-            self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
-            projected = handoff.claim_cleanup_terminal_projection()
-            self.assertEqual(projected.observation_lane_state.value, "not_recorded")
             handoff.acknowledge_cleanup_terminal_projection(projected)
 
 

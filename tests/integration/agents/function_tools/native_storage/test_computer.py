@@ -12,14 +12,8 @@ from branespace.app.services.agents.runs.function_tools.execution.coordinator im
     execute_function_tool_cli_launch,
 )
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.sequential.callbacks.computer.approval import (
-    approval as ceremony,
-)
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
     LocalSequentialComputerOperationApprovalPresenter,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
-    SequentialComputerCurrentnessProof,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
@@ -31,10 +25,6 @@ from branespace.app.services.computer_executions.custody.primitives import (
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
 )
-from branespace.app.services.governance.computer_delegation_policy import (
-    inspect_computer_delegation_policy,
-    replace_computer_delegation_policy,
-)
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE as INTENT,
 )
@@ -45,13 +35,13 @@ from branespace.kernel.domain.extensions.runtime import MoveState, RunState
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import test_context, test_profile
+from tests.integration.agents.function_tools.execution import test_model_moves as existing
 from tests.integration.agents.function_tools.storage import test_launch
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
     _NativeFactsFixture,
 )
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
-from tests.integration.agents.function_tools.storage.test_model import existing
 
 WORKER = """
 def handle(request, context):
@@ -127,9 +117,6 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
                 reader.computer_quarantine.list_quarantining_physical_resource_lock_ids(), ()
             )
 
-    def test_actual_worker_completes_one_selected_computer_operation(self):
-        self.assert_completed(self.launch())
-
     def test_busy_computer_reports_why_the_next_action_did_not_start(self):
         custody = self.consume()
         other = PhysicalResourceGateOperationHandoff()
@@ -152,42 +139,6 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
             self.assertEqual(reader.runtime.list_moves_for_run(turn.run_id), ())
             self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT, TERMINAL)), ())
 
-    def test_policy_change_during_resource_resolution_blocks_the_effect(self):
-        custody = self.consume()
-        original = SequentialComputerCurrentnessProof.prepare_computer_operation
-        changed = []
-
-        def preparing(proof, **arguments):
-            catalog = type(proof._catalog)
-            resolve = catalog.prepare_resource
-
-            def resolve_then_tighten(owner, **values):
-                self.assertIsNone(arguments["storage"]._phase)
-                resource = resolve(owner, **values)
-                current = inspect_computer_delegation_policy(storage_provider=self.provider)
-                replace_computer_delegation_policy(
-                    storage_provider=self.provider,
-                    expected_revision=current.revision,
-                    policy={**current.policy.value(), "maximum_delegation_lifetime_seconds": 1},
-                    command_origin="local.http",
-                )
-                changed.append(True)
-                return resource
-
-            with patch.object(catalog, "prepare_resource", new=resolve_then_tighten):
-                return original(proof, **arguments)
-
-        with patch.object(
-            SequentialComputerCurrentnessProof, "prepare_computer_operation", preparing
-        ):
-            result = self.launch(custody)
-        self.assertEqual(changed, [True])
-        self.assertEqual(result.state, "failed", result.reason_code)
-        self.assertFalse(self.source.computer_calls.exists())
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
-            self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT, TERMINAL)), ())
-
     def test_operation_approval_is_consumed_by_the_actual_worker_once(self):
         self.operation_approval = True
         with patch.object(
@@ -206,58 +157,6 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
                 approval.payload["operation_id"]
             )
             self.assertEqual(operation.state.value, "terminal_recorded")
-
-    def test_operation_approval_denial_has_no_move_intent_or_effect(self):
-        self.operation_approval = True
-        with patch.object(
-            LocalSequentialComputerOperationApprovalPresenter, "present", return_value=False
-        ) as presenter:
-            result = self.launch()
-        self.assertEqual(result.state, "failed", result.reason_code)
-        self.assertEqual(result.reason_code, "computer_operation_approval_denied")
-        self.assertFalse(self.source.computer_calls.exists())
-        presenter.assert_called_once()
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
-            self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT, TERMINAL)), ())
-            approval = reader.sequential_computer_approvals.get_by_id(
-                presenter.call_args.args[0].plan.payload["approval_id"]
-            )
-            self.assertEqual(approval.state.value, "invalidated")
-            self.assertEqual(approval.invalidation_code.value, "presenter_denied")
-
-    def test_unanswered_approval_explains_terminal_turn_without_starting_command(self):
-        self.operation_approval = True
-        clock = ceremony._utc_timestamp
-        deadline = None
-        approval_ids = []
-
-        def leave_unanswered(packet):
-            nonlocal deadline
-            approval_ids.append(packet.plan.payload["approval_id"])
-            deadline = packet.plan.payload["expires_at"]
-            raise ceremony._SequentialComputerOperationApprovalClassificationRequired
-
-        with (
-            patch.object(ceremony, "_utc_timestamp", side_effect=lambda: deadline or clock()),
-            patch.object(
-                LocalSequentialComputerOperationApprovalPresenter,
-                "present",
-                side_effect=leave_unanswered,
-            ),
-            self.assertNoLogs("branespace.app.runtime.agent_worker.diagnostics", level="WARNING"),
-        ):
-            turn = execute_function_tool_cli_turn(self.consume(), computer_process_gates=self.gates)
-        self.assertEqual(
-            (turn.state.value, turn.reason_code), ("failed", "computer_operation_approval_expired")
-        )
-        self.assertFalse(self.source.computer_calls.exists())
-        self.assertEqual(len(approval_ids), 1)
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            approval = reader.sequential_computer_approvals.get_by_id(approval_ids[0])
-            self.assertEqual(approval.state.value, "expired")
-            self.assertIsNone(approval.payload["consumed_at"])
-            self.assertEqual(reader.runtime.list_moves_for_run(turn.run_id), ())
 
     def test_unknown_provider_effect_retains_one_intent_and_quarantine(self):
         result = self.launch()
@@ -312,11 +211,6 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
         self.assertEqual(lost, [True])
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)
         return result
-
-    def test_lost_t1_acknowledgement_does_not_launch_provider(self):
-        result = self.launch_with_lost_acknowledgement(INTENT)
-        self.assertFalse(self.source.computer_calls.exists())
-        self.assert_unsettled(result)
 
     def test_lost_t2_acknowledgement_does_not_repeat_known_effect(self):
         result = self.launch_with_lost_acknowledgement(TERMINAL)

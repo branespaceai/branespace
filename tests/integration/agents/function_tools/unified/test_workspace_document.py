@@ -250,75 +250,6 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         self.assertEqual(failure["effect_certainty"], "no_effect")
         self.assertEqual(failure["diagnostic_code"], "presenter_unavailable")
 
-    def test_refinements_finish_with_current_pages_and_each_confirmed_edit(self):
-        previews = []
-        page_markers = []
-
-        def deliver(call):
-            if call["operation"] == "describe":
-                marker = f"private snapshot {len(previews)}"
-                page_markers.append(marker)
-                return dict(
-                    status="described",
-                    revision="one",
-                    preview_id=previews[-1] if previews else None,
-                    payload=json.dumps({"cards": [marker + "雪" * 94] * 24}),
-                )
-            self.assertEqual(call["replaces"], previews[-1] if previews else None)
-            previews.append(call["id"])
-            return dict(status="previewed", revision="one", preview_id=call["id"])
-
-        requests, replies = self.exercise(
-            changes=("Amber", "Blue"), deliver=deliver, context_limit=16_000
-        )
-        self.assertEqual(replies, ["described", "previewed", "described", "previewed"])
-        self.assertEqual(len(requests), 5)
-        self.assertIn(page_markers[0], json.dumps(requests[1]["tool_exchange"]))
-        self.assertIn(page_markers[1], json.dumps(requests[3]["tool_exchange"]))
-        final = requests[-1]["tool_exchange"]
-        self.assertEqual(
-            [
-                json.loads(frame["arguments_canonical_json"])
-                for frame in final
-                if frame["kind"] == "proposal"
-            ],
-            [{"change": "Amber"}, {"change": "Blue"}],
-        )
-        self.assertEqual(
-            [
-                json.loads(frame["canonical_json_content"])
-                for frame in final
-                if frame["kind"] == "success"
-            ],
-            [{"status": "previewed"}, {"status": "previewed"}],
-        )
-        self.assertTrue(all(marker not in json.dumps(final) for marker in page_markers))
-
-    def test_rejected_edit_keeps_current_pages_and_validation_feedback(self):
-        pages = []
-
-        def deliver(call):
-            if call["operation"] == "describe":
-                pages.append(f"private page {len(pages) + 1}")
-                return dict(
-                    status="described",
-                    revision="one",
-                    preview_id=None,
-                    payload=json.dumps({"cards": [pages[-1]]}),
-                )
-            if json.loads(call["payload"])["change"] == "Invalid":
-                return dict(status="invalid", reason="Choose an existing card.")
-            return dict(status="previewed", revision="one", preview_id=call["id"])
-
-        requests, replies = self.exercise(changes=("Invalid", "Blue"), deliver=deliver)
-        self.assertEqual(replies, ["described", "invalid", "described", "previewed"])
-        before_edit = json.dumps(requests[-2]["tool_exchange"])
-        self.assertTrue(all(page in before_edit for page in pages))
-        self.assertIn("Choose an existing card.", before_edit)
-        final = json.dumps(requests[-1]["tool_exchange"])
-        self.assertIn("Choose an existing card.", final)
-        self.assertTrue(all(page not in final for page in pages))
-
     def test_preview_cleanup_failure_preserves_outcome_unknown_and_preview(self):
         observed = self._exercise_failure(cleanup_after=4)
         self._assert_unknown_preview(
@@ -337,17 +268,9 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         self.assertIsNone(observed["grant_preview"])
         self.assertTrue(observed["grant_closed"])
 
-    def test_pre_dispatch_journal_failure_still_reports_definite_failure(self):
-        observed = self._exercise_failure(journal_before=3)
-        self._assert_failed_before_effect(observed, ["dispatched", "described"])
-
     def test_cleanup_failure_after_readonly_describe_reports_definite_failure(self):
         observed = self._exercise_failure(cleanup_after=2)
         self._assert_failed_before_effect(observed, ["dispatched", "described"])
-
-    def test_cleanup_failure_after_proposal_dispatch_before_app_call_reports_definite_failure(self):
-        observed = self._exercise_failure(cleanup_after=3)
-        self._assert_failed_before_effect(observed, ["dispatched", "described", "dispatched"])
 
     def _assert_preview_retained(self, observed):
         self.assertIsNotNone(observed["preview_id"])

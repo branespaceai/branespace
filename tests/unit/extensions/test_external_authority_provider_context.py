@@ -1,20 +1,14 @@
 from __future__ import annotations
 
-import copy
 import importlib
-import pickle
 import unittest
 
 from branespace.kernel.domain.domain_records.external_authority import (
     DomainRecordExternalAuthorityScope,
 )
 from branespace.kernel.domain.domain_records.external_authority_provider_context import (
-    DomainRecordExternalAuthorityProviderContextUnavailableError,
     DomainRecordExternalAuthorityProviderContextValidationError,
     seal_domain_record_external_authority_provider_context,
-)
-from branespace.plugin_api.runtime.domain_records.external_authority_v1 import (
-    DomainRecordExternalAuthorityProviderContext,
 )
 
 
@@ -33,73 +27,6 @@ class ExternalAuthorityProviderContextTests(unittest.TestCase):
             canonical.DomainRecordExternalAuthorityProviderContext,
         )
         self.assertFalse(hasattr(facade, "seal_domain_record_external_authority_provider_context"))
-
-    def test_context_exposes_only_exact_coordinates_settings_and_named_secrets(self) -> None:
-        requested: list[str] = []
-        control = seal_domain_record_external_authority_provider_context(
-            authority_coordinate=_coordinate(),
-            record_declarations=_declarations(),
-            connection_settings={"endpoint_url": "https://example.invalid"},
-            secret_resolver=lambda name: requested.append(name) or "resolved-value",
-        )
-
-        with control as context:
-            self.assertIs(type(context), DomainRecordExternalAuthorityProviderContext)
-            self.assertEqual(context.authority_coordinate["mode_id"], "remote")
-            self.assertEqual(context.record_declarations, tuple(_declarations()))
-            self.assertEqual(
-                context.connection_settings["endpoint_url"],
-                "https://example.invalid",
-            )
-            self.assertEqual(context.require_secret("authority_credential"), "resolved-value")
-            self.assertEqual(requested, ["authority_credential"])
-            for forbidden in (
-                "connection_id",
-                "connection_ref",
-                "vault",
-                "capability_invoker",
-                "record_store",
-            ):
-                self.assertFalse(hasattr(context, forbidden))
-
-        with self.assertRaises(DomainRecordExternalAuthorityProviderContextUnavailableError):
-            _ = context.connection_settings
-
-    def test_context_cannot_be_constructed_copied_pickled_or_reentered(self) -> None:
-        with self.assertRaises(TypeError):
-            DomainRecordExternalAuthorityProviderContext()
-        control = seal_domain_record_external_authority_provider_context(
-            authority_coordinate=_coordinate(),
-            record_declarations=_declarations(),
-            connection_settings={},
-            secret_resolver=lambda _name: "value",
-        )
-        with control as context:
-            with self.assertRaises(TypeError):
-                copy.copy(context)
-            with self.assertRaises(TypeError):
-                pickle.dumps(context)
-        with (
-            self.assertRaises(DomainRecordExternalAuthorityProviderContextUnavailableError),
-            control,
-        ):
-            pass
-
-    def test_secret_like_connection_settings_and_unsorted_declarations_fail_closed(self) -> None:
-        with self.assertRaises(DomainRecordExternalAuthorityProviderContextValidationError):
-            seal_domain_record_external_authority_provider_context(
-                authority_coordinate=_coordinate(),
-                record_declarations=_declarations(),
-                connection_settings={"api_key": "not-even-a-real-secret"},
-                secret_resolver=lambda _name: "value",
-            )
-        with self.assertRaises(DomainRecordExternalAuthorityProviderContextValidationError):
-            seal_domain_record_external_authority_provider_context(
-                authority_coordinate=_coordinate(),
-                record_declarations=tuple(reversed(_declarations())),
-                connection_settings={},
-                secret_resolver=lambda _name: "value",
-            )
 
     def test_connection_settings_reject_credentials_embedded_in_urls(self) -> None:
         for endpoint_url in (

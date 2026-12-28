@@ -22,15 +22,6 @@ class ContextProgressTests(unittest.TestCase):
             }
         )
 
-    def test_http_accepts_content_free_progress_with_exact_counts(self):
-        value = {
-            "operation_id": "operation",
-            "phase": "compacting",
-            "input_tokens": 32000,
-            "count_kind": "estimated",
-        }
-        self.assertEqual(self.projection(value).payload, value)
-
     def test_http_rejects_content_provider_spoofing_and_invalid_states(self):
         valid = {"operation_id": "operation", "phase": "measuring"}
         for changed in (

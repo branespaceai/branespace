@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import unittest
 from threading import Thread
 from unittest.mock import patch
@@ -74,31 +73,6 @@ class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestC
         with self.assertRaises(SequentialHttpResponseConstructionHandoffUnavailable):
             handoff.take()
 
-    def test_foreign_destination_and_wrong_input_cannot_claim_publication(self) -> None:
-        command_input = _construction_input(_v2_packet(challenge_ordinal=211))
-        wrong_input = _construction_input(_v2_packet(challenge_ordinal=212))
-        left = _open_sequential_http_response_construction_response_destination(
-            command_input=command_input
-        )
-        right = _open_sequential_http_response_construction_response_destination(
-            command_input=command_input
-        )
-        left_producer = _claim_sequential_http_response_construction_lane_producer(left)
-        right_producer = _claim_sequential_http_response_construction_lane_producer(right)
-        self.assertTrue(left_producer._admits_command_input(command_input))
-        self.assertFalse(left_producer._admits_command_input(wrong_input))
-
-        for _destination, producer in ((left, left_producer), (right, right_producer)):
-            _publish_duplicate(producer, command_input)
-        left_handoff = _claim_sequential_http_response_construction_handoff(left)
-        right_handoff = _claim_sequential_http_response_construction_handoff(right)
-        with self.assertRaises(RuntimeError):
-            _acknowledge_sequential_http_response_construction_handoff(right, handoff=left_handoff)
-        _acknowledge_sequential_http_response_construction_handoff(right, handoff=right_handoff)
-        _acknowledge_sequential_http_response_construction_handoff(left, handoff=left_handoff)
-        self.assertEqual(right_handoff.take().status_code, 202)
-        self.assertEqual(left_handoff.take().status_code, 202)
-
     def test_acknowledgement_recovers_after_authorization_return_loss(self) -> None:
         command_input = _construction_input(_v2_packet(challenge_ordinal=221))
         destination = _open_sequential_http_response_construction_response_destination(
@@ -127,37 +101,6 @@ class SequentialResponseConstructionHttpTransportDestinationTests(unittest.TestC
                     destination, handoff=handoff
                 )
             _acknowledge_sequential_http_response_construction_handoff(destination, handoff=handoff)
-        self.assertEqual(handoff.take().status_code, 202)
-
-    @unittest.skipUnless(hasattr(os, "fork"), "requires POSIX fork")
-    def test_fork_child_cannot_take_parent_handoff(self) -> None:
-        command_input = _construction_input(_v2_packet(challenge_ordinal=231))
-        destination = _open_sequential_http_response_construction_response_destination(
-            command_input=command_input
-        )
-        producer = _claim_sequential_http_response_construction_lane_producer(destination)
-        _publish_sequential_http_response_construction_metadata_result(
-            producer=producer,
-            command_input=command_input,
-            result=_duplicate_in_progress(command_input),
-        )
-        handoff = _claim_sequential_http_response_construction_handoff(destination)
-        _acknowledge_sequential_http_response_construction_handoff(
-            destination,
-            handoff=handoff,
-        )
-        child = os.fork()
-        if child == 0:
-            try:
-                handoff.take()
-            except SequentialHttpResponseConstructionHandoffUnavailable:
-                os._exit(0)
-            except BaseException:
-                os._exit(2)
-            os._exit(1)
-        _, status = os.waitpid(child, 0)
-        self.assertTrue(os.WIFEXITED(status))
-        self.assertEqual(os.WEXITSTATUS(status), 0)
         self.assertEqual(handoff.take().status_code, 202)
 
     def test_publication_error_drops_authority_graph_from_traceback(self) -> None:

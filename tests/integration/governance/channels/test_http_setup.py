@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import unittest
 
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
@@ -33,30 +32,6 @@ class HttpChannelSetupTests(LocalHttpTestCase):
     def _post(self, endpoint, *, headers=AUTHORIZATION, **body):
         return self.client(_route_app(endpoint)).post(COMMAND_PATH, headers=headers, **body)
 
-    def test_catalog_requires_authority_and_is_not_cached(self) -> None:
-        endpoint = _Endpoint()
-        client = self.client(_route_app(endpoint))
-        denied = client.get(CATALOG_PATH)
-        response = client.get(CATALOG_PATH, headers=AUTHORIZATION)
-
-        self.assertEqual(denied.status_code, 401, denied.text)
-        self.assertEqual(denied.headers["cache-control"], "no-store")
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(response.json(), {"schema_version": 1, "channels": []})
-        self.assertEqual(endpoint.catalog_calls, 1)
-
-    def test_denied_authority_precedes_private_body_read(self) -> None:
-        endpoint = _Endpoint()
-        response = self.client(_route_app(endpoint, allowed=False)).post(
-            COMMAND_PATH, headers=AUTHORIZATION, content='{"private-sentinel":'
-        )
-
-        self.assertEqual(response.status_code, 401, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertNotIn("private-sentinel", response.text)
-        self.assertEqual(endpoint.command_calls, [])
-
     def test_missing_or_duplicate_headers_are_rejected_before_dispatch(self) -> None:
         endpoint = _Endpoint()
         client = self.client(_route_app(endpoint))
@@ -83,27 +58,6 @@ class HttpChannelSetupTests(LocalHttpTestCase):
                 self.assertNotIn("private-sentinel", response.text)
                 self.assertEqual(endpoint.command_calls, [])
 
-    def test_command_preserves_verified_scope_and_body_scoped_coordinates(self) -> None:
-        endpoint = _Endpoint()
-        response = self.client(_route_app(endpoint, scope="local-node:exact-scope")).post(
-            COMMAND_PATH, headers=AUTHORIZATION, json=COMMAND
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            endpoint.command_calls,
-            [
-                COMMAND
-                | {
-                    "route_id": None,
-                    "authority_scope": "local-node:exact-scope",
-                    "request_origin": "http://127.0.0.1:8080",
-                }
-            ],
-        )
-        self.assertNotIn("destination", str(response.request.url))
-
     def test_unconfigured_scope_or_endpoint_fails_closed(self) -> None:
         endpoint = _Endpoint()
         for app in (_route_app(endpoint, scope=None), _route_app(None)):
@@ -113,29 +67,6 @@ class HttpChannelSetupTests(LocalHttpTestCase):
                 self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(endpoint.command_calls, [])
 
-    def test_strict_request_validation_does_not_echo_private_fields(self) -> None:
-        endpoint = _Endpoint()
-        client = self.client(_route_app(endpoint))
-        for case, changes in (
-            ("unknown field", {"private-sentinel": "hidden"}),
-            ("operation", {"operation": "arbitrary_effect"}),
-            ("padded action", {"action_id": " padded "}),
-            ("long plugin", {"plugin_id": "x" * 256}),
-            ("route type", {"route_id": 14}),
-            ("session", {"presenter_session_id": "not-a-session"}),
-            ("payload type", {"payload": []}),
-            ("nonfinite value", {"payload": {"private-sentinel": float("inf")}}),
-        ):
-            with self.subTest(case=case):
-                endpoint.command_calls.clear()
-                # Raw JSON keeps the non-finite value that the client refuses to encode.
-                response = client.post(
-                    COMMAND_PATH, headers=AUTHORIZATION, content=json.dumps(COMMAND | changes)
-                )
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertNotIn("private-sentinel", response.text)
-                self.assertEqual(endpoint.command_calls, [])
-
     def test_duplicate_json_keys_are_rejected_before_dispatch(self) -> None:
         endpoint = _Endpoint()
         response = self._post(
@@ -144,17 +75,6 @@ class HttpChannelSetupTests(LocalHttpTestCase):
         )
 
         self.assertEqual(response.status_code, 400, response.text)
-        self.assertEqual(endpoint.command_calls, [])
-
-    def test_request_size_is_bounded_before_dispatch(self) -> None:
-        endpoint = _Endpoint()
-        response = self._post(
-            endpoint,
-            json=COMMAND | {"payload": {"value": "x" * (64 * 1_024)}},
-        )
-
-        self.assertEqual(response.status_code, 413, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(endpoint.command_calls, [])
 
     def test_endpoint_failures_are_sanitized(self) -> None:

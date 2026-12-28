@@ -793,38 +793,10 @@ def _cancellation_result(
     return result, custody
 
 
-def _replacement_termination_evidence(
-    source: _AgentRunSequentialWorkerTerminationEvidence,
-    *,
-    session_id: str | None = None,
-    worker_generation_id: str | None = None,
-) -> _AgentRunSequentialWorkerTerminationEvidence:
-    return _AgentRunSequentialWorkerTerminationEvidence(
-        exact_pid=source.exact_pid,
-        worker_generation_id=(worker_generation_id or source.worker_generation_id),
-        launch_nonce=source.launch_nonce,
-        provider_id=source.provider_id,
-        provider_plugin_id=source.provider_plugin_id,
-        run_id=source.run_id,
-        session_id=session_id or source.session_id,
-        exit_status=source.exit_status,
-        normal_exit=source.normal_exit,
-        forced_termination=source.forced_termination,
-        _creation_guard=_EVIDENCE_CREATION_GUARD,
-    )
-
-
 def _seal_payload(texts: tuple[str, ...], *, start: int) -> dict[str, Any]:
     return {
         "blocks": [{"type": "text", "text": text} for text in texts],
         "handle_ordinals": list(range(start, start + len(texts))),
-    }
-
-
-def _model_payload(*references: tuple[str, int]) -> dict[str, Any]:
-    return {
-        "layout": [{"kind": kind, "handle_ordinal": ordinal} for kind, ordinal in references],
-        "generation": {},
     }
 
 

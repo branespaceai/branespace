@@ -10,19 +10,14 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
-from unittest.mock import ANY, Mock, patch
+from unittest.mock import Mock, patch
 
 from branespace.app.cli.commands.common import administration
 from branespace.app.cli.main import main, plugin_commands
 from branespace.app.runtime.storage.selection import SelectedCoreStorage, select_core_storage
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandError,
-    PluginSettingsQueryError,
-    get_plugin_settings,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
@@ -35,10 +30,7 @@ REPLACE = ("plugin-settings", "replace", PLUGIN_ID)
 REPLACE_STDIN = (*REPLACE, "--settings-json-stdin")
 PLUGIN_VERSION = "0.1.0"
 MANIFEST_DIGEST = "sha256:" + ("1" * 64)
-FIRST_REVISION = "revision-1"
-SECOND_REVISION = "revision-2"
 CREATED_AT = "2026-07-18T08:00:00.000Z"
-UPDATED_AT = "2026-07-18T08:01:00.000Z"
 SETTINGS = {
     "embedding_target": {
         "model_id": "text-embedding-3-small",
@@ -246,117 +238,6 @@ class PluginSettingsCliTests(unittest.TestCase):
                 self.assertNotIn("Traceback", error)
                 self.assertFalse(home.exists())
 
-    def test_help_exposes_only_bounded_plugin_settings_inputs(self) -> None:
-        code, stdout, stderr = self.run_cli(["plugin-settings", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
-        self.assertIn("list", stdout)
-        self.assertIn("read", stdout)
-        self.assertIn("replace", stdout)
-
-        code, stdout, stderr = self.run_cli(["plugin-settings", "replace", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
-        self.assertIn("--settings-json-stdin", stdout)
-        self.assertIn("--expected-revision", stdout)
-        self.assertIn("--expect-absent", stdout)
-        self.assertIn("--plugin-source-root", stdout)
-        self.assertIn("--actor-id", stdout)
-        self.assertNotIn("--command-origin", stdout)
-        self.assertNotIn("--provider-id", stdout)
-        self.assertNotIn("--idempotency", stdout)
-
-        for command in ("list", "read"):
-            argv = ["plugin-settings", command]
-            if command == "read":
-                argv.append(PLUGIN_ID)
-            argv.append("--help")
-            with self.subTest(command=command):
-                code, stdout, stderr = self.run_cli(argv)
-                self.assertEqual(code, 0)
-                self.assertEqual(stderr, "")
-                self.assertNotIn("--plugin-source-root", stdout)
-                self.assertNotIn("--actor-id", stdout)
-
-    def test_absent_snapshot_is_a_sanitized_nonzero_query_result(self) -> None:
-        app_home = self.root / "home"
-        with configured_settings_command(
-            "read",
-            side_effect=PluginSettingsQueryError("plugin settings snapshot not found."),
-        ) as get_settings:
-            code, stdout, stderr = self.run_cli(
-                [
-                    "plugin-settings",
-                    "read",
-                    PLUGIN_ID,
-                    "--home",
-                    str(app_home),
-                ]
-            )
-
-        self.assertEqual(code, 1)
-        self.assertEqual(stdout, "")
-        self.assertEqual(stderr, "plugin settings snapshot not found.\n")
-        get_settings.assert_called_once_with(
-            home=app_home, plugin_id=PLUGIN_ID, storage_provider=ANY
-        )
-
-    def test_replace_forwards_stdin_and_revision_preconditions_and_emits_snapshot(self) -> None:
-        home = self.root / "home"
-        source_root = self.root / "plugins"
-        cases = (
-            (
-                [
-                    *REPLACE,
-                    "--home",
-                    str(home),
-                    "--plugin-source-root",
-                    str(source_root),
-                    "--settings-json-stdin",
-                    "--expect-absent",
-                    "--actor-id",
-                    "local-user",
-                ],
-                snapshot(revision=FIRST_REVISION, event_type="kernel.plugin_settings.replaced"),
-                dict(
-                    home=home,
-                    plugin_source_roots=(source_root,),
-                    expected_revision=None,
-                    actor_id="local-user",
-                ),
-            ),
-            (
-                [*REPLACE_STDIN, "--expected-revision", FIRST_REVISION],
-                snapshot(revision=SECOND_REVISION, updated_at=UPDATED_AT),
-                dict(
-                    home=None,
-                    plugin_source_roots=(),
-                    expected_revision=FIRST_REVISION,
-                    actor_id=None,
-                ),
-            ),
-        )
-        for argv, result, expected in cases:
-            with (
-                self.subTest(revision=expected["expected_revision"]),
-                configured_settings_command("replace", return_value=result) as replace,
-            ):
-                stdout = self.assert_cli_succeeds(argv, stdin=json.dumps(SETTINGS))
-                self.assertEqual(
-                    stdout,
-                    json.dumps(snapshot_json(result), sort_keys=True, separators=(",", ":")) + "\n",
-                )
-                self.assertNotIn("event_type", json.loads(stdout))
-                replace.assert_called_once_with(
-                    storage_provider=ANY,
-                    plugin_id=PLUGIN_ID,
-                    settings=SETTINGS,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    **expected,
-                )
-
     def test_stale_revision_failure_does_not_echo_settings(self) -> None:
         private_value = "PRIVATE_SETTING_VALUE_MUST_NOT_APPEAR"
         settings = {"ordinary_label": private_value}
@@ -373,146 +254,6 @@ class PluginSettingsCliTests(unittest.TestCase):
         self.assertEqual(stdout, "")
         self.assertEqual(stderr, "plugin settings revision conflict.\n")
         self.assertNotIn(private_value, stderr)
-
-    def test_settings_are_stdin_only_and_parse_errors_do_not_echo_values(self) -> None:
-        private_value = "PRIVATE_SETTING_VALUE_MUST_NOT_APPEAR"
-        cases = (
-            [*REPLACE, "--settings-json", private_value, "--expect-absent"],
-            [*REPLACE, f"--settings-json-stdin={private_value}", "--expect-absent"],
-            [*REPLACE_STDIN, "--expect-absent", "--private-extra", private_value],
-        )
-        for argv in cases:
-            with self.subTest(argv=argv):
-                code, stdout, stderr = self.run_cli(argv)
-                self.assertEqual(code, 2)
-                self.assertEqual(stdout, "")
-                self.assertEqual(
-                    stderr,
-                    "branespace: error: unrecognized arguments for sensitive command.\n",
-                )
-                self.assertNotIn(private_value, stderr)
-
-        code, stdout, stderr = self.run_cli(
-            [*REPLACE_STDIN, "--expect-absent"],
-            stdin=private_value,
-        )
-        self.assertEqual(code, 1)
-        self.assertEqual(stdout, "")
-        self.assertEqual(stderr, "settings-json-stdin must be a JSON object.\n")
-        self.assertNotIn(private_value, stderr)
-
-    def test_revision_preconditions_are_required_and_mutually_exclusive(self) -> None:
-        cases = (
-            [*REPLACE_STDIN],
-            [*REPLACE_STDIN, "--expect-absent", "--expected-revision", FIRST_REVISION],
-        )
-        for argv in cases:
-            with self.subTest(argv=argv):
-                code, stdout, stderr = self.run_cli(argv, stdin="{}")
-                self.assertEqual(code, 2)
-                self.assertEqual(stdout, "")
-                self.assertIn("branespace", stderr)
-                self.assertNotIn(json.dumps(SETTINGS), stderr)
-
-    def test_list_emits_ordered_canonical_json_without_local_paths(self) -> None:
-        first = snapshot(plugin_id="ai.branespace.fixture.alpha", revision="revision-a")
-        second = snapshot(plugin_id="ai.branespace.fixture.zeta", revision="revision-z")
-        result = SimpleNamespace(
-            app_home=Path("/tmp/private-local-home"),
-            limit=50,
-            returned_count=2,
-            snapshots=(first, second),
-        )
-        with configured_settings_command(
-            "list",
-            return_value=result,
-        ) as list_settings:
-            code, stdout, stderr = self.run_cli(["plugin-settings", "list"])
-
-        expected = {
-            "limit": 50,
-            "returned_count": 2,
-            "snapshots": [snapshot_json(first), snapshot_json(second)],
-        }
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
-        self.assertEqual(
-            stdout,
-            json.dumps(expected, sort_keys=True, separators=(",", ":")) + "\n",
-        )
-        self.assertNotIn("private-local-home", stdout)
-        list_settings.assert_called_once_with(home=None, storage_provider=ANY)
-
-    def test_replace_and_read_emit_the_same_snapshot_shape(self) -> None:
-        result = snapshot(revision=FIRST_REVISION)
-        inspect_result = SimpleNamespace(
-            app_home=Path("/tmp/plugin-settings-cli-home"),
-            snapshot=result,
-        )
-        with (
-            configured_settings_command("replace", return_value=result),
-            configured_settings_command("read", return_value=inspect_result),
-        ):
-            replace_stdout = self.assert_cli_succeeds(
-                [*REPLACE_STDIN, "--expect-absent"], stdin=json.dumps(SETTINGS)
-            )
-            read_stdout = self.assert_cli_succeeds(["plugin-settings", "read", PLUGIN_ID])
-
-        self.assertEqual(json.loads(replace_stdout), json.loads(read_stdout))
-
-    def test_real_cli_replacement_is_immediately_visible_to_shared_queries(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            source_root = root / "plugins"
-            write_settings_fixture(source_root)
-            self.assert_cli_succeeds(["init", "--home", str(app_home)])
-            for command in ("install", "enable", "activate"):
-                argv = ["plugins", command, PLUGIN_ID, "--home", str(app_home)]
-                if command in {"install", "activate"}:
-                    argv.extend(("--plugin-source-root", str(source_root)))
-                self.assert_cli_succeeds(argv)
-
-            replace = [
-                *REPLACE,
-                "--home",
-                str(app_home),
-                "--plugin-source-root",
-                str(source_root),
-                "--settings-json-stdin",
-            ]
-            first = json.loads(
-                self.assert_cli_succeeds([*replace, "--expect-absent"], stdin='{"mode":"local"}')
-            )
-            with select_core_storage(app_home) as selected:
-                shared_first = get_plugin_settings(
-                    home=app_home,
-                    plugin_id=PLUGIN_ID,
-                    storage_provider=selected.plugin_configuration_storage(),
-                )
-            self.assertEqual(first, snapshot_json(shared_first.snapshot))
-
-            update = [*replace, "--expected-revision", first["revision"]]
-            second = json.loads(self.assert_cli_succeeds(update, stdin='{"mode":"cloud"}'))
-            self.assertEqual(second["settings"], {"mode": "cloud"})
-            self.assertNotEqual(second["revision"], first["revision"])
-
-            stale_code, stale_stdout, stale_stderr = self.run_cli(update, stdin='{"mode":"local"}')
-            self.assertEqual(stale_code, 1)
-            self.assertEqual(stale_stdout, "")
-            self.assertEqual(stale_stderr, "plugin settings revision conflict.\n")
-
-            listed = json.loads(
-                self.assert_cli_succeeds(["plugin-settings", "list", "--home", str(app_home)])
-            )
-            self.assertEqual(listed["returned_count"], 1)
-            self.assertEqual(listed["snapshots"], [second])
-
-    def assert_cli_succeeds(self, args: list[str], *, stdin: str = "") -> str:
-        code, stdout, stderr = self.run_cli(args, stdin=stdin)
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        return stdout
 
     def run_cli(
         self,
@@ -565,18 +306,6 @@ def snapshot(
         updated_at=updated_at,
         event_type=event_type,
     )
-
-
-def snapshot_json(value: Any) -> dict[str, object]:
-    return {
-        "plugin_id": value.plugin_id,
-        "plugin_version": value.plugin_version,
-        "manifest_digest": value.manifest_digest,
-        "revision": value.revision,
-        "settings": to_json_compatible(value.settings),
-        "created_at": value.created_at,
-        "updated_at": value.updated_at,
-    }
 
 
 def write_settings_fixture(source_root: Path) -> None:

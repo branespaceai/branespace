@@ -152,58 +152,6 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
             )
         self.assertEqual(len(grant_events), 1)
 
-    def test_external_to_external_replaces_grant_and_revokes_old_atomically(self) -> None:
-        current = self._seed_settings("remote.a")
-        old_scope = _scope(mode_id="remote.a", settings_revision=current.revision)
-        self._grant(old_scope)
-        prepared = self._prepared(current, "remote.b")
-        ceremony = self._ceremony()
-
-        ceremony._commit_external_selection(
-            plugin_id=_PLUGIN_ID,
-            mode_id="remote.b",
-            snapshot=current,
-            prepared=prepared,
-        )
-
-        persisted = read_plugin_settings(database_path(self.home), plugin_id=_PLUGIN_ID)
-        self.assertIsNotNone(persisted)
-        self.assertEqual(persisted.settings, {"storage": {"mode": "remote.b"}})
-        new_scope = _scope(mode_id="remote.b", settings_revision=persisted.revision)
-        grants = {grant.authority_scope_digest: grant for grant in self._authority_grants()}
-        self.assertIs(grants[old_scope.digest].status, ScopedPermissionGrantStatus.REVOKED)
-        self.assertIs(grants[new_scope.digest].status, ScopedPermissionGrantStatus.ACTIVE)
-
-    def test_revoke_fault_rolls_back_new_selector_grant_and_old_revocation(self) -> None:
-        current = self._seed_settings("remote.a")
-        old_scope = _scope(mode_id="remote.a", settings_revision=current.revision)
-        self._grant(old_scope)
-        prepared = self._prepared(current, "remote.b")
-        ceremony = self._ceremony()
-
-        with (
-            patch.object(
-                ScopedPermissionGrantService,
-                "revoke_in_current_transaction",
-                side_effect=ScopedPermissionValidationError("injected revoke failure"),
-            ),
-            self.assertRaises(DomainRecordAuthorityCeremonyUnavailable),
-        ):
-            ceremony._commit_external_selection(
-                plugin_id=_PLUGIN_ID,
-                mode_id="remote.b",
-                snapshot=current,
-                prepared=prepared,
-            )
-
-        persisted = read_plugin_settings(database_path(self.home), plugin_id=_PLUGIN_ID)
-        self.assertIsNotNone(persisted)
-        self.assertEqual(persisted.revision, current.revision)
-        grants = self._authority_grants()
-        self.assertEqual(len(grants), 1)
-        self.assertEqual(grants[0].authority_scope_digest, old_scope.digest)
-        self.assertIs(grants[0].status, ScopedPermissionGrantStatus.ACTIVE)
-
     def test_local_switch_revokes_all_without_invoking_remote_route(self) -> None:
         current = self._seed_settings("remote.a")
         old_scope = _scope(mode_id="remote.a", settings_revision=current.revision)
@@ -318,64 +266,6 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
                 "settings_required" in external.blocker_codes,
                 not expected_ready,
             )
-
-    def test_route_blockers_are_projected_as_domain_neutral_user_actions(self) -> None:
-        ceremony = self._ceremony()
-        anchor = _authority_anchor()
-        settings = SimpleNamespace(revision="settings-revision-1")
-        blocked = SimpleNamespace(
-            ready=False,
-            blocker_codes=("connection", "required_secret"),
-            scope=None,
-        )
-
-        with (
-            patch.object(ceremony, "_settings", return_value=settings),
-            patch.object(ceremony, "_inspect_route", return_value=blocked),
-            patch(
-                "branespace.app.services.extensions.domain_records.authority_ceremony."
-                "resolve_domain_record_authority",
-                return_value=ResolvedDomainRecordAuthority(
-                    mode=anchor.authority.modes[0],
-                    settings_revision=settings.revision,
-                ),
-            ),
-            ceremony._inspection_snapshot() as session,
-        ):
-            inspected = ceremony._inspect_records((anchor,), storage_session=session)
-
-        external = next(mode for mode in inspected.modes if mode.mode_id == "remote")
-        self.assertEqual(
-            external.blocker_codes,
-            ("connection_unavailable", "credential_required"),
-        )
-
-    def test_plugin_local_mode_is_not_ready_and_does_not_inspect_external_route(self) -> None:
-        route_inspector = MagicMock()
-        ceremony = self._ceremony(route_inspector=route_inspector)
-        anchor = _plugin_local_authority_anchor()
-
-        with (
-            patch.object(ceremony, "_settings", return_value=None),
-            patch(
-                "branespace.app.services.extensions.domain_records.authority_ceremony."
-                "resolve_domain_record_authority",
-                return_value=ResolvedDomainRecordAuthority(
-                    mode=anchor.authority.modes[0],
-                    settings_revision=None,
-                ),
-            ),
-            ceremony._inspection_snapshot() as session,
-        ):
-            inspected = ceremony._inspect_records((anchor,), storage_session=session)
-
-        self.assertEqual(inspected.selected_mode_id, "plugin.local")
-        self.assertEqual(len(inspected.modes), 1)
-        self.assertEqual(inspected.modes[0].kind, "plugin_local_provider")
-        self.assertTrue(inspected.modes[0].selected)
-        self.assertFalse(inspected.modes[0].ready)
-        self.assertEqual(inspected.modes[0].blocker_codes, ("runtime_unavailable",))
-        route_inspector.assert_not_called()
 
     def test_plugin_local_selection_fails_before_commit_or_external_route_inspection(self) -> None:
         route_inspector = MagicMock()

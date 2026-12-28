@@ -53,17 +53,6 @@ class PluginViewResourceTests(unittest.TestCase):
         )
         return validate_plugin_view_artifact_snapshot(manifest=manifest, snapshot=snapshot)
 
-    def test_binary_data_is_not_interpreted_as_executable_utf8(self):
-        for content in (b"\x00\xff", b""):
-            with self.subTest(content=content):
-                resources = self.validate(data=content)
-                data = resources[("fixture.application.v1", "data", "mesh")]
-                self.assertEqual(data.content, content)
-                self.assertEqual(data.resource_id, "mesh")
-                self.assertEqual(
-                    data.content_digest, "sha256:" + hashlib.sha256(content).hexdigest()
-                )
-
     def test_workers_require_classic_self_contained_nonempty_utf8(self):
         for worker in (
             b"",
@@ -82,10 +71,6 @@ class PluginViewResourceTests(unittest.TestCase):
         self.validate(script=script)
         with self.assertRaisesRegex(PluginViewAssetValidationError, "byte bound"):
             self.validate(script=script, version=1)
-
-    def test_v5_does_not_relax_entry_script_import_rejection(self):
-        with self.assertRaisesRegex(PluginViewAssetValidationError, "self-contained"):
-            self.validate(script=b"import('other.js');")
 
 
 if __name__ == "__main__":

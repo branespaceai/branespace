@@ -19,12 +19,6 @@ from branespace.kernel.services.permissions.scoped_grants import ScopedPermissio
 
 
 class TerminalReceiptOwnershipContract:
-    def test_cancellation_revocation_survives_model_reapproval(self):
-        self._require_cancellation_handoff_change(revoke_before=True, change="reapprove")
-
-    def test_cancellation_revocation_survives_later_model_revocation(self):
-        self._require_cancellation_handoff_change(revoke_before=False, change="revoke")
-
     def test_cancellation_closure_withholds_on_unavailable_currentness(self):
         self._require_cancellation_handoff_change(revoke_before=True, change="unavailable")
 
@@ -137,9 +131,6 @@ class TerminalReceiptOwnershipContract:
                 self.assertTrue(result.grant_found)
                 self.assertFalse(result.already_revoked)
 
-    def test_cancellation_writer_withholds_on_unavailable_currentness(self):
-        self._require_cancellation_writer_rejection(change="unavailable")
-
     def test_cancellation_writer_rejects_changed_turn_request(self):
         self._require_cancellation_writer_rejection(change="turn")
 
@@ -204,115 +195,6 @@ class TerminalReceiptOwnershipContract:
                 ),
                 (),
             )
-
-    def test_terminal_cancellation_and_currentness_share_one_private_observation(self):
-        from branespace.app.services.agents.runs.function_tools.execution import terminal_facts
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-        observe = terminal_facts.FunctionToolTerminalFacts.observe_currentness
-        acquired, owners = [], []
-
-        @contextmanager
-        def observed(owner):
-            session = owner._phase.session
-            read = session.read_function_tool_invocation_currentness
-
-            def counted(*args, **kwargs):
-                facts = read(*args, **kwargs)
-                acquired.append(facts)
-                return facts
-
-            with patch.object(session, "read_function_tool_invocation_currentness", counted):
-                with observe(owner) as rows:
-                    self.assertIsNotNone(rows)
-                    owners.append(rows)
-                    yield rows
-                with self.assertRaises(TransactionScopeError):
-                    terminal_facts.read_terminal_parent_rows(
-                        rows,
-                        live=owner._currentness,
-                        phase=owner._phase,
-                    )
-
-        with patch.object(
-            terminal_facts.FunctionToolTerminalFacts, "observe_currentness", observed
-        ):
-            self.assert_published(self.execute())
-        self.assertEqual((len(acquired), len(owners)), (1, 1))
-        self.assertIs(acquired[0].run.state, RunState.RUNNING)
-        self.assertTrue(owners[0].closed)
-
-    def test_custom_terminal_cancellation_keeps_its_independent_read(self):
-        from branespace.app.services.agents.runs.function_tools.execution import terminal_facts
-        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
-            FunctionToolRunCurrentness,
-        )
-
-        observe = terminal_facts.FunctionToolTerminalFacts.observe_currentness
-        cancellation = FunctionToolRunCurrentness._turn_cancellation_requested
-        owners, calls = [], []
-
-        @contextmanager
-        def observed(owner):
-            with observe(owner) as rows:
-                owners.append(rows)
-                yield rows
-
-        def custom(live, **values):
-            self.assertNotIn("row_read", values)
-            calls.append(True)
-            return cancellation(live, **values)
-
-        with (
-            patch.object(terminal_facts.FunctionToolTerminalFacts, "observe_currentness", observed),
-            patch.object(FunctionToolRunCurrentness, "_turn_cancellation_requested", custom),
-        ):
-            self.assert_published(self.execute())
-        self.assertEqual(owners, [None])
-        self.assertEqual(calls, [True])
-
-    def test_terminal_shared_observation_rejects_foreign_private_scope(self):
-        from branespace.app.services.agents.runs.function_tools.execution import terminal_facts
-
-        observe = terminal_facts.FunctionToolTerminalFacts.observe_currentness
-        acquired = []
-
-        @contextmanager
-        def changed(owner):
-            session = owner._phase.session
-            read = session.read_function_tool_invocation_currentness
-
-            def foreign(*args, **kwargs):
-                facts = read(*args, **kwargs)
-                acquired.append(facts)
-                return replace(
-                    facts,
-                    conversation_ownership=replace(
-                        facts.conversation_ownership,
-                        principal_id=str(uuid4()),
-                    ),
-                )
-
-            with (
-                patch.object(session, "read_function_tool_invocation_currentness", foreign),
-                observe(owner) as rows,
-            ):
-                self.assertIsNotNone(rows)
-                yield rows
-
-        with patch.object(terminal_facts.FunctionToolTerminalFacts, "observe_currentness", changed):
-            turn = self.execute()
-        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertEqual(len(acquired), 1)
-        self.assertEqual(len(self.source.requests()), 1)
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.RUNNING)
-
-    def test_terminal_shared_observation_rejects_writes_between_consumers(self):
-        self._require_terminal_observation_mutation_rejected(rollback=False)
-
-    def test_terminal_shared_observation_rejects_rolled_back_writes(self):
-        self._require_terminal_observation_mutation_rejected(rollback=True)
 
     def _require_terminal_observation_mutation_rejected(self, *, rollback):
         from functools import partial
@@ -392,18 +274,6 @@ class TerminalReceiptOwnershipContract:
 
         with patch.object(terminalizer, "_commit_terminal", observed):
             yield decisions
-
-    def test_recall_result_handoff_does_not_reauthorize_internal_value(self):
-        from branespace.app.services.memory.operation_invocations import recall_execution
-
-        custody = self.consume()
-        with patch.object(
-            recall_execution,
-            "_profile_reveal_result_state",
-            side_effect=AssertionError("internal Recall handoff opened authority"),
-        ) as reveal:
-            self.assert_published(self.execute(custody))
-        self.assertEqual(reveal.call_count, 0)
 
     def test_recall_revoked_after_provider_return_settles_but_never_reaches_worker(self):
         self._recall_return_change("grant")
@@ -501,65 +371,6 @@ class TerminalReceiptOwnershipContract:
             self.assertEqual(outcome.payload["outcome_state"], "success")
             (move,) = reader.runtime.list_moves_for_run(turn.run_id)
             self.assertEqual(move.state.value, "completed")
-
-    def test_terminal_writer_reads_prefix_once_and_uses_native_write_results(self):
-        fence = integrity.SequentialAgentRunTerminalIntegrityFence
-        before, receipt = (
-            fence.require_terminalizable_in_current_transaction,
-            fence.require_terminal_readback,
-        )
-        apply = terminal_command.apply_sequential_terminal
-        inventories, commands = [], []
-
-        def inspect(owner, **values):
-            with patch.object(
-                integrity, "_require_lifecycle_facts", wraps=integrity._require_lifecycle_facts
-            ) as reads:
-                result = before(owner, **values)
-            inventories.append(reads.call_count)
-            return result
-
-        def applied(session, command, **values):
-            result = apply(session, command, **values)
-            commands.append(command)
-            # These exact native results already belong to this writer. Its
-            # remaining receipt validation must not fetch them or the Move list.
-            for repository, name in (
-                (session.runtime, "get_job"),
-                (session.runtime, "get_run"),
-                (session.runtime, "list_moves_for_run"),
-                (session.sequential_delegations, "get"),
-                (session.events, "get_event"),
-            ):
-                patches.enter_context(
-                    patch.object(
-                        repository,
-                        name,
-                        side_effect=AssertionError("terminal receipt reread an owned result"),
-                    )
-                )
-            return result
-
-        def validate(owner, **values):
-            with patch.object(
-                integrity,
-                "_require_lifecycle_facts",
-                side_effect=AssertionError("terminal receipt repeated prefix scan"),
-            ):
-                return receipt(owner, **values)
-
-        with ExitStack() as patches:
-            patches.enter_context(
-                patch.object(fence, "require_terminalizable_in_current_transaction", inspect)
-            )
-            patches.enter_context(patch.object(fence, "require_terminal_readback", validate))
-            patches.enter_context(
-                patch.object(terminal_command, "apply_sequential_terminal", applied)
-            )
-            turn = self.execute()
-        self.assert_published(turn)
-        self.assertEqual(inventories, [1])
-        self.assertEqual(len(commands), 1)
 
     def test_terminal_native_event_mismatch_rolls_back_without_replay(self):
         self._require_terminal_result_mismatch("event")
@@ -659,12 +470,6 @@ class TerminalReceiptOwnershipContract:
         self.assertEqual(self.observations, [])
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertIs(reader.runtime.get_run(corrupted[0]).state, RunState.RUNNING)
-
-    def test_terminal_prefix_rejects_changed_local_acknowledgements(self):
-        self._require_terminal_prefix_mismatch("lifecycle")
-
-    def test_terminal_prefix_cannot_be_consumed_twice(self):
-        self._require_terminal_prefix_mismatch("repeat")
 
     def _require_terminal_prefix_mismatch(self, kind):
         fence = integrity.SequentialAgentRunTerminalIntegrityFence

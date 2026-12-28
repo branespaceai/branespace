@@ -9,7 +9,6 @@ import unittest
 import uuid
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -17,7 +16,6 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
-    RegistrationPersistenceUnavailable,
     RegistrationPublicationConflict,
     SQLiteAuthorizationRegistrationStore,
 )
@@ -28,13 +26,9 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.external_authorizations.registrations import ExternalRegistrationSlot
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.services.connections.oauth._journals.registration_events import (
-    REGISTRATION_EVENT_SOURCE,
     REGISTRATION_EVENTS,
-    REGISTRATION_PUBLISHED_EVENT,
-    publication_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
@@ -189,119 +183,6 @@ class OAuthRegistrationJournalTests(unittest.TestCase):
         self.publish(replacement, retired)
         self.assertEqual(self.store.get_slot(current.slot_digest).revision, 3)
         self.assertEqual(self.event_count(), 3)
-
-    def test_missing_projections_fail_closed_and_rebuild_from_complete_events(self):
-        saved = self.record()
-        self.publish(saved)
-        relation_id = str(
-            uuid.uuid5(
-                uuid.UUID(saved.payload["registration_id"]),
-                OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
-            )
-        )
-        self.database.execute("DELETE FROM external_authorization_registration_slots")
-        self.database.execute("DELETE FROM relations WHERE id = ?", (relation_id,))
-        self.database.execute(
-            "DELETE FROM branes WHERE id = ?", (saved.payload["registration_id"],)
-        )
-        with self.assertRaises(RegistrationPersistenceUnavailable):
-            self.store.get_current(saved.payload["slot_digest"])
-        with self.transactions.transaction() as scope:
-            self.store.rebuild(scope=scope, slot_digest=saved.payload["slot_digest"])
-        self.assertEqual(self.store.get_current(saved.payload["slot_digest"]), saved)
-        self.assertEqual(self.event_count(), 1)
-        self.assertEqual(len(self.admissions), 1)
-
-    def test_tampered_pointer_and_adjacency_cannot_vouch_for_a_current_registration(self):
-        saved = self.record()
-        self.publish(saved)
-        self.database.execute(
-            "UPDATE external_authorization_registration_slots SET record_digest = ?",
-            ("sha256:" + "0" * 64,),
-        )
-        with self.assertRaises(RegistrationPersistenceUnavailable):
-            self.store.get_current(saved.payload["slot_digest"])
-        with self.transactions.transaction() as scope:
-            self.store.rebuild(scope=scope, slot_digest=saved.payload["slot_digest"])
-        self.database.execute("DELETE FROM relation_adjacency")
-        with self.assertRaises(RegistrationPersistenceUnavailable):
-            self.store.get_current(saved.payload["slot_digest"])
-        with self.transactions.transaction() as scope:
-            self.store.rebuild(scope=scope, slot_digest=saved.payload["slot_digest"])
-        self.assertEqual(self.store.get_current(saved.payload["slot_digest"]), saved)
-
-    def test_participant_failure_rolls_back_every_registration_write_even_if_caught(self):
-        saved = self.record()
-        with self.transactions.transaction() as scope:
-            with (
-                patch.object(
-                    self.store,
-                    "_write_pointer",
-                    side_effect=RuntimeError("synthetic-private-diagnostic"),
-                ),
-                self.assertRaisesRegex(
-                    RegistrationPersistenceUnavailable, "^registration_persistence_unavailable$"
-                ),
-            ):
-                self.store.publish(
-                    scope=scope,
-                    expected=ExternalRegistrationSlot(saved.payload["slot_digest"]),
-                    registration=saved,
-                    actor_id="local.node.operator",
-                )
-            self.assertEqual(self.event_count(), 0)
-            self.assertIsNone(
-                SQLiteBraneStore(self.database).get_brane(saved.payload["registration_id"])
-            )
-        self.assertEqual(self.store.get_slot(saved.payload["slot_digest"]).revision, 0)
-
-    def test_origin_denial_wrong_actor_and_foreign_transaction_scope_cannot_publish(self):
-        saved = self.record()
-        denied = self.make_store(self.database, self.transactions, admit=lambda _: False)
-        with self.assertRaises(RegistrationPublicationConflict):
-            self.publish(saved, store=denied)
-        with (
-            self.transactions.transaction() as scope,
-            self.assertRaises(RegistrationPublicationConflict),
-        ):
-            self.store.publish(
-                scope=scope,
-                expected=ExternalRegistrationSlot(saved.payload["slot_digest"]),
-                registration=saved,
-                actor_id="fixture.plugin",
-            )
-        with (
-            SQLiteUnitOfWork(self.database).transaction() as wrong_scope,
-            self.assertRaises(TransactionScopeError),
-        ):
-            self.store.publish(
-                scope=wrong_scope,
-                expected=ExternalRegistrationSlot(saved.payload["slot_digest"]),
-                registration=saved,
-                actor_id="local.node.operator",
-            )
-        self.assertEqual(self.event_count(), 0)
-
-    def test_global_registration_identity_cannot_be_reused_in_another_slot(self):
-        saved = self.record()
-        self.publish(saved)
-        other = self.record(registration_id=saved.payload["registration_id"])
-        with self.assertRaises(RegistrationPublicationConflict):
-            self.publish(other)
-        self.assertEqual(self.event_count(), 1)
-        # Corrupt canonical history is rejected on replay as well as append.
-        with self.transactions.transaction():
-            SQLiteEventStore(self.database).append(
-                event_type=REGISTRATION_PUBLISHED_EVENT,
-                source=REGISTRATION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=publication_event(
-                    ExternalRegistrationSlot(other.payload["slot_digest"]), other
-                ),
-            )
-        for slot in (saved.payload["slot_digest"], other.payload["slot_digest"]):
-            with self.assertRaises(RegistrationPersistenceUnavailable):
-                self.store.get_slot(slot)
 
     def test_lost_commit_acknowledgement_is_inspectable_and_identical_replay_adds_no_event(self):
         saved = self.record()

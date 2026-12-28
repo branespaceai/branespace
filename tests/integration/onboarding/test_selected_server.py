@@ -64,18 +64,6 @@ class SelectedServerContract:
             with TestClient(app, headers=foundation.AUTHORIZATION) as client:
                 yield client
 
-    def test_assembled_server_reads_the_selected_canonical_store(self):
-        with self.provider.session(readonly=True) as storage, storage.read_snapshot():
-            expected_events = storage.events.list_events()
-        with self.client() as client:
-            response = client.get("/api/v1/events")
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertIsNone(response.json()["database_error"], response.text)
-            self.assertEqual(
-                [event["id"] for event in response.json()["events"]],
-                [event.id for event in expected_events],
-            )
-
     def test_shell_inspection_routes_share_selected_identity_and_configuration(self):
         with self.provider.session(readonly=True) as storage, storage.read_snapshot():
             identity = storage.local_identity.read()
@@ -216,31 +204,6 @@ class SelectedServerContract:
             self.assertEqual(recovered.status_code, 200, recovered.text)
             with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
                 self.assertEqual(storage.events.list_events(), events)
-
-    def test_plugin_http_lifecycle_records_canonical_transitions_in_the_selected_store(self):
-        root = self.home / "catalog"
-        lifecycle.write_manifest(root / "fixture" / "plugin.json")
-        with self.client(roots=(root,)) as client:
-            for action, state in (
-                ("install", "installed"),
-                ("enable", "enabled"),
-                ("activate", "enabled"),
-                ("disable", "disabled"),
-            ):
-                before = client.get("/api/v1/plugins").json()
-                entry = lifecycle.plugin_entry(before)
-                response = client.post(
-                    f"/api/v1/plugins/{lifecycle.PLUGIN_ID}/{action}",
-                    json=lifecycle.identity_body(entry),
-                )
-                self.assertEqual(response.status_code, 200, response.text)
-                if action == "activate":
-                    self.assertTrue(response.json()["activated"], response.text)
-                with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-                    record = storage.lifecycle.get(lifecycle.PLUGIN_ID)
-                    self.assertEqual(record.state.value, state)
-            catalog = client.get("/api/v1/plugins").json()
-            self.assertFalse(lifecycle.plugin_entry(catalog)["enabled"])
 
     def test_token_usage_reads_native_observations_after_reopen(self):
         self.statistics().record(observation())

@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from branespace.app.server.application.main import create_server_app
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.extensions.plugins.store import read_plugin_lifecycle_records
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.support.substrate.home import initialized_home
 
 
@@ -68,13 +67,6 @@ class HttpCapabilitySurfaceTests(unittest.TestCase):
                 },
             )
             self.assertEqual(read_plugin_lifecycle_records(database_path(app_home)), ())
-
-    def test_server_without_selected_storage_refuses_without_creating_a_home(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            with self.assertRaises(CoreStorageUnavailable):
-                create_server_app(app_home=app_home, plugin_source_roots=())
-            self.assertFalse(app_home.exists())
 
 
 def write_manifest(

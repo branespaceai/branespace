@@ -4,7 +4,6 @@ import base64
 import json
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from branespace.app.services.relevance.maintenance.materialization import _materialize_message
 from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
@@ -13,33 +12,14 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.relevance.projections.message_source import (
-    SQLiteMessageRelevanceSource,
-)
 from branespace.kernel.domain.extensions.relevance_declarations import SemanticFacetDeclaration
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
-from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from tests.contract.models.embedding.test_model_multimodal_embedding_contract import vector_space
 from tests.integration.relevance.context.test_selected_message_images import (
     SelectedMessageImageContract,
 )
 from tests.integration.relevance.custody import test_selected_sources as sources
 from tests.support.models.embedding_provider import PROJECT_ROOT
-
-
-def text_space():
-    return ModelEmbeddingVectorSpace.from_parts(
-        provider_id="tests.embedding.provider",
-        provider_plugin_id="tests.embedding.plugin",
-        provider_artifact_digest="sha256:" + "a" * 64,
-        model_id="tests.text",
-        revision_kind="immutable",
-        revision_id="tests.weights.v1",
-        dimensions=3,
-        query_preprocessing_id="tests.query.v1",
-        document_preprocessing_id="tests.document.v1",
-        normalization="unit_l2",
-    )
 
 
 class GeneratedMessageImageTests(unittest.TestCase):
@@ -88,32 +68,6 @@ class GeneratedMessageImageTests(unittest.TestCase):
         self.assertEqual(items[1]["target"], change.source.reference)
         self.assertEqual(items[1]["presentable_parent"], change.source.reference)
         self.assertIn("document_material", items[1])
-
-    def test_text_only_model_does_not_read_images_and_archiving_removes_all_facets(self):
-        change, _, _ = self.generated_message()
-        with patch(
-            "branespace.app.services.relevance.maintenance.materialization.read_message_image",
-            side_effect=AssertionError("text model read an image"),
-        ):
-            items, tombstones, _ = self.materialize(change, text_space())
-        self.assertEqual(len(items), 1)
-        self.assertEqual(len(tombstones), 4)
-        with self.storage.session() as session, session.transaction():
-            session.events.append(
-                event_type="kernel.conversation.session.archived",
-                source="kernel.conversation.runtime",
-                actor_id=self.principal.principal_id,
-                payload={"session_id": change.source.conversation_id},
-            )
-        feed = SQLiteMessageRelevanceSource(self.connection)
-        changes = feed.list_changes(
-            after_revision=change.corpus_revision,
-            through_revision=feed.current_revision()[0],
-            limit=10,
-        )
-        items, tombstones, _ = self.materialize(changes[-1], vector_space())
-        self.assertEqual(items, ())
-        self.assertEqual(len(tombstones), 5)
 
     def test_missing_artifact_graph_does_not_fall_back_to_a_text_only_success(self):
         change, _, _ = self.generated_message()

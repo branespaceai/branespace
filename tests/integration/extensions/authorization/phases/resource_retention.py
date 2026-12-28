@@ -14,7 +14,6 @@ from branespace.data_layer.common.authorization_journal.ceremony.acquisition.reu
     CeremonyClosure,
 )
 from branespace.data_layer.common.authorization_journal.phase.acquisition import RefreshPhaseReader
-from branespace.data_layer.common.authorization_journal.resource import observation
 from branespace.data_layer.common.transactions.connections.leased_handles import LeaseConnection
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -304,57 +303,6 @@ with sqlite3.connect(path) as connection:
                     )
             with case.assertRaises(AuthorizationCeremonyUnavailable):
                 acquire()
-
-
-def verify_changed_resource_guard_proof(case):
-    """A changed final proof discards the guarded candidate on every adapter."""
-    with case.ready_resource():
-        publication = case.runtime._publication_metadata
-        provider, request = publication.storage_provider, request_for(case)
-        with provider.oauth_resource_session(expected_history=publication.history) as owner:
-            before = owner.read_current(request)
-            case.assertIsNotNone(owner._reader._retained)
-            original_read = RefreshPhaseReader._read
-            original_proof = observation.authorization_proof
-            closures, minted, changed = [], [], []
-            original_ceremony = observation.ResourcePhaseReader._ceremony
-
-            def read(reader, *args, **kwargs):
-                result = original_read(reader, *args, **kwargs)
-                closures.append(kwargs.get("closure"))
-                return result
-
-            def proof(*args, **kwargs):
-                result = original_proof(*args, **kwargs)
-                if closures and not changed:
-                    # Only the post-guard proof differs. This is a controlled
-                    # dependency result, not a claim that an immutable native
-                    # snapshot observes a foreign commit midway through it.
-                    case.assertIsNotNone(result)
-                    changed.append(True)
-                    return replace(result, local_generation=result.local_generation + 1)
-                return result
-
-            def ceremony(*args, **kwargs):
-                result = original_ceremony(*args, **kwargs)
-                minted.append(result[0])
-                return result
-
-            with (
-                patch.object(RefreshPhaseReader, "_read", read),
-                patch.object(observation, "authorization_proof", proof),
-                patch.object(observation.ResourcePhaseReader, "_ceremony", staticmethod(ceremony)),
-            ):
-                after = owner.read_current(request)
-            case.assertEqual(changed, [True])
-            case.assertEqual(len(closures), 2)
-            case.assertIsNotNone(closures[0])
-            case.assertIsNone(closures[1])
-            case.assertEqual(len(minted), 2)
-            case.assertIsNot(after._facts.ceremony, minted[0])
-            case.assertIs(after._facts.ceremony, minted[1])
-            case.assertEqual(after.current, before._facts.current)
-            case.assertEqual(case.active_storage_leases(provider), 0)
 
 
 def verify_foreign_write_before_resource_guard(case):

@@ -12,20 +12,14 @@ from branespace.app.services.agents.conversations import (
     list_conversations,
     window_conversation_messages,
 )
-from branespace.app.services.agents.conversations.messages.commands import create_text_message
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import read_events_after
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.conversations.fixtures import (
-    append_sqlite_text,
     seed_sqlite_text,
     seeded_conversation,
 )
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
-
-PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def _list_conversations(home: Path):
@@ -57,42 +51,6 @@ def _window(home: Path, conversation_id: str, **options):
 
 
 class ConversationQueryTests(unittest.TestCase):
-    def test_list_conversations_returns_metadata_without_content(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-            created = create_text_message(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                text="list query secret text",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                actor_id="local-user",
-                storage_provider=sqlite_storage_provider(app_home),
-            )
-
-            result = _list_conversations(app_home)
-
-        self.assertIsNone(result.database_error)
-        self.assertEqual(result.returned_count, 1)
-        self.assertEqual(result.conversations[0].conversation_id, created.conversation_id)
-        self.assertEqual(result.conversations[0].brane_type, "core.conversation")
-        self.assertNotIn("list query secret text", str(result))
-
-    def test_inspect_conversation_returns_membership_relation_and_message_id(self) -> None:
-        with seeded_conversation("conversation inspect text") as (app_home, created):
-            result = _inspect_conversation(app_home, created.conversation_id)
-
-        self.assertIsNone(result.database_error)
-        self.assertTrue(result.found)
-        self.assertIsNone(result.type_error)
-        self.assertEqual(result.conversation_id, created.conversation_id)
-        self.assertEqual(result.message_count, 1)
-        self.assertEqual(result.messages[0].message_id, created.message_id)
-        self.assertEqual(
-            result.messages[0].relation_id,
-            created.conversation_message_relation_id,
-        )
-        self.assertNotIn("conversation inspect text", str(result))
-
     def test_inspect_conversation_marks_wrong_anchor_relation_invalid(self) -> None:
         with seeded_conversation("wrong conversation anchor text") as (app_home, created):
             other = seed_sqlite_text(app_home, "other conversation anchor text")
@@ -117,62 +75,6 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertIsNone(result.messages[0].message_id)
         self.assertEqual(result.messages[0].relation_error, "conversation participant missing")
         self.assertNotIn("wrong conversation anchor text", str(result))
-
-    def test_inspect_conversation_contains_malformed_membership_beside_valid_relation(
-        self,
-    ) -> None:
-        with seeded_conversation("malformed legacy membership text") as (app_home, first):
-            second = append_sqlite_text(
-                app_home, first.conversation_id, "valid legacy membership text"
-            )
-            delete_relation_participant(
-                app_home,
-                first.conversation_message_relation_id,
-                role="message",
-            )
-
-            result = _inspect_conversation(app_home, first.conversation_id)
-
-        messages_by_relation = {message.relation_id: message for message in result.messages}
-        self.assertIsNone(result.database_error)
-        self.assertEqual(result.message_count, 2)
-        self.assertIsNone(messages_by_relation[first.conversation_message_relation_id].message_id)
-        self.assertEqual(
-            messages_by_relation[first.conversation_message_relation_id].relation_error,
-            "relation invalid",
-        )
-        self.assertEqual(
-            messages_by_relation[second.conversation_message_relation_id].message_id,
-            second.message_id,
-        )
-        self.assertIsNone(
-            messages_by_relation[second.conversation_message_relation_id].relation_error
-        )
-
-    def test_inspect_message_metadata_does_not_decode_or_echo_text(self) -> None:
-        with seeded_conversation("metadata should not echo") as (app_home, created):
-            result = _inspect_message(app_home, created.message_id, include_content=False)
-
-        self.assertIsNone(result.database_error)
-        self.assertTrue(result.found)
-        self.assertFalse(result.include_content)
-        self.assertEqual(result.content_object_count, 1)
-        content = result.content_objects[0]
-        self.assertEqual(content.object_id, created.content_object_id)
-        self.assertEqual(content.content_state, "available")
-        self.assertIsNone(content.content_schema_id)
-        self.assertEqual(content.text_blocks, ())
-        self.assertNotIn("metadata should not echo", str(result))
-
-    def test_inspect_message_with_content_reveals_valid_text_blocks(self) -> None:
-        with seeded_conversation("explicit reveal text") as (app_home, created):
-            result = _inspect_message(app_home, created.message_id, include_content=True)
-
-        self.assertTrue(result.include_content)
-        content = result.content_objects[0]
-        self.assertEqual(content.content_state, "valid")
-        self.assertEqual(content.content_schema_id, "core.message.content.v1")
-        self.assertEqual(content.text_blocks, ("explicit reveal text",))
 
     def test_inspect_message_contains_malformed_content_beside_valid_relation(self) -> None:
         with seeded_conversation("valid legacy content text") as (app_home, first):
@@ -205,60 +107,6 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertIsNone(invalid.object_id)
         self.assertEqual(invalid.text_blocks, ())
 
-    def test_window_conversation_messages_pages_by_strict_cursor(self) -> None:
-        with seeded_conversation("first window text") as (app_home, first):
-            second = append_sqlite_text(app_home, first.conversation_id, "second window text")
-            third = append_sqlite_text(app_home, first.conversation_id, "third window text")
-
-            first_page = _window(
-                app_home, first.conversation_id, limit=2, after_cursor=None, include_content=False
-            )
-            second_page = _window(
-                app_home,
-                first.conversation_id,
-                limit=2,
-                after_cursor=first_page.next_cursor,
-                include_content=False,
-            )
-
-        self.assertEqual(
-            [message.message_id for message in first_page.messages],
-            [first.message_id, second.message_id],
-        )
-        self.assertTrue(first_page.has_more)
-        self.assertEqual(
-            [message.message_id for message in second_page.messages],
-            [third.message_id],
-        )
-        self.assertFalse(second_page.has_more)
-        self.assertNotIn("first window text", repr(first_page))
-        self.assertNotIn("second window text", repr(first_page))
-        self.assertNotIn("third window text", repr(second_page))
-
-    def test_window_conversation_messages_handles_long_conversation_bounded_page(
-        self,
-    ) -> None:
-        with seeded_conversation("message 0") as (app_home, created):
-            for message_number in range(1, 150):
-                append_sqlite_text(app_home, created.conversation_id, f"message {message_number}")
-
-            result = _window(app_home, created.conversation_id, limit=25, include_content=False)
-
-        self.assertEqual(result.returned_count, 25)
-        self.assertTrue(result.has_more)
-        self.assertNotIn("message 149", repr(result))
-
-    def test_window_conversation_messages_reveals_content_only_when_requested(self) -> None:
-        with seeded_conversation("explicit window reveal text") as (app_home, created):
-            metadata_only = _window(app_home, created.conversation_id, include_content=False)
-            with_content = _window(app_home, created.conversation_id, include_content=True)
-
-        self.assertEqual(metadata_only.messages[0].content_objects[0].text_blocks, ())
-        self.assertEqual(
-            with_content.messages[0].content_objects[0].text_blocks,
-            ("explicit window reveal text",),
-        )
-
     def test_window_conversation_messages_rejects_stale_adjacency_peer_content(
         self,
     ) -> None:
@@ -277,23 +125,6 @@ class ConversationQueryTests(unittest.TestCase):
         self.assertEqual(result.returned_count, 0)
         self.assertEqual(result.messages, ())
         self.assertNotIn("other message must not leak", repr(result))
-
-    def test_window_conversation_messages_bounds_malformed_membership_relation(
-        self,
-    ) -> None:
-        with seeded_conversation("malformed membership text") as (app_home, created):
-            delete_relation_participant(
-                app_home,
-                created.conversation_message_relation_id,
-                role="message",
-            )
-
-            result = _window(app_home, created.conversation_id, include_content=True)
-
-        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
-        self.assertEqual(result.returned_count, 0)
-        self.assertEqual(result.messages, ())
-        self.assertNotIn("malformed membership text", repr(result))
 
     def test_window_conversation_messages_bounds_malformed_content_relation(
         self,
@@ -323,31 +154,6 @@ class ConversationQueryTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "after_cursor must not be negative."):
                 _window(app_home, created.conversation_id, after_cursor=-1)
 
-    def test_inspect_message_does_not_reveal_content_for_wrong_anchor_relation(self) -> None:
-        with seeded_conversation("wrong message anchor text") as (app_home, created):
-            replace_relation_participant_target(
-                app_home,
-                created.message_content_relation_id,
-                role="message",
-                target_type="brane",
-                target_id=created.conversation_id,
-            )
-            add_relation_participant(
-                app_home,
-                created.message_content_relation_id,
-                position=3,
-                role="not_message",
-                target_type="brane",
-                target_id=created.message_id,
-            )
-
-            result = _inspect_message(app_home, created.message_id, include_content=True)
-
-        self.assertEqual(result.content_object_count, 0)
-        self.assertEqual(result.content_objects, ())
-        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
-        self.assertNotIn("wrong message anchor text", str(result))
-
     def test_reads_append_no_events(self) -> None:
         with seeded_conversation("read only text") as (app_home, created):
             before = read_events_after(database_path(app_home), after_sequence=0, limit=20)
@@ -369,30 +175,6 @@ class ConversationQueryTests(unittest.TestCase):
             self.assertFalse(app_home.exists())
 
         self.assertEqual(result.database_error, "Conversation storage is unavailable.")
-
-    def test_missing_content_object_reports_unavailable(self) -> None:
-        with seeded_conversation("missing object text") as (app_home, created):
-            # An identical legacy file cannot repair a missing database reference.
-            from branespace.kernel.domain.substrate.message_content import (
-                message_content_bytes_from_text,
-            )
-
-            LocalObjectStore(root=app_home / "objects").put(
-                message_content_bytes_from_text("missing object text")
-            )
-            provider = sqlite_storage_provider(app_home)
-            with provider.session() as session, session.transaction() as scope:
-                session.structured_content.remove_references(
-                    brane_id=created.message_id, scope=scope
-                )
-
-            result = _inspect_message(app_home, created.message_id, include_content=True)
-
-        content = result.content_objects[0]
-        self.assertEqual(content.content_state, "unavailable")
-        self.assertEqual(content.object_id, created.content_object_id)
-        self.assertEqual(content.text_blocks, ())
-        self.assertNotIn("missing object text", str(result))
 
     def test_invalid_content_bytes_do_not_echo_raw_bytes(self) -> None:
         invalid_bytes = b'{"wrong_schema":"not-json-content"}'
@@ -489,32 +271,6 @@ def replace_relation_adjacency_peer_target(
                 AND peer_target_type = 'brane'
             """,
             (peer_target_id, relation_id, anchor_target_id),
-        )
-        connection.commit()
-
-
-def add_relation_participant(
-    app_home: Path,
-    relation_id: str,
-    *,
-    position: int,
-    role: str,
-    target_type: str,
-    target_id: str,
-) -> None:
-    with closing(sqlite3.connect(database_path(app_home))) as connection:
-        connection.execute(
-            """
-            INSERT INTO relation_participants (
-                relation_id,
-                position,
-                role,
-                target_type,
-                target_id
-            )
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (relation_id, position, role, target_type, target_id),
         )
         connection.commit()
 

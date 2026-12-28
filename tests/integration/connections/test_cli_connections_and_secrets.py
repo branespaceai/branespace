@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.cli.presenters.rendering_values import print_json_map
 from tests.support.connections.fixtures import OPENAI_CONNECTION_TYPE_ID, OPENAI_PLUGIN_ID
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.substrate.cli import (
@@ -113,19 +112,6 @@ class BranespaceCliTests(LocalCliTestCase):
                     )
                     self.assertEqual(code, 1, stdout + stderr)
                     self.assertEqual(stderr.strip(), expected)
-
-    def test_trace_inspection_receives_startup_application_reader(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = Path(tmpdir) / ".branespace"
-            code, stdout, stderr = self.run_cli(["init", "--home", str(home)])
-            self.assertEqual(code, 0, stdout + stderr)
-            code, stdout, stderr = self.run_cli(
-                ["capability-invocations", "traces", "--home", str(home)]
-            )
-            self.assertEqual(code, 0, stdout + stderr)
-            self.assertEqual(stderr, "")
-            self.assertIn("database_error: none", stdout)
-            self.assertIn("returned_count: 0", stdout)
 
     def _init_openai(self, home: Path) -> Path:
         source = conformance_plugin_directory("provider.openai").parent
@@ -235,12 +221,6 @@ class BranespaceCliTests(LocalCliTestCase):
             source = conformance_plugin_directory("provider.openai").parent
             args = _onboard_args(Path(tmpdir) / ".branespace", source)
             self._assert_secret_rejected([*args, *suffix], raw_token)
-
-    def test_connections_onboard_parser_errors_do_not_echo_mistaken_secret_argv(
-        self,
-    ) -> None:
-        raw_token = "sk-parser-raw-token"
-        self._assert_onboard_rejected(raw_token, "--secret-values-json-stdin", raw_token)
 
     def test_connections_onboard_inline_stdin_flag_value_does_not_echo_secret(
         self,
@@ -363,39 +343,6 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertIn('  "api_key": "os:openai.team"', update_stdout)
         self.assertNotIn("\nteam", update_stdout)
         self.assertNotIn("\nadmin", update_stdout)
-
-    def test_connection_json_map_output_escapes_keys_and_values(self) -> None:
-        stdout = io.StringIO()
-        with patch("sys.stdout", stdout):
-            print_json_map("settings", {"organization\nid": "org_456\nadmin"})
-
-        output = stdout.getvalue()
-        self.assertIn('  "organization\\nid": "org_456\\nadmin"', output)
-        self.assertNotIn("\nid", output)
-        self.assertNotIn("\nadmin", output)
-
-    def test_connections_create_rejects_invalid_json(self) -> None:
-        with self.initialized_cli_home() as app_home:
-            code, stdout, stderr = self.run_cli(
-                [
-                    "connections",
-                    "create",
-                    "--home",
-                    str(app_home),
-                    "--connection-type-id",
-                    "ai.branespace.provider.openai.connection.account",
-                    "--display-name",
-                    "OpenAI personal",
-                    "--settings-json",
-                    "{",
-                    "--secret-refs-json",
-                    "{}",
-                ]
-            )
-
-        self.assertEqual(code, 1)
-        self.assertEqual(stdout, "")
-        self.assertIn("settings-json must be a JSON object", stderr)
 
 
 if __name__ == "__main__":

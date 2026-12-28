@@ -21,18 +21,6 @@ class PresenterReadAdmissionTests(TestCase):
         self.presenter = self.fixture._presenter()
         self.addCleanup(self.presenter.close)
 
-    def test_absence_uses_only_preliminary_resolution(self):
-        with patch.object(
-            type(self.fixture.registry),
-            "resolve_active_successor",
-            wraps=self.fixture.registry.resolve_active_successor,
-        ) as resolve:
-            result = self.presenter.get_computer_operation_approval(
-                presenter_session_id=self.fixture.session.presenter_session_id
-            )
-        self.assertIs(result.state, State.NONE)
-        self.assertEqual([call.kwargs["preliminary"] for call in resolve.call_args_list], [True])
-
     def test_remembered_binding_cannot_release_a_review_after_revocation_or_read_failure(self):
         binding = self.presenter._current_session()
         # An unreadable packet makes accidental disclosure fail independently

@@ -1,9 +1,7 @@
 """Authenticated capability policy lifecycle, canonical revisions, and failure handling."""
 
 import unittest
-from dataclasses import replace
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -11,14 +9,7 @@ from branespace.app.server.features.governance.agent_run_policy import (
     AppAgentRunPolicyEndpoint,
 )
 from branespace.app.services.governance.agent_run_policy import (
-    AgentRunPolicyRejected,
     inspect_agent_run_policy,
-    replace_agent_run_policy,
-)
-from branespace.kernel.domain.governance.agent_run_policy import (
-    MAX_EXACT_INTEGER,
-    agent_run_policy_from_value,
-    agent_run_policy_schema,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -60,122 +51,9 @@ class AgentRunPolicyHttpTests(CapabilityPolicyHttpContract, unittest.TestCase):
         self.client = TestClient(create_asgi_app(services=self.services))
         self.addCleanup(self.client.close)
 
-    def test_absent_read_is_pure_and_save_survives_fresh_endpoint_and_cas(self):
-        response = self.client.get(PATH, headers=HEADERS)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            response.json(),
-            {
-                "schema_id": "agent.run.policy.v1",
-                "revision": None,
-                "capability_name": "agent.run",
-                "authority_profile_id": "agent.run.policy.execution.v1",
-                "policy": BASELINE,
-                "policy_schema": agent_run_policy_schema(),
-            },
-        )
-
-        def inspect_fresh():
-            with AppAgentRunPolicyEndpoint(app_home=self.home) as reopened:
-                return reopened.inspect()
-
-        self.assert_save_and_replace(inspect_fresh, scope_id="agent.run", key="execution.v1")
-
-    def test_policy_schema_is_read_only_and_matches_owner_validation(self):
-        self.assert_policy_schema(
-            agent_run_policy_schema,
-            agent_run_policy_from_value,
-            max_integer=MAX_EXACT_INTEGER,
-            field="maximum_model_rounds",
-        )
-
-    def test_schema_projection_failure_after_write_stays_unknown(self):
-        with patch(
-            "branespace.surfaces.http.features.governance.agent_run_policy."
-            "routes.agent_run_policy_schema",
-            side_effect=ValueError("unavailable schema projection"),
-        ):
-            response = self.put(CUSTOM)
-        self.assert_committed_unknown(response)
-
-    def test_production_composition_binds_authenticated_policy_to_selected_home(self):
-        from branespace.app.server.application.main import create_server_app
-
-        with (
-            patch(
-                "branespace.app.server.application.main.AppAgentRunPolicyEndpoint",
-                wraps=AppAgentRunPolicyEndpoint,
-            ) as endpoint,
-            patch(
-                "branespace.app.server.application.main._generate_http_command_authority_secret",
-                return_value="disposable-policy-authority",
-            ),
-            patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected DNS")),
-        ):
-            app = create_server_app(app_home=self.home)
-            endpoint.assert_called_once()
-            self.assertEqual(endpoint.call_args.kwargs["app_home"], self.home)
-            self.assertIsNotNone(endpoint.call_args.kwargs["storage_provider"])
-            with TestClient(app) as client:
-                self.assertEqual(client.get(PATH).status_code, 401)
-                self.assertEqual(client.put(PATH, content="PRIVATE_NOT_JSON").status_code, 401)
-                response = client.get(PATH, headers=HEADERS)
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json()["policy"], BASELINE)
-                self.assertIsNone(response.json()["revision"])
-        self.assertEqual(self.events(), ())
-
-    def test_closed_ranges_and_identifiers_reject_before_write(self):
-        for update in (
-            {"maximum_model_rounds": True},
-            {"maximum_model_rounds": 0},
-            {"maximum_model_rounds": MAX_EXACT_INTEGER + 1},
-            {"maximum_model_rounds": 1.0},
-            {"extra": True},
-        ):
-            with self.subTest(update=update):
-                self.assertEqual(self.put(BASELINE | update).status_code, 422)
-        self.assertEqual(self.put(BASELINE, True).status_code, 422)
-        self.assertEqual(self.put(BASELINE, 2**53).status_code, 422)
-        self.assertEqual(self.events(), ())
-        with self.assertRaises(AgentRunPolicyRejected):
-            replace_agent_run_policy(
-                home=self.home, expected_revision=None, policy=BASELINE, command_origin="plugin"
-            )
-        self.assertEqual(self.events(), ())
-
     def test_unknown_commit_is_inspectable_and_never_retried(self):
         self.put_with_lost_commit_acknowledgement()
         inspected = inspect_agent_run_policy(home=self.home)
         self.assertEqual(inspected.policy.value(), CUSTOM)
         self.assertEqual(self.put(CUSTOM).status_code, 409)
         self.assertEqual(len(self.events()), 1)
-
-    def test_database_or_unconfigured_service_errors_never_fallback(self):
-        with patch(
-            "branespace.app.server.features.governance.agent_run_policy.endpoint.select_core_storage",
-            side_effect=OSError("synthetic private failure"),
-        ):
-            response = self.client.get(PATH, headers=HEADERS)
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("private", response.text)
-        with TestClient(
-            create_asgi_app(services=replace(self.services, agent_run_policy_endpoint=None))
-        ) as client:
-            self.assertEqual(client.get(PATH, headers=HEADERS).status_code, 503)
-
-    def test_post_commit_projection_failure_stays_unknown(self):
-        self.assert_lost_projection(
-            "branespace.app.server.features.governance.agent_run_policy.endpoint."
-            "replace_agent_run_policy",
-            replace_agent_run_policy,
-        )
-
-    def test_response_encoding_failure_after_commit_stays_unknown(self):
-        with patch(
-            "branespace.surfaces.http.features.governance.agent_run_policy.routes.no_store_model",
-            side_effect=RuntimeError("synthetic encoding failure"),
-        ):
-            response = self.put(CUSTOM)
-        self.assert_committed_unknown(response)

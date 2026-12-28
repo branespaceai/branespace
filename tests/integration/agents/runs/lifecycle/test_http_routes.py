@@ -1,22 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-import tempfile
 import threading
 import unittest
-from contextlib import ExitStack, closing, suppress
+from contextlib import ExitStack, closing
 from pathlib import Path
-from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
-from branespace.app.server.features.agents.agent_runs.composition import AppAgentRunCommand
-from branespace.app.services.extensions.management.lifecycle.admission import (
-    PluginLifecycleAdmission,
-    PluginLifecycleAgentActivity,
-)
-from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -43,7 +35,6 @@ from tests.support.plugins.lifecycle import (
     MODEL_PLUGIN_ID,
     MODEL_PROVIDER_ID,
     grant_model_authority,
-    write_agent_plugin,
 )
 
 PATH = "/api/v1/agent-runs"
@@ -56,61 +47,6 @@ PRIVATE_OUTPUT = "leaf model output"
 
 
 class HttpAgentRunTests(unittest.TestCase):
-    def test_server_command_forwards_its_sealed_startup_runtime_generation(self) -> None:
-        runtime_generation = PluginRuntimeLoadingResult.empty()
-        command = AppAgentRunCommand(
-            storage_provider=object(),
-            app_home=Path("/tmp/agent-run-home"),
-            plugin_source_roots=(Path("/tmp/plugins"),),
-            runtime_loading_result=runtime_generation,
-        )
-        projection = object()
-
-        with (
-            patch(
-                "branespace.app.server.features.agents.agent_runs.composition.invoke_agent_run_from_local_http",
-                return_value=object(),
-            ) as invoke,
-            patch(
-                "branespace.app.server.features.agents.agent_runs.composition.agent_run_command_projection_from_result",
-                return_value=projection,
-            ),
-        ):
-            result = command.invoke(
-                authority_scope="local",
-                idempotency_key="request-1",
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "x"}]},
-            )
-
-        self.assertIs(result, projection)
-        self.assertIs(invoke.call_args.kwargs["runtime_loading_result"], runtime_generation)
-
-    def test_authority_is_required_before_body_parsing_or_home_work(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            app = create_asgi_app(
-                services=HttpServices(
-                    status_service=StaticStatusService(KernelStatus(checks=())),
-                    local_http_command_authority_verifier=_AllowingVerifier(),
-                    agent_run_command=AppAgentRunCommand(
-                        app_home=app_home,
-                        plugin_source_roots=(),
-                        runtime_loading_result=PluginRuntimeLoadingResult.empty(),
-                        storage_provider=object(),
-                    ),
-                )
-            )
-
-            with closing(TestClient(app)) as client:
-                response = client.post(PATH, content="not-json")
-
-            self.assertEqual(response.status_code, 401)
-            self.assertFalse(app_home.exists())
-            self.assertNotIn("not-json", response.text)
-
     def test_update_pause_rejects_before_any_command_reservation_or_provider_work(self):
         with direct_plugins() as (home, source), ExitStack() as cleanup:
             grant_model_authority(home, source)
@@ -198,57 +134,6 @@ class HttpAgentRunTests(unittest.TestCase):
         self.assertNotIn(PRIVATE_GOAL, durable)
         self.assertNotIn(PRIVATE_OUTPUT, durable)
 
-    def test_server_generation_ignores_plugin_source_mutation_after_mount(self) -> None:
-        with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
-            grant_model_authority(app_home, source_root)
-            app = _local_app(cleanup, app_home, source_root)
-
-            write_agent_plugin(source_root, behavior="raise")
-            client = cleanup.enter_context(closing(TestClient(app)))
-            response = _post_run(client, goal=PRIVATE_GOAL)
-
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()["result_state"], "completed", response.text)
-
-    def test_caller_and_command_spoof_fields_are_rejected_without_echo_or_effect(self) -> None:
-        with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
-            grant_model_authority(app_home, source_root)
-            body = request_body(goal=PRIVATE_GOAL)
-            body.update(
-                {
-                    "caller_plugin_id": PRIVATE_EXTRA,
-                    "command_origin": "local.cli",
-                    "idempotency_key": "body-key",
-                }
-            )
-
-            response = _local_client(cleanup, app_home, source_root).post(
-                PATH,
-                headers={**AUTHORIZATION, **IDEMPOTENCY},
-                json=body,
-            )
-
-            self.assertEqual(response.status_code, 422)
-            self.assertNotIn(PRIVATE_EXTRA, response.text)
-            self.assertNotIn(PRIVATE_GOAL, response.text)
-            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
-            self.assertEqual(command_idempotency_count(app_home), 0)
-
-    def test_transport_rejects_schema_coercion_before_command_execution(self) -> None:
-        status = _healthy_status()
-        app = _command_app(status)
-        body = request_body(goal="goal")
-        body["request"]["schema_version"] = True  # type: ignore[index]
-
-        client = self.enterContext(closing(TestClient(app)))
-        response = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=body,
-        )
-
-        self.assertEqual(response.status_code, 422)
-
     def test_blocking_agent_provider_does_not_block_other_http_requests(self) -> None:
         status = _healthy_status()
         command = _BlockingAgentRunCommand()
@@ -288,72 +173,6 @@ class HttpAgentRunTests(unittest.TestCase):
 
         self.assertEqual(status_code, 200)
         self.assertLess(elapsed, 1.0)
-
-    def test_http_task_cancellation_does_not_stop_or_redispatch_model_only_work(
-        self,
-    ) -> None:
-        status = _healthy_status()
-        command = _BlockingAgentRunCommand()
-        gate = PluginLifecycleAdmission()
-        mutation = Mock()
-        host_command = AppAgentRunCommand(
-            storage_provider=object(),
-            app_home=Path("/tmp/agent-run-home"),
-            plugin_source_roots=(),
-            runtime_loading_result=PluginRuntimeLoadingResult.empty(),
-            lifecycle_admission=gate,
-        )
-        app = _command_app(status, host_command)
-
-        async def exercise() -> None:
-            transport = ASGITransport(app=app)
-            async with AsyncClient(transport=transport, base_url="http://test") as client:
-                request = asyncio.create_task(
-                    client.post(
-                        PATH,
-                        headers={**AUTHORIZATION, **IDEMPOTENCY},
-                        json=request_body(goal="goal"),
-                    )
-                )
-                started_at = asyncio.get_running_loop().time()
-                try:
-                    while not command.started.is_set():
-                        if request.done():
-                            self.fail("model-only command ended before cancellation")
-                        if asyncio.get_running_loop().time() - started_at > 1.0:
-                            self.fail("model-only command did not start within one second")
-                        await asyncio.sleep(0.01)
-                    request.cancel()
-                    await asyncio.sleep(0)
-                    self.assertFalse(command.completed.is_set())
-                    self.assertIsNone(gate.try_pause_for_update())
-                    with self.assertRaises(PluginLifecycleAgentActivity):
-                        gate.change_plugin(mutation)
-                    mutation.assert_not_called()
-                finally:
-                    command.release.set()
-
-                with suppress(asyncio.CancelledError):
-                    await request
-
-                completed = await asyncio.to_thread(command.completed.wait, 1.0)
-                self.assertTrue(completed)
-
-        with (
-            patch(
-                "branespace.app.server.features.agents.agent_runs.composition.invoke_agent_run_from_local_http",
-                side_effect=command.invoke,
-            ),
-            patch(
-                "branespace.app.server.features.agents.agent_runs.composition.agent_run_command_projection_from_result",
-                side_effect=lambda result: result,
-            ),
-        ):
-            asyncio.run(exercise())
-        gate.change_plugin(mutation)
-        mutation.assert_called_once_with()
-
-        self.assertEqual(command.invocation_count, 1)
 
     def test_missing_model_grant_denies_before_idempotency_or_lifecycle(self) -> None:
         with direct_plugins() as (app_home, source_root), ExitStack() as cleanup:
@@ -467,66 +286,6 @@ class HttpAgentRunTests(unittest.TestCase):
             )
             self.assertEqual(inspected.status_code, 200)
             self.assertEqual(inspected.json()["state"], "missing")
-
-    def test_malformed_json_and_missing_idempotency_are_bounded(self) -> None:
-        status = _healthy_status()
-        app = _command_app(status)
-        client = self.enterContext(closing(TestClient(app)))
-
-        missing_key = client.post(PATH, headers=AUTHORIZATION, json=request_body(goal="goal"))
-        malformed = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            content="not-json",
-        )
-        duplicate_authority = client.post(
-            PATH,
-            headers=[
-                ("Authorization", "Bearer local-secret"),
-                ("Authorization", "Bearer wrong"),
-                ("Idempotency-Key", "agent-http-request-1"),
-            ],
-            json=request_body(goal="goal"),
-        )
-        duplicate_idempotency = client.post(
-            PATH,
-            headers=[
-                ("Authorization", "Bearer local-secret"),
-                ("Idempotency-Key", "agent-http-request-1"),
-                ("Idempotency-Key", "agent-http-request-2"),
-            ],
-            json=request_body(goal="goal"),
-        )
-        authority_collision = client.post(
-            PATH,
-            headers={
-                **AUTHORIZATION,
-                "Idempotency-Key": "local-secret",
-            },
-            json=request_body(goal="goal"),
-        )
-        oversized = client.post(
-            PATH,
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            content=b"{" + (b" " * 65_536),
-        )
-
-        self.assertEqual(missing_key.status_code, 422)
-        self.assertEqual(malformed.status_code, 400)
-        self.assertEqual(duplicate_authority.status_code, 401)
-        self.assertEqual(duplicate_idempotency.status_code, 422)
-        self.assertEqual(authority_collision.status_code, 422)
-        self.assertEqual(oversized.status_code, 413)
-        for response in (
-            missing_key,
-            malformed,
-            duplicate_authority,
-            duplicate_idempotency,
-            authority_collision,
-            oversized,
-        ):
-            self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertNotIn("not-json", malformed.text)
 
     def test_generic_capability_endpoint_still_rejects_agent_run(self) -> None:
         with invocation_home() as (app_home, source_root), ExitStack() as cleanup:

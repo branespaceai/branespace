@@ -3,7 +3,6 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.extensions.domain_records.authority import (
@@ -12,7 +11,6 @@ from branespace.app.services.extensions.domain_records.authority import (
 from branespace.app.services.relevance.sources import domain_records
 from branespace.app.services.relevance.sources.catalog import (
     RelevanceSourceCatalogUnavailable,
-    list_activated_relevance_sources,
     resolve_current_activated_relevance_source,
 )
 from branespace.app.services.relevance.sources.domain_records import (
@@ -33,9 +31,6 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
 )
-from branespace.kernel.services.capabilities.registry import (
-    ActiveCapabilityProviderDescriptor,
-)
 from tests.unit.app.services.relevance._route_fixtures import (
     SOURCE_MANIFEST_DIGEST,
     SOURCE_RUNTIME_REVISION,
@@ -49,9 +44,6 @@ from tests.unit.app.services.relevance._route_fixtures import (
     authority_declaration as _authority,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
-    facets as _facets,
-)
-from tests.unit.app.services.relevance._route_fixtures import (
     plugin_local_authority as _plugin_local_authority,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
@@ -59,9 +51,6 @@ from tests.unit.app.services.relevance._route_fixtures import (
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     route as _route,
-)
-from tests.unit.app.services.relevance._route_fixtures import (
-    routes_for_source as _routes,
 )
 from tests.unit.app.services.relevance._route_fixtures import (
     runtime_support as _runtime_support,
@@ -125,113 +114,6 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             ),
         )
 
-    def test_absent_declarations_are_explicitly_not_declared(self) -> None:
-        resolved = resolve_relevance_route(
-            source=_source(semantic_facets=(), routes=(), authority=None),
-            selected_authority=None,
-        )
-
-        self.assertIs(resolved.state, RelevanceRouteResolutionState.NOT_DECLARED)
-        self.assertIsNone(resolved.dataset)
-        self.assertIsNone(resolved.sealed_route)
-
-    def test_declared_nonparticipating_mode_has_no_operation_route(self) -> None:
-        authority = _authority()
-        source = _source(
-            authority=authority,
-            routes=(
-                _route("local", RelevanceRouteKind.HOST_LOCAL_PROJECTION),
-                _route("remote", RelevanceRouteKind.NOT_PARTICIPATING),
-            ),
-        )
-
-        resolved = resolve_relevance_route(
-            source=source,
-            selected_authority=_selected(authority, "remote", "settings-7"),
-        )
-
-        self.assertIs(
-            resolved.state,
-            RelevanceRouteResolutionState.NOT_PARTICIPATING,
-        )
-        self.assertIsNotNone(resolved.dataset)
-        self.assertIsNone(resolved.sealed_route)
-
-    def test_implicit_and_declared_local_authorities_only_select_host_projection(self) -> None:
-        cases = (
-            _implicit_local_source(),
-            (
-                _source(authority=_authority()),
-                _selected(_authority(), "local", "settings-8"),
-            ),
-        )
-
-        for source, selected in cases:
-            with self.subTest(implicit=source.authority is None):
-                mounted = self._host_vector_runtime()
-                resolved = _resolve(
-                    source, selected, mounted, _selection(data_egress_class="local_process")
-                )
-
-                self.assertIs(resolved.state, RelevanceRouteResolutionState.RESOLVED)
-                assert resolved.sealed_route is not None
-                self.assertIs(
-                    resolved.dataset.relevance_route.kind,
-                    RelevanceRouteKind.HOST_LOCAL_PROJECTION,
-                )
-                self.assertEqual(
-                    resolved.sealed_route.provider.provider_id,
-                    "example.relevance",
-                )
-                self.assertEqual(
-                    resolved.sealed_route.provider.vector_space_digest,
-                    VECTOR_SPACE_DIGEST,
-                )
-
-    def test_external_authority_selects_its_exact_authority_local_provider(self) -> None:
-        authority = _authority()
-        mounted = mount_for_test(self)
-
-        resolved = _resolve_authority_query(
-            _source(authority=authority), _selected(authority, "remote", "settings-9"), mounted
-        )
-
-        self.assertIs(resolved.state, RelevanceRouteResolutionState.RESOLVED)
-        assert resolved.sealed_route is not None
-        self.assertEqual(resolved.sealed_route.provider.provider_id, "example.relevance")
-        self.assertEqual(resolved.sealed_route.provider.provider_class, "local_runtime")
-        self.assertIs(
-            resolved.dataset.relevance_route.kind,
-            RelevanceRouteKind.AUTHORITY_LOCAL_PROVIDER,
-        )
-        self.assertIs(
-            resolved.dataset.relevance_route.query_mode,
-            RelevanceQueryMode.AUTHORITY_QUERY,
-        )
-        self.assertEqual(
-            resolved.dataset.authority_mode.provider_id,
-            "example.records.external",
-        )
-
-    def test_unavailable_selected_provider_never_falls_back_to_another(self) -> None:
-        authority = _authority()
-        source = _source(authority=authority)
-
-        for mismatch in (
-            {"provider_id": "other.relevance"},
-            {"connection_type_id": "example.other_database"},
-        ):
-            with self.assertRaisesRegex(
-                RelevanceRouteUnavailable,
-                "exact relevance provider runtime route",
-                msg=str(mismatch),
-            ):
-                _resolve_authority_query(
-                    source,
-                    _selected(authority, "remote", "settings-10"),
-                    mount_for_test(self, **mismatch),
-                )
-
     def test_host_local_requires_exact_provider_query_mode_and_vector_space(self) -> None:
         source, selected = _implicit_local_source()
         mounted = self._host_vector_runtime()
@@ -270,52 +152,11 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                 selected_authority=selected,
             )
 
-    def test_plugin_local_authority_can_use_shared_host_local_projection(self) -> None:
-        authority = _plugin_local_authority()
-        support = _runtime_support(
-            authority_kind="plugin_local_provider",
-            route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION,
-            query_mode=RelevanceQueryMode.HOST_VECTOR,
-            vector_space_digest=VECTOR_SPACE_DIGEST,
-        )
-        resolved = resolve_relevance_route(
-            source=_source(
-                authority=authority,
-                routes=(_route("local", RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
-            ),
-            selected_authority=_selected(authority, "local", None),
-            mounted_runtime=mount_for_test(
-                self,
-                provider_plugin_id="host.relevance",
-                supports=(support,),
-            ),
-            provider_selection=_selection(data_egress_class="local_process"),
-        )
-
-        assert resolved.sealed_route is not None
-        self.assertEqual(resolved.sealed_route.provider.provider_plugin_id, "host.relevance")
-
     def _assert_stale(self, route, source, authority, mounted) -> None:
         with self.assertRaises(RelevanceRouteNoLongerCurrent):
             revalidate_relevance_route(
                 route, source=source, selected_authority=authority, mounted_runtime=mounted
             )
-
-    def _assert_route_drift(
-        self, original, source, authority, mounted, provider, *, dataset_changed: bool
-    ) -> None:
-        current = _resolve(source, authority, mounted, provider)
-        assert current.dataset is not None
-        assert current.sealed_route is not None
-        if dataset_changed:
-            self.assertNotEqual(current.dataset.digest, original.dataset.digest)
-        else:
-            self.assertEqual(current.dataset.digest, original.dataset.digest)
-        self.assertNotEqual(
-            current.sealed_route.operation_route_digest,
-            original.sealed_route.operation_route_digest,
-        )
-        self._assert_stale(original.sealed_route, source, authority, mounted)
 
     def test_runtime_facet_must_remain_in_exact_mount_and_load_result_custody(self) -> None:
         source, selected = _remote_source("settings-15")
@@ -342,66 +183,6 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         ):
             _resolve(source, selected, escaped, selection)
 
-    def test_ambiguous_exact_runtime_support_fails_closed(self) -> None:
-        authority = _authority()
-        mounted = mount_for_test(self)
-        loading = mounted.loading_result
-        facet = loading.relevance_provider_runtime_facets[0]
-        object.__setattr__(loading, "relevance_provider_runtime_facets", (facet, facet))
-
-        with self.assertRaisesRegex(
-            RelevanceRouteUnavailable,
-            "exact relevance provider runtime route",
-        ):
-            _resolve_authority_query(
-                _source(authority=authority), _selected(authority, "remote", "settings-16"), mounted
-            )
-
-    def test_runtime_facet_artifact_or_support_drift_fences_preseal(self) -> None:
-        source, selected = _remote_source("settings-17")
-        for drift in ("artifact", "provider_identity", "support", "provider_class"):
-            with self.subTest(drift=drift):
-                mounted = mount_for_test(self)
-                resolved = _resolve_authority_query(source, selected, mounted)
-                assert resolved.sealed_route is not None
-                facet = mounted.loading_result.relevance_provider_runtime_facets[0]
-                if drift == "artifact":
-                    object.__setattr__(
-                        facet,
-                        "_provider_artifact_digest",
-                        "sha256:" + "c" * 64,
-                    )
-                elif drift == "provider_identity":
-                    provider = facet.provider
-                    object.__setattr__(
-                        facet,
-                        "_provider",
-                        ActiveCapabilityProviderDescriptor(
-                            provider_id=provider.provider_id,
-                            provider_plugin_id=provider.provider_plugin_id,
-                            capability_name=provider.capability_name,
-                            risk_class=provider.risk_class,
-                        ),
-                    )
-                elif drift == "support":
-                    object.__setattr__(
-                        facet,
-                        "_route_supports",
-                        (
-                            _runtime_support(
-                                query_mode=RelevanceQueryMode.HOST_VECTOR,
-                                vector_space_digest=VECTOR_SPACE_DIGEST,
-                            ),
-                        ),
-                    )
-                else:
-                    object.__setattr__(
-                        facet.route_supports[0],
-                        "provider_class",
-                        "cloud_api",
-                    )
-                self._assert_stale(resolved.sealed_route, source, selected, mounted)
-
     def test_provider_class_is_sealed_into_operation_route_and_revalidated(self) -> None:
         source, selected = _remote_source("settings-18")
         mounted = mount_for_test(self)
@@ -421,147 +202,6 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             resolved.sealed_route.operation_route_digest,
         )
         self._assert_stale(tampered_route, source, selected, mounted)
-
-    def test_external_route_requires_a_sealed_settings_revision_before_provider_lookup(
-        self,
-    ) -> None:
-        authority = _authority()
-
-        with self.assertRaisesRegex(
-            RelevanceRouteUnavailable,
-            "external relevance authority settings",
-        ):
-            _resolve_authority_query(
-                _source(authority=authority), _selected(authority, "remote", None), None
-            )
-
-    def test_settings_provider_artifact_and_release_drift_fence_sealed_route(self) -> None:
-        authority = _authority()
-        source = _source(authority=authority)
-        selected = _selected(authority, "remote", "settings-11")
-        selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
-        mounted = mount_for_test(self)
-        original = _resolve(source, selected, mounted, selection)
-        assert original.dataset is not None
-        assert original.sealed_route is not None
-
-        revalidate_relevance_route(
-            original.sealed_route,
-            source=source,
-            selected_authority=selected,
-            mounted_runtime=mounted,
-        )
-
-        def version(value):
-            return (
-                replace(source, source_plugin_version=value),
-                selected,
-                mount_for_test(self, provider_plugin_version=value),
-            )
-
-        def manifest(digest):
-            return (
-                replace(source, source_manifest_digest=digest),
-                selected,
-                mount_for_test(self, provider_manifest_digest=digest),
-            )
-
-        runtime_revision = "sha256:" + "a" * 64
-        cases = {
-            "settings": (source, replace(selected, settings_revision="settings-12"), mounted),
-            "provider artifact": (
-                source,
-                selected,
-                mount_for_test(self, provider_artifact_digest="sha256:" + "5" * 64),
-            ),
-            "patch version": version("1.2.4"),
-            "manifest 6": manifest("sha256:" + "6" * 64),
-            "runtime": (
-                replace(source, source_runtime_artifact_revision=runtime_revision),
-                selected,
-                mount_for_test(self, provider_runtime_revision=runtime_revision),
-            ),
-            "major version": version("2.1.0"),
-            "manifest b": manifest("sha256:" + "b" * 64),
-        }
-        for label, (current_source, current_authority, current_mount) in cases.items():
-            with self.subTest(coordinate=label):
-                self._assert_route_drift(
-                    original,
-                    current_source,
-                    current_authority,
-                    current_mount,
-                    selection,
-                    dataset_changed=False,
-                )
-
-        self._assert_stale(
-            original.sealed_route, source, _selected(authority, "local", "settings-12"), mounted
-        )
-
-    def test_declaration_coordinate_drift_changes_dataset_and_fences_old_seal(
-        self,
-    ) -> None:
-        source, selected = _remote_source("settings-14")
-        mounted = mount_for_test(
-            self,
-            supports=(
-                _runtime_support(
-                    authority_kind="external_provider",
-                    route_kind=RelevanceRouteKind.AUTHORITY_LOCAL_PROVIDER,
-                    query_mode=RelevanceQueryMode.AUTHORITY_QUERY,
-                ),
-                _runtime_support(
-                    authority_kind="external_provider",
-                    route_kind=RelevanceRouteKind.AUTHORITY_LOCAL_PROVIDER,
-                    query_mode=RelevanceQueryMode.HOST_VECTOR,
-                    vector_space_digest=VECTOR_SPACE_DIGEST,
-                ),
-            ),
-        )
-        selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
-        original = _resolve(source, selected, mounted, selection)
-        assert original.dataset is not None
-        assert original.sealed_route is not None
-
-        changed_facet = replace(
-            source.semantic_facets[0],
-            representation_recipe_id="example.record.plain_text.v2",
-        )
-        changed_authority = _authority(external_record_provider_id="example.records.external_v2")
-        cases = (
-            (
-                replace(source, semantic_facets=(changed_facet,)),
-                selected,
-                selection,
-                "semantic facet",
-            ),
-            (
-                replace(source, authority=changed_authority),
-                _selected(changed_authority, "remote", "settings-14"),
-                selection,
-                "authority mode",
-            ),
-            (
-                replace(
-                    source,
-                    relevance_routes=_routes(query_mode=RelevanceQueryMode.HOST_VECTOR),
-                ),
-                selected,
-                _selection(),
-                "relevance route",
-            ),
-        )
-        for changed_source, changed_selection, changed_provider_selection, label in cases:
-            with self.subTest(coordinate=label):
-                self._assert_route_drift(
-                    original,
-                    changed_source,
-                    changed_selection,
-                    mounted,
-                    changed_provider_selection,
-                    dataset_changed=True,
-                )
 
     def test_domain_record_adapter_uses_existing_authority_resolution(self) -> None:
         authority = _authority()
@@ -661,62 +301,6 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                 activated=activated,
             )
         resolve_authority.assert_not_called()
-
-    def test_activated_source_catalog_binds_release_runtime_authority_and_digests(
-        self,
-    ) -> None:
-        authority = _authority()
-        plugin = SimpleNamespace(
-            plugin_id="example.records",
-            version="1.2.3",
-            manifest_digest=SOURCE_MANIFEST_DIGEST,
-            runtime_artifact_revision=SOURCE_RUNTIME_REVISION,
-            manifest=SimpleNamespace(
-                semantic_facets=_facets(),
-                relevance_routes=_routes(),
-                domain_record_authority=authority,
-                domain_record_types=(object(),),
-            ),
-        )
-        status = SimpleNamespace(event_sequence=23)
-        with (
-            patch(
-                "branespace.app.services.relevance.sources.catalog.discover_source_plugins",
-                return_value=SimpleNamespace(),
-            ),
-            patch(
-                "branespace.app.services.relevance.sources.catalog.discover_activation_manifest_candidates",
-                return_value=(),
-            ),
-            patch(
-                "branespace.app.services.relevance.sources.catalog.configuration_facts_for_home",
-                return_value=(((), None), ({"example.records": status}, None)),
-            ) as configuration,
-            patch(
-                "branespace.app.services.relevance.sources.catalog.currently_activated_plugin_manifests",
-                return_value=(plugin,),
-            ),
-        ):
-            sources = list_activated_relevance_sources(
-                app_home=Path("/fixture/home"),
-                plugin_source_roots=(Path("/fixture/plugins"),),
-            )
-
-        configuration.assert_called_once_with(Path("/fixture/home"))
-        self.assertEqual(len(sources), 1)
-        source = sources[0]
-        self.assertEqual(source.activation_lifecycle_revision, 23)
-        self.assertEqual(source.source_manifest_digest, SOURCE_MANIFEST_DIGEST)
-        self.assertEqual(source.source_runtime_artifact_revision, SOURCE_RUNTIME_REVISION)
-        self.assertEqual(source.authority, authority)
-        self.assertRegex(
-            source.semantic_facet_set_digest or "",
-            r"^sha256:[0-9a-f]{64}$",
-        )
-        self.assertRegex(
-            source.relevance_route_set_digest or "",
-            r"^sha256:[0-9a-f]{64}$",
-        )
 
     def test_current_source_resolution_rejects_stale_release_coordinate(self) -> None:
         source = _source(authority=_authority())

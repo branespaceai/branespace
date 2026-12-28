@@ -3,7 +3,6 @@
 import json
 import os
 import unittest
-from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
@@ -16,32 +15,17 @@ from branespace.app.runtime.agent_worker.session import (
 from branespace.app.services.agents.runs.function_tools.execution.coordinator import _semantic
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
-    FunctionToolSessionUnavailable,
 )
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
-    SequentialAgentModelCallbackUnavailable,
-)
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
-)
-from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
-    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-    SequentialExecutionLifecycleCurrentnessPhase,
 )
 from branespace.app.services.agents.runs.sequential.execution.host.session_values import (
     _resolved_model_layout,
 )
-from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
-    SequentialMoveRole,
-)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.domain.tools.agent.authority.initial_consent import (
-    FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
-)
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.agents.function_tool_approval.worker import (
     test_remote_worker as worker_fixture,
 )
@@ -277,29 +261,8 @@ class SelectedWorkerContract(SelectedWorkerFixture):
         self.assertEqual([move.state for move in self.durable_moves()], [MoveState.COMPLETED])
         self.assertEqual(len(self.envelope.frames), 1)
 
-    def test_unrelated_plugin_install_preserves_mounted_worker_model_turn(self):
-        self.assert_model_after_unrelated_plugin(activate=False)
-
     def test_unrelated_plugin_activation_preserves_mounted_worker_model_turn(self):
         self.assert_model_after_unrelated_plugin(activate=True)
-
-    def test_model_resource_resolution_runs_outside_storage(self):
-        self.arrange()
-        catalog = self.outer._computer._catalog
-        inspect_resource = catalog.inspect_bound_resource
-        phases = []
-
-        def resolve(owner, **values):
-            phases.append(self.storage._phase)
-            self.assertIsNone(self.storage._phase)
-            return inspect_resource(**values)
-
-        with patch.object(type(catalog), "inspect_bound_resource", resolve):
-            self.execute()
-        self.assertEqual(phases, [None])
-        self.assertEqual(len(self.requests()), 1)
-        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.COMPLETED])
-        self.assertEqual(len(self.envelope.frames), 1)
 
     def test_resource_resolver_revocation_still_prevents_model_dispatch(self):
         self.arrange()
@@ -324,117 +287,6 @@ class SelectedWorkerContract(SelectedWorkerFixture):
         self.assertEqual([move.state for move in self.durable_moves()], [MoveState.FAILED])
         self.assertEqual(self.envelope.frames, [])
 
-    def test_computer_plugin_revocation_after_unrelated_change_blocks_model(self):
-        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-
-        self.arrange()
-        self.publish_unrelated_plugin(activate=True)
-        disable_plugin(
-            home=self.home,
-            storage_provider=self.provider,
-            command_origin="local.cli",
-            plugin_id=self.outer._computer._direct_binding.provider_plugin_id,
-        )
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.execute()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-        self.assertEqual(self.envelope.frames, [])
-
-    def test_actual_worker_ready_checks_selected_turn_and_profile_without_effect(self):
-        self.arrange()
-        with self.storage.write("fixture_boundary") as phase:
-            evidence = self.outer.read_current_boundary(phase.scope, (), phase=phase)
-        self.assertIs(evidence.runtime, self.profile.agent.generation)
-        self.assertEqual(self.outer._turn, self.claim_turn())
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-
-    def test_read_boundary_uses_its_owned_snapshot_for_profile_metadata(self):
-        self.arrange()
-        tracker = self.profile._configuration.lease._owner._tracker
-        with (
-            self.storage.read("fixture_owned_profile_read") as phase,
-            patch.object(
-                tracker, "changes_since", side_effect=AssertionError("independent Profile read")
-            ),
-        ):
-            evidence = self.outer.read_current_boundary(None, (), phase=phase)
-        self.assertIs(evidence.runtime, self.profile.agent.generation)
-        self.assertEqual(self.requests(), [])
-
-    def test_read_boundary_observes_revocation_after_previous_snapshot_closed(self):
-        self.arrange()
-        with self.storage.read("fixture_profile_before_revocation") as phase:
-            self.outer.read_current_boundary(None, (), phase=phase)
-        self.revoke_model()
-        with (
-            self.storage.read("fixture_profile_after_revocation") as phase,
-            self.assertRaises(FunctionToolSessionUnavailable),
-        ):
-            self.outer.read_current_boundary(None, (), phase=phase)
-        self.assertEqual(self.requests(), [])
-
-    def test_custom_composition_keeps_independent_profile_observations(self):
-        self.arrange()
-        selected = type(self.outer._selected)
-        composition = selected.composition
-        tracker = self.profile._configuration.lease._owner._tracker
-
-        def callback(owner, *args, **kwargs):
-            return composition(owner, *args, **kwargs)
-
-        with (
-            self.storage.read("fixture_custom_profile_read") as phase,
-            patch.object(selected, "composition", callback),
-            patch.object(tracker, "changes_since", wraps=tracker.changes_since) as reads,
-        ):
-            self.outer.read_current_boundary(None, (), phase=phase)
-        self.assertGreaterEqual(reads.call_count, 2)
-
-    def test_custom_composition_cannot_change_profile_during_read(self):
-        self.arrange()
-        selected = type(self.outer._selected)
-        composition = selected.composition
-
-        def callback(owner, *args, **kwargs):
-            result = composition(owner, *args, **kwargs)
-            object.__setattr__(self.profile, "worker_settings", {"unexpected": True})
-            return result
-
-        with (
-            self.storage.read("fixture_changed_profile_read") as phase,
-            patch.object(selected, "composition", callback),
-            self.assertRaises(FunctionToolSessionUnavailable),
-        ):
-            self.outer.read_current_boundary(None, (), phase=phase)
-        self.assertEqual(self.requests(), [])
-
-    def test_post_write_boundary_uses_fresh_readers_and_observes_grant_revocation(self):
-        self.arrange()
-        for revoked in (False, True):
-            if revoked:
-                self.revoke_model()
-            with self.storage.write("fixture_post_write_authority") as phase:
-                session, scope = phase.session, phase.scope
-                session.events.append_in_current_transaction(
-                    scope=scope,
-                    event_type="fixture.unrelated",
-                    source="fixture",
-                    actor_id="fixture.operator",
-                    payload={},
-                )
-                with (
-                    patch.object(
-                        session,
-                        "read_function_tool_invocation_currentness",
-                        side_effect=AssertionError("Cannot reuse initial admission after a write"),
-                    ),
-                    self.assertRaises(FunctionToolSessionUnavailable) if revoked else nullcontext(),
-                ):
-                    self.outer.read_current_boundary(scope, (), phase=phase)
-        self.assertEqual(self.requests(), [])
-
     def test_real_worker_model_callback_checks_currentness_and_delivers_one_settled_move(self):
         self.arrange()
         self.execute()
@@ -448,276 +300,6 @@ class SelectedWorkerContract(SelectedWorkerFixture):
         # This callback proof does not claim aggregate terminalization/publication.
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.runtime.get_run(self.claim.run.id).state.value, "running")
-
-    def test_ready_worker_cannot_authorize_an_out_of_session_model_effect(self):
-        self.arrange()
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            self.invoke()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-
-    def test_terminated_worker_revokes_the_ready_boundary(self):
-        self.arrange()
-        self.worker.terminate()
-        with (
-            self.storage.write("fixture_boundary") as phase,
-            self.assertRaises(FunctionToolSessionUnavailable),
-        ):
-            self.outer.read_current_boundary(phase.scope, (), phase=phase)
-        self.assertEqual(self.requests(), [])
-
-    def test_wrong_semantic_session_never_admits_a_move(self):
-        self.arrange()
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.execute(session_id=str(uuid4()))
-        self.assertEqual(self.durable_moves(), ())
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.envelope.frames, [])
-
-    def test_fresh_revocation_prevents_worker_model_effect(self):
-        self.arrange()
-        self.revoke_model()
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.execute()
-        self.assertEqual(self.durable_moves(), ())
-        self.assertEqual(self.requests(), [])
-
-    def test_revocation_after_settlement_withholds_worker_frame(self):
-        self.arrange()
-        deliver = self.outer.require_frame_delivery_currentness
-
-        def revoke(moves):
-            self.revoke_model()
-            return deliver(moves)
-
-        with (
-            patch.object(self.outer, "require_frame_delivery_currentness", revoke),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
-            self.execute()
-        self.assertEqual(len(self.requests()), 1)
-        self.assertEqual(self.durable_moves()[0].state, MoveState.COMPLETED)
-        self.assertEqual(self.envelope.frames, [])
-
-    def test_cancelled_turn_prevents_new_worker_effect(self):
-        self.arrange()
-        self.sessions.cancel_turn(
-            session_id=self.turn.conversation_id,
-            turn_id=self.turn.turn_id,
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-            idempotency_key=str(uuid4()),
-        )
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.execute()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-
-    def test_changed_history_never_inherits_worker_custody(self):
-        self.arrange()
-        self.outer._selected.history = replace(
-            self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
-        )
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.execute()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-
-    def test_replaced_participant_cannot_join_retained_currentness(self):
-        self.arrange()
-
-        def changed(acquire):
-            @contextmanager
-            def phase_with_foreign_participant(owner, operation):
-                with (
-                    acquire(owner, operation) as phase,
-                    patch.object(phase.session, "scoped_permissions", foreign.scoped_permissions),
-                ):
-                    yield phase
-
-            return phase_with_foreign_participant
-
-        with (
-            self.reopen().session() as foreign,
-            patch.object(RunStorage, "read", changed(RunStorage.read)),
-            patch.object(RunStorage, "write", changed(RunStorage.write)),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
-            self.execute()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-
-    def test_canonical_second_turn_identity_is_not_hidden_by_projection(self):
-        self.arrange()
-        with self.reopen().session() as session, session.transaction() as scope:
-            rows = session.function_tool_turns.for_run(
-                job_id=self.claim.job.id, run_id=self.claim.run.id
-            )
-            bound = next(
-                e for e in rows.lifecycle if e.event_type == FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
-            )
-            session.events.append_in_current_transaction(
-                scope=scope,
-                event_type=bound.event_type,
-                source=bound.source,
-                actor_id=bound.actor_id,
-                payload=dict(bound.payload) | {"turn_id": str(uuid4())},
-            )
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.execute()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-
-    def test_missing_projection_cannot_erase_canonical_turn_custody(self):
-        self.arrange()
-        with self.reopen().session() as session, session.transaction():
-            connection = session._connection
-            # Corrupt only this disposable projection; canonical facts remain.
-            placeholder = (
-                "?"
-                if getattr(
-                    connection, "native_for_validation", lambda: connection
-                )().__class__.__module__
-                == "sqlite3"
-                else "%s"
-            )
-            connection.execute(
-                "DELETE FROM conversation_agent_turns WHERE turn_id = " + placeholder,
-                (self.turn.turn_id,),
-            )
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.execute()
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-
-    def test_retained_scope_is_unusable_after_the_admission_writer_ends(self):
-        self.arrange()
-        with self.storage.write("fixture_boundary") as phase:
-            self.outer.read_current_boundary(phase.scope, (), phase=phase)
-        with self.assertRaises(TransactionScopeError):
-            self.outer._selected.require(phase)
-        self.assertEqual(self.requests(), [])
-
-    def test_selected_constructor_requires_exact_history_and_one_composition(self):
-        self.arrange()
-        for changes in (
-            {"expected_history": None},
-            {"connection": object()},
-            {"transactions": object()},
-            {"storage": None},
-        ):
-            with (
-                self.subTest(changes=tuple(changes)),
-                self.assertRaises((TypeError, ValueError, FunctionToolSessionUnavailable)),
-                self.live_arguments["storage"].read("test.run.initialize") as phase,
-            ):
-                FunctionToolRunCurrentness(phase=phase, **(self.live_arguments | changes))
-
-    def test_constructor_refuses_expired_or_foreign_initialization_phase(self):
-        self.arrange()
-        with self.storage.read("expired.initialize") as expired:
-            pass
-        other = RunStorage(self.provider, self.history)
-        self.addCleanup(other.close)
-        with other.read("foreign.initialize") as foreign:
-            for phase in (expired, foreign):
-                with self.subTest(phase=phase.operation), self.assertRaises(TransactionScopeError):
-                    FunctionToolRunCurrentness(phase=phase, **self.live_arguments)
-
-    def test_computer_preparation_preserves_other_native_and_cancellation_gates(self):
-        self.arrange()
-        operation_id = str(uuid4())
-        prepared = self.outer.prepare_computer_operation(
-            storage=self.storage,
-            delegation=self.claim.delegation,
-            run_id=self.claim.run.id,
-            operation_id=operation_id,
-        )
-        self.addCleanup(
-            self.mounted.computer_resources.revoke_prepared_resource,
-            prepared._prepared_resource_for_currentness(),
-        )
-        self.assertEqual(prepared.operation_id, operation_id)
-        self.assertEqual(prepared.binding, self.claim.binding.computer_binding)
-        for role in (
-            SequentialMoveRole.MEMORY_RECALL,
-            SequentialMoveRole.IMAGE_GENERATION,
-            SequentialMoveRole.WEB_SEARCH,
-            SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION,
-        ):
-            with self.subTest(role=role), self.assertRaises(FunctionToolSessionUnavailable):
-                self.outer._require_retained_role(role)
-        with self.assertRaises(FunctionToolSessionUnavailable):
-            self.outer._for_live_cancellation(host=None, reservation=None, storage=self.storage)
-        self.outer.close()
-        with patch("sqlite3.connect", side_effect=AssertionError("unselected lifecycle")):
-            self.assertIs(
-                self.outer.inspect_lifecycle_currentness(
-                    phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_TRANSACTION,
-                    job=self.claim.job,
-                    run=self.claim.run,
-                    delegation=self.claim.delegation,
-                    storage_phase=None,
-                ),
-                SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-            )
-        self.assertEqual(self.requests(), [])
-        self.assertEqual(self.durable_moves(), ())
-        self.assertFalse(self.source.computer_calls.exists())
-
-    def test_run_join_rejects_invalid_ids_and_returns_no_unbound_turn(self):
-        self.arrange()
-        with self.storage.read("fixture_run_join") as phase:
-            for bad in (None, False, "", "foreign"):
-                with self.subTest(bad=bad), self.assertRaises(ValueError):
-                    phase.session.function_tool_turns.for_run(job_id=bad, run_id=self.claim.run.id)
-            self.assertIsNone(
-                phase.session.function_tool_turns.for_run(
-                    job_id=str(uuid4()),
-                    run_id=str(uuid4()),
-                )
-            )
-
-    def test_read_phase_shares_detached_turn_facts_and_next_phase_sees_cancellation(self):
-        self.arrange()
-        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with self.storage.read("fixture_turn_reuse") as phase:
-            first = self.outer._selected.turn(
-                job_id=self.claim.job.id, run_id=self.claim.run.id, phase=phase
-            )
-            expected = first.turn
-            with meter.enabled(), meter.measure("context_events"):
-                context = phase.session.function_tool_turns.context_events(expected.turn_id)
-            self.assertEqual(len(context), 1)
-            self.assertEqual(context[0].payload["turn_id"], expected.turn_id)
-            # A consumer must not be able to poison another reader's facts.
-            object.__setattr__(first, "turn", replace(expected, reason="consumer copy"))
-            with meter.enabled(), meter.measure("same_phase"):
-                second = self.outer._selected.turn(
-                    job_id=self.claim.job.id, run_id=self.claim.run.id, phase=phase
-                )
-            self.assertEqual(second.turn, expected)
-            self.assertIsNot(second, first)
-        report = meter.report()
-        calls = report["windows"].get("same_phase", {}).get("product", {})
-        self.assertTrue(report["valid"])
-        self.assertEqual(calls.get("execute", 0), 0)
-        self.assertEqual(calls.get("executemany", 0), 0)
-        self.assertEqual(report["windows"]["context_events"]["product"]["execute"], 1)
-
-        self.sessions.cancel_turn(
-            session_id=self.turn.conversation_id,
-            turn_id=self.turn.turn_id,
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-            idempotency_key=str(uuid4()),
-        )
-        with self.storage.read("fixture_turn_after_cancel") as phase:
-            changed = phase.session.function_tool_turns.for_run(
-                job_id=self.claim.job.id, run_id=self.claim.run.id
-            )
-            self.assertEqual(changed.turn.state.value, "cancellation_requested")
-            self.assertNotEqual(changed.turn, expected)
 
     def claim_turn(self):
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():

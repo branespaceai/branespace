@@ -26,7 +26,6 @@ from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
-PLUGIN = "ai.branespace.provider.mcp"
 DIGEST = "sha256:" + "1" * 64
 TOKEN = "fictional-development-token"
 

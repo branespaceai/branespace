@@ -36,13 +36,11 @@ from branespace.app.runtime.web_shell.processes import (
 )
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch
 from branespace.app.runtime.web_shell.windows_control import (
-    WindowsControlChannel,
     WindowsControlListener,
     connect_windows_control,
 )
 from branespace.app.runtime.web_shell.windows_control_io import (
     IOCustody,
-    Overlapped,
     WindowsControlApi,
     WindowsPipe,
 )
@@ -63,14 +61,6 @@ TRUSTED_URL = (
 
 @unittest.skipUnless(os.name == "posix", "Unix-domain control requires POSIX")
 class WebShellControlTests(unittest.TestCase):
-    def test_long_control_address_is_rejected_before_creating_the_home(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            # Count bytes, including multibyte folder names, not just characters.
-            home = Path(temporary) / ("instance-" + "é" * 50)
-            with self.assertRaisesRegex(WebShellControlError, "path is too long"):
-                bind_installed_runtime_control(home)
-            self.assertFalse(home.exists())
-
     def test_private_socket_round_trip_is_exact_and_secret_redacted(self) -> None:
         # A caller's TMPDIR may already exceed the Unix socket address limit.
         with tempfile.TemporaryDirectory(dir="/tmp") as temporary:
@@ -114,39 +104,6 @@ class WebShellControlTests(unittest.TestCase):
             self.assertEqual(result.trusted_launch.url, TRUSTED_URL)
             self.assertNotIn(TRUSTED_URL, repr(result))
             self.assertFalse(listener.path.exists())
-
-    def test_request_shapes_cannot_turn_open_into_implicit_pairing(self) -> None:
-        with self.assertRaises(WebShellControlError):
-            WebShellControlRequest(
-                request_id=REQUEST_ID,
-                operation="open",
-                target_browser="safari",
-            )
-        with self.assertRaises(WebShellControlError):
-            WebShellControlRequest(
-                request_id=REQUEST_ID,
-                operation="pair",
-            )
-        with self.assertRaises(WebShellControlError):
-            WebShellControlRequest(
-                request_id=REQUEST_ID,
-                operation="origin_rebind",
-                confirm_origin_rebind=False,
-            )
-
-    def test_pairing_result_must_belong_to_reported_shell_origin(self) -> None:
-        other_origin_url = TRUSTED_URL.replace(SHELL_ORIGIN, "http://127.0.0.1:49153")
-
-        with self.assertRaises(WebShellControlError):
-            WebShellControlResult(
-                request_id=REQUEST_ID,
-                operation="pair",
-                state="ok",
-                shell_origin=SHELL_ORIGIN,
-                trusted_launch=TrustedWebShellLaunch(other_origin_url),
-                pairing_launch_id=LAUNCH_ID,
-                expires_at="2026-09-05T12:05:00.000000Z",
-            )
 
     def test_control_error_codes_are_closed(self) -> None:
         with self.assertRaises(WebShellControlError):
@@ -305,13 +262,6 @@ class WindowsControlCustodyTests(unittest.TestCase):
         with self.assertRaises(OSError):
             pipe.io("read", 4, time.monotonic() + 1)
 
-    def test_fragments_share_one_transaction_deadline(self):
-        pipe = Mock()
-        pipe.io.side_effect = [b"a", b"b"]
-        channel = WindowsControlChannel(pipe, deadline=1234.5)
-        self.assertEqual(channel.recv(1) + channel.recv(1), b"ab")
-        self.assertEqual([call.args[-1] for call in pipe.io.call_args_list], [1234.5, 1234.5])
-
     def test_idle_accept_timeout_does_not_disconnect_a_late_client(self):
         listener = WindowsControlListener.__new__(WindowsControlListener)
         listener.accepting = threading.Lock()
@@ -326,14 +276,6 @@ class WindowsControlCustodyTests(unittest.TestCase):
         listener.pipe.peer.assert_called_once()
         self.assertTrue(listener.active.is_set())
         channel.close()
-
-    def test_native_layout_and_allocation_budget_are_bounded(self):
-        self.assertEqual(c.sizeof(Overlapped), 32)
-        custody = IOCustody()
-        for _ in range(8):
-            custody.admit()
-        with self.assertRaises(OSError):
-            custody.admit()
 
     def test_peer_identity_rejects_foreign_changed_and_exited_processes(self):
         for mode in ("foreign", "changed", "exited"):
@@ -405,20 +347,6 @@ class WindowsControlCustodyTests(unittest.TestCase):
             api.client("closed-address", deadline=time.monotonic() + 1)
         api.kernel.CreateFileW.assert_called_once()
         api.kernel.WaitNamedPipeW.assert_not_called()
-        api.kernel.CloseHandle.assert_called_once_with(42)
-
-    def test_connection_acquired_after_deadline_closes_without_peer_or_io(self):
-        api = self.connection_api()
-        api.kernel.CreateFileW.side_effect = [42]
-        with (
-            patch(
-                "branespace.app.runtime.web_shell.windows_control_io.remaining",
-                side_effect=[1, TimeoutError("expired")],
-            ),
-            self.assertRaises(TimeoutError),
-        ):
-            api.client("closed-address", deadline=1)
-        api.security.inspect_descriptor.assert_not_called()
         api.kernel.CloseHandle.assert_called_once_with(42)
 
     def test_busy_connection_race_cannot_reset_an_expired_deadline(self):

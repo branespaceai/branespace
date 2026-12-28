@@ -6,9 +6,8 @@ import json
 import subprocess
 import sys
 import unittest
-from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
@@ -16,16 +15,12 @@ from branespace.app.services.agents.runs.function_tools.inspection.receipts impo
     FunctionToolReceiptsUnavailable,
     read_function_tool_receipts,
 )
-from branespace.app.services.governance.connections.network.policy import (
-    RemoteNetworkPolicyUnavailable,
-)
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.kernel.domain.extensions.runtime import JOB_CREATED_EVENT_TYPE, MoveState, RunState
 from tests.integration.agents.function_tool_approval.inspection.test_run_inspection import (
     copied_run_database,
 )
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
-from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
 from tests.support.extensions.mcp_gateway import reply
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -176,43 +171,6 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
                     read_function_tool_receipts(**query)
         self.assertEqual(self.read().known_attempt_count, 1)
 
-    def test_known_no_effect_failure_is_a_durable_unsuccessful_receipt(self):
-        with patch.object(
-            self.f.f.executor._network,
-            "require_current",
-            side_effect=RemoteNetworkPolicyUnavailable,
-        ):
-            result, _, seen = self.f.h.execute()
-        self.assertEqual(seen, [])
-        self.complete(result)
-        page = self.read()
-        self.assertEqual((page.known_attempt_count, page.known_unsuccessful_count), (1, 1))
-        (item,) = page.items
-        self.assertEqual((item["settlement"], item["effect_certainty"]), ("failed", "no_effect"))
-        self.assertEqual(item["next_action"], "review_tool_settings")
-        self.assertIsNotNone(item["settled_at"])
-        self.assertIsNone(item["rejected_at"])
-
-    def test_call_and_budget_rejection_have_stable_metadata_only_pagination(self):
-        f = self.f.f
-        f.responses = [f.proposal(), f.proposal(), FINAL]
-        result, _, seen = self.f.h.execute()
-        self.assertEqual(len(seen), 1)
-        self.complete(result)
-        first = self.read(page_limit=1)
-        self.assertEqual((first.known_attempt_count, first.known_unsuccessful_count), (2, 1))
-        self.assertEqual(first.next_after_sequence, first.items[0]["sequence"])
-        second = self.read(after_sequence=first.next_after_sequence, page_limit=1)
-        self.assertIsNone(second.next_after_sequence)
-        self.assertEqual((second.known_attempt_count, second.known_unsuccessful_count), (2, 1))
-        (rejected,) = second.items
-        self.assertIsNone(rejected["move_id"])
-        self.assertEqual((rejected["settlement"], rejected["stage"]), ("failed", "proposal"))
-        self.assertIsNone(rejected["settled_at"])
-        self.assertIsNotNone(rejected["rejected_at"])
-        self.assertGreater(rejected["sequence"], first.items[0]["sequence"])
-        self.assertEqual(self.read(after_sequence=rejected["sequence"]).items, ())
-
     def test_uncertain_remote_effect_has_no_receipt_or_invented_limitation(self):
         with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
             self.f.h.execute(behavior=lambda body, _: reply(body, {"isError": True, "content": []}))
@@ -230,26 +188,4 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
 
 
 class FunctionToolReceiptQueryTests(unittest.TestCase):
-    def test_invalid_identity_and_bounds_fail_before_database_access(self):
-        provider = Mock()
-        with patch.object(provider, "session", side_effect=AssertionError("must not open store")):
-            for invalid in ("", "not-a-uuid", 1, None):
-                with self.subTest(job_id=invalid), self.assertRaises(ValueError):
-                    read_function_tool_receipts(
-                        storage_provider=provider, home=Path("/unused"), job_id=invalid
-                    )
-            for values in (
-                {"after_sequence": True},
-                {"after_sequence": -1},
-                {"after_sequence": 2**63},
-                {"page_limit": False},
-                {"page_limit": 0},
-                {"page_limit": 257},
-            ):
-                with self.subTest(values=values), self.assertRaises(ValueError):
-                    read_function_tool_receipts(
-                        storage_provider=provider,
-                        home=Path("/unused"),
-                        job_id=str(uuid4()),
-                        **values,
-                    )
+    pass

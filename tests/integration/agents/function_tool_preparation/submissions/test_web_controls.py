@@ -40,10 +40,8 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as endpoint_fixture,
 )
-from tests.integration.agents.function_tools.profiles.test_http_presets import (
-    AUTHORIZATION,
-    services,
-)
+from tests.integration.agents.function_tools.profiles.test_http_presets import AUTHORIZATION
+from tests.support.http.agent_presets import services
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 from tests.system.computer.executions import lifespan_fixtures as lifespan_fixture

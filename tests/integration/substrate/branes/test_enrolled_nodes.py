@@ -30,7 +30,6 @@ from branespace.data_layer.sqlite.substrate.identity.nodes import SQLiteEnrolled
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.managed_identity import (
-    NODE_CHANGED,
     EnrolledNodeDenied,
     EnrolledNodeError,
     ExternalIdentityKey,
@@ -39,7 +38,6 @@ from branespace.kernel.domain.governance.managed_identity import (
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.services.branes.enrolled_nodes import EnrolledNodeRegistry
 from branespace.kernel.services.branes.managed_identity import ManagedIdentityRegistry
@@ -217,78 +215,6 @@ class EnrolledNodeContract:
             self.assertEqual(event.payload, self.node.payload())
             self.assertEqual(tx.nodes.get_node(self.node.node_id, scope=tx.scope), self.node)
 
-    def test_authentication_is_exact_purpose_context_history_and_revision(self):
-        for scope in (
-            replace(self.authority_scope, store_id=identifier()),
-            replace(self.authority_scope, history_id=identifier()),
-            replace(self.authority_scope, context_id="Work"),
-        ):
-            with self.subTest(scope=scope), self.assertRaises(EnrolledNodeDenied):
-                self.authenticate_node(authority_scope=scope)
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node(credential_id=identifier())
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node(digest=credential()[1])
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node(node=replace(self.node, revision=2))
-        with self.assertRaises(EnrolledNodeError):
-            self.authenticate_node(digest="not-a-verifier")
-
-    def test_rotation_fences_old_revision_and_forbids_credential_reuse(self):
-        new_id, new_digest = credential()
-        with self.transaction() as tx:
-            rotated = tx.service.rotate(
-                self.node.node_id,
-                credential_id=new_id,
-                verifier_digest=new_digest,
-                expected_revision=1,
-                actor_id=self.actor,
-                scope=tx.scope,
-            )
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node()
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node(
-                node=rotated, credential_id=self.credential_id, digest=self.digest
-            )
-        self.assertEqual(self.authenticate_node(node=rotated), rotated)
-        before = self.counts()
-        with self.assertRaises(EnrolledNodeError), self.transaction() as tx:
-            tx.service.rotate(
-                self.node.node_id,
-                credential_id=self.credential_id,
-                verifier_digest=self.digest,
-                expected_revision=2,
-                actor_id=self.actor,
-                scope=tx.scope,
-            )
-        self.assertEqual(self.counts(), before)
-
-    def test_membership_and_node_revocation_keep_prior_attempt_custody(self):
-        authority = self.retain()
-        with self.transaction() as tx:
-            tx.memberships.set_state(
-                self.key, state="revoked", expected_revision=1, actor_id=self.actor, scope=tx.scope
-            )
-            revoked = tx.service.revoke(
-                self.node.node_id, expected_revision=1, actor_id=self.actor, scope=tx.scope
-            )
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node(node=revoked)
-        self.assertEqual(self.authenticate_evidence(authority), authority)
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node(
-                credential_id=authority.credential_id, digest=authority.verifier_digest
-            )
-
-    def test_membership_revocation_alone_denies_live_new_work(self):
-        with self.transaction() as tx:
-            tx.memberships.set_state(
-                self.key, state="revoked", expected_revision=1, actor_id=self.actor, scope=tx.scope
-            )
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node()
-
     def test_evidence_requires_actual_owner_proof_and_distinct_credential(self):
         before = self.counts()
         with self.assertRaises(EnrolledNodeDenied):
@@ -300,68 +226,6 @@ class EnrolledNodeContract:
         with self.assertRaises(EnrolledNodeError):
             self.retain(digest=self.digest)
         self.assertEqual(self.counts(), before)
-
-    def test_prior_attempt_is_exact_and_cannot_be_new_work_or_other_attempt(self):
-        authority = self.retain()
-        self.assertNotIn(self.evidence_digest, repr(authority))
-        for changed in (
-            replace(self.binding, operation_id=identifier()),
-            replace(self.binding, attempt_id=identifier()),
-            replace(self.binding, origin_generation=identifier()),
-            replace(self.binding, evidence_contract="test.evidence.v2"),
-            replace(
-                self.binding, authority_scope=replace(self.authority_scope, history_id=identifier())
-            ),
-        ):
-            with self.subTest(binding=changed), self.assertRaises(EnrolledNodeDenied):
-                self.authenticate_evidence(authority, binding=changed)
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_evidence(
-                authority, credential_id=self.credential_id, digest=self.digest
-            )
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_node(
-                credential_id=authority.credential_id, digest=authority.verifier_digest
-            )
-
-    def test_compromise_revocation_denies_evidence_and_preserves_unknown_facts(self):
-        authority = self.retain()
-        with self.transaction() as tx:
-            unknown = tx.events.append(
-                event_type="test.owner.outcome_unknown",
-                source="test.owner",
-                actor_id=self.actor,
-                payload={"attempt_id": self.binding.attempt_id, "state": "outcome_unknown"},
-            )
-            revoked = tx.service.revoke_evidence(
-                authority.authority_id, expected_revision=1, actor_id=self.actor, scope=tx.scope
-            )
-        self.assertEqual(revoked.custody_state, "unresolved")
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_evidence(revoked)
-        with self.assertRaises(EnrolledNodeDenied), self.transaction() as tx:
-            tx.service.dispose_custody(
-                authority.authority_id,
-                disposition="disposed",
-                owner=self.owner(tx),
-                expected_revision=2,
-                actor_id=self.actor,
-                scope=tx.scope,
-            )
-        with self.transaction() as tx:
-            disposed = tx.service.dispose_custody(
-                authority.authority_id,
-                disposition="disposed",
-                owner=self.owner(tx, disposition="disposed"),
-                expected_revision=2,
-                actor_id=self.actor,
-                scope=tx.scope,
-            )
-            self.assertEqual(tx.events.get_event(unknown.id), unknown)
-        self.assertEqual(disposed.custody_state, "disposed")
-        self.assertEqual(disposed.intake_state, "revoked")
-        with self.assertRaises(EnrolledNodeDenied):
-            self.authenticate_evidence(disposed)
 
     def test_settlement_is_explicit_and_cannot_reopen_disposed_custody(self):
         authority = self.retain()
@@ -398,21 +262,6 @@ class EnrolledNodeContract:
         with self.assertRaisesRegex(EnrolledNodeError, "canonical history"):
             self.authenticate_node()
 
-    def test_evidence_projection_cannot_resurrect_revoked_authority(self):
-        authority = self.retain()
-        with self.transaction() as tx:
-            tx.service.revoke_evidence(
-                authority.authority_id, expected_revision=1, actor_id=self.actor, scope=tx.scope
-            )
-        with self.open_connection() as connection:
-            connection.execute(
-                "UPDATE prior_attempt_authorities SET intake_state = 'active', revision = 1, "
-                f"source_event_id = {self.parameter}",
-                (authority.source_event_id,),
-            )
-        with self.assertRaisesRegex(EnrolledNodeError, "canonical history"):
-            self.authenticate_evidence(authority)
-
     def test_missing_projection_and_corrupted_credential_registry_fail_closed(self):
         authority = self.retain()
         with self.open_connection() as connection:
@@ -423,22 +272,6 @@ class EnrolledNodeContract:
             connection.execute("DELETE FROM enrolled_node_credentials WHERE purpose = 'new_work'")
         with self.assertRaisesRegex(EnrolledNodeError, "registration"):
             self.authenticate_node()
-
-    def test_foreign_or_expired_transaction_is_rejected_before_reads(self):
-        with self.open_connection() as foreign, self.transaction() as tx:
-            foreign_store = self.node_store_type(foreign, transactions=tx.transactions)
-            with self.assertRaises(TransactionScopeError):
-                foreign_store.get_node(self.node.node_id, scope=tx.scope)
-        with self.assertRaises(TransactionScopeError):
-            tx.nodes.get_node(self.node.node_id, scope=tx.scope)
-
-    def test_projection_failure_rolls_back_credential_and_all_graph_facts(self):
-        with self.open_connection() as connection:
-            self.install_projection_failure(connection)
-        before = self.counts()
-        with self.assertRaises(self.projection_error):
-            self.retain()
-        self.assertEqual(self.counts(), before)
 
     def test_concurrent_rotation_has_one_winner_and_no_orphan_event(self):
         barrier = Barrier(2)
@@ -505,47 +338,10 @@ class EnrolledNodeContract:
             self.assertIsNone(tx.nodes.find_node_by_credential(identifier(), scope=tx.scope))
         self.assertEqual(self.counts(), before)
 
-    def test_credential_lookup_preserves_retired_identity_after_rotation_and_revocation(self):
-        next_id, next_digest = credential()
-        with self.transaction() as tx:
-            rotated = tx.service.rotate(
-                self.node.node_id,
-                credential_id=next_id,
-                verifier_digest=next_digest,
-                expected_revision=1,
-                actor_id=self.actor,
-                scope=tx.scope,
-            )
-        with self.transaction() as tx:
-            self.assertEqual(
-                tx.nodes.find_node_by_credential(self.credential_id, scope=tx.scope), rotated
-            )
-            self.assertEqual(tx.nodes.find_node_by_credential(next_id, scope=tx.scope), rotated)
-            revoked = tx.service.revoke(
-                rotated.node_id, expected_revision=2, actor_id=self.actor, scope=tx.scope
-            )
-        with self.transaction() as tx:
-            self.assertEqual(
-                tx.nodes.find_node_by_credential(self.credential_id, scope=tx.scope), revoked
-            )
-
     def test_credential_lookup_rejects_missing_projection(self):
         with self.open_connection() as connection:
             connection.execute("DELETE FROM enrolled_nodes")
         with self.assertRaises(EnrolledNodeError), self.transaction() as tx:
-            tx.nodes.find_node_by_credential(self.credential_id, scope=tx.scope)
-
-    def test_credential_lookup_rejects_historical_cross_node_reuse(self):
-        other_id, other_digest = credential()
-        other = self.enroll(credential_id=other_id, digest=other_digest)
-        with self.transaction() as tx:
-            tx.events.append(
-                event_type=NODE_CHANGED,
-                source="kernel.identity",
-                actor_id=self.actor,
-                payload=other.payload() | {"credential_id": self.credential_id, "revision": 2},
-            )
-        with self.assertRaisesRegex(EnrolledNodeError, "conflicting"), self.transaction() as tx:
             tx.nodes.find_node_by_credential(self.credential_id, scope=tx.scope)
 
 

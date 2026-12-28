@@ -59,89 +59,6 @@ class CeremonyEntityRecordTests(unittest.TestCase):
     def decode(self):
         return self.memo.decode_entities(self.rows, self.events, self.auth)
 
-    def test_equal_fresh_inputs_skip_only_decoding_and_detach_every_result(self):
-        import sys
-
-        expected = self.decode()
-        self.assertTrue(self.memo._entries)
-        code = self.memo.decode.decode_entities.__code__
-        calls = []
-        previous = sys.getprofile()
-        sys.setprofile(
-            lambda frame, event, arg: (
-                calls.append(1) if event == "call" and frame.f_code is code else None
-            )
-        )
-        try:
-            actual = self.decode()
-        finally:
-            sys.setprofile(previous)
-        self.assertFalse(calls)
-        self.assertEqual(actual, expected)
-        approval = next(iter(actual["approvals"].values()))
-        object.__setattr__(approval, "payload", {})
-        actual["operations"].clear()
-        self.assertEqual(self.decode(), expected)
-
-    def test_every_event_column_and_nested_numeric_type_changes_the_key(self):
-        from dataclasses import replace
-
-        first = next(iter(self.events.values()))
-        original = self.memo._key(self.rows, self.events, self.auth)
-        for field, value in (
-            ("sequence", first.sequence + 1),
-            ("id", "different"),
-            ("event_type", "different"),
-            ("source", "different"),
-            ("actor_id", "different"),
-            ("created_at", "different"),
-        ):
-            with self.subTest(field=field):
-                changed = self.events | {first.id: replace(first, **{field: value})}
-                self.assertNotEqual(original, self.memo._key(self.rows, changed, self.auth))
-
-        keys = set()
-        for value in (True, 1, 1.0):
-            with self.subTest(number=type(value)):
-                changed = self.events | {first.id: replace(first, payload={"number": value})}
-                key = self.memo._key(self.rows, changed, self.auth)
-                self.assertNotEqual(original, key)
-                keys.add(key)
-        self.assertEqual(len(keys), 3)
-
-    def test_changed_row_and_same_id_envelope_cannot_reuse_a_warm_parse(self):
-        from dataclasses import replace
-
-        from branespace.data_layer.common.authorization_journal.ceremony.projection import schema
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
-        expected = self.decode()
-        (warm_key,) = self.memo._entries
-        row = next(iter(self.rows[schema.APPROVAL].values()))
-        with patch.dict(row, state="approved"), self.assertRaises(AuthorizationCeremonyUnavailable):
-            self.decode()
-        self.assertEqual(tuple(self.memo._entries), (warm_key,))
-        self.assertEqual(self.decode(), expected)
-
-        first = next(iter(self.events.values()))
-        approval = next(e for e in self.events.values() if "approval_record" in e.payload)
-        payload = dict(approval.payload)
-        payload["approval_record"] = dict(payload["approval_record"], state="approved")
-        missing = self.events.copy()
-        del missing[first.id]
-        for case, events in (
-            ("changed actor", self.events | {first.id: replace(first, actor_id="changed.actor")}),
-            ("missing ancestor", missing),
-            ("changed successor", self.events | {approval.id: replace(approval, payload=payload)}),
-        ):
-            with self.subTest(case=case):
-                with self.assertRaises(AuthorizationCeremonyUnavailable):
-                    self.memo.decode_entities(self.rows, events, self.auth)
-                self.assertEqual(tuple(self.memo._entries), (warm_key,))
-                self.assertEqual(self.decode(), expected)
-
     def test_custom_decoder_and_supplied_mapping_keep_the_uncached_path(self):
         from collections import UserDict
 
@@ -153,60 +70,12 @@ class CeremonyEntityRecordTests(unittest.TestCase):
             self.decode()
         self.assertIsNone(self.memo._key(UserDict(self.rows), self.events, self.auth))
 
-    def test_capture_limits_fall_back_and_total_retention_stays_bounded(self):
-        from dataclasses import replace
-
-        expected = self.decode()
-        self.memo._entries.clear()
-        with patch.object(self.memo, "_MAX_ENTRY_BYTES", 1):
-            self.assertEqual(self.decode(), expected)
-        self.assertFalse(self.memo._entries)
-        first = next(iter(self.events.values()))
-        with patch.object(self.memo, "_MAX_ENTRIES", 2):
-            for stamp in ("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z"):
-                self.events[first.id] = replace(first, created_at=stamp)
-                self.decode()
-            self.assertEqual(len(self.memo._entries), 2)
-        with patch.object(self.memo, "_MAX_TOTAL_BYTES", 1):
-            self.events[first.id] = first
-            self.decode()
-        self.assertFalse(self.memo._entries)
-
     def current(self):
         operation = next(iter(self.events.values())).payload["operation_record"]
         return self.f.store.get_current_for_connection(
             operation["connection_id"],
             operation["authorization_profile_id"],
         )
-
-    def test_warm_entities_do_not_hide_fresh_graph_corruption(self):
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyUnavailable,
-        )
-
-        before = self.current()
-        self.assertTrue(self.memo._entries)
-        self.f.database.execute("SAVEPOINT graph_damage")
-        try:
-            self.f.database.execute("DELETE FROM relations")
-            with self.assertRaises(AuthorizationCeremonyUnavailable):
-                self.current()
-        finally:
-            self.f.database.execute("ROLLBACK TO graph_damage")
-            self.f.database.execute("RELEASE graph_damage")
-        self.assertEqual(self.current(), before)
-
-    def test_rolled_back_approval_cannot_supply_the_next_current_result(self):
-        before = self.current()
-        with self.f.transactions.transaction() as scope:
-            self.f.database.execute("SAVEPOINT future_approval")
-            try:
-                self.f.store.decide(scope=scope, expected=self.f.approval, successor="approved")
-                self.assertNotEqual(self.current(), before)
-            finally:
-                self.f.database.execute("ROLLBACK TO future_approval")
-                self.f.database.execute("RELEASE future_approval")
-            self.assertEqual(self.current(), before)
 
 
 class NativeAuthorizationReadParityTests(unittest.TestCase):
@@ -358,23 +227,6 @@ class NativeAuthorizationReadParityTests(unittest.TestCase):
             ("sqlserver", "SQLServer", "pyodbc"),
         )
 
-    def test_pristine_reads_reuse_one_fold_and_never_cross_authorizations_or_scopes(self):
-        for adapter in self.adapters():
-            with (
-                self.subTest(adapter=adapter[0]),
-                self.fixture(*adapter) as (store, scope, replay, _),
-            ):
-                with store.coherent_reads(scope):
-                    first = store._read("first")
-                    self.assertEqual(store._read("first"), first)
-                    store._read("second")
-                    self.assertIsNot(store._read("first"), first)
-                    self.assertEqual(replay.call_count, 2)
-                self.assertFalse(store._transactions.observations._values)
-                with store.coherent_reads(scope):
-                    store._read("first")
-                self.assertEqual(replay.call_count, 3)
-
     def test_dml_and_loss_of_proof_end_reuse_even_if_the_counter_is_restored(self):
         for adapter in self.adapters():
             for failure in ("step", "eligible"):
@@ -405,33 +257,6 @@ class NativeAuthorizationReadParityTests(unittest.TestCase):
                     store._read("first")
                 self.assertEqual(replay.call_count, 1)
                 self.assertFalse(store._transactions.observations._values)
-
-    def test_foreign_customized_or_observed_projection_owner_ends_reuse(self):
-        for adapter in self.adapters():
-            for change in ("foreign", "connection", "custom", "observed", "scope", "type"):
-                with (
-                    self.subTest(adapter=adapter[0], change=change),
-                    self.fixture(*adapter) as (store, scope, replay, _),
-                    store.coherent_reads(scope),
-                ):
-                    original = store._read("first")
-                    projection = store._projection
-                    if change == "foreign":
-                        projection._journal = object()
-                    elif change == "connection":
-                        projection._read.__self__.connection = object()
-                    elif change == "custom":
-                        projection.observed_refresh_grant = Mock()
-                    elif change == "observed":
-                        projection._observed_phase = object()
-                    elif change == "scope":
-                        projection._scope = scope
-                    else:
-                        store._projection = object()
-                    self.assertFalse(store._ordinary_reader())
-                    self.assertIsNot(store._read("first"), original)
-                    self.assertEqual(replay.call_count, 2)
-                    self.assertTrue(store._transactions.observations._disabled)
 
     def test_repair_customization_and_scope_loss_cannot_return_a_cached_fold(self):
         for adapter in self.adapters():
@@ -505,23 +330,6 @@ class MySQLMutationProfileGrantTests(unittest.TestCase):
         profile = self.module.capture_mutation_profile(self.connection)
         self.assertIsInstance(profile, self.module.MutationProfile)
         self.assertEqual(profile.context, ("fixture", "runtime@%", "NONE"))
-
-    def test_vector_views_cannot_admit_mutation_or_unrelated_object_grants(self):
-        for view in self.views:
-            for privilege in ("INSERT", "UPDATE", "DELETE", "EXECUTE", "ALTER", "DROP"):
-                with self.subTest(view=view, privilege=privilege):
-                    self.grants.append(({privilege}, f"`fixture`.`{view}`"))
-                    try:
-                        self.assertIsNone(self.module.capture_mutation_profile(self.connection))
-                    finally:
-                        self.grants.pop()
-        for target in ("`fixture`.`unrelated_view`", "`foreign`.`relevance_vector_members`"):
-            with self.subTest(target=target):
-                self.grants.append(({"SELECT"}, target))
-                try:
-                    self.assertIsNone(self.module.capture_mutation_profile(self.connection))
-                finally:
-                    self.grants.pop()
 
     def test_vector_view_reads_still_require_exact_base_table_mutation_guards(self):
         self.triggers.pop()

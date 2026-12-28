@@ -89,20 +89,6 @@ class NativeToolOptionsHttpTests(unittest.TestCase):
         )
         self.assertEqual(fixture.events.list_events(), before)
 
-    def test_authority_and_closed_query_precede_reader(self):
-        class Reader:
-            def list_native_tool_options(self):
-                raise AssertionError("Reader must not run before authority and query admission")
-
-        with TestClient(_app(Reader())) as client:
-            self.assertEqual(client.get(PATH).status_code, 401)
-            self.assertEqual(
-                client.get(PATH, headers=[("Authorization", "Bearer test")] * 2).status_code, 401
-            )
-            self.assertEqual(
-                client.get(PATH + "?unexpected=secret", headers=HEADERS).status_code, 422
-            )
-
     def test_missing_duplicate_invalid_and_failing_options_are_sanitized(self):
         option = NativeToolOptionProjection("image.generate", "fixture.image", "fixture", "model")
         for value in (

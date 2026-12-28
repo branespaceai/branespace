@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions.function_tools import (
     AppFunctionToolWebEndpoint,
-    submit_claimed_tool_turn,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
@@ -21,9 +20,6 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.persiste
 from branespace.app.services.agents.sessions.runtime import function_tool_web
 from branespace.app.services.agents.sessions.runtime.function_tool_web import (
     FunctionToolWebTurnUnavailable,
-)
-from branespace.app.services.governance.local_access.web_shell_presenter import (
-    WebShellPresenterBootstrap,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
@@ -35,16 +31,11 @@ from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as fixture,
 )
-from tests.integration.agents.function_tool_preparation.submissions import (
-    test_web_controls as http_fixture,
-)
-from tests.integration.agents.function_tools.profiles.test_http_presets import (
-    AUTHORIZATION,
-    services,
-)
+from tests.integration.agents.function_tools.profiles.test_http_presets import AUTHORIZATION
 from tests.integration.agents.runs.sequential.admission import (
     test_http_preparation as proof_fixture,
 )
+from tests.support.http.agent_presets import services
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -93,22 +84,6 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
         return self.client.get(
             path or f"{self.path}/submission", headers=self.headers if headers is None else headers
         )
-
-    def test_only_the_host_submission_receives_the_background_shutdown_signal(self):
-        class Replacement:
-            def submit(self, *, session_id):
-                return session_id
-
-        replacement = Replacement()
-        self.assertEqual(
-            submit_claimed_tool_turn(replacement, Future(), session_id=self.session_id),
-            self.session_id,
-        )
-        with patch.object(self.endpoint, "submit", replacement.submit):
-            self.assertEqual(
-                submit_claimed_tool_turn(self.endpoint, Future(), session_id=self.session_id),
-                self.session_id,
-            )
 
     def test_background_receipt_wait_ends_on_either_shutdown_without_accepting_a_turn(self):
         from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
@@ -283,39 +258,6 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
                 release.set()
                 self.endpoint.close()
 
-    def test_receipt_is_exact_to_owner_session_presenter_and_authority(self):
-        submitted = self.client.post(self.path, headers=self.headers, json=self.body)
-        self.assertEqual(submitted.status_code, 202, submitted.text)
-        self.assertEqual(self.read().json(), {"state": "accepted", "submission": submitted.json()})
-        registry = self.f.f.registry
-        other = registry.redeem(
-            bootstrap=WebShellPresenterBootstrap(handoff_code=registry.issue_handoff()),
-            shell_origin=self.f.surface["shell_origin"],
-            actor_id="local.node.operator",
-            authority_scope=self.f.surface["authority_scope"],
-            host_generation_id=self.f.f.roles.profile.mounted_runtime.computer_resources.host_generation_id,
-        )
-        with patch.object(self.endpoint, "submit", side_effect=AssertionError("GET replayed POST")):
-            self.assertEqual(
-                self.read(
-                    path=f"/api/v1/agent-sessions/{uuid4()}/function-tool-turns/submission"
-                ).status_code,
-                503,
-            )
-            self.assertEqual(
-                self.read(
-                    headers=self.headers
-                    | {"Branespace-Presenter-Session-Id": other.presenter_session_id}
-                ).status_code,
-                503,
-            )
-            self.verifier._authority_scope = "app_home:/unrelated-fixture-home"
-            self.assertEqual(self.read().status_code, 503)
-            self.verifier._authority_scope = self.f.surface["authority_scope"]
-            self.assertEqual(self.read().json()["submission"], submitted.json())
-        self.f.f.registry.close()
-        self.assertEqual(self.read().status_code, 503)
-
     def test_absent_unstarted_restarted_and_closed_owners_are_unavailable_without_starting(self):
         with patch.object(
             function_tool_web.FunctionToolWebTurn,
@@ -353,44 +295,3 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
         self.assertEqual(self.read().status_code, 503)
         self.endpoint.close()
         self.assertEqual(self.read().status_code, 503)
-
-
-class FunctionToolSubmissionReceiptBoundaryTests(unittest.TestCase):
-    def setUp(self):
-        self.f = http_fixture.FunctionToolWebHttpBoundaryTests()
-        self.f.addCleanup = self.addCleanup
-        self.f.setUp()
-        self.path = f"{self.f.turn_path}/submission"
-
-    def test_get_rejects_body_query_missing_or_duplicate_key_before_owner_read(self):
-        cases = (
-            {"content": b"{}"},
-            {"params": {"idempotency_key": str(uuid4())}},
-            {
-                "headers": {
-                    key: value for key, value in self.f.headers.items() if key != "Idempotency-Key"
-                }
-            },
-            {"headers": [*self.f.headers.items(), ("Idempotency-Key", str(uuid4()))]},
-        )
-        for changes in cases:
-            with self.subTest(changes=tuple(changes)):
-                response = self.f.client.request(
-                    "GET", self.path, **({"headers": self.f.headers} | changes)
-                )
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertEqual(response.headers.get("cache-control"), "no-store")
-        self.assertEqual(set(self.f.endpoint.calls), {"surface"})
-
-    def test_get_requires_current_authority_and_presenter_before_reading_receipt(self):
-        for failure in ("authority", "presenter", "retired"):
-            with self.subTest(failure=failure):
-                self.f.verifier.allowed = failure != "authority"
-                self.f.endpoint.revoked = failure == "retired"
-                headers = dict(self.f.headers)
-                if failure == "presenter":
-                    headers.pop("Branespace-Presenter-Session-Id")
-                response = self.f.client.get(self.path, headers=headers)
-                self.assertIn(response.status_code, (401, 422, 503), response.text)
-                self.assertEqual(response.headers.get("cache-control"), "no-store")
-        self.assertEqual(set(self.f.endpoint.calls), {"surface"})

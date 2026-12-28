@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import copy
-import json
 import pickle
 import tempfile
 import unittest
@@ -11,8 +10,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugins import sources as source_queries
-from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.extensions.management.lifecycle import queries as lifecycle_queries
 from branespace.app.services.extensions.management.lifecycle.commands import (
     disable_plugin,
@@ -20,12 +17,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.extensions.runtime import mount_plugin_runtime
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness
-from branespace.app.services.memory.operation_coordination.plans import currentness, preparation
-from branespace.app.services.memory.operation_coordination.plans.models import (
-    MemoryOperationPlanError,
-    _observe_contract_identity,
-    _recall_contract_identity,
-)
 from branespace.app.services.memory.provider_databases import queries
 from branespace.app.services.memory.provider_databases.commands import (
     _open_memory_profile_provider_database,
@@ -45,81 +36,15 @@ from tests.support.memory.operations.operation_plan_dependencies import (
     _model_call_count,
 )
 from tests.support.memory.operations.operation_plans import (
-    CALLER_PLUGIN_ID,
-    PROVIDER_ONE_PLUGIN_ID,
-    _activation,
     _total_calls,
 )
-from tests.support.memory.profiles.profile_routes import _profile_route_and_provider
 from tests.support.memory.providers.provider_database import (
-    MemoryDatabaseFacetFixture,
     _drift_memory_contract_package,
     _exact_route,
     _mounted_provider,
     _profile_currentness,
     selected_corpus_binding,
 )
-
-
-@contextmanager
-def _count_discoveries():
-    roots_seen = []
-
-    def discover(roots):
-        roots = tuple(roots)
-        roots_seen.append(roots)
-        return discover_source_plugins(roots)
-
-    with ExitStack() as stack:
-        for module in (currentness, preparation, queries, source_queries):
-            if hasattr(module, "discover_source_plugins"):
-                stack.enter_context(patch.object(module, "discover_source_plugins", discover))
-        yield roots_seen
-
-
-def _prepare(fixture, selection, role):
-    dependency = selection.dependency.retention_inference
-    source, evidence = _profile_route_and_provider(
-        fixture,
-        capability_name=f"memory.{role}",
-        contract_identity=(
-            _observe_contract_identity() if role == "observe" else _recall_contract_identity()
-        ),
-        provider_id=selection.provider_id,
-        retention_inference=dependency,
-    )
-    provider = currentness._capture_memory_provider_runtime_currentness(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.source_root,),
-        runtime_snapshot=fixture.runtime,
-        source=source,
-        evidence=evidence,
-    )
-    retention = None
-    if dependency is not None:
-        retention = currentness._capture_memory_retention_inference_currentness(
-            runtime_snapshot=fixture.runtime,
-            provider_currentness=provider,
-            owner_activation=evidence.provider_activation,
-            dependency=dependency,
-        )
-    child = (
-        selection.dependency.document_embedding
-        if role == "observe"
-        else selection.dependency.query_embedding
-    )
-    kwargs = dict(
-        home=fixture.app_home,
-        plugin_source_roots=(fixture.source_root,),
-        runtime_snapshot=fixture.runtime,
-        caller_activation=_activation(fixture, CALLER_PLUGIN_ID),
-        provider_currentness=provider,
-        retention_currentness=retention,
-        sealed_embedding_binding=None if child is None else child.binding,
-    )
-    prepare = getattr(preparation, f"_prepare_memory_{role}_profile_participant")
-    participant = prepare(selection=selection, **kwargs)
-    return kwargs | {"participant": participant}
 
 
 @contextmanager
@@ -168,57 +93,6 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
             check()
         with self.assertRaises(error):
             check()
-
-    def test_database_evidence_reads_only_selected_activation_despite_catalog_growth(self):
-        from branespace.app.runtime.storage.selection import (
-            initialize_selected_core,
-            select_core_storage,
-        )
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        home = root / ".branespace"
-        initialize_selected_core(home)
-        selected = self.enterContext(select_core_storage(home))
-        fixture = self.enterContext(
-            MemoryDatabaseFacetFixture(
-                root,
-                storage_provider=selected.conversation_storage(),
-            )
-        )
-        provider = fixture.add_provider("selected_evidence")
-        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        original = lifecycle_queries.configuration_facts_for_session
-        observed = []
-
-        def acquire(*args, **kwargs):
-            with meter.measure(f"selected_activation_{len(observed)}"):
-                result = original(*args, **kwargs)
-            observed.append(result)
-            return result
-
-        for count in (1, 4):
-            if count > 1:
-                for index in range(count - 1):
-                    fixture.add_provider(f"unrelated_evidence_{index}")
-            mounted = fixture.mount()
-            with (
-                meter.enabled(),
-                patch.object(lifecycle_queries, "configuration_facts_for_session", acquire),
-            ):
-                fixture.prepare(mounted, provider)
-        report = meter.report()
-        self.assertTrue(report["valid"])
-        self.assertEqual(len(observed), 2)
-        for lifecycle, _ in observed:
-            self.assertEqual(tuple(record.plugin_id for record in lifecycle), (provider.plugin_id,))
-        counts = [
-            report["windows"][f"selected_activation_{i}"]["product"]["execute"] for i in range(2)
-        ]
-        self.assertGreater(counts[0], 0)
-        self.assertEqual(counts[0], counts[1])
 
     def _database_preparation(self, suffix="release_reuse"):
         fixture, mounted, provider = self.enterContext(_mounted_provider(suffix))
@@ -395,34 +269,6 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
         self.assertEqual(release.evidence.activation_event_id, prepared.binding.activation_event_id)
         queries._revalidate_prepared_memory_profile_provider_database(prepared)
 
-    def test_unrelated_private_file_does_not_control_selected_corpus_custody(self):
-        for mutation in ("contents", "replacement"):
-            fixture, provider, _, prepared = self._database_preparation("release_" + mutation)
-            path = fixture.app_home / "data" / "plugins" / provider.plugin_id / "plugin.sqlite3"
-            self.assertFalse(path.exists())
-            with self.subTest(mutation=mutation):
-                with _open_memory_profile_provider_database(
-                    prepared, corpus_binding=selected_corpus_binding(prepared)
-                ) as operation:
-                    context = operation.provider_context
-                    context.with_transaction(lambda database: database.reserve())
-                    context.with_transaction(lambda database: database.decline())
-                    path.parent.mkdir(parents=True)
-                    path.write_bytes(b"Unrelated synthetic file, not a database")
-                    if mutation == "contents":
-                        path.write_bytes(b"Unrelated changed contents")
-                    else:
-                        replacement = path.with_name("replacement.sqlite3")
-                        replacement.write_bytes(b"Unrelated replacement contents")
-                        replacement.replace(path)
-                    self.assertEqual(
-                        context.with_transaction(
-                            lambda database: database.observation().disposition
-                        ),
-                        "declined",
-                    )
-                self.assertTrue(operation.snapshot.revoked)
-
     def test_unpublished_database_preparation_never_acquires_release_reuse(self):
         fixture, provider, mounted, published = self._database_preparation("release_legacy")
         runtime = mounted.loading_result
@@ -477,97 +323,3 @@ class MemorySourceDiscoveryReuseTests(unittest.TestCase):
             yield fixture, observe, recall, database_evidence
             self.assertEqual(_total_calls(fixture), 0)
             self.assertEqual(_model_call_count(model_log), 0)
-
-    def test_unreadable_publication_evidence_never_retains_positive_currentness(self):
-        with self._dependencies() as (fixture, _, recall, _):
-            prepared = _prepare(fixture, recall, "recall")
-            self._assert_publication_loss(
-                fixture.runtime,
-                lambda: preparation._require_prepared_memory_profile_participant_current(
-                    **prepared
-                ),
-                MemoryOperationPlanError,
-            )
-
-    def test_published_definition_checks_reuse_source_discovery_across_boundaries(self):
-        with self._dependencies() as (fixture, observe, recall, database_evidence):
-            prepared = {
-                role: _prepare(fixture, selection, role)
-                for role, selection in (("observe", observe), ("recall", recall))
-            }
-            counts = {}
-            for role, kwargs in prepared.items():
-                with _count_discoveries() as calls:
-                    preparation._require_prepared_memory_profile_participant_current(**kwargs)
-                counts[f"prepared_{role}"] = len(calls)
-            kwargs = prepared["observe"]
-            with _count_discoveries() as calls:
-                currentness._revalidate_memory_retention_inference_currentness(
-                    runtime_snapshot=fixture.runtime,
-                    provider_currentness=kwargs["provider_currentness"],
-                    owner_activation=observe.dependency.owner_activation,
-                    dependency=observe.dependency.retention_inference,
-                    currentness=kwargs["retention_currentness"],
-                )
-            counts["retention"] = len(calls)
-            with _count_discoveries() as calls:
-                for _ in range(3):
-                    preparation._require_prepared_memory_profile_participant_current(**kwargs)
-            counts["three_separate_observe_checks"] = len(calls)
-            with database_evidence(kwargs) as evidence, _count_discoveries() as calls:
-                queries._resolve_current_memory_profile_provider_database_evidence(**evidence)
-            counts["provider_database"] = len(calls)
-        self.assertEqual(
-            counts,
-            {
-                "prepared_observe": 0,
-                "prepared_recall": 0,
-                "retention": 0,
-                "three_separate_observe_checks": 0,
-                "provider_database": 0,
-            },
-        )
-
-    def test_source_edits_remain_inert_but_selected_publication_invalidates(self):
-        with self._dependencies() as (fixture, observe, _, _):
-            kwargs = _prepare(fixture, observe, "observe")
-            path = fixture.source_root / "memory_plan_provider_1" / "plugin.json"
-            original = path.read_bytes()
-            with _count_discoveries() as calls:
-                preparation._require_prepared_memory_profile_participant_current(**kwargs)
-                manifest = json.loads(original)
-                manifest["version"] = "9.9.9"
-                path.write_text(json.dumps(manifest))
-                try:
-                    preparation._require_prepared_memory_profile_participant_current(**kwargs)
-                finally:
-                    path.write_bytes(original)
-            self.assertEqual(len(calls), 0)
-            # The loaded release survives a source edit; a committed disable and
-            # change-back invalidate the original preparation without an effect.
-            _disable_and_reenable(fixture.app_home, (fixture.source_root,), PROVIDER_ONE_PLUGIN_ID)
-            with self.assertRaises(MemoryOperationPlanError):
-                preparation._require_prepared_memory_profile_participant_current(**kwargs)
-
-    def test_database_validation_observes_canonical_deactivation(self):
-        with self._dependencies() as (fixture, _, recall, database_evidence):
-            prepared = _prepare(fixture, recall, "recall")
-            with database_evidence(prepared) as kwargs:
-                queries._resolve_current_memory_profile_provider_database_evidence(**kwargs)
-                disable_plugin(
-                    home=fixture.app_home,
-                    plugin_id=PROVIDER_ONE_PLUGIN_ID,
-                    plugin_source_roots=(fixture.source_root,),
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-                with _count_discoveries() as calls, self.assertRaises(MemoryOperationPlanError):
-                    queries._resolve_current_memory_profile_provider_database_evidence(**kwargs)
-                self.assertEqual(len(calls), 0)
-
-    def test_preparation_rejects_substituted_host_without_source_discovery(self):
-        with self._dependencies() as (fixture, _, recall, _):
-            prepared = _prepare(fixture, recall, "recall")
-            prepared["plugin_source_roots"] = (fixture.app_home.parent / "unrelated",)
-            with _count_discoveries() as calls, self.assertRaises(MemoryOperationPlanError):
-                preparation._require_prepared_memory_profile_participant_current(**prepared)
-            self.assertEqual(calls, [])

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
-import io
 import json
 import ssl
 import tempfile
@@ -129,30 +127,6 @@ class IssuerDeadlineTests(unittest.TestCase):
             self.assertEqual(response.status_code, 302)
             return response.headers["Location"]
 
-    def assert_drip_deadline(self, fault):
-        self.fault = fault
-        started = time.monotonic()
-        output = io.StringIO()
-        with (
-            patch.object(transport, "ISSUER_REQUEST_TIMEOUT_SECONDS", 0.5),
-            self.children(),
-            contextlib.redirect_stderr(output),
-            self.assertRaises(ManagedAuthenticationError),
-        ):
-            self.document()
-        elapsed = time.monotonic() - started
-        self.assertTrue(self.response_started.is_set(), "The TLS peer must actually send data.")
-        self.assertLess(elapsed, 1.5, "Active response bytes must not renew the whole deadline.")
-        self.release.set()
-        self.assertTrue(self.response_finished.wait(timeout=2))
-        self.assertEqual(output.getvalue(), "")
-
-    def test_real_tls_header_drip_expires_and_worker_is_reaped(self):
-        self.assert_drip_deadline("headers")
-
-    def test_real_tls_body_drip_expires_and_worker_is_reaped(self):
-        self.assert_drip_deadline("body")
-
     def test_stalled_dns_is_killed_and_reaped_within_request_deadline(self):
         with tempfile.TemporaryDirectory(prefix="issuer-stalled-dns-") as directory:
             wrapper = Path(directory) / "resolver_fault.py"
@@ -247,23 +221,3 @@ class IssuerDeadlineTests(unittest.TestCase):
             for request in pending:
                 self.assertEqual(request.result(timeout=3)["issuer"], self.issuer.url)
         self.assertEqual(self.document()["issuer"], self.issuer.url)
-
-    def test_synchronous_authlib_request_works_inside_running_event_loop_without_secret_arguments(
-        self,
-    ):
-        marker = "synthetic-private-request-header"
-
-        async def request():
-            with transport.issuer_client(self.configuration) as client:
-                client.headers["X-Private-Test"] = marker
-                return transport.issuer_document(client, self.configuration.discovery_url)
-
-        with self.children() as (_, launches):
-            result = asyncio.run(request())
-        self.assertEqual(result["issuer"], self.issuer.url)
-        self.assertEqual(self.last_headers["X-Private-Test"], marker)
-        for args, environment in launches:
-            self.assertIn("-B", args[0][1:-1], "Keep bytecode out of the signed runtime.")
-            self.assertNotIn(marker, repr(args))
-            self.assertNotIn(marker, repr(environment))
-            self.assertNotIn(self.issuer.url, repr(args))

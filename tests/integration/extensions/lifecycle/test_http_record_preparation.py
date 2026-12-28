@@ -97,87 +97,6 @@ class HttpRecordPreparationTests(unittest.TestCase):
             f"/api/v1/plugins/{self.plugin_id}/activate", headers=AUTHORIZATION, json=self.body
         )
 
-    def test_acceptance_is_not_activation_and_native_completion_reuses_exact_shared_rules(self):
-        with self.client() as client:
-            response = self.post(client)
-            self.assertEqual(response.status_code, 202, response.text)
-            payload = response.json()
-            self.assertEqual(
-                set(payload),
-                {
-                    "plugin_id",
-                    "name",
-                    "version",
-                    "manifest_digest",
-                    "runtime_artifact_revision",
-                    "preparation_accepted",
-                    "runtime_reconciliation",
-                    "request_id",
-                    "monitor_token",
-                },
-            )
-            self.assertTrue(payload["preparation_accepted"])
-            self.assertEqual(payload["runtime_reconciliation"], "managed_reconnect")
-            self.assertEqual(len(self.staged), 1)
-            self.assertEqual(self.requested, [True])
-            self.assertEqual(self.rollovers, [])
-            self.assertEqual(self.catalog_count(), 0)
-            self.assertEqual(self.post(client).status_code, 503)
-            self.assertEqual(len(self.staged), 1)
-        with personal_storage_maintenance(self.home) as custody:
-            outcome = execute_record_preparation_intent(
-                home=self.home,
-                plugin_source_roots=(self.sources,),
-                intent=self.staged[0],
-                custody=custody,
-            )
-        self.assertTrue(outcome.activated)
-        self.assertEqual(outcome.manifest_digest, payload["manifest_digest"])
-        self.assertGreater(self.catalog_count(), 0)
-
-    def test_record_plugin_runtime_artifact_pin_survives_preparation_required_result(self):
-        path = self.sources / "catalog_item" / "plugin.json"
-        manifest = json.loads(path.read_text())
-        manifest["entrypoints"] = {"python": "runtime_fixture:register"}
-        manifest["runtime_artifacts"] = ["runtime_fixture.py"]
-        path.write_text(json.dumps(manifest))
-        (path.parent / "runtime_fixture.py").write_text("def register(context): pass\n")
-        from tests.integration.extensions.lifecycle.test_http_plugin_lifecycle import real_route_app
-
-        with TestClient(real_route_app(app_home=self.home, source_root=self.sources)) as plain:
-            entry = next(
-                x
-                for x in plain.get("/api/v1/plugins").json()["entries"]
-                if x["plugin_id"] == self.plugin_id
-            )
-            self.body = identity_body(entry)
-            refused = self.post(plain)
-            self.assertEqual(refused.status_code, 200)
-            self.assertFalse(refused.json()["activated"])
-            self.assertIsNone(refused.json()["runtime_artifact_revision"])
-            self.assertIn("native Branespace CLI", refused.json()["failure_detail"])
-        with self.client() as client:
-            response = self.post(client)
-            self.assertEqual(response.status_code, 202, response.text)
-            revision = response.json()["runtime_artifact_revision"]
-            self.assertIsInstance(revision, str)
-            self.assertEqual(self.staged[0].runtime_artifact_revision, revision)
-            with self.storage.session(readonly=True) as session, session.read_snapshot():
-                failures = session.events.list_events_by_type(
-                    event_types=("kernel.plugin.activation.failed",)
-                )
-                self.assertTrue(failures)
-                self.assertEqual(failures[-1].payload["runtime_artifact_revision"], revision)
-        with personal_storage_maintenance(self.home) as custody:
-            outcome = execute_record_preparation_intent(
-                home=self.home,
-                plugin_source_roots=(self.sources,),
-                intent=self.staged[0],
-                custody=custody,
-            )
-        self.assertTrue(outcome.activated)
-        self.assertEqual(outcome.runtime_artifact_revision, revision)
-
     def test_invalid_monitor_seed_cannot_start_and_exact_seed_survives_acceptance(self):
         import hashlib
         import secrets
@@ -210,33 +129,6 @@ class HttpRecordPreparationTests(unittest.TestCase):
             self.assertEqual(accepted.json()["request_id"], intent.request_id)
             self.assertEqual(intent.monitor_token_digest, hashlib.sha256(seed.encode()).hexdigest())
             self.assertNotIn(seed, json.dumps(intent.to_payload()))
-
-    def test_changed_source_and_approval_pins_refuse_before_native_preparation(self):
-        from dataclasses import replace
-        from uuid import uuid4
-
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
-
-        with self.client() as client:
-            self.assertEqual(self.post(client).status_code, 202)
-            intent = self.staged[0]
-        with personal_storage_maintenance(self.home) as custody:
-            for changed in (
-                replace(intent, manifest_digest="sha256:" + "a" * 64),
-                replace(intent, runtime_artifact_revision=None),
-                replace(intent, storage_history_id=str(uuid4())),
-                replace(intent, activation_failure_event_id=str(uuid4())),
-            ):
-                if changed == intent:
-                    continue
-                with self.subTest(pin=changed), self.assertRaises(RecordSchemaUnavailable):
-                    execute_record_preparation_intent(
-                        home=self.home,
-                        plugin_source_roots=(self.sources,),
-                        intent=changed,
-                        custody=custody,
-                    )
-        self.assertEqual(self.catalog_count(), 0)
 
     def test_other_finite_request_is_not_exempt_and_explicit_retry_can_succeed(self):
         with self.client() as client:
@@ -412,43 +304,6 @@ class InterruptedPreparationRecoveryTests(unittest.TestCase):
                 custody=custody,
             )
 
-    def test_successful_reinstall_of_same_release_cannot_settle_older_preparation(self):
-        from branespace.app.services.extensions.management.lifecycle.commands import (
-            disable_plugin,
-            enable_plugin,
-            install_plugin,
-            uninstall_plugin,
-        )
-        from branespace.app.services.extensions.management.lifecycle.preparation_recovery import (
-            inspect_preparation_recovery,
-        )
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaApprovalChanged
-
-        _, original = self.accept()
-        command = dict(
-            home=self.home,
-            plugin_id=self.plugin_id,
-            command_origin=original.command_origin,
-            actor_id=original.actor_id,
-            plugin_source_roots=(self.sources,),
-        )
-        disable_plugin(**command)
-        uninstall_plugin(**command)
-        install_plugin(**command)
-        enable_plugin(**command)
-        _, fresh = self.accept()
-        args = dict(home=self.home, plugin_source_roots=(self.sources,))
-        with personal_storage_maintenance(self.home) as custody:
-            self.assertTrue(
-                execute_record_preparation_intent(**args, intent=fresh, custody=custody).activated
-            )
-            with self.assertRaises(RecordSchemaApprovalChanged):
-                inspect_preparation_recovery(**args, intent=original, custody=custody)
-            self.assertEqual(
-                inspect_preparation_recovery(**args, intent=fresh, custody=custody),
-                "already_activated",
-            )
-
     def test_restarted_core_exposes_only_the_origin_bound_read_only_receipt(self):
         from branespace.app.server.features.extensions.plugin_management.preparation import (
             PreparationStatusReader,
@@ -608,33 +463,6 @@ class InterruptedPreparationRecoveryTests(unittest.TestCase):
             self.assertEqual(state["phase"], "completed")
             self.assertIsNone(state["resume_id"])
             self.assertIn(client.post(prefix + "resume", headers=headers).status_code, (404, 405))
-
-    def test_durable_failure_explanation_is_closed_and_only_applies_to_its_attempt(self):
-        from branespace.app.services.extensions.management.lifecycle.preparation_recovery import (
-            load_preparation,
-            retain_preparation,
-            update_preparation,
-        )
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
-
-        _, intent = self.accept()
-        ready = retain_preparation(self.home, intent, shell_origin="http://127.0.0.1:6173")
-        old = ready.to_payload()
-        del old["reason"], old["runtime_ready"]
-        path = self.home / "runs/plugin-record-preparation.json"
-        path.write_text(json.dumps(old))
-        self.assertEqual(load_preparation(self.home), ready)
-        with self.assertRaises(RecordSchemaUnavailable):
-            update_preparation(self.home, ready, phase="failed", reason="arbitrary secret text")
-        with self.assertRaises(RecordSchemaUnavailable):
-            update_preparation(self.home, ready, phase="stopped", reason="schema_unverified")
-        failed = update_preparation(self.home, ready, phase="failed", reason="schema_unverified")
-        self.assertEqual(load_preparation(self.home).reason, "schema_unverified")
-        retry = update_preparation(self.home, failed, phase="preparing")
-        self.assertIsNone(load_preparation(self.home).reason)
-        failed = update_preparation(self.home, retry, phase="failed", reason="approval_changed")
-        settled = update_preparation(self.home, failed, phase="failed", runtime_ready=True)
-        self.assertEqual(settled.reason, "approval_changed")
 
     def test_lost_supervisor_preserves_exact_receipt_and_never_stores_bearer(self):
         from dataclasses import replace

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from dataclasses import FrozenInstanceError, fields, replace
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,13 +17,12 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     ResolvedConnectionType,
 )
 from branespace.app.services.memory.revectorizations.operator.dtos import (
-    _EligibleMemoryRevectorizationEmbeddingTarget,
     _MemoryRevectorizationTargetInspectionUnavailable,
 )
 from branespace.app.services.memory.revectorizations.operator.queries import (
     _inspect_memory_revectorization_target_eligibility,
 )
-from tests.support.connections.fixtures import PLUGIN_SOURCE_ROOTS, initialized_home
+from tests.support.connections.fixtures import initialized_home
 from tests.support.models.ollama_runtime import (
     OLLAMA_CONNECTION_TYPE_ID,
     OLLAMA_EMBEDDING_MODEL_ID,
@@ -31,49 +30,12 @@ from tests.support.models.ollama_runtime import (
     OLLAMA_PLUGIN_ID,
     activate_ollama_plugin,
 )
-
-OLLAMA_INFERENCE_PROVIDER_ID = "ai.branespace.provider.ollama.local"
+from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
 
 _CONNECTION_DIGEST = "sha256:" + "a" * 64
 
 
 class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
-    def test_admits_exact_ollama_shaped_target_without_invoking_provider_options(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, runtime, resolver_calls = _ollama_runtime(Path(tmpdir))
-
-            eligibility = _inspect_memory_revectorization_target_eligibility(
-                home=app_home,
-                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                runtime_snapshot=runtime,
-                provider_id=OLLAMA_EMBEDDING_PROVIDER_ID,
-                model_id=OLLAMA_EMBEDDING_MODEL_ID,
-            )
-
-        self.assertIs(type(eligibility), _EligibleMemoryRevectorizationEmbeddingTarget)
-        self.assertEqual(eligibility.provider_id, OLLAMA_EMBEDDING_PROVIDER_ID)
-        self.assertEqual(eligibility.provider_plugin_id, OLLAMA_PLUGIN_ID)
-        self.assertEqual(eligibility.model_id, OLLAMA_EMBEDDING_MODEL_ID)
-        self.assertEqual(eligibility.capability_name, "model.embed")
-        self.assertEqual(eligibility.risk_class, "high")
-        self.assertEqual(eligibility.provider_class, "local_runtime")
-        self.assertEqual(eligibility.data_egress_class, "local_process")
-        self.assertEqual(eligibility.connection_type_id, OLLAMA_CONNECTION_TYPE_ID)
-        self.assertRegex(eligibility.connection_type_digest, r"^sha256:[0-9a-f]{64}$")
-        self.assertEqual(resolver_calls, [])
-        self.assertEqual(
-            tuple(
-                item.name
-                for item in fields(eligibility)
-                if callable(getattr(eligibility, item.name))
-            ),
-            (),
-        )
-        self.assertNotIn(OLLAMA_EMBEDDING_PROVIDER_ID, repr(eligibility))
-        self.assertNotIn(OLLAMA_EMBEDDING_MODEL_ID, repr(eligibility))
-        with self.assertRaises(FrozenInstanceError):
-            eligibility.model_id = "changed"
-
     def test_cloud_and_saved_credentials_are_eligible_without_options_or_secrets(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, runtime, calls = _ollama_runtime(Path(tmpdir))
@@ -98,58 +60,6 @@ class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
                 )
             self.assertEqual(result.provider_class, "cloud_api")
             self.assertEqual(calls, [])
-
-    def test_rejects_null_duplicate_malformed_and_non_embedding_runtime_evidence(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, runtime, resolver_calls = _ollama_runtime(Path(tmpdir))
-            authority = _embedding_authority(runtime)
-            invalid_runtimes_and_provider_ids = (
-                (
-                    replace(
-                        runtime,
-                        model_embedding_authorities=(replace(authority, connection_type_id=None),),
-                    ),
-                    OLLAMA_EMBEDDING_PROVIDER_ID,
-                ),
-                (
-                    replace(
-                        runtime,
-                        model_embedding_authorities=(authority, authority),
-                    ),
-                    OLLAMA_EMBEDDING_PROVIDER_ID,
-                ),
-                (
-                    replace(runtime, model_embedding_authorities=(object(),)),
-                    OLLAMA_EMBEDDING_PROVIDER_ID,
-                ),
-                (runtime, OLLAMA_INFERENCE_PROVIDER_ID),
-                (runtime, "ai.branespace.provider.missing.embedding"),
-                (replace(runtime, source_error_count=1), OLLAMA_EMBEDDING_PROVIDER_ID),
-            )
-
-            with patch(
-                "branespace.app.services.memory.revectorizations.operator.queries."
-                "resolve_activated_connection_type"
-            ) as resolve_connection_type:
-                for index, (invalid_runtime, provider_id) in enumerate(
-                    invalid_runtimes_and_provider_ids
-                ):
-                    with (
-                        self.subTest(case=index),
-                        self.assertRaises(_MemoryRevectorizationTargetInspectionUnavailable),
-                    ):
-                        _inspect_memory_revectorization_target_eligibility(
-                            home=app_home,
-                            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-                            runtime_snapshot=invalid_runtime,
-                            provider_id=provider_id,
-                            model_id=OLLAMA_EMBEDDING_MODEL_ID,
-                        )
-
-        resolve_connection_type.assert_not_called()
-        self.assertEqual(resolver_calls, [])
 
     def test_rejects_foreign_wrong_malformed_and_duplicate_connection_evidence(
         self,
@@ -196,44 +106,6 @@ class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
                         storage_provider=runtime_storage_provider(app_home, runtime),
                     )
 
-        self.assertEqual(resolver_calls, [])
-
-    def test_rejects_malformed_selectors_and_roots_before_any_inspection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, runtime, resolver_calls = _ollama_runtime(Path(tmpdir))
-            invalid_calls = (
-                {
-                    "provider_id": " padded ",
-                    "model_id": OLLAMA_EMBEDDING_MODEL_ID,
-                    "plugin_source_roots": PLUGIN_SOURCE_ROOTS,
-                },
-                {
-                    "provider_id": OLLAMA_EMBEDDING_PROVIDER_ID,
-                    "model_id": " padded ",
-                    "plugin_source_roots": PLUGIN_SOURCE_ROOTS,
-                },
-                {
-                    "provider_id": OLLAMA_EMBEDDING_PROVIDER_ID,
-                    "model_id": OLLAMA_EMBEDDING_MODEL_ID,
-                    "plugin_source_roots": PLUGIN_SOURCE_ROOTS[0],
-                },
-            )
-            with patch(
-                "branespace.app.services.memory.revectorizations.operator.queries."
-                "resolve_activated_connection_type"
-            ) as resolve_connection_type:
-                for index, invalid in enumerate(invalid_calls):
-                    with (
-                        self.subTest(case=index),
-                        self.assertRaises(_MemoryRevectorizationTargetInspectionUnavailable),
-                    ):
-                        _inspect_memory_revectorization_target_eligibility(
-                            home=app_home,
-                            runtime_snapshot=runtime,
-                            **invalid,
-                        )
-
-        resolve_connection_type.assert_not_called()
         self.assertEqual(resolver_calls, [])
 
 

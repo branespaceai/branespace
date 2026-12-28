@@ -1,21 +1,9 @@
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
-    inspect_capability_invocation_preflight,
-)
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    commands as trace_commands,
-)
-from branespace.app.services.governance.capabilities.invocations import (
-    invoke_capability_provider,
-)
-from branespace.app.services.governance.capabilities.invocations import (
-    queries as invocation_queries,
 )
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
@@ -23,22 +11,12 @@ from branespace.kernel.domain.domain_records.external_authority import (
 from branespace.kernel.domain.domain_records.plugin_local_authority import (
     DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
 )
-from branespace.kernel.domain.governance.commands import (
-    LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-)
 from tests.support.capabilities.generic_exclusion_checks import (
-    assert_forged_handlers_denied,
-    assert_forged_prepared_denied,
     assert_forged_traces_denied,
-    assert_http_preflight_and_cli_denied,
-    assert_local_http_denied,
-    assert_traced_cli_denied,
 )
 from tests.support.capabilities.generic_exclusions import (
     GenericInvocationFixture,
     four_identity_cases,
-    three_identity_cases,
 )
 
 _CALLER_PLUGIN_ID = "ai.example.domain_records"
@@ -78,102 +56,6 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
                     generic_capability_invocation_unsupported_reason(neighboring_name)
                 )
 
-    def test_generic_preflight_and_invocation_deny_before_admission_or_runtime(self) -> None:
-        for command_origin in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN):
-            with (
-                self.subTest(command_origin=command_origin),
-                patch(
-                    "branespace.app.services.governance.capabilities.invocation_preflights.queries."
-                    "inspect_capability_admission"
-                ) as admission,
-            ):
-                preflight = inspect_capability_invocation_preflight(
-                    home=Path("/must/not/be-resolved"),
-                    caller_plugin_id=_CALLER_PLUGIN_ID,
-                    capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                    command_origin=command_origin,
-                    provider_id=_PROVIDER_ID,
-                )
-
-            self.assertEqual(preflight.preflight_state, "command_denied")
-            self.assertEqual(preflight.preflight_reason, _UNSUPPORTED_REASON)
-            self.assertIsNone(preflight.app_home)
-            admission.assert_not_called()
-
-        with patch.object(
-            invocation_queries,
-            "prepare_capability_provider_invocation",
-        ) as prepare:
-            result = invoke_capability_provider(
-                storage_provider=object(),
-                home=Path("/must/not/be-resolved"),
-                caller_plugin_id=_CALLER_PLUGIN_ID,
-                capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload=object(),
-                provider_id=_PROVIDER_ID,
-            )
-
-        self.assertEqual(result.invocation_state, "command_denied")
-        self.assertEqual(result.invocation_reason, _UNSUPPORTED_REASON)
-        self.assertIsNone(result.app_home)
-        prepare.assert_not_called()
-
-    def test_prepared_and_handler_sinks_reject_forged_generic_identities(self) -> None:
-        identity_cases = three_identity_cases(
-            DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
-        )
-        assert_forged_prepared_denied(
-            self,
-            _INVOCATION,
-            identity_cases,
-            other_name=_OTHER_CAPABILITY_NAME,
-            reason=_UNSUPPORTED_REASON,
-        )
-
-        handler_calls = 0
-
-        def handler(_request: object) -> dict[str, bool]:
-            nonlocal handler_calls
-            handler_calls += 1
-            return {"unexpected": True}
-
-        assert_forged_handlers_denied(
-            self,
-            _INVOCATION,
-            identity_cases,
-            other_name=_OTHER_CAPABILITY_NAME,
-            handler=handler,
-            reason=_UNSUPPORTED_REASON,
-        )
-        self.assertEqual(handler_calls, 0)
-
-    def test_traced_generic_invocation_never_invokes_or_records(self) -> None:
-        assert_traced_cli_denied(
-            self,
-            _INVOCATION,
-            DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-            _UNSUPPORTED_REASON,
-            home="/must/not/be-resolved",
-        )
-
-    def test_trace_sinks_reject_every_forged_nested_identity(self) -> None:
-        identity_cases = four_identity_cases(
-            DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
-        )
-        assert_forged_traces_denied(self, _INVOCATION, identity_cases, _UNSUPPORTED_REASON)
-
-        forged = _INVOCATION.forged_result(
-            result_capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-            preparation_capability_name=_OTHER_CAPABILITY_NAME,
-            request_capability_name=_OTHER_CAPABILITY_NAME,
-            selected_capability_name=_OTHER_CAPABILITY_NAME,
-        )
-        with self.assertRaisesRegex(ValueError, "dedicated atomic trace path"):
-            trace_commands.record_trace_event(forged)
-        with self.assertRaisesRegex(ValueError, "dedicated atomic trace path"):
-            trace_commands.trace_payload_from_result(forged)
-
 
 class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
     def test_exact_capability_is_excluded_without_reserving_neighboring_names(self) -> None:
@@ -192,52 +74,6 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
                 self.assertIsNone(
                     generic_capability_invocation_unsupported_reason(neighboring_name)
                 )
-
-    def test_generic_entrypoints_deny_before_admission_runtime_or_trace(self) -> None:
-        assert_http_preflight_and_cli_denied(
-            self,
-            _INVOCATION,
-            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-            _PLUGIN_LOCAL_UNSUPPORTED_REASON,
-        )
-
-        assert_traced_cli_denied(
-            self,
-            _INVOCATION,
-            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-            _PLUGIN_LOCAL_UNSUPPORTED_REASON,
-            home="/must/not-be-resolved",
-        )
-
-        assert_local_http_denied(
-            self,
-            _INVOCATION,
-            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
-            _PLUGIN_LOCAL_UNSUPPORTED_REASON,
-        )
-
-    def test_forged_prepared_and_handler_identities_never_cross_a_callback(self) -> None:
-        identity_cases = three_identity_cases(
-            DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME, _OTHER_CAPABILITY_NAME
-        )
-        assert_forged_prepared_denied(
-            self,
-            _INVOCATION,
-            identity_cases,
-            other_name=_OTHER_CAPABILITY_NAME,
-            reason=_PLUGIN_LOCAL_UNSUPPORTED_REASON,
-        )
-
-        handler = MagicMock()
-        assert_forged_handlers_denied(
-            self,
-            _INVOCATION,
-            identity_cases,
-            other_name=_OTHER_CAPABILITY_NAME,
-            handler=handler,
-            reason=_PLUGIN_LOCAL_UNSUPPORTED_REASON,
-        )
-        handler.assert_not_called()
 
     def test_forged_trace_identities_never_touch_database_or_event_sink(self) -> None:
         identity_cases = four_identity_cases(

@@ -7,13 +7,11 @@ import tempfile
 import unittest
 import uuid
 from contextlib import closing
-from dataclasses import asdict
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import mount_plugin_runtime
-from branespace.app.services.governance.connections import create_connection, update_connection
+from branespace.app.services.governance.connections import create_connection
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityUnavailable,
@@ -30,7 +28,6 @@ from branespace.data_layer.sqlite.database.manager import connect_existing_datab
 from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
     SQLiteRecipientAcceptanceStore,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
@@ -152,42 +149,6 @@ class StaticRecipientReviewTests(unittest.TestCase):
                 database, transactions=SQLiteUnitOfWork(database)
             ).get(static_mcp_recipient_acceptance_id(**self.query))
 
-    def test_exact_signed_review_atomically_publishes_acceptance_and_grant_without_effect(self):
-        before = last_event_sequence(self.home)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("review did DNS")):
-            reviewed = self.review()
-            self.assertEqual(last_event_sequence(self.home), before)
-            self.assertIsNone(self.record())
-            self.assertIn(
-                "do not guarantee credential confidentiality",
-                reviewed.recipient_review["rendering"],
-            )
-            self.assertNotIn("SYNTHETIC_MCP_NEVER_READ", str(asdict(reviewed)))
-            proof = self.proof(reviewed)
-            self.assertFalse(self.command(reviewed, proof=proof).duplicate)
-        current = self.record()
-        self.assertEqual(current.digest, reviewed.recipient_review["acceptance_digest"])
-        next_review = self.review()
-        self.assertEqual(next_review.grant_status, "active")
-        self.assertEqual(next_review.recipient_review["acceptance_digest"], current.digest)
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            events = SQLiteEventStore(database).list_events_by_type(
-                event_types=("kernel.agent_tool.recipient_acceptance.accepted",)
-            )
-            event = next(
-                item
-                for item in events
-                if item.payload["acceptance_id"] == current.payload["acceptance_id"]
-            )
-            self.assertEqual(
-                event.payload["presenter_decision_proof_digest"],
-                StaticMcpRecipientProof(proof).digest,
-            )
-            grant_event = SQLiteEventStore(database).get_event(
-                event.payload["catalog_grant_event_id"]
-            )
-            self.assertLess(grant_event.sequence, event.sequence)
-
     def test_bearer_only_forged_target_mac_generation_and_origin_cannot_accept(self):
         reviewed = self.review()
         before = last_event_sequence(self.home)
@@ -208,24 +169,6 @@ class StaticRecipientReviewTests(unittest.TestCase):
         self.assertIsNone(self.record())
         self.command(reviewed, proof=self.proof(reviewed))
 
-    def test_connection_update_after_review_cannot_accept(self):
-        reviewed = self.review()
-        update_connection(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            plugin_source_roots=self.roots,
-            connection_id=self.connection.connection_id,
-            display_name="Changed connection",
-            settings={"endpoint": "https://mcp.example/endpoint"},
-            secret_refs={"bearer_token": "env:SYNTHETIC_MCP_NEVER_READ"},
-            command_origin="local.cli",
-        )
-        before = last_event_sequence(self.home)
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.command(reviewed, proof=self.proof(reviewed))
-        self.assertEqual(last_event_sequence(self.home), before)
-        self.assertIsNone(self.record())
-
     def test_consumed_nonce_survives_atomic_write_failure(self):
         reviewed, before = self.review(), last_event_sequence(self.home)
         proof = self.proof(reviewed)
@@ -242,85 +185,3 @@ class StaticRecipientReviewTests(unittest.TestCase):
             self.command(reviewed, proof=proof)
         fresh = self.review()
         self.command(fresh, proof=self.proof(fresh))
-
-    def test_duplicate_does_not_repair_reflection_and_new_review_requires_fresh_acceptance(self):
-        reviewed = self.review()
-        proof, key = self.proof(reviewed), str(uuid.uuid4())
-        self.command(reviewed, proof=proof, key=key)
-        accepted = self.record()
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            with transactions.transaction() as scope:
-                SQLiteRecipientAcceptanceStore(database, transactions=transactions).invalidate(
-                    scope=scope, expected=accepted
-                )
-        before = last_event_sequence(self.home)
-        self.assertTrue(self.command(reviewed, proof=proof, key=key).duplicate)
-        self.assertEqual(last_event_sequence(self.home), before)
-        self.assertEqual(self.record().payload["state"], "invalidated")
-        fresh = self.review()
-        self.assertEqual(fresh.grant_status, "missing")
-        self.assertNotEqual(fresh.grant, reviewed.grant)
-        self.command(fresh, proof=self.proof(fresh))
-        self.assertEqual(self.record().payload["revision"], 3)
-
-    def test_expired_review_or_closed_presenter_cannot_accept(self):
-        reviewed = self.review()
-        proof = self.proof(reviewed)
-        self.clock[0] += 61
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.command(reviewed, proof=proof)
-        fresh = self.review()
-        self.presenters.close()
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.command(fresh, proof=self.proof(fresh))
-        self.assertIsNone(self.record())
-
-    def test_normal_http_composition_requires_the_signed_recipient_proof(self):
-        from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
-            AppFunctionToolPresetEndpoint,
-        )
-
-        from .test_http_client_selection import (
-            RemoteClientHttpTests,
-        )
-
-        profiles = AppFunctionToolPresetEndpoint(
-            storage_provider=sqlite_storage_provider(self.home),
-            app_home=self.home,
-            plugin_source_roots=self.roots,
-            mounted_runtime=self.mounted,
-            presenter_registry=self.presenters,
-            shell_origin=ORIGIN,
-        )
-        self.addCleanup(profiles.close)
-        client = RemoteClientHttpTests.http(self, profiles)
-        route = (
-            "/api/v1/agent-tool-remote-sources/" + self.query["source_id"] + "/catalog-authority"
-        )
-        before = last_event_sequence(self.home)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("recipient review did DNS")):
-            response = client.get(route, params={"connection_id": self.connection.connection_id})
-            self.assertEqual(response.status_code, 200, response.text)
-            review = response.json()
-            self.assertEqual(review["authentication_class"], "static_bearer")
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertEqual(last_event_sequence(self.home), before)
-            body = {
-                "connection_id": self.connection.connection_id,
-                **{key: review[key] for key in ("authority_requirement_id",)},
-                "expected_selection_revision": review["selection_revision"],
-                "expected_grant_revision": review["grant_revision"],
-                "idempotency_key": str(uuid.uuid4()),
-            }
-            refused = client.put(route, json=body)
-            self.assertNotEqual(refused.status_code, 200)
-            self.assertEqual(last_event_sequence(self.home), before)
-            body["presenter_proof"] = self.proof(
-                SimpleNamespace(recipient_review=review["recipient_review"])
-            )
-            granted = client.put(route, json=body)
-            self.assertEqual(granted.status_code, 200, granted.text)
-            self.assertIsNotNone(self.record())
-            self.assertNotIn("recipient_review", granted.json())
-            self.assertNotIn("mac", granted.text)

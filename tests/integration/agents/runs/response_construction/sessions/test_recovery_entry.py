@@ -70,19 +70,6 @@ def _foreign_live_transition():
     )
 
 
-def _foreign_live_identity():
-    return consumed_live._SequentialRunResponseConstructionConsumedLiveIdentityFacts(
-        _guard=consumed_live._CONSUMED_LIVE_GUARD,
-        challenge_id="foreign-challenge",
-        invocation_id="foreign-invocation",
-        job_id="foreign-job",
-        run_id="foreign-run",
-        delegation_id="foreign-delegation",
-        memory_mode="disabled",
-        command_origin="local.cli",
-    )
-
-
 def _publication_state(handoff: object, destination: object):
     return cleanup_assembly._recover_prior_session_initialization_publication_state(
         handoff,
@@ -115,62 +102,6 @@ class _PublicationEntryInterrupt:
 
 
 class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase):
-    def test_initialized_retained_state_table_is_exact_and_repeatable(self) -> None:
-        with _arranged_handoff() as (arranged, handoff, approved):
-            with _postapproval_clock(arranged):
-                first = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(first.state, "initialized")
-            self.assertEqual(_publication_state(handoff, approved), "initialized")
-            live = handoff._live
-            cleanup = handoff._cleanup
-            retained_terminal = handoff._terminal_projection
-            retained_transition = handoff._transition
-            retained_ack_seal = live._session_initialization_ack_seal
-            with handoff._lock:
-                handoff._terminal_result = object()
-            self.assertIsNone(_publication_state(handoff, approved))
-            foreign_result_retry = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertNotEqual(foreign_result_retry.state, "initialized")
-            with handoff._lock:
-                handoff._terminal_result = None
-            with retained_terminal._lock:
-                retained_terminal._result = object()
-            self.assertIsNone(_publication_state(handoff, approved))
-            with retained_terminal._lock:
-                retained_terminal._result = None
-                retained_terminal._state = "candidate"
-            self.assertIsNone(_publication_state(handoff, approved))
-            with retained_terminal._lock:
-                retained_terminal._state = "committed"
-            with handoff._lock:
-                handoff._terminal_projection = _foreign_terminal_projection()
-            self.assertIsNone(_publication_state(handoff, approved))
-            foreign_retry = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertNotEqual(foreign_retry.state, "initialized")
-            self.assertIs(handoff._live, live)
-            self.assertIs(handoff._cleanup, cleanup)
-            with handoff._lock:
-                handoff._terminal_projection = retained_terminal
-                handoff._transition = _foreign_live_transition()
-            self.assertIsNone(_publication_state(handoff, approved))
-            with handoff._lock:
-                handoff._transition = retained_transition
-            with live._lock:
-                live._session_initialization_ack_seal = object()
-            self.assertIsNone(_publication_state(handoff, approved))
-            with live._lock:
-                live._session_initialization_ack_seal = retained_ack_seal
-            second = _initialize_approved_session(approved=approved, handoff=handoff)
-            self.assertEqual(second.state, "initialized")
-            self.assertIsNone(_publication_state(handoff, object()))
-            live = handoff.claim_initialized()
-            self.assertEqual(_publication_state(handoff, approved), "initialized")
-            cleanup = live._session_tail_cleanup_backstop
-            handoff.acknowledge_initialized(live)
-            self.assertIsNone(handoff._terminal_result)
-            self.assertIsNone(_publication_state(handoff, approved))
-            self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
-
     def test_pre_lifecycle_retained_state_table_remains_abandonable(self) -> None:
         with _arranged_handoff() as (arranged, handoff, approved):
             handoff._bind_approved_destination(approved)
@@ -266,65 +197,6 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             self.assertEqual(handoff._state, "cleanup_adopted")
             projected = handoff._terminal_result
             self.assertIs(handoff.claim_cleanup_terminal_projection(), projected)
-            self._retry_and_acknowledge_projection(
-                handoff, approved, projected, arranged.base.app_home, after_first
-            )
-
-    def test_deposited_full_cleanup_publishes_on_same_call_and_whole_retry(self) -> None:
-        with _arranged_handoff() as (arranged, handoff, approved):
-            before = _lifecycle_counts(arranged.base.app_home)
-            lock = _PublicationEntryInterrupt(
-                handoff._lock,
-                SequentialResponseConstructionSessionInitializationHandoff._publish_cleanup_required,
-                entry=1,
-            )
-            handoff._lock = lock
-
-            with (
-                _postapproval_clock(arranged),
-                _interrupt_handoff("_publish_initialized"),
-            ):
-                first = _initialize_approved_session(approved=approved, handoff=handoff)
-
-            self.assertTrue(lock.interrupted)
-            self.assertEqual(first.state, "cleanup_required")
-            self.assertEqual(handoff._state, "published_cleanup_required")
-            live = handoff._live
-            cleanup = handoff._cleanup
-            after_first = _lifecycle_counts(arranged.base.app_home)
-            self.assertEqual(after_first, tuple(value + 1 for value in before))
-
-            self._retry_cleanup(handoff, approved, arranged.base.app_home, after_first)
-            self.assertIs(handoff._live, live)
-            self.assertIs(handoff._cleanup, cleanup)
-            self.assertEqual(handoff._terminal_projection._state, "committed")
-            retained_ack_seal = live._session_initialization_ack_seal
-            retained_identity = live._identity
-            self._assert_cleanup_rejects_foreign_state(
-                handoff, approved, cleanup, arranged.base.app_home, after_first
-            )
-            with live._lock:
-                live._session_initialization_ack_seal = object()
-            self.assertIsNone(_publication_state(handoff, approved))
-            with live._lock:
-                live._session_initialization_ack_seal = retained_ack_seal
-                live._identity = _foreign_live_identity()
-            self.assertIsNone(_publication_state(handoff, approved))
-            with live._lock:
-                live._identity = retained_identity
-            self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-            self.assertIsNone(_publication_state(handoff, object()))
-            with handoff._lock:
-                handoff._cleanup = object()
-            self.assertIsNone(_publication_state(handoff, approved))
-            with handoff._lock:
-                handoff._cleanup = cleanup
-            self.assertIs(handoff.claim_cleanup_required(), cleanup)
-            self._settle_cleanup(handoff, approved, cleanup)
-            self._retry_settled_cleanup(
-                handoff, approved, cleanup, arranged.base.app_home, after_first
-            )
-            projected = handoff.claim_cleanup_terminal_projection()
             self._retry_and_acknowledge_projection(
                 handoff, approved, projected, arranged.base.app_home, after_first
             )

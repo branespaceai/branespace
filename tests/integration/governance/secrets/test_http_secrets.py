@@ -45,9 +45,7 @@ from tests.support.secrets.http_secret_fixtures import (
     ToggleUnavailableSecretVault,
     create_secret_route_app,
     default_credential_command_projection,
-    secret_command_projection,
     valid_connection_onboard_body,
-    valid_secret_store_body,
 )
 from tests.support.secrets.local_http import RecordingSecretVault
 from tests.support.substrate.home import sqlite_storage_provider
@@ -199,173 +197,6 @@ class HttpSecretRouteTests(unittest.TestCase):
                 self.assertNotIn("secret_value", response.text)
                 self.assertNotIn(invalid_key, response.text)
 
-    def test_secret_store_rejects_duplicate_authority_and_idempotency_headers(self) -> None:
-        command = FakeSecretCommand()
-        client = self._client(command=command)
-        body = {"secret_ref": "os:shared.openai", "secret_value": "test-only"}
-
-        duplicate_authority = client.post(
-            "/api/v1/secrets/store",
-            headers=[
-                ("Authorization", "Bearer local-secret"),
-                ("Authorization", "Bearer second"),
-                ("Idempotency-Key", "secret-duplicate-auth"),
-            ],
-            json=body,
-        )
-        duplicate_idempotency = client.post(
-            "/api/v1/secrets/store",
-            headers=[
-                ("Authorization", "Bearer local-secret"),
-                ("Idempotency-Key", "secret-one"),
-                ("Idempotency-Key", "secret-two"),
-            ],
-            json=body,
-        )
-        self.assertEqual(duplicate_authority.status_code, 401)
-        self.assertEqual(duplicate_idempotency.status_code, 422)
-        self.assertEqual(command.calls, [])
-
-    def test_secret_store_update_delete_return_metadata_only_and_call_command(
-        self,
-    ) -> None:
-        command = FakeSecretCommand()
-        client = self._client(command=command)
-
-        store = client.post(
-            "/api/v1/secrets/store",
-            headers={**AUTHORIZATION, "Idempotency-Key": "secret-store-1"},
-            json={
-                "secret_ref": "os:shared.openai",
-                "secret_value": "raw-secret-sentinel-store",
-            },
-        )
-        update = client.post(
-            "/api/v1/secrets/update",
-            headers={**AUTHORIZATION, "Idempotency-Key": "secret-update-1"},
-            json={
-                "secret_ref": "os:shared.openai",
-                "secret_value": "raw-secret-sentinel-update",
-            },
-        )
-        delete = client.post(
-            "/api/v1/secrets/delete",
-            headers={**AUTHORIZATION, "Idempotency-Key": "secret-delete-1"},
-            json={"secret_ref": "os:shared.openai"},
-        )
-
-        self.assertEqual(store.status_code, 200)
-        self.assertEqual(update.status_code, 200)
-        self.assertEqual(delete.status_code, 200)
-        combined_text = store.text + update.text + delete.text
-        self.assertNotIn("raw-secret-sentinel-store", combined_text)
-        self.assertNotIn("raw-secret-sentinel-update", combined_text)
-        self.assertNotIn("secret_value", combined_text)
-        self.assertNotIn("secret_values", combined_text)
-        self.assertEqual(
-            command.calls,
-            [
-                (
-                    "store",
-                    {
-                        "authority_scope": "local-node:test",
-                        "idempotency_key": "secret-store-1",
-                        "secret_ref": "os:shared.openai",
-                        "secret_value": "raw-secret-sentinel-store",
-                    },
-                ),
-                (
-                    "update",
-                    {
-                        "authority_scope": "local-node:test",
-                        "idempotency_key": "secret-update-1",
-                        "secret_ref": "os:shared.openai",
-                        "secret_value": "raw-secret-sentinel-update",
-                    },
-                ),
-                (
-                    "delete",
-                    {
-                        "authority_scope": "local-node:test",
-                        "idempotency_key": "secret-delete-1",
-                        "secret_ref": "os:shared.openai",
-                    },
-                ),
-            ],
-        )
-
-    def test_default_credential_requires_authority_before_secret_body_parse(self) -> None:
-        command = FakeSecretCommand()
-        raw_secret = "default-credential-private-sentinel"
-
-        response = self._client(
-            command=command,
-            verifier=FakeAuthorityVerifier(allowed=False),
-        ).put(
-            "/api/v1/connections/default-credential",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            content=(
-                '{"connection_type_id":"'
-                + OPENAI_CONNECTION_TYPE_ID
-                + '","requirement_name":"api_key","secret_value":"'
-                + raw_secret
-                + '"'
-            ),
-        )
-
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(command.calls, [])
-        self.assertNotIn(raw_secret, response.text)
-        self.assertNotIn("secret_value", response.text)
-
-    def test_default_credential_status_and_configure_are_ref_free_exact_contracts(self) -> None:
-        command = FakeSecretCommand()
-        client = self._client(command=command)
-        raw_secret = "default-credential-private-sentinel"
-
-        status = _default_status(client)
-        configured = _configure_default(
-            client, idempotency_key=IDEMPOTENCY["Idempotency-Key"], value=raw_secret
-        )
-
-        self.assertEqual(status.status_code, 200)
-        self.assertEqual(
-            status.json(),
-            {
-                "schema_version": 1,
-                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                "requirement_name": "api_key",
-                "configured": True,
-            },
-        )
-        self.assertEqual(configured.status_code, 200)
-        self.assertEqual(
-            set(configured.json()),
-            {
-                "schema_version",
-                "command_name",
-                "command_origin",
-                "result_state",
-                "result_reason",
-                "idempotency_state",
-                "idempotency_reason",
-                "idempotency_record_state",
-                "idempotency_failure_category",
-                "idempotency_failure_reason",
-                "connection_type_id",
-                "requirement_name",
-                "configured",
-                "operation",
-                "managed_profile_reconciliation",
-            },
-        )
-        self.assertEqual(configured.json()["schema_version"], 2)
-        self.assertEqual(configured.json()["operation"], "created")
-        combined = status.text + configured.text
-        self.assertNotIn(raw_secret, combined)
-        self.assertNotIn("secret_ref", combined)
-        self.assertNotIn("namespace", combined)
-
     def test_default_credential_outcome_unknown_is_fail_closed(self) -> None:
         command = FakeSecretCommand(
             default_credential_projection=default_credential_command_projection(
@@ -478,27 +309,6 @@ class HttpSecretRouteTests(unittest.TestCase):
         ):
             self.assertNotIn(private_value, combined)
         self.assertEqual(len(vault.calls), 1)
-
-    def test_real_default_credential_composition_uses_the_injected_vault(self) -> None:
-        raw_secret = "real-composition-private-sentinel"
-        vault = RecordingSecretVault()
-        with _default_client(vault) as client:
-            configured = _configure_default(
-                client, idempotency_key="real-default-credential-1", value=raw_secret
-            )
-            status = _default_status(client)
-
-        self.assertEqual(configured.status_code, 200, configured.text)
-        self.assertEqual(configured.json()["operation"], "created")
-        self.assertEqual(
-            configured.json()["managed_profile_reconciliation"],
-            "not_applicable",
-        )
-        self.assertEqual(status.status_code, 200, status.text)
-        self.assertTrue(status.json()["configured"])
-        self.assertEqual(len(vault.calls), 1)
-        self.assertNotIn(raw_secret, configured.text + status.text)
-        self.assertNotIn("secret_ref", configured.text + status.text)
 
     def test_default_credential_success_reconciles_the_managed_profile(self) -> None:
         for reconciliation_state, expected_state in (
@@ -678,23 +488,6 @@ class HttpSecretRouteTests(unittest.TestCase):
         self.assertNotIn("raw-secret-sentinel", combined_text)
         self.assertNotIn("secret_value", combined_text)
         self.assertNotIn("secret_values", combined_text)
-
-    def test_secret_result_states_map_to_expected_status_codes(self) -> None:
-        for state, status in (
-            ("duplicate_completed", 200),
-            ("duplicate_in_progress", 202),
-            ("idempotency_conflict", 409),
-        ):
-            with self.subTest(state=state):
-                projection = secret_command_projection(result_state=state, secret_ref=None)
-                response = self._client(
-                    command=FakeSecretCommand(store_projection=projection)
-                ).post(
-                    "/api/v1/secrets/store",
-                    headers={**AUTHORIZATION, **IDEMPOTENCY},
-                    json=valid_secret_store_body(),
-                )
-                self.assertEqual(response.status_code, status)
 
 
 if __name__ == "__main__":

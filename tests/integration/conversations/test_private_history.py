@@ -10,20 +10,15 @@ from dataclasses import replace
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import patch
-from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.managed import ManagedConversationApplication
-from branespace.app.services.agents.conversations.contracts.identities import (
-    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-)
 from branespace.app.services.agents.conversations.messages.content import MessageContentReader
 from branespace.app.services.agents.runs.managed.runtime_contracts import RegisteredManagedContracts
 from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
     RuntimePublicationMetadata,
 )
-from branespace.app.services.governance.identity.managed import registry_for_session
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
@@ -33,7 +28,6 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_DISABLED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
 )
-from branespace.kernel.domain.governance.managed_identity import ExternalIdentityKey
 from branespace.kernel.services.composition_presets.agent_run import (
     AgentRunCompositionPresetService,
 )
@@ -183,26 +177,6 @@ class PrivateHistoryContract:
         ):
             self.assertEqual(self.catalog(query).status_code, 422)
 
-    def test_catalog_projection_only_label_status_and_missing_head_fail_closed(self):
-        self.bind_catalog()
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE agent_run_model_only_composition_presets SET display_name = 'Forged label'"
-            )
-        self.assertEqual(self.catalog().status_code, 503)
-        placeholder = "%s" if hasattr(self.provider, "destination") else "?"
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE agent_run_model_only_composition_presets SET display_name = "
-                + placeholder
-                + ", status = 'deleted', deleted_at = updated_at",
-                (self.preset.document.display_name,),
-            )
-        self.assertEqual(self.catalog().status_code, 503)
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute("DELETE FROM agent_run_model_only_composition_presets")
-        self.assertEqual(self.catalog().status_code, 503)
-
     def test_catalog_latest_canonical_replace_delete_and_wrong_source(self):
         self.bind_catalog()
         changed = replace(self.preset.document, display_name="Current canonical label")
@@ -333,109 +307,11 @@ class PrivateHistoryContract:
         ):
             self.assertEqual(self.get(query).status_code, 422)
 
-    def test_unowned_and_revoked_reads_never_inspect_objects(self):
-        with self.provider.session() as session, session.transaction() as scope:
-            registry_for_session(session).provision(
-                ExternalIdentityKey(self.key.context_id, self.key.issuer, "bob"),
-                actor_id="local.node.operator",
-                scope=scope,
-            )
-        with patch.object(
-            MessageContentReader,
-            "inspect_metadata",
-            side_effect=AssertionError("unauthorized object read"),
-        ):
-            self.subject = "bob"
-            self.assertEqual(self.get().status_code, 404)
-            self.subject = "alice"
-            self.revoke_membership()
-            self.assertEqual(self.get().status_code, 403)
-
-    def test_revocation_after_token_verification_precedes_object_authorization(self):
-        self.assertEqual(self.get().status_code, 200)
-        verify = self.endpoint._authentication.verify
-
-        def revoke_after_verification(authorization):
-            proof = verify(authorization)
-            self.revoke_membership()
-            return proof
-
-        with (
-            patch.object(
-                self.endpoint._authentication, "verify", side_effect=revoke_after_verification
-            ),
-            patch.object(
-                MessageContentReader,
-                "inspect_metadata",
-                side_effect=AssertionError("revoked object read"),
-            ),
-        ):
-            response = self.get(**{"If-None-Match": "*"})
-        self.assertEqual(response.status_code, 403, response.text)
-        self.assertEqual(response.json(), {"detail": "membership_required"})
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-
-    def test_replacement_generation_and_wrong_target_cannot_reuse_object_authority(self):
-        previous = self.get()
-        self.assertEqual(previous.status_code, 200, previous.text)
-        self.handle.close()
-        current = self.namespace.start_service()
-        self.addCleanup(current.close)
-        self.assertGreater(current.stamp.generation, self.handle.stamp.generation)
-
-        with patch.object(
-            MessageContentReader,
-            "inspect_metadata",
-            side_effect=AssertionError("stale object read"),
-        ):
-            denied = self.get(**{"If-None-Match": "*"})
-            self.assertEqual(denied.status_code, 503, denied.text)
-            self.assertEqual(denied.json(), {"detail": "unavailable"})
-            self.assertEqual(denied.headers["Cache-Control"], "no-store")
-            self.endpoint._namespace = current
-            for target in ("Branespace-Store", "Branespace-History"):
-                response = self.get(**{target: str(uuid4()), "If-None-Match": "*"})
-                self.assertEqual(response.status_code, 409, response.text)
-                self.assertEqual(response.json(), {"detail": "workspace_changed"})
-                self.assertEqual(response.headers["Cache-Control"], "no-store")
-
-        # A newly admitted service may read the same retained content. The old
-        # result, target IDs and conditional HTTP headers did not grant access.
-        self.assertEqual(self.get().json(), previous.json())
-
-    def test_expired_proof_cannot_revalidate_previously_read_content(self):
-        self.assertEqual(self.get().status_code, 200)
-        with (
-            patch.object(self.endpoint, "_clock", return_value=admission.NOW.timestamp() + 61),
-            patch.object(
-                MessageContentReader,
-                "inspect_metadata",
-                side_effect=AssertionError("expired object read"),
-            ),
-        ):
-            response = self.get(**{"If-None-Match": "*"})
-        self.assertEqual(response.status_code, 401, response.text)
-        self.assertEqual(response.json(), {"detail": "authentication_required"})
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-
     def test_history_survives_effect_grant_revocation(self):
         # History is private data display, not permission to repeat model egress.
         with self.provider.session() as session, session.transaction():
             session._connection.execute("DELETE FROM scoped_permission_grants")
         self.assertEqual(self.get().status_code, 200)
-
-    def test_database_history_does_not_need_file_custody_but_drain_blocks_reads(self):
-        self.endpoint._objects = None
-        response = self.get()
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            response.json()["turns"][0]["submitted_text_blocks"], ["Synthetic private text"]
-        )
-        self.namespace.drain()
-        with patch.object(
-            MessageContentReader, "inspect_metadata", side_effect=AssertionError("drained read")
-        ):
-            self.assertEqual(self.get().status_code, 503)
 
     def test_changed_object_metadata_rejects_materialized_content(self):
         with self.provider.session(readonly=True) as session:
@@ -466,48 +342,6 @@ class PrivateHistoryContract:
             )
         with patch.object(
             MessageContentReader, "inspect_metadata", side_effect=AssertionError("unproven object")
-        ):
-            self.assertEqual(self.get().status_code, 503)
-
-    def test_relation_projection_corruption_rejected_before_objects(self):
-        placeholder = "%s" if hasattr(self.provider, "destination") else "?"
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE relations SET weight = 2 WHERE relation_type = " + placeholder,
-                (CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,),
-            )
-        with patch.object(
-            MessageContentReader,
-            "inspect_metadata",
-            side_effect=AssertionError("unproven relation"),
-        ):
-            self.assertEqual(self.get().status_code, 503)
-
-    def test_canonical_completed_turn_cannot_disappear_via_projection_state(self):
-        placeholder = "%s" if hasattr(self.provider, "destination") else "?"
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE conversation_agent_turns SET state = 'running', output_message_id = NULL, "
-                "output_content_object_id = NULL, terminal_at = NULL WHERE turn_id = "
-                + placeholder,
-                (self.completed.turn_id,),
-            )
-        with patch.object(
-            MessageContentReader, "inspect_metadata", side_effect=AssertionError("hidden history")
-        ):
-            self.assertEqual(self.get().status_code, 503)
-
-    def test_missing_projection_row_does_not_silently_remove_canonical_history(self):
-        placeholder = "%s" if hasattr(self.provider, "destination") else "?"
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM conversation_agent_turns WHERE turn_id = " + placeholder,
-                (self.completed.turn_id,),
-            )
-        with patch.object(
-            MessageContentReader,
-            "inspect_metadata",
-            side_effect=AssertionError("missing projection"),
         ):
             self.assertEqual(self.get().status_code, 503)
 

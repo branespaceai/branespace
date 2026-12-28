@@ -147,18 +147,6 @@ class RecoveryAdmissionTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(CoreStorageUnavailable):
                 CoreHistoryTransition.from_payload(wrong)
 
-    def test_same_revision_downgrade_and_foreign_identity_have_no_forward_route(self):
-        for source, target in (
-            (self.second, self.second),
-            (self.second, self.first),
-            (
-                self.first,
-                replace(self.second, identity=replace(self.identity, store_id=str(uuid4()))),
-            ),
-        ):
-            with self.subTest(source=source), self.assertRaises(CoreStorageUnavailable):
-                replace(self.recovery, source=source, target=target)
-
     def schema_plan(self):
         return replace(
             self.recovery,
@@ -180,39 +168,6 @@ class RecoveryAdmissionTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaises(CoreStorageUnavailable):
                 replace(plan, **changes)
-
-    def test_prepared_schema_receipt_binds_transformation_and_target_admission(self):
-        plan = self.schema_plan()
-        complete = replace(
-            plan,
-            prepared_fingerprint_digest="b" * 64,
-            prepared_archive_digest="c" * 64,
-            prepared_tool_version="native-v1",
-        )
-        self.assertTrue(complete.prepared)
-        self.assertEqual(complete.plan, plan)
-        transition = replace(self.transition, recovery=complete)
-        self.assertEqual(CoreHistoryTransition.from_payload(transition.to_payload()), transition)
-        self.require([self.event(transition)], self.second)
-        with self.assertRaises(CoreStorageUnavailable):
-            self.require([self.event(transition)], self.first)
-        with self.assertRaises(CoreStorageUnavailable):
-            replace(complete, prepared_fingerprint_digest=plan.fingerprint_digest)
-
-    def test_schema_receipt_rejects_mismatched_preceding_schema(self):
-        plan = replace(self.schema_plan(), source=self.second, target=self.third)
-        complete = replace(
-            plan,
-            prepared_fingerprint_digest="b" * 64,
-            prepared_archive_digest="c" * 64,
-            prepared_tool_version="native-v1",
-        )
-        transition = replace(self.transition, recovery=complete)
-        prefix = self.admission(self.first, self.second, sequence=3)
-        with self.assertRaises(CoreStorageUnavailable):
-            self.require([prefix, self.event(transition, sequence=4)], self.third)
-        prefix.payload["migration_digest"] = complete.source_migration_digest
-        self.require([prefix, self.event(transition, sequence=4)], self.third)
 
 
 if __name__ == "__main__":

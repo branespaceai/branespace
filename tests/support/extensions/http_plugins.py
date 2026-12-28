@@ -6,13 +6,11 @@ from contextlib import closing
 from json import dumps
 from pathlib import Path
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 
 def write_manifest(
@@ -58,21 +56,6 @@ def write_manifest(
 def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> None:
     plugin_dir.mkdir(parents=True, exist_ok=True)
     (plugin_dir / f"{module_name}.py").write_text(source, encoding="utf-8")
-
-
-def source_manifest_digest(source_root: Path, plugin_id: str) -> str:
-    record = next(
-        record
-        for record in discover_source_plugins((source_root,)).records
-        if record.manifest.id == plugin_id
-    )
-    return manifest_contract_digest(record.manifest)
-
-
-def runtime_register_count(marker_path: Path) -> int:
-    if not marker_path.exists():
-        return 0
-    return int(marker_path.read_text(encoding="utf-8"))
 
 
 def read_plugin_runtime_observation_events(app_home: Path):

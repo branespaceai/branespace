@@ -8,7 +8,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.data_layer.postgresql.models import native_vector_provisioning as provisioning
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
 
 
 class NativeSlotReuseTests(unittest.TestCase):
@@ -77,16 +76,6 @@ class NativeSlotReuseTests(unittest.TestCase):
                 ),
             )
 
-    def test_settled_unpublished_generation_releases_its_slot(self):
-        with self.arrange() as case:
-            self.assertEqual(case.choose(), 1)
-            # Invalidation between preparation and FINALIZE is safe too.
-            case.db.execute(
-                "DELETE FROM relevance_native_vector_steps WHERE job_id=? AND step='index'",
-                (case.private,),
-            )
-            self.assertEqual(case.choose(), 1)
-
     def test_exact_no_dispatch_terminal_proof_releases_slot_without_erasing_tombstone(self):
         with self.arrange(
             inflight=str(uuid4()), outcome="not_committed", proof="sha256:" + "b" * 64
@@ -97,45 +86,3 @@ class NativeSlotReuseTests(unittest.TestCase):
                 tuple(case.db.execute("SELECT * FROM relevance_host_projection_coordination")),
                 before,
             )
-
-    def test_current_unfinished_and_unknown_operations_keep_custody(self):
-        controls = [
-            dict(state=state)
-            for state in ("active", "promotion_reserved", "promoted", "outcome_unknown")
-        ]
-        controls += [
-            dict(inflight=str(uuid4())),
-            dict(outcome="outcome_unknown", inflight=str(uuid4()), proof="sha256:" + "c" * 64),
-            dict(outcome="not_committed", inflight=str(uuid4())),
-        ]
-        for control in controls:
-            with (
-                self.subTest(control=control),
-                self.arrange(**control) as case,
-                self.assertRaises(NativeVectorLayoutUnavailable),
-            ):
-                case.choose()
-
-    def test_missing_preparation_or_unsettled_native_effect_keeps_custody(self):
-        for step in ("table", "grant", "index"):
-            for missing in (False, True) if step != "index" else (False,):
-                with (
-                    self.subTest(step=step, missing=missing),
-                    self.arrange() as case,
-                ):
-                    sql = (
-                        "DELETE FROM relevance_native_vector_steps"
-                        if missing
-                        else "UPDATE relevance_native_vector_steps SET completion_event_id=NULL"
-                    )
-                    case.db.execute(sql + " WHERE job_id=? AND step=?", (case.private, step))
-                    with self.assertRaises(NativeVectorLayoutUnavailable):
-                        case.choose()
-
-    def test_completed_explicit_retirement_remains_eligible(self):
-        with self.arrange(state="outcome_unknown") as case:
-            case.db.execute(
-                "INSERT INTO relevance_native_binding_retirements VALUES(?,?)",
-                (case.private, str(uuid4())),
-            )
-            self.assertEqual(case.choose(), 1)

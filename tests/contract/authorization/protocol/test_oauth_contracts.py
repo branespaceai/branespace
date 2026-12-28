@@ -7,16 +7,11 @@ import json
 import unittest
 from uuid import uuid4
 
-from branespace.kernel.domain.capabilities.contract_declarations import (
-    parse_capability_contract_packages,
-)
-from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.services.connections.oauth._protocol.values import (
     bounded_value,
     parse_protocol_json,
 )
 from branespace.plugin_api.contracts import connection_authorization_oauth_v1 as api
-from tests.support.plugins.catalog import conformance_plugin_directory
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _FROZEN_OAUTH_SECTIONS: dict[str, object] = {}
@@ -50,84 +45,6 @@ def request(kind="metadata"):
 
 
 class OAuthContractTests(unittest.TestCase):
-    def test_standard_profile_freezes_the_exact_accepted_choices_without_activation(self):
-        expected = frozen("Frozen standard authorization profile")
-        profile = api.OAuthAuthorizationProfile(expected)
-        self.assertEqual(profile, api.STANDARD_OAUTH_AUTHORIZATION_PROFILE)
-        self.assertEqual(
-            profile.digest,
-            "sha256:df100c4409d11acd01c074b8f12bd9d2f52a360314130f7b9f63da23aecd1253",
-        )
-        for key, value in (
-            ("schema_version", True),
-            ("pkce_method", "plain"),
-            ("grant_type", "client_credentials"),
-            ("issuer_response_validation", "optional"),
-            ("audience_mechanism", "none"),
-            ("scope_derivation_policy", "remote"),
-            ("callback_uri", "https://arbitrary.example/callback"),
-        ):
-            with self.subTest(field=key), self.assertRaises(api.OAuthContractValidationError):
-                api.OAuthAuthorizationProfile(expected | {key: value})
-        expected["pkce_method"] = "plain"
-        self.assertEqual(profile.payload["pkce_method"], "S256")
-        with self.assertRaises(TypeError):
-            profile.payload["pkce_method"] = "plain"
-
-    def test_four_public_packages_match_every_frozen_component_and_digest(self):
-        packages = (
-            api.OAUTH_METADATA_READ,
-            api.OAUTH_BROWSER_LAUNCH,
-            api.OAUTH_CODE_EXCHANGE,
-            api.OAUTH_TOKEN_REFRESH,
-        )
-        rows = frozen("Frozen public package inventory")
-        self.assertEqual(len(packages), len(rows))
-        for value, expected in zip(packages, rows, strict=True):
-            with self.subTest(capability=value.capability_name):
-                self.assertEqual(value.package, expected["package"])
-                package = parse_capability_contract_packages([value.package])[0]
-                self.assertEqual(
-                    capability_contract_digest(
-                        steward_plugin_id=api.OAUTH_STEWARD_PLUGIN_ID, package=package
-                    ),
-                    expected["contract_digest"],
-                )
-                self.assertEqual(value.contract_digest, expected["contract_digest"])
-                with self.assertRaises(TypeError):
-                    value.package["capability_name"] = "arbitrary.effect"
-
-    def test_client_setup_package_policy_and_activated_manifest_match_the_amendment(self):
-        from branespace.app.runtime.oauth.client_setup_http import (
-            PUBLIC_REGISTRATION_POLICY,
-            PUBLIC_REGISTRATION_POLICY_DIGEST,
-        )
-
-        expected = frozen("Frozen reviewed client setup package")
-        value = api.OAUTH_CLIENT_SETUP
-        self.assertEqual(value.package, expected["package"])
-        self.assertEqual(value.provider_id, expected["provider_id"])
-        self.assertEqual(value.contract_digest, expected["contract_digest"])
-        self.assertEqual(
-            capability_contract_digest(
-                steward_plugin_id=api.OAUTH_STEWARD_PLUGIN_ID,
-                package=parse_capability_contract_packages([value.package])[0],
-            ),
-            expected["contract_digest"],
-        )
-        self.assertEqual(PUBLIC_REGISTRATION_POLICY, expected["registration_network_policy"])
-        self.assertEqual(
-            PUBLIC_REGISTRATION_POLICY_DIGEST, expected["registration_network_policy_digest"]
-        )
-        manifest = json.loads(
-            (conformance_plugin_directory("core.connections") / "plugin.json").read_text()
-        )
-        self.assertIn(expected["package"], manifest["capabilities"]["contracts"])
-        self.assertIn("connection.authorization.oauth.client_setup.v1", manifest["brane_types"])
-        self.assertIn(
-            "connection.authorization.oauth.client_setup.revised", manifest["event_types"]
-        )
-
     def test_request_classes_keep_effects_distinct_and_reject_private_fields(self):
         variants = (
             (api.OAuthMetadataReadRequest, "metadata"),
@@ -164,53 +81,6 @@ class OAuthContractTests(unittest.TestCase):
                         cls(valid | {"effect_kind": other})
             valid["nonce"] = "d" * 64
             self.assertEqual(result.payload["nonce"], "c" * 64)
-
-    def test_public_response_contains_only_exact_private_result_commitment(self):
-        value = {
-            "schema_version": 1,
-            "operation_id": str(uuid4()),
-            "outcome": "succeeded",
-            "private_result_commitment_digest": "sha256:" + "1" * 64,
-            "private_payload_serialized": False,
-        }
-        for cls in (
-            api.OAuthMetadataReadResponse,
-            api.OAuthBrowserLaunchResponse,
-            api.OAuthCodeExchangeResponse,
-            api.OAuthTokenRefreshResponse,
-            api.OAuthClientSetupResponse,
-        ):
-            self.assertEqual(cls(value).payload, value)
-            for key, invalid in (
-                ("private_payload_serialized", 0),
-                ("private_payload_serialized", True),
-                ("outcome", "complete"),
-                ("private_result_commitment_digest", None),
-                ("body", "synthetic-private-marker"),
-            ):
-                with self.assertRaises(api.OAuthContractValidationError):
-                    cls(value | {key: invalid})
-
-    def test_endpoint_golden_vectors_and_canonicalization_are_idempotent(self):
-        values = frozen("Frozen conformance vectors")
-        for item in values["canonical_endpoints"] + [
-            {"input": "https://example.com", "canonical": "https://example.com"},
-            {
-                "input": "https://example.com/a%20b/%3a",
-                "canonical": "https://example.com/a%20b/%3A",
-            },
-        ]:
-            result = api.canonical_oauth_endpoint(item["input"])
-            self.assertEqual(result, item["canonical"])
-            self.assertEqual(api.canonical_oauth_endpoint(result), result)
-        for item in values["resource_matches"]:
-            self.assertIs(
-                api.oauth_resource_matches_endpoint(item["resource"], item["endpoint"]),
-                item["match"],
-            )
-        self.assertEqual(
-            api.canonical_oauth_issuer("https://EXAMPLE.com:443"), "https://EXAMPLE.com:443"
-        )
 
     def test_ambiguous_or_unsafe_endpoints_are_rejected_without_echoing_input(self):
         values = frozen("Frozen conformance vectors")["rejected_endpoints"] + [

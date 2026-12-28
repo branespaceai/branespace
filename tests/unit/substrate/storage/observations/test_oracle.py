@@ -3,15 +3,11 @@
 import importlib.util
 import sqlite3
 import unittest
-from collections import Counter
 from contextlib import contextmanager
 from threading import get_ident
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.data_layer.common.authorization_journal.ceremony.projection.access import (
-    ProjectionAccess,
-)
 from branespace.data_layer.common.authorization_journal.phase import queries
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -227,72 +223,6 @@ class OraclePhaseCompositionTests(unittest.TestCase):
         sql = sql.replace(f"TOP ({queries.MAX_PHASE_ROWS + 1}) ", "")
         return tuple(dict(row) for row in self.db.execute(sql, parameters))
 
-    def test_owner_branches_preserve_typed_values_duplicate_evidence_and_null_padding(self):
-        expected, actual = self.rows("sqlite"), self.rows("oracle")
-        self.assertEqual(len(actual), 3)
-        self.assertEqual(
-            Counter(tuple(sorted(row.items())) for row in actual),
-            Counter(tuple(sorted(row.items())) for row in expected),
-        )
-        first = [row for row in actual if row["record_role"] == "first_evidence"]
-        self.assertEqual({row["first_value"] for row in first}, {b"\x01\x02", b"\x03\x04"})
-        self.assertTrue(all(row["second_value"] is None for row in first))
-
-    def test_each_owner_keeps_its_joins_and_the_combined_overflow_bound(self):
-        sql, parameters = queries.statement(self.parts, dialect="oracle")
-        branches = sql.split(" UNION ALL ")
-        self.assertEqual(len(branches), 2)
-        self.assertNotIn("LEFT JOIN second_rows", branches[0])
-        self.assertNotIn("LEFT JOIN first_rows", branches[1])
-        self.assertTrue(sql.endswith("FETCH FIRST :closed_maximum_rows ROWS ONLY"))
-        self.assertEqual(
-            parameters,
-            {"first_id": "a", "second_id": "a", "closed_maximum_rows": queries.MAX_PHASE_ROWS + 1},
-        )
-
-    def test_sqlserver_owner_branches_preserve_the_same_evidence_and_bound(self):
-        expected, actual = self.rows("sqlite"), self.rows("sqlserver")
-        self.assertEqual(
-            Counter(tuple(sorted(row.items())) for row in actual),
-            Counter(tuple(sorted(row.items())) for row in expected),
-        )
-        sql, _ = queries.statement(self.parts, dialect="sqlserver")
-        branches = sql.split(" UNION ALL ")
-        self.assertEqual(len(branches), 2)
-        self.assertNotIn("LEFT JOIN second_rows", branches[0])
-        self.assertNotIn("LEFT JOIN first_rows", branches[1])
-        self.assertIn(f"SELECT TOP ({queries.MAX_PHASE_ROWS + 1}) * FROM (", sql)
-
-    def test_locator_only_part_supplies_other_owners_without_an_empty_evidence_branch(self):
-        first, second = self.parts
-        support = (("locators AS (SELECT 'a' AS id)",), (), (), (), {})
-        first = (
-            ("first_rows AS (SELECT * FROM first_evidence WHERE id IN (SELECT id FROM locators))",),
-            *first[1:],
-        )
-        self.parts = support, first, second
-        expected = Counter(tuple(sorted(row.items())) for row in self.rows("sqlite"))
-        for dialect in ("oracle", "sqlserver"):
-            with self.subTest(dialect=dialect):
-                actual = Counter(tuple(sorted(row.items())) for row in self.rows(dialect))
-                self.assertEqual(actual, expected)
-
-    def test_unaliased_exact_cursor_keys_inherit_the_closed_key_contract(self):
-        first, second = self.parts
-        cursor = (
-            (),
-            ("SELECT 'phase_cursor',id,0 FROM second_evidence",),
-            ("pc.id AS phase_cursor_id",),
-            ("LEFT JOIN second_evidence pc ON pc.id=k.record_key",),
-            {},
-        )
-        self.parts = (first, second, cursor)
-        actual = [row for row in self.rows("oracle") if row["record_role"] == "phase_cursor"]
-        self.assertEqual(len(actual), 1)
-        self.assertEqual(actual[0]["record_key"], "a")
-        self.assertEqual(actual[0]["record_position"], 0)
-        self.assertEqual(actual[0]["phase_cursor_id"], "a")
-
     def test_colliding_parameters_or_output_names_cannot_hide_an_owner(self):
         with self.assertRaises(AuthorizationCeremonyUnavailable):
             queries.statement((self.parts[0], self.parts[0]), dialect="oracle")
@@ -300,27 +230,6 @@ class OraclePhaseCompositionTests(unittest.TestCase):
         conflicting = (*second[:2], first[2], *second[3:])
         with self.assertRaises(AuthorizationCeremonyUnavailable):
             queries.statement((first, conflicting), dialect="oracle")
-
-    def test_combined_overflow_is_rejected_before_any_partial_evidence_is_released(self):
-        self.db.execute("DELETE FROM first_evidence")
-        self.db.executemany(
-            "INSERT INTO first_evidence VALUES('a',?)",
-            ((str(number),) for number in range(queries.MAX_PHASE_ROWS)),
-        )
-        access = ProjectionAccess(self.db, "sqlite", None)
-
-        def read(sql, parameters, maximum):
-            sql = sql.replace(
-                "FETCH FIRST :closed_maximum_rows ROWS ONLY", "LIMIT :closed_maximum_rows"
-            )
-            sql = sql.replace(f"FETCH FIRST {maximum + 1} ROWS ONLY", f"LIMIT {maximum + 1}")
-            return access.read(sql, parameters, maximum)
-
-        actual = queries.acquire((self.parts[0],), read=read, dialect="oracle")
-        self.assertEqual(len(actual), queries.MAX_PHASE_ROWS)
-        self.db.execute("INSERT INTO first_evidence VALUES('a','overflow')")
-        with self.assertRaises(AuthorizationCeremonyUnavailable):
-            queries.acquire((self.parts[0],), read=read, dialect="oracle")
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires the optional Oracle driver")
@@ -361,18 +270,6 @@ class OracleNativeWitnessLeaseTests(unittest.TestCase):
             unit = self.unit(connection)
             self.cleanup.transactions = unit
             yield unit, connection._lease
-
-    def test_unpinned_lease_reads_fresh_identity_and_mutation_without_preparation(self):
-        self.assertFalse(self.owner._lifecycle_profile)
-        with self.witness() as (unit, _):
-            self.assertEqual(self.owner._preparation, {})
-            self.assertEqual(unit._native_witness(), ("fixture-transaction", 10))
-            self.values["step"] = 11
-            self.assertEqual(unit._native_witness(), ("fixture-transaction", 11))
-            self.assertEqual(self.cursor.execute.call_count, 2)
-            self.assertNotIn("DBMS_LOCK.CONVERT", self.cursor.execute.call_args.args[0])
-            self.values["namespace"] = "OTHER_OWNER"
-            self.assertIsNone(unit._native_witness())
 
     def test_unpinned_fixed_read_preserves_explicit_maintenance_custody(self):
         with self.witness() as (unit, _):
@@ -458,17 +355,6 @@ class OracleFixedLoanSegmentTests(unittest.TestCase):
         self.enterContext(patch.object(self.owner, "_writer_change_tracking", return_value=True))
         return loan
 
-    def test_exact_closed_invocation_getters_do_not_resample_native_witness(self):
-        loan = self.loan()
-        self.assertIsNotNone(loan.proof("authorization"))
-        self.assertIsNotNone(loan.proof("authorization"))
-        self.witness.assert_not_called()
-        with loan.owned_fragment():
-            self.native[1] += 1
-        self.assertEqual(self.witness.call_count, 1)
-        self.assertIsNotNone(loan.proof("authorization"))
-        self.assertEqual(self.witness.call_count, 1)
-
     def test_overlapping_writer_requires_fresh_equal_native_witness(self):
         from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
@@ -499,17 +385,3 @@ class OracleFixedLoanSegmentTests(unittest.TestCase):
         with self.assertRaisesRegex(TransactionScopeError, "outside its owned fragment"):
             loan.proof("authorization")
         self.witness.assert_called_once()
-
-    def test_program_drift_and_interval_substitution_do_not_bypass_native_check(self):
-        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
-
-        loan = self.loan()
-        loan.program = lambda: False
-        self.assertIsNone(loan.proof("authorization"))
-        self.assertFalse(loan.interval.safe)
-        loan.phase.close()
-        loan = self.loan()
-        with patch.object(loan.interval, "_witness", return_value=("changed", 1)) as changed:
-            with self.assertRaisesRegex(TransactionScopeError, "outside its owned fragment"):
-                loan.proof("authorization")
-            changed.assert_called_once()

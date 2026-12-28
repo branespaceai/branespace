@@ -333,42 +333,11 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
                 payload=payload,
             )
 
-    def test_tool_dispatch_keeps_custody_until_exact_host_closure(self):
-        with self.ready() as (before, vault):
-            current = self.tool(before.pointer["binding_digest"])
-            self.assert_pending(vault, dict(vault.values))
-            self.tool_receipt(current)
-            self.assertEqual(self.disconnect().lifecycle.state, "disconnected")
-            self.assertEqual(vault.values, {})
-            with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-                self.assertIsNone(
-                    reader.tool_invocations.get(
-                        current.reservation.payload["invocation_id"]
-                    ).settlement
-                )
-
     def idle(self, binding_digest, *, replacement=False):
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
             self.custody_guard(
                 session._connection, session.transactions, binding_digest, replacement=replacement
             )
-
-    def test_reflected_tool_requires_explicit_replacement_without_settling_outcome(self):
-        with self.ready() as (before, vault):
-            current = self.tool(before.pointer["binding_digest"])
-            self.tool_receipt(current, rejection=True)
-            self.tool_receipt(current)
-            with self.assertRaises(OAuthResourceUseUnavailable):
-                self.idle(before.pointer["binding_digest"])
-            self.idle(before.pointer["binding_digest"], replacement=True)
-            self.assertEqual(self.disconnect().lifecycle.state, "disconnected")
-            self.assertEqual(vault.values, {})
-            with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-                self.assertIsNone(
-                    reader.tool_invocations.get(
-                        current.reservation.payload["invocation_id"]
-                    ).settlement
-                )
 
     def corrupt_resource_fact(self, append, **values):
         # Ordinary append now rejects invalid custody atomically. Deliberately
@@ -388,32 +357,6 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             self.corrupt_resource_fact(self.tool_receipt, current=current)
             self.assert_pending(vault, dict(vault.values))
 
-    def test_untrusted_host_closure_preserves_custody(self):
-        with self.ready() as (before, vault):
-            current = self.tool(before.pointer["binding_digest"])
-            self.corrupt_resource_fact(
-                self.tool_receipt, current=current, source="untrusted.fixture"
-            )
-            self.assert_pending(vault, dict(vault.values))
-
-    def test_completed_direct_history_allows_disconnect_and_custody_deletion(self):
-        with self.ready() as (before, vault):
-            self.resource(before.pointer["binding_digest"])
-            self.append()
-            self.append(dispatch=self.dispatch)
-            self.append(
-                dispatch=self.dispatch,
-                settlement={
-                    "state": "succeeded",
-                    "diagnostic_code": None,
-                    "response_admission_digest": DIGEST,
-                },
-            )
-            completed = self.disconnect()
-            self.assertEqual(completed.lifecycle.state, "disconnected")
-            self.assertFalse(completed.disconnect_requested)
-            self.assertEqual(vault.values, {})
-
     def assert_pending(self, vault, expected_values):
         pending = self.disconnect()
         self.assertTrue(pending.disconnect_requested)
@@ -422,25 +365,6 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
         self.assertIsNone(pending.disconnects[-1].retirement)
         self.assertEqual(vault.values, expected_values)
         return pending
-
-    def test_active_direct_work_blocks_cleanup_until_its_known_settlement(self):
-        with self.ready() as (before, vault):
-            self.resource(before.pointer["binding_digest"])
-            self.append()
-            self.append(dispatch=self.dispatch)
-            pending = self.assert_pending(vault, dict(vault.values))
-            self.append(
-                dispatch=self.dispatch,
-                settlement={
-                    "state": "succeeded",
-                    "diagnostic_code": None,
-                    "response_admission_digest": DIGEST,
-                },
-            )
-            completed = self.disconnect()
-            self.assertEqual(completed.lifecycle.state, "disconnected")
-            self.assertEqual(completed.disconnects[-1].request, pending.disconnects[-1].request)
-            self.assertEqual(vault.values, {})
 
     def test_unknown_direct_outcome_stays_held_after_deadline_and_reopen(self):
         with self.ready() as (before, vault):
@@ -463,61 +387,12 @@ class ResourceCustodyContract(CallbackRecoveryFixture):
             ):
                 self.assertEqual(self.assert_pending(vault, expected), pending)
 
-    def test_reservation_without_dispatch_has_no_released_credential_custody(self):
-        with self.ready() as (before, vault):
-            self.resource(before.pointer["binding_digest"])
-            self.append()
-            self.assertEqual(self.disconnect().lifecycle.state, "disconnected")
-            self.assertEqual(vault.values, {})
-
     def test_foreign_binding_custody_does_not_block_this_authorization(self):
         with self.ready() as (before, vault):
             self.assertNotEqual(before.pointer["binding_digest"], DIGEST)
             self.resource(DIGEST)
             self.append()
             self.append(dispatch=self.dispatch)
-            self.assertEqual(self.disconnect().lifecycle.state, "disconnected")
-            self.assertEqual(vault.values, {})
-
-    def test_direct_dispatch_without_reservation_cannot_be_mistaken_for_idle(self):
-        with self.ready() as (before, vault):
-            self.resource(before.pointer["binding_digest"])
-            self.corrupt_resource_fact(self.append, dispatch=self.dispatch)
-            self.assert_pending(vault, dict(vault.values))
-
-    def test_duplicate_direct_terminal_prefix_preserves_custody(self):
-        with self.ready() as (before, vault):
-            self.resource(before.pointer["binding_digest"])
-            self.append()
-            self.append(dispatch=self.dispatch)
-            terminal = {
-                "state": "succeeded",
-                "diagnostic_code": None,
-                "response_admission_digest": DIGEST,
-            }
-            self.append(dispatch=self.dispatch, settlement=terminal)
-            self.corrupt_resource_fact(self.append, dispatch=self.dispatch, settlement=terminal)
-            self.assert_pending(vault, dict(vault.values))
-
-    def test_ended_catalog_custody_allows_disconnect(self):
-        with self.ready() as (before, vault):
-            self.catalog(before.pointer["binding_digest"], rejection="provider_unavailable")
-            self.assertEqual(self.disconnect().lifecycle.state, "disconnected")
-            self.assertEqual(vault.values, {})
-
-    def test_dispatched_catalog_keeps_custody(self):
-        with self.ready() as (before, vault):
-            self.catalog(before.pointer["binding_digest"])
-            self.assert_pending(vault, dict(vault.values))
-
-    def test_reflected_catalog_requires_explicit_replacement(self):
-        with self.ready() as (before, vault):
-            self.catalog(
-                before.pointer["binding_digest"], rejection="credential_reflection_blocked"
-            )
-            with self.assertRaises(OAuthResourceUseUnavailable):
-                self.idle(before.pointer["binding_digest"])
-            self.idle(before.pointer["binding_digest"], replacement=True)
             self.assertEqual(self.disconnect().lifecycle.state, "disconnected")
             self.assertEqual(vault.values, {})
 

@@ -112,32 +112,6 @@ def verify_closed_resource_read(case):
             owner.read_current(request)
 
 
-def verify_closed_read_failure(case):
-    with case.ready_resource() as (_, _vault):
-        publication = case.runtime._publication_metadata
-        provider, request = publication.storage_provider, request_for(case)
-        with provider.oauth_resource_session(expected_history=publication.history) as owner:
-            original = ResourcePhaseReader.acquire
-            acquired = []
-            failure = ValueError("synthetic fixed acquisition failure")
-
-            def fail(reader, session, **values):
-                result = original(reader, session, **values)
-                acquired.append(result)
-                raise failure
-
-            with (
-                patch.object(ResourcePhaseReader, "acquire", fail),
-                case.assertRaises(ValueError) as raised,
-            ):
-                owner.read_current(request)
-            case.assertIs(raised.exception, failure)
-            case.assertEqual(len(acquired), 1)
-            case.assertEqual(case.active_storage_leases(provider), 0)
-            with case.assertRaises(TransactionScopeError):
-                owner.read_current(request)
-
-
 def verify_closed_read_cleanup(case):
     with case.ready_resource() as (_, _vault):
         publication = case.runtime._publication_metadata

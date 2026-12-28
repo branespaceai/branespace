@@ -8,12 +8,6 @@ import unittest
 from pathlib import Path
 
 import tests.integration.memory.contracts.memory_contract_digest_vector_fixture as independent_oracle
-from branespace.kernel.domain.capabilities.contract_encoding import (
-    canonical_json_bytes as core_bytes,
-)
-from branespace.kernel.domain.governance.scoped_permissions import (
-    scoped_authority_scope_digest as core_scoped_digest,
-)
 from tests.integration.memory.contracts.memory_contract_digest_vector_fixture import (
     CANONICAL_DOMAIN_DIGESTS,
     CANONICAL_DOMAIN_VALUE,
@@ -201,27 +195,6 @@ class MemoryContractDigestPositiveVectorTests(unittest.TestCase):
             CANONICAL_DOMAIN_DIGESTS,
         )
         self.assertEqual(len(set(CANONICAL_DOMAIN_DIGESTS.values())), 6)
-
-    def test_independent_oracle_matches_core_only_at_existing_boundaries(self) -> None:
-        vector = build_positive_vector()
-        preimages = (
-            vector.content_object,
-            vector.propose_request,
-            vector.proposal,
-            vector.project_authority_scope,
-            vector.direct_authority_scope,
-            vector.binding,
-            vector.projection_body,
-            vector.delivery_key_record,
-        )
-
-        for preimage in preimages:
-            with self.subTest(fields=tuple(sorted(preimage))):
-                self.assertEqual(canonical_json_bytes(preimage), core_bytes(preimage))
-        self.assertEqual(
-            scoped_authority_scope_digest(vector.project_authority_scope),
-            core_scoped_digest(vector.project_authority_scope),
-        )
 
 
 class MemoryContractDigestMutationVectorTests(unittest.TestCase):

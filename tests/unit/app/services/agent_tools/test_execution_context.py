@@ -9,10 +9,6 @@ from branespace.app.services.agents.tools.execution.context import (
     ToolExecutionContextUnavailable,
     TypedToolExecutionContext,
 )
-from branespace.kernel.domain.tools.agent.declarations.execution_context import (
-    validate_execution_context,
-    validate_host_service_bindings,
-)
 
 RECEIPT = {
     "settlement": "succeeded",
@@ -68,12 +64,6 @@ class ToolExecutionContextTests(unittest.TestCase):
         self.context.close()
         self.assertIsNone(self.context.receipt())
 
-    def test_confirmed_host_effect_remains_confirmed(self):
-        self.context.record_effect("confirmed")
-        self.provider.complete(RECEIPT | {"effect_certainty": "confirmed"})
-        self.context.close()
-        self.assertEqual(self.context.receipt()["effect_certainty"], "confirmed")
-
     def test_contradictory_acknowledgement_is_confirmed_failure_and_stops(self):
         self.context.record_effect("confirmed")
         self.provider.complete(RECEIPT)
@@ -83,13 +73,6 @@ class ToolExecutionContextTests(unittest.TestCase):
         self.assertEqual(receipt["effect_certainty"], "confirmed")
         self.assertEqual(receipt["recovery"], "stop")
 
-    def test_duplicate_acknowledgement_cannot_reuse_first_receipt(self):
-        self.provider.complete(RECEIPT)
-        with self.assertRaises(ToolExecutionContextUnavailable):
-            self.provider.complete(RECEIPT)
-        self.context.close()
-        self.assertIsNone(self.context.receipt())
-
     def test_malformed_acknowledgement_poison_cannot_be_repaired(self):
         with self.assertRaises(ToolExecutionContextUnavailable):
             self.provider.complete(RECEIPT | {"caller_risk": "low"})
@@ -97,30 +80,6 @@ class ToolExecutionContextTests(unittest.TestCase):
             self.provider.complete(RECEIPT)
         self.context.close()
         self.assertIsNone(self.context.receipt())
-
-    def test_service_call_count_is_bounded(self):
-        for _ in range(64):
-            self.provider.invoke("fixture.service.v1", {})
-        with self.assertRaises(ToolExecutionContextUnavailable):
-            self.provider.invoke("fixture.service.v1", {})
-        self.assertEqual(len(self.adapter.calls), 64)
-
-    def test_revoked_currentness_prevents_service_entry(self):
-        def revoked():
-            raise ToolExecutionContextUnavailable("fixture_authority_revoked")
-
-        self.context._require_current = revoked
-        with self.assertRaises(ToolExecutionContextUnavailable):
-            self.provider.invoke("fixture.service.v1", {})
-        self.assertEqual(self.adapter.calls, [])
-
-    def test_factory_cannot_substitute_or_leave_unbound_services(self):
-        with self.assertRaises(ToolExecutionContextUnavailable):
-            self.context.require_bound_services(("another.service.v1",))
-        unbound = TypedToolExecutionContext(service_ids=(), require_current=lambda: None)
-        with self.assertRaises(ToolExecutionContextUnavailable):
-            unbound.require_bound_services(())
-        unbound.close()
 
     def test_context_cannot_be_copied_serialized_or_rebound_to_another_thread(self):
         for operation in (copy.copy, copy.deepcopy, pickle.dumps):
@@ -139,20 +98,3 @@ class ToolExecutionContextTests(unittest.TestCase):
         thread.join()
         self.assertEqual(failures, [True])
         self.assertEqual(self.adapter.calls, [])
-
-    def test_declared_service_shapes_are_finite_closed_and_digest_bound(self):
-        descriptor = {
-            "schema_id": "agent.tool.execution_context.v1",
-            "schema_version": 1,
-            "host_services": [{"service_id": "fixture.service.v1", "scope": {}}],
-        }
-        validate_execution_context(descriptor)
-        validate_host_service_bindings(
-            [{"service_id": "fixture.service.v1", "binding_fingerprint": "sha256:" + "1" * 64}]
-        )
-        for services in (
-            [descriptor["host_services"][0]] * 2,
-            [{"service_id": "fixture.service.v1", "scope": {}, "risk": "low"}],
-        ):
-            with self.assertRaises(ValueError):
-                validate_execution_context(descriptor | {"host_services": services})

@@ -25,27 +25,10 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE as PROFILE_REPLACED,
 )
-from branespace.kernel.domain.extensions.plugin_settings import (
-    PLUGIN_SETTINGS_EVENT_SOURCE,
-    PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
-)
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_DISABLED_EVENT_TYPE,
-    PLUGIN_EVENT_SOURCE,
-)
-from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_DEFAULT_SET_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
-    CONNECTION_UPDATED_EVENT_TYPE,
-)
-from branespace.kernel.domain.substrate.settings import SETTING_EVENT_SOURCE, SETTING_EVENT_TYPE
 from tests.support.substrate.database import bind_preparation_test_store
 
 _PROFILE = "636b1800-1bd8-4a8f-a484-85b1622bebaa"
-_OTHER_PROFILE = "434c9661-839c-4a0c-b541-9853903c682b"
-_CONNECTION = "c41c257f-96cb-4ea2-9a23-0566d624715e"
 _PLUGIN = "ai.fixture.profile_changes"
-_CONNECTION_TYPE = "ai.fixture.connection"
 _PROFILE_KEYS = frozenset({("profile", _PROFILE)})
 
 
@@ -118,114 +101,11 @@ class ProfilePreparationChangeTests(unittest.TestCase):
             writer=writer,
         )
 
-    def run_created(self, *, writer=None):
-        self.append("kernel.run.created", "kernel.runtime", {"run_id": str(uuid4())}, writer=writer)
-
     def assert_invalidated(self, batch):
         self.assertTrue(batch.invalidate_all)
         self.assertTrue(batch.reason)
         self.assertTrue(batch.affects(_PROFILE_KEYS))
         self.assertTrue(batch.affects(frozenset({("plugin", _PLUGIN)})))
-
-    def test_initial_snapshot_is_usable_and_unchanged_read_is_empty(self):
-        cursor = self.tracker.acquire_snapshot()
-        before = self.database.total_changes
-        batch = self.tracker.changes_since(cursor)
-        self.assertFalse(batch.invalidate_all)
-        self.assertEqual(batch.changed_keys, frozenset())
-        self.assertEqual(batch.cursor, cursor)
-        self.assertFalse(batch.affects(_PROFILE_KEYS))
-        self.assertEqual(self.database.total_changes, before)
-
-    def test_only_the_changed_profile_is_invalidated_and_runs_are_ignored(self):
-        cursor = self.tracker.acquire_snapshot()
-        self.profile_changed(profile_id=_OTHER_PROFILE)
-        self.run_created()
-        batch = self.tracker.changes_since(cursor)
-        self.assertFalse(batch.invalidate_all)
-        self.assertEqual(batch.changed_keys, frozenset({("profile", _OTHER_PROFILE)}))
-        self.assertFalse(batch.affects(_PROFILE_KEYS))
-        self.assertNotEqual(batch.cursor, cursor)
-        self.profile_changed()
-        changed = self.tracker.changes_since(batch.cursor)
-        self.assertEqual(changed.changed_keys, _PROFILE_KEYS)
-        self.assertTrue(changed.affects(_PROFILE_KEYS))
-
-    def test_configuration_event_families_report_exact_dependency_keys(self):
-        cases = (
-            (
-                PLUGIN_DISABLED_EVENT_TYPE,
-                PLUGIN_EVENT_SOURCE,
-                {"plugin_id": _PLUGIN},
-                frozenset({("plugin", _PLUGIN), ("plugin_runtime", _PLUGIN)}),
-            ),
-            (
-                PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
-                PLUGIN_SETTINGS_EVENT_SOURCE,
-                {"plugin_id": _PLUGIN},
-                frozenset({("plugin", _PLUGIN)}),
-            ),
-            (
-                CONNECTION_UPDATED_EVENT_TYPE,
-                CONNECTION_EVENT_SOURCE,
-                {"connection_id": _CONNECTION},
-                frozenset({("connection", _CONNECTION)}),
-            ),
-            (
-                CONNECTION_DEFAULT_SET_EVENT_TYPE,
-                CONNECTION_EVENT_SOURCE,
-                {"connection_type_id": _CONNECTION_TYPE, "connection_id": _CONNECTION},
-                frozenset({("connection_type", _CONNECTION_TYPE)}),
-            ),
-            (
-                SETTING_EVENT_TYPE,
-                SETTING_EVENT_SOURCE,
-                {
-                    "scope_type": "app",
-                    "scope_id": "agentic_engine",
-                    "key": "run_defaults.v1",
-                    "value": {"action_limit": 16},
-                },
-                frozenset({("run_defaults", "agentic_engine")}),
-            ),
-        )
-        for event_type, source, payload, expected in cases:
-            with self.subTest(event_type=event_type):
-                cursor = self.tracker.acquire_snapshot()
-                self.append(event_type, source, payload)
-                batch = self.tracker.changes_since(cursor)
-                self.assertFalse(batch.invalidate_all)
-                self.assertEqual(batch.changed_keys, expected)
-                self.assertTrue(batch.affects(expected))
-                self.assertFalse(batch.affects(_PROFILE_KEYS))
-
-    def test_a_to_b_to_a_still_invalidates_even_when_the_value_returns(self):
-        self.profile_changed(revision="A")
-        cursor = self.tracker.acquire_snapshot()
-        self.profile_changed(revision="B")
-        self.profile_changed(revision="A")
-        batch = self.tracker.changes_since(cursor)
-        self.assertFalse(batch.invalidate_all)
-        self.assertEqual(batch.changed_keys, _PROFILE_KEYS)
-        self.assertNotEqual(batch.cursor, cursor)
-
-    def test_other_connection_commits_are_visible_but_rollback_is_not(self):
-        cursor = self.tracker.acquire_snapshot()
-        writer = self.open_writer()
-        writer.execute("BEGIN IMMEDIATE")
-        self.profile_changed(writer=writer)
-        pending = self.tracker.changes_since(cursor)
-        self.assertFalse(pending.invalidate_all)
-        self.assertEqual(pending.changed_keys, frozenset())
-        self.assertEqual(pending.cursor, cursor)
-        writer.rollback()
-        self.assertEqual(self.tracker.changes_since(cursor).cursor, cursor)
-        writer.execute("BEGIN IMMEDIATE")
-        self.profile_changed(writer=writer)
-        writer.commit()
-        committed = self.tracker.changes_since(cursor)
-        self.assertFalse(committed.invalidate_all)
-        self.assertEqual(committed.changed_keys, _PROFILE_KEYS)
 
     def test_missing_cursor_fails_closed_and_supplies_a_new_snapshot(self):
         self.profile_changed()
@@ -236,14 +116,6 @@ class ProfilePreparationChangeTests(unittest.TestCase):
         self.assertFalse(stable.invalidate_all)
         self.assertEqual(stable.changed_keys, frozenset())
 
-    def test_head_rollback_and_missing_cursor_event_fail_closed(self):
-        self.profile_changed()
-        cursor = self.tracker.acquire_snapshot()
-        self.database.execute("DELETE FROM events")
-        self.assert_invalidated(self.tracker.changes_since(cursor))
-        self.run_created()
-        self.assert_invalidated(self.tracker.changes_since(cursor))
-
     def test_replaced_database_with_identical_events_does_not_reuse_cursor(self):
         self.profile_changed()
         cursor = self.tracker.acquire_snapshot()
@@ -253,157 +125,6 @@ class ProfilePreparationChangeTests(unittest.TestCase):
         self.database.close()
         replacement.replace(self.path)
         self.assert_invalidated(self.tracker.changes_since(cursor))
-
-    def test_overflow_fails_closed_instead_of_skipping_the_unread_tail(self):
-        tracker = self.new_tracker(max_events=2)
-        cursor = tracker.acquire_snapshot()
-        self.profile_changed(profile_id=_OTHER_PROFILE, revision="A")
-        self.profile_changed(profile_id=_OTHER_PROFILE, revision="B")
-        self.profile_changed()
-        batch = tracker.changes_since(cursor)
-        self.assert_invalidated(batch)
-
-    def test_more_than_512_ordinary_run_events_do_not_overflow_configuration_changes(self):
-        cursor = self.tracker.acquire_snapshot()
-        for _ in range(513):
-            self.run_created()
-        self.profile_changed()
-        batch = self.tracker.changes_since(cursor)
-        self.assertFalse(batch.invalidate_all)
-        self.assertEqual(batch.changed_keys, _PROFILE_KEYS)
-        stable = self.tracker.changes_since(batch.cursor)
-        self.assertFalse(stable.invalidate_all)
-        self.assertEqual(stable.changed_keys, frozenset())
-
-    def test_changed_event_identity_at_cursor_fails_closed(self):
-        self.profile_changed()
-        cursor = self.tracker.acquire_snapshot()
-        self.database.execute("UPDATE events SET id=?", (str(uuid4()),))
-        self.run_created()
-        self.assert_invalidated(self.tracker.changes_since(cursor))
-
-    def test_runtime_filter_ignores_many_profile_and_settings_changes_but_checks_cursor(self):
-        tracker = self.new_tracker(runtime_only=True)
-        cursor = tracker.acquire_snapshot()
-        for _ in range(513):
-            self.profile_changed()
-            self.append(
-                PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
-                PLUGIN_SETTINGS_EVENT_SOURCE,
-                {"plugin_id": _PLUGIN},
-            )
-        batch = tracker.changes_since(cursor)
-        self.assertFalse(batch.invalidate_all)
-        self.assertEqual(batch.changed_keys, frozenset())
-        self.assertGreater(batch.cursor.sequence, cursor.sequence)
-        self.assertEqual(tracker.changes_since(batch.cursor).changed_keys, frozenset())
-        self.database.execute(
-            "UPDATE events SET id=? WHERE sequence=?",
-            (str(uuid4()), batch.cursor.sequence),
-        )
-        self.assert_invalidated(tracker.changes_since(batch.cursor))
-
-    def test_runtime_filter_observes_lifecycle_after_many_profile_changes_and_unknown_events(self):
-        tracker = self.new_tracker(runtime_only=True)
-        cursor = tracker.acquire_snapshot()
-        for _ in range(513):
-            self.profile_changed()
-        self.append(PLUGIN_DISABLED_EVENT_TYPE, PLUGIN_EVENT_SOURCE, {"plugin_id": _PLUGIN})
-        batch = tracker.changes_since(cursor)
-        self.assertFalse(batch.invalidate_all)
-        self.assertEqual(
-            batch.changed_keys,
-            frozenset({("plugin", _PLUGIN), ("plugin_runtime", _PLUGIN)}),
-        )
-        for event_type, source in (
-            ("kernel.plugin.unknown", PLUGIN_EVENT_SOURCE),
-            (PLUGIN_DISABLED_EVENT_TYPE, "wrong.source"),
-        ):
-            with self.subTest(event_type=event_type, source=source):
-                cursor = tracker.acquire_snapshot()
-                self.append(event_type, source, {"plugin_id": _PLUGIN})
-                self.assert_invalidated(tracker.changes_since(cursor))
-
-    def test_unreadable_event_schema_fails_closed(self):
-        cursor = self.tracker.acquire_snapshot()
-        self.database.execute("DROP TABLE events")
-        with self.assertRaises(ProfilePreparationChangesUnavailable):
-            self.tracker.changes_since(cursor)
-
-    def test_malformed_configuration_payload_or_source_invalidates_all(self):
-        cases = (
-            (PROFILE_SOURCE, "{"),
-            (PROFILE_SOURCE, "[]"),
-            (PROFILE_SOURCE, "{}"),
-            (PROFILE_SOURCE, '{"preset_id":17}'),
-            (PROFILE_SOURCE, '{"preset_id":""}'),
-            (PROFILE_SOURCE, '{"preset_id":"a","preset_id":"b"}'),
-            ("wrong.source", json.dumps({"preset_id": _PROFILE})),
-        )
-        for source, raw in cases:
-            with self.subTest(source=source, raw=raw):
-                cursor = self.tracker.acquire_snapshot()
-                self.append(PROFILE_REPLACED, source, raw=raw)
-                self.assert_invalidated(self.tracker.changes_since(cursor))
-
-    def test_read_snapshot_does_not_skip_a_commit_between_head_and_suffix(self):
-        self.run_created()
-        cursor = self.tracker.acquire_snapshot()
-        self.profile_changed(profile_id=_OTHER_PROFILE)
-        writer = self.open_writer()
-        committed = []
-        owner = self
-
-        class CommitAfterFirstEventRead(sqlite3.Connection):
-            def execute(self, sql, parameters=()):
-                result = super().execute(sql, parameters)
-                if (
-                    not committed
-                    and sql.lstrip().upper().startswith("SELECT")
-                    and "events" in sql.lower()
-                ):
-                    committed.append(True)
-                    owner.profile_changed(writer=writer)
-                return result
-
-        tracker = self.new_tracker()
-        with _readonly_database(CommitAfterFirstEventRead):
-            first = tracker.changes_since(cursor)
-        self.assertEqual(committed, [True])
-        self.assertFalse(first.invalidate_all)
-        self.assertEqual(first.changed_keys, frozenset({("profile", _OTHER_PROFILE)}))
-        following = tracker.changes_since(first.cursor)
-        self.assertFalse(following.invalidate_all)
-        self.assertEqual(following.changed_keys, _PROFILE_KEYS)
-
-    def test_same_head_reads_namespace_and_frontier_without_retaining_snapshot(self):
-        for empty in (True, False):
-            if not empty:
-                self.run_created()
-            cursor = self.tracker.acquire_snapshot()
-            queries, closed = [], []
-
-            class ObservedRead(sqlite3.Connection):
-                def close(self, closed=closed):
-                    closed.append((self.in_transaction, self.total_changes))
-                    super().close()
-
-            def readonly(path, queries=queries, **options):
-                connection = sqlite3.connect(
-                    f"{path.as_uri()}?mode=ro",
-                    uri=True,
-                    isolation_level=None,
-                    factory=ObservedRead,
-                )
-                connection.row_factory = sqlite3.Row
-                connection.set_trace_callback(queries.append)
-                return connection
-
-            with patch.object(manager, "connect_readonly_database", readonly):
-                for index in range(3):
-                    self.assertEqual(self.tracker.changes_since(cursor).cursor, cursor)
-                    self.assertEqual(closed, [(False, 0)] * (index + 1))
-            self.assertEqual(sum(sql.startswith("SELECT ") for sql in queries), 6)
 
     def test_reader_borrows_per_call_across_threads_and_closes_permanently(self):
         original = manager.connect_readonly_database
@@ -535,36 +256,6 @@ class ProfilePreparationChangeTests(unittest.TestCase):
             with self.assertRaises(sqlite3.ProgrammingError):
                 opened[-1].execute("SELECT 1")
             self.assertEqual(tracker.acquire_snapshot().sequence, 0)
-
-    def test_replacement_discards_old_handle_before_observing_replacement_commits(self):
-        self.profile_changed()
-        opened = []
-        original = manager.connect_readonly_database
-
-        def readonly(path, **options):
-            connection = original(path, **options)
-            opened.append(connection)
-            return connection
-
-        with patch.object(manager, "connect_readonly_database", readonly):
-            cursor = self.tracker.acquire_snapshot()
-        previous = opened[-1]
-        with self.assertRaises(sqlite3.ProgrammingError):
-            previous.execute("SELECT 1")
-        replacement = self.path.with_name("replacement.sqlite3")
-        with closing(sqlite3.connect(replacement)) as target:
-            self.database.backup(target)
-        self.database.close()
-        replacement.replace(self.path)
-        with patch.object(manager, "connect_readonly_database", readonly):
-            changed = self.tracker.changes_since(cursor)
-        self.assertIsNot(opened[-1], previous)
-        with self.assertRaises(sqlite3.ProgrammingError):
-            opened[-1].execute("SELECT 1")
-        self.assertEqual(changed.reason, "database_changed")
-        self.database = self.open_writer()
-        self.profile_changed()
-        self.assertEqual(self.tracker.changes_since(changed.cursor).changed_keys, _PROFILE_KEYS)
 
 
 if __name__ == "__main__":

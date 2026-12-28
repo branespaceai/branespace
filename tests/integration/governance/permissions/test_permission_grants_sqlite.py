@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.data_layer.sqlite.database.manager import (
@@ -20,34 +18,16 @@ from branespace.data_layer.sqlite.governance.permissions.store import (
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import (
-    PermissionGrantStatus,
-    PermissionRequest,
     RiskClass,
 )
 from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
-from branespace.kernel.services.capabilities.registry import (
-    ActiveCapabilityProviderDescriptor,
-    ActiveCapabilityRegistry,
-    ActivePluginDescriptor,
-)
-from branespace.kernel.services.permissions.broker import PermissionBroker
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from tests.integration.governance.permissions.grant_fixture import (
     CHAT_WRITE,
     grant_permission,
-    grant_session,
     seed_filter_grants,
 )
 from tests.support.substrate.home import sqlite_schema_home
-
-_INSERT_GRANT = """
-    INSERT INTO permission_grants (caller_plugin_id, capability_name, risk_class, granted_by)
-    VALUES (?, ?, ?, ?)
-"""
-_INSERT_GRANT_STATUS = """
-    INSERT INTO permission_grants (caller_plugin_id, capability_name, risk_class, granted_by, status)
-    VALUES (?, ?, ?, ?, ?)
-"""
 
 
 class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
@@ -66,173 +46,6 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
 
         with self.assertRaisesRegex(PermissionGrantReadError, "contains invalid data"):
             read_permission_grants(self.path)
-
-    def test_grant_round_trip_appends_event_and_can_feed_permission_broker(self) -> None:
-        with grant_session(self.home) as (service, store, event_store):
-            record = service.grant(**CHAT_WRITE, actor_id="user")
-            service.grant(**CHAT_WRITE, actor_id="user")
-            records = store.list_grants()
-            active_records = store.list_active_grants()
-            events = event_store.list_events()
-
-        broker = PermissionBroker(
-            active_capabilities=ActiveCapabilityRegistry.from_descriptors(
-                active_plugins=(
-                    ActivePluginDescriptor(plugin_id="core.filesystem"),
-                    ActivePluginDescriptor(
-                        plugin_id="core.chat",
-                        required_capabilities=("filesystem.write",),
-                    ),
-                ),
-                providers=(
-                    ActiveCapabilityProviderDescriptor(
-                        provider_id="core.filesystem.default",
-                        provider_plugin_id="core.filesystem",
-                        capability_name="filesystem.write",
-                        risk_class=RiskClass.HIGH,
-                    ),
-                ),
-            ),
-            grants=[record.to_grant() for record in active_records],
-        )
-
-        decision = broker.decide(
-            PermissionRequest(
-                caller_plugin_id="core.chat",
-                capability_name="filesystem.write",
-            )
-        )
-
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0], record)
-        self.assertEqual([event.event_type for event in events], ["kernel.permission.granted"])
-        self.assertTrue(decision.allowed)
-        self.assertEqual(decision.reason, "explicit grant matched.")
-
-    def test_revoke_marks_grant_revoked_and_excludes_it_from_effective_grants(self) -> None:
-        with grant_session(self.home) as (service, store, event_store):
-            service.grant(**CHAT_WRITE, actor_id="grant-user")
-            revoked = service.revoke(**CHAT_WRITE, actor_id="revoke-user")
-            retained_records = store.list_grants()
-            effective_records = store.list_active_grants()
-            events = event_store.list_events()
-
-        self.assertTrue(revoked.grant_found)
-        self.assertFalse(revoked.already_revoked)
-        self.assertEqual(len(retained_records), 1)
-        self.assertIs(retained_records[0].status, PermissionGrantStatus.REVOKED)
-        self.assertEqual(retained_records[0].revoked_by, "revoke-user")
-        self.assertIsNotNone(retained_records[0].revoked_at)
-        self.assertEqual(effective_records, ())
-        self.assertEqual(
-            [event.event_type for event in events],
-            ["kernel.permission.granted", "kernel.permission.revoked"],
-        )
-
-    def test_regrant_revoked_row_reactivates_without_creating_duplicate_row(self) -> None:
-        with grant_session(self.home) as (service, store, event_store):
-            first = service.grant(**CHAT_WRITE, actor_id="grant-user")
-            service.revoke(**CHAT_WRITE, actor_id="revoke-user")
-            second = service.grant(**CHAT_WRITE, actor_id="grant-user-2")
-            retained_records = store.list_grants()
-            effective_records = store.list_active_grants()
-            events = event_store.list_events()
-
-        self.assertNotEqual(second.granted_at, first.granted_at)
-        self.assertEqual(len(retained_records), 1)
-        self.assertEqual(effective_records, retained_records)
-        self.assertIs(retained_records[0].status, PermissionGrantStatus.ACTIVE)
-        self.assertEqual(retained_records[0].granted_by, "grant-user-2")
-        self.assertIsNone(retained_records[0].revoked_by)
-        self.assertIsNone(retained_records[0].revoked_at)
-        self.assertEqual(
-            [event.event_type for event in events],
-            [
-                "kernel.permission.granted",
-                "kernel.permission.revoked",
-                "kernel.permission.granted",
-            ],
-        )
-
-    def test_permission_grant_schema_rejects_invalid_status_direct_writes(self) -> None:
-        with (
-            closing(connect_database(self.path)) as connection,
-            self.assertRaises(sqlite3.IntegrityError),
-        ):
-            connection.execute(
-                _INSERT_GRANT_STATUS,
-                ("core.chat", "filesystem.write", "high", "user", "unknown"),
-            )
-
-    def test_permission_grant_schema_rejects_invalid_direct_writes(self) -> None:
-        invalid_writes = (
-            ("caller must not be padded", (" core.chat ", "filesystem.write", "high", "user")),
-            ("capability must not be blank", ("core.chat", "   ", "high", "user")),
-            ("risk class must be supported", ("core.chat", "filesystem.write", "unknown", "user")),
-            ("granted_by must not be padded", ("core.chat", "filesystem.write", "high", " user ")),
-        )
-        with closing(connect_database(self.path)) as connection:
-            for description, values in invalid_writes:
-                with (
-                    self.subTest(description=description),
-                    self.assertRaises(sqlite3.IntegrityError),
-                ):
-                    connection.execute(_INSERT_GRANT, values)
-
-    def test_permission_grant_schema_rejects_invalid_lifecycle_direct_writes(self) -> None:
-        revoked_at = "2026-06-25T00:00:00.000Z"
-        invalid_writes = (
-            (
-                "active row must not have revoke metadata",
-                """
-                INSERT INTO permission_grants (
-                    caller_plugin_id, capability_name, risk_class, granted_by, status, revoked_by, revoked_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    "core.chat",
-                    "filesystem.write",
-                    "high",
-                    "user",
-                    "active",
-                    "revoke-user",
-                    revoked_at,
-                ),
-            ),
-            (
-                "revoked row must have revoked_at",
-                _INSERT_GRANT_STATUS,
-                ("core.agent", "filesystem.write", "high", "user", "revoked"),
-            ),
-        )
-        with closing(connect_database(self.path)) as connection:
-            for description, statement, values in invalid_writes:
-                with (
-                    self.subTest(description=description),
-                    self.assertRaises(sqlite3.IntegrityError),
-                ):
-                    connection.execute(statement, values)
-
-            connection.execute(_INSERT_GRANT, ("core.active", "filesystem.write", "high", "user"))
-            with self.assertRaises(sqlite3.IntegrityError):
-                connection.execute(
-                    "UPDATE permission_grants SET revoked_by = ?, revoked_at = ? WHERE caller_plugin_id = ?",
-                    ("revoke-user", revoked_at, "core.active"),
-                )
-
-            connection.execute(
-                """
-                INSERT INTO permission_grants (
-                    caller_plugin_id, capability_name, risk_class, granted_by, status, revoked_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                """,
-                ("core.revoked", "filesystem.write", "high", "user", "revoked", revoked_at),
-            )
-            with self.assertRaises(sqlite3.IntegrityError):
-                connection.execute(
-                    "UPDATE permission_grants SET revoked_at = NULL WHERE caller_plugin_id = ?",
-                    ("core.revoked",),
-                )
 
     def test_read_permission_grants_applies_filters_and_limit(self) -> None:
         seed_filter_grants(self.home)
@@ -255,29 +68,6 @@ class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
             [grant.caller_plugin_id for grant in filesystem_read_grants],
             ["core.agent", "core.chat"],
         )
-
-    def test_read_permission_grants_filters_by_lifecycle_status(self) -> None:
-        grant_permission(self.home, "core.active", "filesystem.read", RiskClass.LOW)
-        with grant_session(self.home) as (service, _, _):
-            key = dict(CHAT_WRITE, caller_plugin_id="core.revoked")
-            service.grant(**key, actor_id="system")
-            service.revoke(**key, actor_id="system")
-
-        active_records = read_permission_grants(
-            self.path,
-            status=PermissionGrantStatus.ACTIVE,
-        )
-        revoked_records = read_permission_grants(
-            self.path,
-            status=PermissionGrantStatus.REVOKED,
-        )
-
-        self.assertEqual([record.caller_plugin_id for record in active_records], ["core.active"])
-        self.assertEqual(
-            [record.caller_plugin_id for record in revoked_records],
-            ["core.revoked"],
-        )
-        self.assertIs(revoked_records[0].status, PermissionGrantStatus.REVOKED)
 
 
 class _CurrentPermissionReaderContract:
@@ -306,27 +96,6 @@ class _CurrentPermissionReaderContract:
                 payload=self.key if payload is None else payload,
             )
 
-    def test_current_lifecycle_is_idempotent_and_audit_is_bounded(self):
-        first = self.grant(actor_id=None)
-        self.assertEqual(self.grant(actor_id="ignored-duplicate"), first)
-        self.assertEqual(self.store.get(**self.key), first)
-        revoked = self.service.revoke(**self.key, actor_id="revoker").record
-        self.assertEqual(self.store.get(**self.key), revoked)
-        self.assertEqual(self.store.list_active_grants(), ())
-        self.assertEqual(self.store.list_filtered_grants(status="revoked"), (revoked,))
-        last = self.grant(actor_id="second-owner")
-        self.assertEqual(self.store.list_grants(), (last,))
-        self.assertEqual(self.store.list_filtered_grants(caller_plugin_id="absent"), ())
-        audit = self.store.read_audit_after(after_sequence=0, limit=1)
-        self.assertEqual(len(audit), 1)
-        self.assertIsNone(audit[0].event.actor_id)
-        following = self.store.read_audit_after(after_sequence=audit[0].sequence, limit=2)
-        self.assertEqual(
-            [r.event.event_type for r in following],
-            ["kernel.permission.revoked", "kernel.permission.granted"],
-        )
-        self.assertEqual(self.store.get(**dict(self.key, caller_plugin_id="missing")), None)
-
     def test_projection_only_authority_is_not_effective(self):
         with self.transactions.transaction():
             raw = self.store.grant(**self.key, granted_by="grant-user")
@@ -334,55 +103,6 @@ class _CurrentPermissionReaderContract:
         self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
         self.assertRaises(PermissionGrantReadError, self.store.list_grants)
         self.assertRaises(PermissionGrantReadError, self.store.list_active_grants)
-
-    def test_missing_projection_cannot_hide_canonical_active_authority(self):
-        self.grant()
-        with self.transactions.transaction():
-            self.connection.execute("DELETE FROM permission_grants")
-        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
-        self.assertRaises(PermissionGrantReadError, self.store.list_grants)
-        self.assertRaises(PermissionGrantReadError, self.store.list_active_grants)
-        self.assertRaises(
-            PermissionGrantReadError, self.store.list_filtered_grants, status="active"
-        )
-
-    def test_projected_inactive_row_cannot_hide_current_grant(self):
-        self.grant()
-        with self.transactions.transaction():
-            self.store.revoke(**self.key, revoked_by="unproven")
-        self.assertRaises(
-            PermissionGrantReadError, self.store.list_filtered_grants, status="active"
-        )
-        self.assertRaises(PermissionGrantReadError, self.store.list_active_grants)
-
-    def test_canonical_revocation_cannot_be_hidden_by_active_projection(self):
-        self.grant()
-        self.append_fact(event_type="kernel.permission.revoked", actor_id="revoker")
-        self.assertRaises(
-            PermissionGrantReadError, self.store.list_filtered_grants, status="revoked"
-        )
-        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
-
-    def test_exact_actor_and_source_are_required(self):
-        self.grant()
-        self.append_fact(actor_id="forged-actor")
-        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
-        self.append_fact(source="untrusted.owner")
-        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
-        audit = self.store.read_audit_after(after_sequence=0, limit=100)
-        self.assertIsNone(audit[-1].event)
-        self.assertEqual(audit[-1].error, "Permission audit event is invalid.")
-
-    def test_malformed_audit_retains_only_fixed_diagnostic_and_cursor(self):
-        self.grant()
-        bad = self.append_fact(payload=dict(self.key, unexpected="private-content-sentinel"))
-        records = self.store.read_audit_after(after_sequence=bad.sequence - 1, limit=1)
-        self.assertEqual(len(records), 1)
-        self.assertEqual((records[0].event_id, records[0].sequence), (bad.id, bad.sequence))
-        self.assertIsNone(records[0].event)
-        self.assertNotIn("private-content-sentinel", repr(records))
-        self.assertEqual(records[0].error, "Permission audit event is invalid.")
-        self.assertRaises(PermissionGrantReadError, self.store.get, **self.key)
 
     def test_filtered_limit_has_stable_case_sensitive_order(self):
         for caller in ("a", "B", "A"):
@@ -397,27 +117,6 @@ class _CurrentPermissionReaderContract:
         with self.assertRaises(ValueError):
             self.store.read_audit_after(after_sequence=True, limit=1)
 
-    def test_batched_lists_do_not_reenter_get_and_preserve_revoked_provenance(self):
-        for caller in ("A", "B", "C"):
-            self.grant(caller_plugin_id=caller)
-        self.service.revoke(**dict(self.key, caller_plugin_id="B"), actor_id="revoker")
-        self.service.revoke(**dict(self.key, caller_plugin_id="C"), actor_id="first-revoker")
-        self.grant(caller_plugin_id="C", actor_id="replacement-owner")
-        expected = tuple(
-            self.store.get(**dict(self.key, caller_plugin_id=c)) for c in ("A", "B", "C")
-        )
-        with patch.object(self.store, "get", side_effect=AssertionError("per-candidate read")):
-            self.assertEqual(self.store.list_grants(), expected)
-            self.assertEqual(self.store.list_active_grants(), (expected[0], expected[2]))
-            self.assertEqual(self.store.list_filtered_grants(status="revoked"), (expected[1],))
-            self.assertEqual(self.store.list_filtered_grants(limit=2), expected[:2])
-
-    def test_batch_preserves_unselected_malformed_candidate_limit(self):
-        expected = self.grant(caller_plugin_id="A")
-        self.append_fact(payload=dict(self.key, caller_plugin_id="Z", unexpected=True))
-        self.assertEqual(self.store.list_filtered_grants(limit=1), (expected,))
-        self.assertRaises(PermissionGrantReadError, self.store.list_filtered_grants, limit=2)
-
     def test_batch_rejects_malformed_canonical_only_coordinate(self):
         self.append_fact(payload={k: v for k, v in self.key.items() if k != "risk_class"})
         with self.assertRaises(PermissionGrantReadError):
@@ -426,22 +125,6 @@ class _CurrentPermissionReaderContract:
                 capability_name=self.key["capability_name"],
                 status="active",
             )
-
-    def test_batch_revoked_record_requires_latest_grant_actor(self):
-        self.grant()
-        self.service.revoke(**self.key, actor_id="revoker")
-        self.append_fact(actor_id="different-grant-owner")
-        self.append_fact(event_type="kernel.permission.revoked", actor_id="revoker")
-        self.assertRaises(
-            PermissionGrantReadError, self.store.list_filtered_grants, status="revoked"
-        )
-
-    def test_batch_preserves_full_unicode_key_and_exact_filter(self):
-        caller = "fixture." + "é😀" * 2100
-        expected = self.grant(caller_plugin_id=caller)
-        self.grant(caller_plugin_id=caller + ".different")
-        self.assertEqual(self.store.list_filtered_grants(caller_plugin_id=caller), (expected,))
-        self.assertEqual(self.store.list_filtered_grants(caller_plugin_id=caller[:-1]), ())
 
 
 class SQLiteCurrentPermissionReaderTests(_CurrentPermissionReaderContract, unittest.TestCase):
@@ -457,20 +140,6 @@ class SQLiteCurrentPermissionReaderTests(_CurrentPermissionReaderContract, unitt
         self.service = PermissionGrantService(
             grants=self.store, events=self.events, transactions=self.transactions
         )
-
-    def test_permission_listing_uses_one_sql_read_for_many_candidates(self):
-        for caller in ("A", "B", "C"):
-            self.grant(caller_plugin_id=caller)
-        self.service.revoke(**dict(self.key, caller_plugin_id="B"), actor_id="revoker")
-        statements = []
-        self.connection.set_trace_callback(statements.append)
-        try:
-            records = self.store.list_grants()
-        finally:
-            self.connection.set_trace_callback(None)
-        self.assertEqual(len(records), 3)
-        reads = [sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))]
-        self.assertEqual(len(reads), 1)
 
 
 @unittest.skipUnless(

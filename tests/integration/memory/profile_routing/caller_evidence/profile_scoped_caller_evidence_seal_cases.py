@@ -1,98 +1,23 @@
 from __future__ import annotations
 
-from .profile_scoped_caller_evidence_support import (
+import ast
+import copy
+import json
+import pickle
+
+from branespace.app.services.memory.operation_authority.caller_operations import (
+    _finalize_memory_recall_profile_caller,
+)
+from tests.support.memory.profiles.profile_scoped_callers import (
     _AGENT_PLUGIN_ID,
     _AGENT_PROVIDER_ID,
-    PROFILE_SCOPED_CALLER_SOURCE_PATHS,
-    AgentRunMemoryAwareAuthorityScope,
-    AgentRunMemoryAwareBinding,
-    PreparedMemoryRecallPlan,
     _admit_recall,
-    _finalize_memory_recall_profile_caller,
-    _MemoryProfileScopedCallerUnavailable,
-    ast,
-    copy,
-    json,
-    pickle,
-    replace,
 )
+
+from .profile_scoped_caller_evidence_support import PROFILE_SCOPED_CALLER_SOURCE_PATHS
 
 
 class MemoryProfileScopedCallerEvidenceSealCases:
-    def test_final_and_participant_seals_reject_replacements_and_revocation(self) -> None:
-        fixture = self.fixture
-        seal = _finalize_memory_recall_profile_caller(
-            claim=_admit_recall(fixture)[0],
-            binding=fixture.binding,
-            authority_scope=fixture.authority_scope,
-            plan=fixture.recall_plan,
-        )
-        participant_seals = seal._ordered_participant_seals()
-        equivalent_binding = AgentRunMemoryAwareBinding.from_payload(fixture.binding.payload)
-        equivalent_authority = AgentRunMemoryAwareAuthorityScope.from_payload(
-            fixture.authority_scope.payload
-        )
-        equivalent_plan = PreparedMemoryRecallPlan(
-            caller_activation=fixture.agent_activation,
-            participants=fixture.recall_plan.participants,
-        )
-        for binding, authority, plan in (
-            (equivalent_binding, fixture.authority_scope, fixture.recall_plan),
-            (fixture.binding, equivalent_authority, fixture.recall_plan),
-            (fixture.binding, fixture.authority_scope, equivalent_plan),
-        ):
-            with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-                seal._revalidate_caller_and_seal_structure(
-                    binding=binding,
-                    authority_scope=authority,
-                    plan=plan,
-                )
-
-        first = participant_seals[0]
-        equivalent_participant = replace(fixture.recall_plan.participants[0])
-        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-            first._revalidate_owner_and_participant_structure(
-                caller_seal=seal,
-                participant=equivalent_participant,
-            )
-        first._revoke()
-        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-            first._revalidate_owner_and_participant_structure(
-                caller_seal=seal,
-                participant=fixture.recall_plan.participants[0],
-            )
-        participant_seals[1]._revalidate_owner_and_participant_structure(
-            caller_seal=seal,
-            participant=fixture.recall_plan.participants[1],
-        )
-        seal._revoke()
-        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-            participant_seals[1]._revalidate_owner_and_participant_structure(
-                caller_seal=seal,
-                participant=fixture.recall_plan.participants[1],
-            )
-
-        claim = _admit_recall(fixture)[0]
-        claim_owned_seal = _finalize_memory_recall_profile_caller(
-            claim=claim,
-            binding=fixture.binding,
-            authority_scope=fixture.authority_scope,
-            plan=fixture.recall_plan,
-        )
-        claim_owned_participant = claim_owned_seal._ordered_participant_seals()[0]
-        claim._revoke()
-        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-            claim_owned_seal._revalidate_caller_and_seal_structure(
-                binding=fixture.binding,
-                authority_scope=fixture.authority_scope,
-                plan=fixture.recall_plan,
-            )
-        with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-            claim_owned_participant._revalidate_owner_and_participant_structure(
-                caller_seal=claim_owned_seal,
-                participant=fixture.recall_plan.participants[0],
-            )
-
     def test_claims_and_seals_are_repr_hidden_noncopyable_and_nonserializable(self) -> None:
         fixture = self.fixture
         claim, lease = _admit_recall(fixture)

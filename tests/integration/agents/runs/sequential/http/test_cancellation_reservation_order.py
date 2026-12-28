@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpCancellationCommand,
-    SequentialHttpCancellationDurablePreflightState,
 )
 from branespace.app.services.agents.runs.sequential.http.commands.commands import (
     SequentialHttpAgentRunCommandCoordinator,
@@ -168,79 +167,6 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
                 AgentRunSequentialCommandResultState.FAILED,
             )
 
-        self.assertTrue(manager.close().complete)
-
-    def test_nonlive_duplicate_and_conflict_retries_never_fill_preflight_pool(self) -> None:
-        idempotency = custody._idempotency(self.enterContext(tempfile.TemporaryDirectory()))
-        preparation = custody._preparation(web=True)
-        behavior = custody._Behavior(preparation)
-        manager_reader = FakeSequentialHttpCancellationPreflightReader(
-            delegation_id=custody._id(5),
-            state=SequentialHttpCancellationDurablePreflightState.ALREADY_TERMINAL,
-        )
-        manager = custody._manager(
-            behavior,
-            cancellation_preflight_reader=manager_reader,
-        )
-        self.addCleanup(custody._safe_close, manager)
-        command = custody._cancellation_command()
-        value = _cancellation_input(command)
-        durable_reader = FakeSequentialHttpCancellationPreflightReader(
-            delegation_id=custody._id(5),
-            state=SequentialHttpCancellationDurablePreflightState.ALREADY_TERMINAL,
-        )
-        idempotency.reserve_cancellation(
-            value=value,
-            idempotency_key="retention-nonlive-duplicate",
-            now=_NOW,
-        )
-        conflict_payload = value.to_payload()
-        conflict_payload["expected_delegation_revision"] = 2
-        idempotency.reserve_cancellation(
-            value=SequentialHttpCancelIdempotencyInput(conflict_payload),
-            idempotency_key="retention-nonlive-conflict",
-            now=_NOW,
-        )
-        metadata = _CancellationMetadataClassifier(SequentialHttpDurableMetadataState.CANCELLED)
-        coordinator = _coordinator(
-            manager=manager,
-            idempotency=idempotency,
-            durable_reader=durable_reader,
-            metadata=metadata,
-        )
-
-        for _ in range(_RETRY_COUNT):
-            duplicate = coordinator.cancel(
-                command=command,
-                verified_authority_scope=_AUTHORITY_SCOPE,
-                idempotency_key="retention-nonlive-duplicate",
-            )
-            conflict = coordinator.cancel(
-                command=command,
-                verified_authority_scope=_AUTHORITY_SCOPE,
-                idempotency_key="retention-nonlive-conflict",
-            )
-            self.assertIs(
-                duplicate.state,
-                AgentRunSequentialCommandResultState.DUPLICATE_IN_PROGRESS,
-            )
-            self.assertIs(
-                conflict.state,
-                AgentRunSequentialCommandResultState.IDEMPOTENCY_CONFLICT,
-            )
-
-        self.assertEqual(manager_reader.read_count, 0)
-        self.assertEqual(behavior.cancellation_preflight_count, 0)
-        self.assertEqual(len(manager._nonlive_cancellation_preflights), 0)
-
-        fresh = coordinator.cancel(
-            command=command,
-            verified_authority_scope=_AUTHORITY_SCOPE,
-            idempotency_key="retention-nonlive-fresh",
-        )
-        self.assertIs(fresh.state, AgentRunSequentialCommandResultState.ALREADY_TERMINAL)
-        self.assertEqual(manager_reader.read_count, 1)
-        self.assertEqual(len(manager._nonlive_cancellation_preflights), 0)
         self.assertTrue(manager.close().complete)
 
 

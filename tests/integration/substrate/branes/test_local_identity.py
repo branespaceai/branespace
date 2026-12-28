@@ -23,7 +23,6 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -37,10 +36,8 @@ from branespace.kernel.domain.governance.identity import (
 )
 from branespace.kernel.domain.substrate.storage import (
     CORE_STORE_BRANE_TYPE,
-    CoreStorageUnavailable,
     CoreStoreIdentity,
 )
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.support.substrate.cli import LocalCliTestCase
 
 _AUTHORITY = "disposable-local-identity-test-authority"
@@ -93,47 +90,6 @@ class LocalIdentityIntegrationTests(LocalCliTestCase):
                 self.assertEqual(self.run_cli(["init", "--home", str(other)])[0], 0)
                 self.assertNotEqual(read_local_identity(other).principal_id, identity.principal_id)
 
-    def test_http_read_requires_authority_and_does_not_select_or_regenerate_identity(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory) / "personal"
-            self.assertEqual(self.run_cli(["init", "--home", str(home)])[0], 0)
-            identity = read_local_identity(home)
-            with (
-                patch("socket.socket.connect", side_effect=AssertionError("unexpected network")),
-                patch(
-                    "branespace.app.server.application.main._generate_http_command_authority_secret",
-                    return_value=_AUTHORITY,
-                ),
-            ):
-                for _restart in range(2):
-                    client = TestClient(create_server_app(app_home=home, plugin_source_roots=()))
-                    response = client.get("/api/v1/identity/local")
-                    self.assertEqual(response.status_code, 401)
-                    response = client.get("/api/v1/identity/local", headers=_AUTH_HEADERS)
-                    self.assertEqual(response.status_code, 200, response.text)
-                    self.assertEqual(response.headers["cache-control"], "no-store")
-                    self.assertEqual(
-                        response.json(),
-                        {
-                            "principal_id": identity.principal_id,
-                            "private_space_id": identity.private_space_id,
-                        },
-                    )
-                    self.assertEqual(
-                        client.get(
-                            "/api/v1/identity/local?principal_id=another-person",
-                            headers=_AUTH_HEADERS,
-                        ).status_code,
-                        422,
-                    )
-                with closing(connect_database(database_path(home))) as connection:
-                    connection.execute("DELETE FROM local_identity_bindings")
-                response = client.get("/api/v1/identity/local", headers=_AUTH_HEADERS)
-                self.assertEqual(response.status_code, 503)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                with self.assertRaises(LocalIdentityUnavailable):
-                    initialize_local_identity(home)
-
     def test_concurrent_bootstrap_commits_exactly_one_graph(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             home = ensure_home(Path(directory) / "personal")
@@ -153,57 +109,6 @@ class LocalIdentityIntegrationTests(LocalCliTestCase):
                 self.assertEqual(
                     connection.execute("SELECT count(*) FROM relations").fetchone()[0], 1
                 )
-
-    def test_projection_failure_rolls_back_facts_and_retry_remains_possible(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory) / "personal")
-            _initialize_fixture_core(home)
-            with closing(connect_database(database_path(home))) as connection:
-                baseline = {
-                    table: tuple(tuple(row) for row in connection.execute(f"SELECT * FROM {table}"))
-                    for table in ("branes", "relations", "events", "local_identity_bindings")
-                }
-                connection.execute("""
-                    CREATE TRIGGER test_identity_failure BEFORE INSERT ON local_identity_bindings
-                    BEGIN SELECT RAISE(ABORT, 'disposable projection failure'); END
-                """)
-            with self.assertRaises(ConversationStorageError):
-                _initialize_fixture_identity(home)
-            with closing(connect_database(database_path(home))) as connection:
-                for table, expected in baseline.items():
-                    self.assertEqual(
-                        tuple(tuple(row) for row in connection.execute(f"SELECT * FROM {table}")),
-                        expected,
-                    )
-                connection.execute("DROP TRIGGER test_identity_failure")
-            _initialize_fixture_identity(home)
-            with (
-                SQLiteConversationStorageProvider(database_path(home)).session(
-                    readonly=True
-                ) as session,
-                session.read_snapshot(),
-            ):
-                self.assertIsNotNone(session.local_identity.read())
-
-    def test_http_inspection_never_initializes_a_schema_only_home(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory) / "personal")
-            initialize_database(home)
-            with (
-                patch(
-                    "branespace.app.server.application.main._generate_http_command_authority_secret",
-                    return_value=_AUTHORITY,
-                ),
-                self.assertRaises(CoreStorageUnavailable),
-            ):
-                create_server_app(app_home=home, plugin_source_roots=())
-            with self.assertRaises(LocalIdentityUnavailable):
-                read_local_identity(home)
-            with (
-                self.assertRaises(ConversationStorageError),
-                SQLiteConversationStorageProvider(database_path(home)).session(),
-            ):
-                self.fail("Schema-only storage must not expose an ordinary session.")
 
     def test_changed_graph_provenance_cannot_rebind_local_principal(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

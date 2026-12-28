@@ -3,7 +3,7 @@
 import sqlite3
 import unittest
 from collections import Counter
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as scenario
@@ -56,48 +56,6 @@ class OAuthRefreshBudgetTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
                 yield counts, harness
         finally:
             self._read_counter = None
-
-    def test_budget_counts_preexisting_and_retained_connections_in_each_interval(self):
-        before = self.enterContext(closing(sqlite3.connect(":memory:")))
-        with self.measured() as (first, _):
-            retained = self.enterContext(closing(sqlite3.connect(":memory:")))
-            before.execute("SELECT 1").fetchone()
-            retained.execute("SELECT 2").fetchone()
-        with self.measured() as (second, _):
-            before.execute("SELECT 3").fetchone()
-            retained.execute("SELECT 4").fetchone()
-        self.assertEqual((first["SELECT"], second["SELECT"]), (2, 2))
-
-    def test_complete_refresh_has_constant_read_budget_across_successive_rotations(self):
-        previous, vault = self.initial()
-        reads = []
-        for cycle in range(3):
-            with (
-                self.subTest(cycle=cycle + 1),
-                self.measured() as (counts, harness),
-                self.network(
-                    (
-                        {
-                            "access_token": "disposable.budget.fixture",
-                            "token_type": "Bearer",
-                            "expires_in": 110,
-                        },
-                    )
-                ),
-            ):
-                current = self.refresh(previous, vault)
-                self.assertEqual(current.lifecycle.state, "ready")
-                self.assertEqual(current.binding, previous.binding)
-                self.assertEqual(
-                    current.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1
-                )
-                actual = counts["SELECT"] + counts["WITH"]
-                self.assertLessEqual(actual, 23, dict(counts))
-                self.assertEqual(counts["COMMIT"], 5)
-                self.assertGreater(harness["SELECT"], 0)
-                reads.append(actual)
-                previous = current
-        self.assertEqual(len(set(reads)), 1, reads)
 
     def test_failed_settlement_rolls_back_publication_but_keeps_recoverable_validation(self):
         from branespace.app.services.governance.authorizations.custody.credentials import (

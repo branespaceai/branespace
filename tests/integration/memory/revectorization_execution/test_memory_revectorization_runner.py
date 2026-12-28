@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import unittest
-from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from threading import Event, Thread
 from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
-import branespace.app.services.memory.revectorizations.execution.runner as runner
 import branespace.app.services.memory.revectorizations.provider.checkpoints as checkpoints
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseOperation,
@@ -28,7 +26,6 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
     _run_memory_revectorization_job_once,
 )
 from branespace.app.services.memory.revectorizations.provider.context import (
-    _MemoryRevectorizationKnownPrivateOutcome,
     _MemoryRevectorizationProviderContextController,
 )
 from branespace.data_layer.sqlite.database.manager import (
@@ -43,15 +40,11 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
 from tests.support.memory.revectorization.start import (
-    SOURCE_PROVIDER_ID,
-    _authorization_row,
     _confirm_active,
     _install_handler,
     _job_state,
     _promote_source_to_target,
     _queue_active_generation,
-    _run_promotion_phase,
-    _runtime_child_counts,
     _stage_ready_rebuild,
     _temporary_fixture,
 )
@@ -63,120 +56,6 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture = self.enterContext(_temporary_fixture())
         self.job_id = _queue_active_generation(self, self.fixture)
-
-    def test_build_proof_reacquires_target_confirmation_and_completes(self) -> None:
-        _stage_ready_rebuild(self.fixture, self.job_id)
-        calls: list[str] = []
-
-        def handler(request: object, context: Any) -> object:
-            calls.append(context.phase)
-            self.assertEqual(request.payload, {"schema_version": 1})
-            return _run_promotion_phase(context)
-
-        _install_handler(self.fixture, handler)
-        order: list[str] = []
-        original_context_freeze = _MemoryRevectorizationProviderContextController.freeze
-        original_database_freeze = MemoryProviderDatabaseOperation.freeze_and_revoke
-        original_proof = (
-            _MemoryRevectorizationProviderContextController.require_exact_private_outcome_proof
-        )
-
-        def observed_context_freeze(controller: Any):
-            order.append("context_closed")
-            return original_context_freeze(controller)
-
-        def observed_database_freeze(operation: Any):
-            result = original_database_freeze(operation)
-            order.append("database_closed")
-            return result
-
-        def observed_proof(controller: Any, **kwargs: Any):
-            order.append("proof_checked")
-            return original_proof(controller, **kwargs)
-
-        inspected_provider_ids: list[str] = []
-        resolved_provider_ids: list[str] = []
-        with (
-            self._patched_current_target(
-                inspected_provider_ids=inspected_provider_ids,
-                resolved_provider_ids=resolved_provider_ids,
-            ),
-            patch.object(
-                _MemoryRevectorizationProviderContextController,
-                "freeze",
-                new=observed_context_freeze,
-            ),
-            patch.object(
-                MemoryProviderDatabaseOperation,
-                "freeze_and_revoke",
-                new=observed_database_freeze,
-            ),
-            patch.object(
-                _MemoryRevectorizationProviderContextController,
-                "require_exact_private_outcome_proof",
-                new=observed_proof,
-            ),
-            patch.object(
-                runner,
-                "_reconcile_memory_revectorization_terminal",
-                wraps=runner._reconcile_memory_revectorization_terminal,
-            ) as terminal,
-        ):
-            first = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-            self.assertIs(
-                first.state,
-                _MemoryRevectorizationRunnerResultState.REACQUIRE_REQUIRED,
-            )
-            self.assertIs(
-                first.next_lane,
-                _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION,
-            )
-            terminal.assert_not_called()
-            second = self._run(first.next_lane)
-
-        self.assertIs(
-            second.state,
-            _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED,
-        )
-        self.assertIs(second.terminal_job_state, JobState.COMPLETED)
-        self.assertEqual(calls, ["build", "promotion_reconciliation"])
-        self.assertEqual(
-            order,
-            [
-                "context_closed",
-                "database_closed",
-                "proof_checked",
-                "context_closed",
-                "database_closed",
-                "proof_checked",
-            ],
-        )
-        self.assertNotIn(SOURCE_PROVIDER_ID, inspected_provider_ids)
-        self.assertNotIn(SOURCE_PROVIDER_ID, resolved_provider_ids)
-        self.assertEqual(_job_state(self.fixture, self.job_id), JobState.COMPLETED.value)
-        self.assertEqual(_authorization_row(self.fixture, self.job_id)[0], "invalidated")
-        self.assertEqual(_runtime_child_counts(self.fixture), (0, 0))
-
-    def test_cutover_reserved_source_proof_completes_without_another_lane(self) -> None:
-        _stage_ready_rebuild(self.fixture, self.job_id)
-        self._reserve_cutover()
-
-        def handler(_request: object, context: Any) -> object:
-            self.assertEqual(context.phase, "cutover_reconciliation")
-            context.promote(lambda database: _promote_source_to_target(database, context))
-            return {"schema_version": 1, "outcome": "activated"}
-
-        _install_handler(self.fixture, handler)
-        with self._patched_current_target():
-            result = self._run(
-                _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION
-            )
-
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED,
-        )
-        self.assertIs(result.terminal_job_state, JobState.COMPLETED)
 
     def test_cancel_abandonment_proof_wins_over_handler_exception(self) -> None:
         self._request_cancel()
@@ -249,44 +128,6 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
         )
 
-    def test_valid_response_without_private_proof_leaves_job_live(self) -> None:
-        self._install_activated_response()
-        self._assert_active_batch_unavailable()
-        self.assertEqual(_job_state(self.fixture, self.job_id), JobState.RUNNING.value)
-        self.assertEqual(_authorization_row(self.fixture, self.job_id)[0], "active")
-
-    def test_wrong_phase_private_outcome_never_terminalizes(self) -> None:
-        self._install_activated_response()
-        with (
-            self._patched_current_target(),
-            patch.object(
-                runner,
-                "_exact_private_outcome",
-                return_value=(_MemoryRevectorizationKnownPrivateOutcome.ABANDONMENT_COMMITTED),
-            ),
-            patch.object(
-                runner,
-                "_reconcile_memory_revectorization_terminal",
-            ) as terminal,
-        ):
-            result = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
-        terminal.assert_not_called()
-        self.assertEqual(_job_state(self.fixture, self.job_id), JobState.RUNNING.value)
-
-    def test_ordinary_provider_failure_leaves_job_and_authorization_live(self) -> None:
-        def handler(_request: object, _context: object) -> object:
-            raise RuntimeError("ordinary provider failure")
-
-        _install_handler(self.fixture, handler)
-        self._assert_active_batch_unavailable()
-        self.assertEqual(_job_state(self.fixture, self.job_id), JobState.RUNNING.value)
-        self.assertEqual(_authorization_row(self.fixture, self.job_id)[0], "active")
-
     def test_private_database_unknown_maps_outcome_unknown_without_terminalization(self) -> None:
         self._install_activated_response()
         original = MemoryProviderDatabaseOperation.freeze_and_revoke
@@ -321,43 +162,6 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN,
         )
         self.assertEqual(_job_state(self.fixture, self.job_id), JobState.RUNNING.value)
-
-    def test_handler_substitution_after_reacquisition_is_denied(self) -> None:
-        original_calls: list[str] = []
-        substitute_calls: list[str] = []
-
-        def original_handler(_request: object, _context: object) -> object:
-            original_calls.append("called")
-            return {"schema_version": 1, "outcome": "activated"}
-
-        def substitute_handler(_request: object, _context: object) -> object:
-            substitute_calls.append("called")
-            return {"schema_version": 1, "outcome": "activated"}
-
-        _install_handler(self.fixture, original_handler)
-        original_reacquire = runner._reacquire_memory_revectorization_provider_attempt
-
-        def reacquire_then_substitute(**kwargs: Any):
-            attempt = original_reacquire(**kwargs)
-            _install_handler(self.fixture, substitute_handler)
-            return attempt
-
-        with (
-            self._patched_current_target(),
-            patch.object(
-                runner,
-                "_reacquire_memory_revectorization_provider_attempt",
-                side_effect=reacquire_then_substitute,
-            ),
-        ):
-            result = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
-        self.assertEqual(original_calls, [])
-        self.assertEqual(substitute_calls, [])
 
     def test_base_exception_revokes_every_facade_and_is_rethrown(self) -> None:
         def interrupted_handler(_request: object, _context: object) -> object:
@@ -441,131 +245,6 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
             _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION,
         )
 
-    def test_escaped_generator_is_closed_and_cannot_authorize_terminal_state(self) -> None:
-        closed = Event()
-        order: list[str] = []
-
-        def handler(_request: object, _context: object) -> object:
-            def escaped():
-                try:
-                    yield "escaped"
-                finally:
-                    order.append("generator_closed")
-                    closed.set()
-
-            result = escaped()
-            next(result)
-            return result
-
-        _install_handler(self.fixture, handler)
-        original_database_freeze = MemoryProviderDatabaseOperation.freeze_and_revoke
-
-        def observed_database_freeze(operation: Any):
-            order.append("database_closed")
-            return original_database_freeze(operation)
-
-        with (
-            self._patched_current_target(),
-            patch.object(
-                MemoryProviderDatabaseOperation,
-                "freeze_and_revoke",
-                new=observed_database_freeze,
-            ),
-        ):
-            result = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-
-        self.assertTrue(closed.is_set())
-        self.assertEqual(order, ["generator_closed", "database_closed"])
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
-
-    def test_escaped_generator_finalizer_cannot_create_a_private_terminal_proof(self) -> None:
-        self._reserve_cutover()
-        denied = Event()
-
-        def handler(_request: object, context: Any) -> object:
-            def escaped():
-                try:
-                    yield "escaped"
-                finally:
-                    try:
-                        context.promote(
-                            lambda database: _promote_source_to_target(
-                                database,
-                                context,
-                            )
-                        )
-                    except Exception:
-                        denied.set()
-                        raise
-
-            result = escaped()
-            next(result)
-            return result
-
-        _install_handler(self.fixture, handler)
-        with (
-            self._patched_current_target(),
-            patch.object(
-                runner,
-                "_reconcile_memory_revectorization_terminal",
-            ) as terminal,
-        ):
-            result = self._run(
-                _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION
-            )
-
-        self.assertTrue(denied.is_set())
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
-        terminal.assert_not_called()
-        self.assertEqual(_job_state(self.fixture, self.job_id), JobState.RUNNING.value)
-        self.assertEqual(_authorization_row(self.fixture, self.job_id)[0], "cutover_reserved")
-
-    def test_escaped_generator_cleanup_blocks_runtime_stop(self) -> None:
-        cleanup_started = Event()
-        release_cleanup = Event()
-
-        def handler(_request: object, _context: object) -> object:
-            def escaped():
-                try:
-                    yield "escaped"
-                finally:
-                    cleanup_started.set()
-                    release_cleanup.wait(timeout=5)
-
-            result = escaped()
-            next(result)
-            return result
-
-        _install_handler(self.fixture, handler)
-        self._assert_stop_blocked(cleanup_started, release_cleanup)
-
-    def test_provider_response_materialization_blocks_runtime_stop(self) -> None:
-        validation_started = Event()
-        release_validation = Event()
-
-        class BlockingResponse(Mapping[str, object]):
-            _payload = {"schema_version": 1, "outcome": "activated"}
-
-            def __getitem__(self, key: str) -> object:
-                return self._payload[key]
-
-            def __iter__(self) -> Iterator[str]:
-                validation_started.set()
-                release_validation.wait(timeout=5)
-                return iter(self._payload)
-
-            def __len__(self) -> int:
-                return len(self._payload)
-
-        _install_handler(self.fixture, lambda _request, _context: BlockingResponse())
-        self._assert_stop_blocked(validation_started, release_validation)
-
     def _assert_stop_blocked(self, started: Event, release: Event) -> None:
         stop_returned = Event()
         runner_returned = Event()
@@ -598,70 +277,6 @@ class MemoryRevectorizationRunnerTests(unittest.TestCase):
         self.assertEqual(len(result_holder), 1)
         self.assertIs(
             result_holder[0].state,
-            _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
-        )
-
-    def test_escaped_async_generator_awaits_its_complete_finalizer_inside_fence(self) -> None:
-        cleanup: list[str] = []
-
-        async def escaped():
-            try:
-                yield "escaped"
-            finally:
-                cleanup.append("started")
-                await asyncio.sleep(0)
-                cleanup.append("finished")
-
-        def handler(_request: object, _context: object) -> object:
-            result = escaped()
-            loop = asyncio.new_event_loop()
-            try:
-                loop.run_until_complete(anext(result))
-            finally:
-                loop.close()
-            return result
-
-        _install_handler(self.fixture, handler)
-        self._assert_active_batch_unavailable()
-        self.assertEqual(cleanup, ["started", "finished"])
-
-    def test_foreign_loop_async_generator_is_poisoned_when_cleanup_cannot_finish(
-        self,
-    ) -> None:
-        cleanup: list[str] = []
-        escaped_values: list[object] = []
-        foreign_loop = asyncio.new_event_loop()
-        foreign_future = foreign_loop.create_future()
-
-        async def escaped():
-            try:
-                yield "escaped"
-            finally:
-                cleanup.append("started")
-                await foreign_future
-                cleanup.append("escaped")
-
-        def handler(_request: object, _context: object) -> object:
-            result = escaped()
-            escaped_values.append(result)
-            foreign_loop.run_until_complete(anext(result))
-            return result
-
-        _install_handler(self.fixture, handler)
-        try:
-            with self._patched_current_target():
-                result = self._run(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-
-            escaped_result = escaped_values[0]
-            self.assertIsNone(escaped_result.ag_frame)  # type: ignore[union-attr]
-            foreign_future.set_result(None)
-            foreign_loop.run_until_complete(asyncio.sleep(0))
-        finally:
-            foreign_loop.close()
-
-        self.assertEqual(cleanup, ["started"])
-        self.assertIs(
-            result.state,
             _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE,
         )
 

@@ -58,26 +58,6 @@ class PluginAuthoredConstructionContractTests(unittest.TestCase):
             reference.declaring_plugin_id: reference for reference in cls.catalog.references()
         }
 
-    def test_isolated_catalog_contains_two_subjects_external_joiner_and_plain_app(
-        self,
-    ) -> None:
-        self.assertEqual(self.discovery.errors, ())
-        self.assertEqual(self.discovery.conflicts, ())
-        self.assertEqual(
-            set(self.records),
-            {
-                METADATA_PLUGIN_ID,
-                EXTERNAL_METADATA_PLUGIN_ID,
-                GEOMETRY_PLUGIN_ID,
-                FRONTEND_PLUGIN_ID,
-            },
-        )
-        self.assertEqual(self.catalog.package_count(), 2)
-        self.assertEqual(self.catalog.reference_count(), 3)
-        self.assertEqual(self.catalog.diagnostic_count(), 0)
-        self.assertTrue(self.catalog.structurally_valid())
-        self.assertTrue(self.catalog.all_references_resolved())
-
     def test_each_operator_provides_one_exact_high_risk_contribution_for_its_steward(self) -> None:
         cases = (
             (

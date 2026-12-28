@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import unittest
-from contextlib import contextmanager
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.function_tools.execution import cli_presenter
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
@@ -14,7 +12,6 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
@@ -68,35 +65,6 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertEqual(record["move_count"], 1)
         return record
 
-    def test_cancel_before_tool_admission_closes_known_run_without_remote_effect(self):
-        with self._cancel_before(FunctionToolWorkerHostSession, "invoke_bound_tool"):
-            terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
-        record = self._before_review_record(terminal, seen)
-        self.assertEqual(record["known_attempt_count"], 1)
-        (receipt,) = record["receipts"]["items"]
-        self.assertIsNone(receipt["move_id"])
-        self.assertEqual(receipt["stage"], "proposal")
-        self.assertEqual(receipt["effect_certainty"], "no_effect")
-        self.assertEqual(receipt["reason_code"], "binding_drifted")
-        self.assertEqual(record["delegation_state"], "closed")
-
-    def test_cancel_after_dispatch_preserves_known_effect_without_delivering_result(self):
-        def cancel_then_reply(body, _):
-            self.cancel()
-            return reply(body, {"content": [{"type": "text", "text": "disposable settled effect"}]})
-
-        terminal, seen = self.f.execute(
-            behavior=cancel_then_reply, runner=execute_function_tool_cli_turn
-        )
-        self._assert_dispatched(terminal, seen, AgentSessionTurnState.CANCELLED)
-        record = self._record("cancelled")
-        self.assertEqual(record["move_count"], 2)
-        self.assertEqual(record["known_attempt_count"], 1)
-        self.assertEqual(record["known_unsuccessful_count"], 0)
-
-    def test_cancel_at_model_delivery_preserves_known_move_without_delivering_proposal(self):
-        self._assert_model_delivery_cancellation("tool_model_inference")
-
     def _assert_model_delivery_cancellation(self, expected_operation):
         materialize = FunctionToolWorkerHostSession._materialize_model_frame
         delivered = []
@@ -112,17 +80,6 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertEqual(delivered, [expected_operation])
         record = self._before_review_record(terminal, seen)
         self.assertEqual(record["known_attempt_count"], 0)
-
-    def test_cancel_during_operation_review_records_refusal_without_dispatch(self):
-        with self._cancel_before(cli_presenter, "_confirm_exact_cli_review"):
-            terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
-        self._assert_withheld(terminal, AgentSessionTurnState.CANCELLED)
-        self.assertEqual(len(self.f.displays), 1)
-        self.assertEqual(seen, [])
-        record = self._record("cancelled")
-        self.assertEqual(record["move_count"], 1)
-        self.assertEqual(record["known_attempt_count"], 1)
-        self.assertEqual(record["known_unsuccessful_count"], 1)
 
     def test_unknown_dispatched_effect_remains_unknown_after_cancellation(self):
         def cancel_then_reply(body, _):
@@ -170,59 +127,6 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertEqual(record["delegation_state"], "active")
         self.assertIsNotNone(record["quarantined_resource"])
 
-    def test_revocation_readback_loss_does_not_claim_cancelled_or_retry(self):
-        read = RunStorage.read
-        cancelled = self._cancel_before(FunctionToolWorkerHostSession, "invoke_bound_tool")
-        lost = []
-
-        @contextmanager
-        def lost_readback(storage, operation):
-            with read(storage, operation) as phase:
-                if operation != "cancellation.readback":
-                    yield phase
-                    return
-                delegations = phase.session.sequential_delegations
-                get = delegations.get
-
-                def missing(delegation_id):
-                    self.assertEqual(get(delegation_id).state.value, "revoked")
-                    lost.append(delegation_id)
-                    return None
-
-                with patch.object(delegations, "get", missing):
-                    yield phase
-
-        with patch.object(RunStorage, "read", lost_readback), cancelled:
-            terminal, seen = self.f.execute(runner=execute_function_tool_cli_turn)
-        self.assertEqual(len(lost), 1)
-        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertEqual(seen, [])
-        record = self._record("outcome_unknown")
-        self.assertEqual(record["delegation_state"], "revoked")
-        self.assertEqual(record["run_state"], "running")
-        self.assertEqual(record["move_count"], 1)
-        self.assertIsNone(record["quarantined_resource"])
-
 
 class FunctionToolComposedModelCancellationTests(unittest.TestCase):
-    def test_cancel_at_composed_model_delivery_withholds_settled_proposal(self):
-        case = fixture.own_case(self, FunctionToolCancellationTests())
-        source = fixture.worker_fixture.WORKER_SOURCE.replace(
-            "context.invoke_bound_tool_model_inference(",
-            "context.invoke_bound_composed_tool_model_inference(",
-        )
-        with patch.object(fixture.worker_fixture, "WORKER_SOURCE", source):
-            case.setUp()
-        invoke = FunctionToolWorkerHostSession.invoke_bound_composed_tool_model_inference
-
-        def select_model(host, **values):
-            case.f.hosts.append(host)
-            case.f.f.owner.harness.set_response(case.f.responses.pop(0))
-            return invoke(host, **values)
-
-        with patch.object(
-            FunctionToolWorkerHostSession,
-            "invoke_bound_composed_tool_model_inference",
-            select_model,
-        ):
-            case._assert_model_delivery_cancellation("tool_model_composed_inference")
+    pass

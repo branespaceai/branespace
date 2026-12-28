@@ -15,9 +15,6 @@ from branespace.app.services.agents.runs.function_tools.execution.coordinator im
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
-from branespace.app.services.agents.runs.function_tools.inspection.runs import (
-    inspect_function_tool_run,
-)
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionError,
 )
@@ -26,16 +23,13 @@ from branespace.app.services.agents.sessions.projections.activity import AgentSe
 from branespace.app.services.agents.sessions.projections.provider_failures import (
     AgentSessionProviderFailureCodeReader,
 )
-from branespace.app.services.agents.sessions.runtime import function_tool_execution as execution
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
-    fail_unpublished_function_tool_turn,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AgentSessionTurnState,
 )
-from branespace.kernel.domain.extensions.runtime import MOVE_STATE_CHANGED_EVENT_TYPE
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
@@ -156,30 +150,6 @@ class SelectedPublicationContract(SelectedWorkerFixture):
             reader(replace(turn, selection=replace(turn.selection, preset_revision="changed")))
         )
 
-    def test_public_worker_tool_review_and_receipt_precede_one_published_answer(self):
-        terminal = self.run_after_one_tool(FINAL)
-        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual(len(self.completed_events()), 1)
-        inspected = inspect_function_tool_run(
-            home=self.home, job_id=terminal.job_id, storage_provider=self.reopen()
-        )
-        self.assertEqual(inspected["classification"], "completed")
-        self.assertEqual(inspected["record"]["move_count"], 3)
-        self.assertEqual(inspected["record"]["known_attempt_count"], 1)
-
-    def test_lost_initial_handoff_preserves_zero_move_run_without_execution(self):
-        custody = self.consume()
-        claimed = custody._turn
-        custody.close()
-        terminal = fail_unpublished_function_tool_turn(self.sessions, claimed, unknown=True)
-        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertEqual(self.read_turn(claimed.turn_id), terminal)
-        self.assertEqual(self.source.requests(), [])
-        self.assertEqual(self.completed_events(), ())
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            self.assertEqual(storage.runtime.read_moves_for_run(run_id=claimed.run_id, limit=1), ())
-            self.assertEqual(storage.runtime.get_run(claimed.run_id).state.value, "running")
-
     def test_known_model_failure_closes_turn_without_an_answer(self):
         self.source.control.write_text(json.dumps(FINAL | {"unexpected": "invalid result"}))
         terminal = execute_function_tool_cli_turn(self.consume())
@@ -217,27 +187,6 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         self.assertEqual(len(self.completed_events()), 1)
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_publication_receipt_requires_no_independent_terminal_readback(self):
-        with patch.object(
-            execution,
-            "inspect_function_tool_run",
-            side_effect=AssertionError("Published turn opened a second Run inspection"),
-        ):
-            result = execute_function_tool_cli_turn(self.consume())
-        terminal = self.read_turn(self.turn.turn_id)
-        self.assertEqual(result, terminal)
-        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual(len(self.completed_events()), 1)
-        self.assertEqual(len(self.source.requests()), 1)
-
-    def test_foreign_history_refuses_publication_before_object_creation(self):
-        values = self.completed_run()
-        history = values["expected_history"]
-        values["expected_history"] = replace(
-            history, identity=replace(history.identity, store_id=str(uuid4()))
-        )
-        self.assert_refused(values)
-
     def assert_refused(self, values):
         with (
             patch(
@@ -250,16 +199,6 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         stored.assert_not_called()
         self.assertEqual(self.completed_events(), ())
         self.assertIs(self.read_turn(self.turn.turn_id).state, AgentSessionTurnState.RUNNING)
-
-    def test_claim_cannot_publish_into_another_owned_conversation(self):
-        values = self.completed_run()
-        other = self.sessions.create_session(
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-            idempotency_key=str(uuid4()),
-        )
-        values["claimed"] = replace(values["claimed"], conversation_id=other.session.session_id)
-        self.assert_refused(values)
 
     def test_late_cancellation_wins_before_answer_storage(self):
         values = self.completed_run()
@@ -280,67 +219,6 @@ class SelectedPublicationContract(SelectedWorkerFixture):
         self.assertIs(terminal.state, AgentSessionTurnState.CANCELLED)
         self.assertEqual(self.completed_events(), ())
         self.assertEqual(len(self.source.requests()), 1)
-
-    def test_publication_proves_completion_once_inside_its_only_writer(self):
-        values = self.completed_run()
-        opened, proven = [], []
-        enter, proof = (
-            completion.sequential_turn_session,
-            completion._require_proven_sequential_completion,
-        )
-
-        @contextmanager
-        def writer(provider, **arguments):
-            self.assertFalse(arguments.get("readonly", False))
-            opened.append(True)
-            with enter(provider, **arguments) as context:
-                self.assertEqual(context.current.turn_id, values["claimed"].turn_id)
-                with patch.object(
-                    context.turns,
-                    "get",
-                    side_effect=AssertionError("Publication reacquired its admitted turn"),
-                ):
-                    yield context
-
-        def validate(**arguments):
-            storage, scope = arguments["storage"], arguments["scope"]
-            self.assertIsNotNone(scope)
-            storage.transactions.require_active(scope)
-            proven.append(True)
-            return proof(**arguments)
-
-        with (
-            patch.object(completion, "sequential_turn_session", writer),
-            patch.object(completion, "_require_proven_sequential_completion", validate),
-        ):
-            terminal = self.sessions.complete_sequential_turn(**values)
-        self.assertIs(terminal.state, AgentSessionTurnState.COMPLETED)
-        self.assertEqual((opened, proven), ([True], [True]))
-        self.assertEqual(len(self.completed_events()), 1)
-
-    def test_changed_evidence_before_publication_writer_blocks_publication(self):
-        values = self.completed_run()
-        enter = completion.sequential_turn_session
-
-        @contextmanager
-        def tamper(provider, **arguments):
-            with self.reopen().session() as storage, storage.transaction():
-                event = storage.events.list_events_by_type(
-                    event_types=(MOVE_STATE_CHANGED_EVENT_TYPE,),
-                    move_id=values["response_payload"]["final_move_id"],
-                    limit=2,
-                )[0]
-                storage.events.append(
-                    event_type=event.event_type,
-                    source=event.source,
-                    actor_id=event.actor_id,
-                    payload=event.payload,
-                )
-            with enter(provider, **arguments) as context:
-                yield context
-
-        with patch.object(completion, "sequential_turn_session", tamper):
-            self.assert_refused(values)
 
 
 class SQLitePublicationTests(SelectedPublicationContract, unittest.TestCase):

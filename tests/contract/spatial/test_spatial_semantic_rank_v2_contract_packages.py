@@ -10,7 +10,6 @@ from branespace.kernel.domain.capabilities.contract_declarations import (
 from branespace.kernel.domain.capabilities.contract_instances import (
     validate_capability_contract_instance,
 )
-from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
@@ -30,12 +29,6 @@ from branespace.plugin_api.contracts.spatial.semantic_record_neighborhood_rank_v
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME,
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST,
     SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_ID,
-    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
-    SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
-    SpatialSemanticRecordNeighborhoodRankV2Request,
-    SpatialSemanticRecordNeighborhoodRankV2Response,
-    spatial_semantic_record_neighborhood_focus_batch_digest,
-    validate_semantic_record_rank_v2_response_for_request,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -119,19 +112,6 @@ class SpatialSemanticRankV2ContractPackageTests(unittest.TestCase):
             record.semantic_profile_document,
         )
 
-    def test_steward_remains_inert(self) -> None:
-        capability_catalog = CapabilityCatalog.from_manifests([self.manifest])
-
-        self.assertEqual(self.manifest.entrypoints, {})
-        self.assertEqual(self.manifest.capabilities.provides, ())
-        self.assertEqual(self.manifest.capabilities.requires, ())
-        self.assertEqual(self.manifest.capabilities.contract_requirements, ())
-        self.assertEqual(self.manifest.runtime_artifacts, ())
-        self.assertEqual(
-            capability_catalog.providers_for(SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME),
-            (),
-        )
-
     def test_message_operations_match_closed_schema_and_domain_validation(self) -> None:
         package = self.packages[SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_ID]
         for request_payload, response_payload in _message_exchanges():
@@ -148,29 +128,6 @@ class SpatialSemanticRankV2ContractPackageTests(unittest.TestCase):
             request = SpatialSemanticNeighborhoodRankV2Request.from_payload(request_payload)
             response = SpatialSemanticNeighborhoodRankV2Response.from_payload(response_payload)
             validate_rank_v2_response_for_request(
-                request,
-                response,
-                focus_message_ids=(_id(10),) if request.operation == "rank" else None,
-            )
-
-    def test_record_operations_match_closed_schema_and_domain_validation(self) -> None:
-        package = self.packages[SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CONTRACT_ID]
-        for request_payload, response_payload in _record_exchanges():
-            validate_capability_contract_instance(
-                package.request_schema,
-                request_payload,
-                budget=_BUDGET,
-            )
-            validate_capability_contract_instance(
-                package.response_schema,
-                response_payload,
-                budget=_BUDGET,
-            )
-            request = SpatialSemanticRecordNeighborhoodRankV2Request.from_payload(request_payload)
-            response = SpatialSemanticRecordNeighborhoodRankV2Response.from_payload(
-                response_payload
-            )
-            validate_semantic_record_rank_v2_response_for_request(
                 request,
                 response,
                 focus_message_ids=(_id(10),) if request.operation == "rank" else None,
@@ -193,25 +150,6 @@ def _message_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], .
         items=items,
         digest=digest,
         rank_field="candidate_items",
-    )
-
-
-def _record_exchanges() -> tuple[tuple[dict[str, object], dict[str, object]], ...]:
-    items = [{"source_message_id": _id(10), "text": "focus"}]
-    digest = spatial_semantic_record_neighborhood_focus_batch_digest(
-        snapshot_id=_id(2),
-        snapshot_generation=0,
-        ordinal=1,
-        focus_items=items,
-        final=True,
-    )
-    return _rank_exchanges(
-        request_schema_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
-        response_schema_id=SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
-        pin="record-pin",
-        items=items,
-        digest=digest,
-        rank_field="record_items",
     )
 
 

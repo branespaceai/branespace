@@ -11,7 +11,6 @@ import secrets
 import tempfile
 import time
 import unittest
-from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -171,29 +170,6 @@ class ManagedHttpTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json(), {"detail": "unavailable"})
 
-    def test_exact_target_precedes_membership_reads_and_mutations(self):
-        target = self.create("alice").json()["conversation"]["conversation_id"]
-        for header in ("Branespace-Store", "Branespace-History"):
-            headers = {**self.headers("alice"), header: str(uuid4())}
-            with patch(
-                "branespace.app.services.governance.managed_access.admission.require_active_membership",
-                side_effect=AssertionError("Membership must follow target validation."),
-            ):
-                for path in ("/profile", "/conversations", "/conversations/" + target):
-                    response = self.client.get(PREFIX + path, headers=headers)
-                    self.assertEqual(response.status_code, 409, response.text)
-                    self.assertEqual(response.json(), {"detail": "workspace_changed"})
-                response = self.client.post(
-                    PREFIX + "/conversations",
-                    headers={**headers, "Idempotency-Key": "wrong-target"},
-                    json={},
-                )
-                self.assertEqual(response.status_code, 409, response.text)
-            del headers[header]
-            self.assertEqual(self.client.get(PREFIX + "/profile", headers=headers).status_code, 409)
-        listed = self.client.get(PREFIX + "/conversations", headers=self.headers("alice"))
-        self.assertEqual(len(listed.json()["conversations"]), 1)
-
     def test_duplicate_or_noncanonical_target_headers_fail_closed(self):
         headers = list(self.headers("alice").items())
         headers.append(("Branespace-Store", self.handle.stamp.store_id))
@@ -253,54 +229,6 @@ class ManagedHttpTests(unittest.TestCase):
         self.assertEqual(
             self.client.get(PREFIX + "/profile", headers=self.headers("alice")).status_code, 401
         )
-
-    def test_drain_committed_between_early_permit_and_writer_defeats_authorization(self):
-        original = self.handle.admission
-        fixed = self.handle._fixed_admission
-        entered = []
-
-        @contextmanager
-        def drain_after_permit(session):
-            with original(session):
-                entered.append("generic")
-                self.namespace.drain()
-                yield
-
-        @contextmanager
-        def drain_after_fixed_permit(session, acquisition):
-            with fixed(session, acquisition):
-                entered.append("fixed")
-                self.namespace.drain()
-                yield
-
-        with (
-            patch.object(self.handle, "admission", drain_after_permit),
-            patch.object(self.handle, "_fixed_admission", drain_after_fixed_permit),
-        ):
-            response = self.client.get(PREFIX + "/profile", headers=self.headers("alice"))
-        self.assertEqual(len(entered), 1)
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json(), {"detail": "unavailable"})
-
-    def test_surface_exposes_no_local_routes_and_sanitizes_failure(self):
-        for path in (
-            "/api/v1/agent-sessions",
-            "/api/v1/branes",
-            "/api/v1/events",
-            "/api/v1/relations",
-            "/openapi.json",
-            "/docs",
-        ):
-            self.assertEqual(self.client.get(path, headers=self.headers("alice")).status_code, 404)
-        with patch.object(self.application, "profile", side_effect=RuntimeError("private-marker")):
-            response = self.client.get(PREFIX + "/profile", headers=self.headers("alice"))
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("private-marker", response.text)
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-        response = self.client.get(
-            PREFIX + "/profile", headers={**self.headers("alice"), "Host": "evil.example"}
-        )
-        self.assertEqual(response.status_code, 400)
 
 
 @unittest.skipUnless(

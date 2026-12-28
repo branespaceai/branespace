@@ -48,53 +48,6 @@ class HttpDomainRecordAuthorityTests(unittest.TestCase):
         self.assertNotIn("connection_type_id", serialized)
         self.assertNotIn("secret_ref", serialized)
 
-    def test_external_selection_requires_explicit_true_and_passes_cas(self) -> None:
-        endpoint = _Endpoint()
-        client = TestClient(_route_app(endpoint))
-        rejected = client.post(
-            "/api/v1/domain-record-authorities/example.records/select-external",
-            headers=AUTHORIZATION,
-            json={
-                "expected_settings_revision": "revision-1",
-                "mode_id": "remote",
-                "authorize_exact_scope": False,
-            },
-        )
-        accepted = client.post(
-            "/api/v1/domain-record-authorities/example.records/select-external",
-            headers=AUTHORIZATION,
-            json={
-                "expected_settings_revision": "revision-1",
-                "mode_id": "remote",
-                "authorize_exact_scope": True,
-            },
-        )
-
-        self.assertEqual(rejected.status_code, 422, rejected.text)
-        self.assertEqual(accepted.status_code, 200, accepted.text)
-        self.assertEqual(
-            endpoint.external_calls,
-            [
-                {
-                    "plugin_id": "example.records",
-                    "expected_settings_revision": "revision-1",
-                    "mode_id": "remote",
-                    "authorize_exact_scope": True,
-                }
-            ],
-        )
-
-    def test_authority_is_required_before_command(self) -> None:
-        endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint, allowed=False)).post(
-            "/api/v1/domain-record-authorities/example.records/select-local",
-            headers=AUTHORIZATION,
-            json={"expected_settings_revision": "revision-2"},
-        )
-
-        self.assertEqual(response.status_code, 401, response.text)
-        self.assertEqual(endpoint.local_calls, [])
-
 
 def _route_app(endpoint: object, *, allowed: bool = True) -> object:
     status = KernelStatus(

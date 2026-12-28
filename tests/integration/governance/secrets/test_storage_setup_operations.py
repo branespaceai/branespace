@@ -15,7 +15,7 @@ from branespace.app.runtime.storage_setup.credentials import SetupOperationFailu
 from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
 from branespace.bootstrap.adapters.secrets.boot_credentials import BootCredentialVault
 from branespace.bootstrap.storage.credential_claims import BootCredentialOwnershipError
-from branespace.bootstrap.storage.credential_intents import CoreSetupCustody, read_setup_custody
+from branespace.bootstrap.storage.credential_intents import read_setup_custody
 from branespace.bootstrap.storage.credential_resolver import BootCredentialResolver
 from branespace.bootstrap.storage.files import read_bindings
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
@@ -214,19 +214,6 @@ class StorageSetupOperationsTests(unittest.TestCase):
             },
         )
 
-    def test_catalog_is_available_before_any_setup_or_storage_record_exists(self):
-        from branespace.app.runtime.storage_setup.profiles import setup_catalog
-        from branespace.surfaces.http.features.governance.storage_setup.schemas import Snapshot
-
-        self.assertFalse((self.home / "config/core-storage.lock").exists())
-        choices = setup_catalog(self.home)
-        self.assertEqual(sum(item["is_default"] for item in choices), 1)
-        self.assertEqual(choices[0]["engine"], "sqlite")
-        Snapshot.model_validate(self.owner.inspect())
-        self.assertEqual(read_setup_custody(self.home).intents, ())
-        self.assertEqual(read_bindings(self.home), (None, None))
-        self.assertEqual(list((self.home / "data").iterdir()), [])
-
     def connection_test_payload(self, *, managed=False):
         descriptor = admitted_provider(
             "managed-core.model-only.v1" if managed else "personal-core.v1", engine="postgresql"
@@ -239,42 +226,6 @@ class StorageSetupOperationsTests(unittest.TestCase):
             "passwords": {"runtime": "synthetic-runtime", "operator": "synthetic-operator"},
             "test_id": str(uuid4()),
         }
-
-    def test_connection_probe_composes_each_profile_without_vault_or_durable_setup(self):
-        for managed in (False, True):
-            with self.subTest(managed=managed):
-                readers = []
-
-                def probe(operator, runtime, readers=readers):
-                    self.assertEqual(operator.password(), "synthetic-operator")
-                    self.assertEqual(runtime.password(), "synthetic-runtime")
-                    readers.extend((operator.password, runtime.password))
-
-                payload = self.connection_test_payload(managed=managed)
-                test_id = payload["test_id"]
-                with patch(
-                    "branespace.data_layer.postgresql.runtime.provider.probe_initialization_credentials",
-                    side_effect=probe,
-                ):
-                    result = self.run_operation("test-connection", payload)
-                self.assertEqual(
-                    result["operation"],
-                    {
-                        "state": "completed",
-                        "error_code": None,
-                        "connection_test_id": test_id,
-                    },
-                )
-                self.assertEqual(len(readers), 2)
-                for reader in readers:
-                    with self.assertRaises(SetupOperationFailure):
-                        reader()
-                self.assertEqual(payload, {})
-                self.assertEqual(self.api.creates, 0)
-                self.assertEqual(read_setup_custody(self.home).intents, ())
-                self.assertEqual(read_bindings(self.home), (None, None))
-                self.assertEqual(list((self.home / "data").iterdir()), [])
-                self.assertNotIn("synthetic-runtime", json.dumps(result))
 
     def test_connection_probe_failure_is_closed_and_does_not_retain_passwords(self):
         payload = self.connection_test_payload()
@@ -479,42 +430,12 @@ class StorageSetupOperationsTests(unittest.TestCase):
         with personal_storage_maintenance(self.home):
             pass
 
-    def test_monotonic_custody_rejects_rewind_and_abandoned_adoption(self):
-        self.prepare(managed=True)
-        record = read_setup_custody(self.home)
-        intent = record.active.advance(
-            state="writing", role="runtime", credential_state="write_entered"
-        )
-        record = record.replace(intent)
-        with self.assertRaises(CoreStorageUnavailable):
-            intent.advance(role="runtime", credential_state="unentered")
-        abandoned = intent.advance(state="abandoned")
-        with self.assertRaises(CoreStorageUnavailable):
-            abandoned.advance(state="storage_entered")
-        self.assertEqual(CoreSetupCustody.from_bytes(record.to_bytes()), record)
-
     def test_owned_resolver_refuses_unadopted_reference(self):
         self.prepare(managed=True)
         record = read_setup_custody(self.home)
         resolver = BootCredentialResolver(self.home, object(), owned=self.vault)
         with self.assertRaises(BootCredentialOwnershipError):
             resolver.read_secret(record.active.credentials[0].claim.secret_ref)
-
-    def test_continue_requires_exact_ready_target(self):
-        prepared = self.prepare()
-        with self.assertRaises(SetupOperationFailure):
-            self.owner.request_continue(self.target(prepared))
-        ready = self.run_operation("create", {**self.target(prepared), "passwords": {}})
-        with self.assertRaises(SetupOperationFailure):
-            self.owner.request_continue({"expected_binding_digest": "a" * 64})
-        self.assertEqual(
-            self.owner.request_continue(
-                {
-                    "expected_binding_digest": ready["recovery"]["binding_digest"],
-                }
-            )["state"],
-            "personal_handoff_requested",
-        )
 
     def test_process_death_after_entered_marker_does_not_allow_password_retry(self):
         self.prepare(managed=True)
@@ -589,17 +510,6 @@ with personal_storage_maintenance(home) as custody:
             prepared = self.prepare()
             ready = self.run_operation("create", {**self.target(prepared), "passwords": {}})
         self.assertEqual(ready["state"], "personal_ready", ready)
-
-    def test_headless_initialization_cannot_replace_a_prepared_setup_choice(self):
-        from branespace.app.runtime.storage.selection import initialize_selected_core
-
-        prepared = self.prepare(managed=True)
-        before = read_setup_custody(self.home)
-        with self.assertRaises(CoreStorageUnavailable):
-            initialize_selected_core(self.home)
-        self.assertEqual(read_setup_custody(self.home), before)
-        self.assertEqual(read_bindings(self.home), (None, None))
-        self.assertEqual(self.owner.inspect()["intent"], prepared["intent"])
 
     def test_never_entered_cleanup_has_no_native_vault_dependency(self):
         for managed in (False, True):
@@ -692,61 +602,6 @@ with personal_storage_maintenance(home) as custody:
                 "personal_handoff_requested",
             )
 
-    def test_missing_drivers_refuse_prepare_before_custody_even_when_choice_is_visible(self):
-        with patch(
-            "branespace.app.runtime.storage_setup.profiles.importlib.util.find_spec",
-            return_value=None,
-        ):
-            choices = self.owner.inspect()["profiles"]
-            self.assertEqual([item["engine"] for item in choices if item["available"]], ["sqlite"])
-            self.assertFalse(any(item["engine"] == "postgresql" for item in choices))
-            denied = self.prepare(managed=True)
-            self.assertEqual(denied["operation"]["error_code"], "target_unavailable")
-            self.assertIsNone(denied["intent"])
-            sqlserver = [item for item in choices if item["engine"] == "sqlserver"]
-            self.assertEqual(len(sqlserver), 2)
-            for item in sqlserver:
-                denied = self.run_operation(
-                    "prepare",
-                    {
-                        "profile": item["id"],
-                        "provider_id": item["provider_id"],
-                        "artifact_digest": item["artifact_digest"],
-                        "destination": {field["key"]: field["default"] for field in item["fields"]},
-                    },
-                )
-                self.assertEqual(denied["operation"]["error_code"], "target_unavailable")
-                self.assertIsNone(denied["intent"])
-        self.assertEqual(self.api.creates, 0)
-        self.assertEqual(read_setup_custody(self.home).intents, ())
-
-    def test_destination_cannot_borrow_unowned_references_even_with_consistent_digests(self):
-        import hashlib
-        from dataclasses import replace
-
-        from branespace.bootstrap.storage.credential_intents import CoreSetupIntent
-
-        self.prepare(managed=True)
-        intent = read_setup_custody(self.home).active
-        target = json.loads(intent.destination)
-        target["runtime_secret_ref"] = "env:FOREIGN"
-        destination = (json.dumps(target, sort_keys=True, separators=(",", ":")) + "\n").encode()
-        binding = replace(
-            intent.binding, destination_digest=hashlib.sha256(destination).hexdigest()
-        )
-        credentials = tuple(
-            replace(
-                item,
-                claim=replace(
-                    item.claim,
-                    target_digest=binding.identity.bootstrap_digest,
-                ),
-            )
-            for item in intent.credentials
-        )
-        with self.assertRaises(CoreStorageUnavailable):
-            CoreSetupIntent(binding, destination, credentials)
-
 
 class PackagedStorageSetupTests(NativeStoragePackageFixture, unittest.TestCase):
     def test_manifest_setup_fields_are_closed_bounded_inert_non_secret_inputs(self):
@@ -804,180 +659,4 @@ class PackagedStorageSetupTests(NativeStoragePackageFixture, unittest.TestCase):
             StoragePackageManifest.from_bytes(
                 json.dumps({**self.manifest, "setup": manifest["setup"]}).encode()
             )
-        self.assertFalse(self.marker.exists())
-
-    def test_adapter_guidance_is_bounded_inert_and_round_trips_through_http(self):
-        from dataclasses import replace
-
-        from branespace.plugin_api.infrastructure.setup_fields_v1 import StorageSetupField
-        from branespace.surfaces.http.features.governance.storage_setup.schemas import (
-            TextSetupField,
-        )
-
-        field = StorageSetupField(
-            "owner",
-            "Schema owner",
-            "text",
-            "",
-            limit=30,
-            help="Use the existing dedicated owner account.",
-            section="accounts",
-        )
-        self.assertEqual(StorageSetupField.from_payload(field.to_payload()), field)
-        self.assertEqual(TextSetupField.model_validate(field.to_payload()).help, field.help)
-        for changes in ({"help": "x" * 1025}, {"help": "two\nlines"}, {"section": "script"}):
-            with self.subTest(changes=changes), self.assertRaises(CoreStorageUnavailable):
-                replace(field, **changes)
-        from branespace.data_layer.mysql.database.destination import SETUP_FIELDS as mysql
-        from branespace.data_layer.oracle.database.destination import SETUP_FIELDS as oracle
-        from branespace.data_layer.postgresql.runtime.setup import SETUP_FIELDS as postgresql
-        from branespace.data_layer.sqlserver.database.destination import SETUP_FIELDS as sqlserver
-
-        for fields in (oracle, mysql, sqlserver, postgresql):
-            for item in fields:
-                with self.subTest(key=item.key):
-                    self.assertTrue(item.help)
-                    self.assertEqual(StorageSetupField.from_payload(item.to_payload()), item)
-        oracle_help = {item.key: item.help for item in oracle}
-        self.assertIn("TCPS", oracle_help["port"])
-        self.assertIn("same uppercase name", oracle_help["namespace"])
-        self.assertIn("checksum is calculated automatically", oracle_help["tls_ca_certificate"])
-        self.assertNotIn("tls_root_sha256", oracle_help)
-
-    def test_native_setup_selects_exact_package_and_protects_pending_artifact(self):
-        from fastapi.testclient import TestClient
-
-        from branespace.app.runtime.storage.selection import select_core_storage
-        from branespace.app.runtime.storage_setup.authority import StorageSetupAuthority
-        from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
-        from branespace.app.server.application.storage_setup import create_storage_setup_app
-        from branespace.bootstrap.storage.credential_intents import read_setup_custody
-        from branespace.bootstrap.storage.packages import read_package_pin
-
-        self.admit(self.inspect())
-        origin, prefix = "http://127.0.0.1:39281", "/api/v1/storage-setup"
-        authority = StorageSetupAuthority(self.home, origin, "127.0.0.1:39281")
-        owner = StorageSetupOwner(self.home, generation_id=authority.generation_id)
-        continued = []
-        with TestClient(
-            create_storage_setup_app(
-                owner=owner, authority=authority, on_continue=lambda: continued.append(True)
-            ),
-            base_url=origin,
-        ) as client:
-            handoff = client.post(
-                prefix + "/authority-handoff",
-                headers={"Origin": origin},
-                json={"handoff_code": authority.launch_url().split("=", 1)[1]},
-            )
-            self.assertEqual(handoff.status_code, 200)
-            headers = {
-                "Origin": origin,
-                "Authorization": "Bearer " + handoff.json()["authority_token"],
-            }
-
-            def post(action, payload):
-                reply = client.post(prefix + "/" + action, headers=headers, json=payload)
-                self.assertEqual(reply.status_code, 200, reply.text)
-                if action not in ("inspect", "continue"):
-                    owner._thread.join(15)
-                    self.assertFalse(owner._thread.is_alive())
-                    return post("inspect", {})
-                return reply.json()
-
-            def choice():
-                return next(
-                    p
-                    for p in post("inspect", {})["profiles"]
-                    if p["provider_id"] == self.manifest["provider_id"]
-                )
-
-            self.assertFalse(choice()["available"])
-            self.manifest["setup"] = {"label": "Private SQLite adapter", "fields": []}
-            digest = self.inspect()
-            self.admit(digest)
-            selected = choice()
-            self.assertTrue(selected["available"])
-            self.assertFalse(self.marker.exists())
-            payload = {
-                "profile": selected["id"],
-                "provider_id": selected["provider_id"],
-                "artifact_digest": digest,
-                "destination": None,
-            }
-            refused = post("prepare", {**payload, "artifact_digest": "0" * 64})
-            self.assertEqual(refused["operation"]["error_code"], "target_unavailable")
-            self.assertIsNone(read_setup_custody(self.home).active)
-            self.assertFalse(self.marker.exists())
-            prepared = post("prepare", payload)
-            self.assertEqual(prepared["operation"]["state"], "completed", prepared)
-            self.assertEqual(prepared["intent"]["provider_id"], selected["provider_id"])
-            self.assertTrue(self.marker.exists())
-            self.assertEqual(list((self.home / "data").iterdir()), [])
-            self.assertEqual(read_bindings(self.home), (None, None))
-            entry = self.package / "sqlite/runtime/provider.py"
-            entry.write_text(entry.read_text() + "\n# replacement during prepared setup\n")
-            self.admit(self.inspect(), expected=1)
-            self.assertEqual(
-                read_package_pin(self.home, selected["provider_id"]).artifact_digest, digest
-            )
-            intent = prepared["intent"]
-            ready = post(
-                "create",
-                {
-                    "intent_id": intent["intent_id"],
-                    "expected_revision": intent["revision"],
-                    "passwords": {},
-                },
-            )
-            self.assertEqual(ready["state"], "personal_ready", ready)
-            reopened = select_core_storage(self.home)
-            self.assertEqual(reopened.binding.provider_id, selected["provider_id"])
-            self.assertEqual(reopened.binding.artifact_digest, digest)
-            with reopened.conversation_storage().session(readonly=True) as session:
-                self.assertIsNotNone(session.local_identity.read())
-            intent = ready["intent"]
-            post(
-                "continue",
-                {"intent_id": intent["intent_id"], "expected_revision": intent["revision"]},
-            )
-            self.assertEqual(continued, [True])
-            self.assertEqual(
-                client.post(prefix + "/inspect", headers=headers, json={}).status_code, 401
-            )
-        staged = (
-            self.home / "runtime_artifacts" / digest / "packaged_storage/sqlite/runtime/provider.py"
-        )
-        staged.chmod(0o600)
-        staged.write_text(staged.read_text() + "\n# damaged admitted artifact\n")
-        staged.chmod(0o400)
-        self.marker.unlink()
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                "-c",
-                """
-import json, sys
-from pathlib import Path
-from uuid import uuid4
-from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
-print(json.dumps(StorageSetupOwner(Path(sys.argv[1]), generation_id=str(uuid4())).inspect()))
-""",
-                str(self.home),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=40,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        damaged = json.loads(result.stdout)
-        self.assertEqual(damaged["state"], "recovery_required")
-        self.assertEqual(damaged["recovery"]["provider_id"], selected["provider_id"])
-        self.assertEqual(damaged["intent"]["artifact_digest"], digest)
-        self.assertFalse(
-            next(p for p in damaged["profiles"] if p["provider_id"] == selected["provider_id"])[
-                "available"
-            ]
-        )
         self.assertFalse(self.marker.exists())

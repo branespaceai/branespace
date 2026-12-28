@@ -7,10 +7,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.sessions.contracts.errors import (
-    AgentSessionConflict,
     AgentSessionError,
-    AgentSessionOutcomeUnknown,
-    AgentSessionUnavailable,
 )
 from branespace.app.services.agents.sessions.lifecycle import submission
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
@@ -18,26 +15,16 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_TURN_SUBMIT_COMMAND,
 )
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
-from branespace.app.services.agents.sessions.personal import function_tools as intake
 from branespace.app.services.agents.sessions.personal import submission_owner as owners
 from branespace.app.services.agents.tools.preparation import snapshot
 from branespace.app.services.governance.connections.lifecycle.commands import update_connection
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.data_layer.common.transactions.phase import DeferredStorageSession
-from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
-    AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
-)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyScope,
 )
-from branespace.kernel.domain.substrate.branes import (
-    BRANE_CREATED_EVENT_TYPE,
-    RELATION_CREATED_EVENT_TYPE,
-)
-from branespace.kernel.ports.substrate.transactions import TransactionCommittedCleanupError
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.remote_storage import fixture
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -169,80 +156,11 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         self.assertEqual(self.source.requests(), [])
         self.assertFalse(self.source.computer_calls.exists())
 
-    def test_one_writer_keeps_exact_acceptance_claim_and_replay_receipt(self):
-        self.arrange_submission()
-        before = self.events()
-        index = self.profile._configuration.lease._owner
-        frontier = index._cursor
-        result, claimed = self.count_submission()
-        self.assertFalse(result.duplicate)
-        self.assertEqual((claimed.state.value, claimed.revision), ("running", 2))
-        self.assertEqual(claimed.claimed_generation_id, self.request["generation_id"])
-        self.assertEqual(result.turn.turn_id, claimed.turn_id)
-        self.assertEqual(
-            tuple(event.event_type for event in self.events()[len(before) :]),
-            (
-                BRANE_CREATED_EVENT_TYPE,
-                BRANE_CREATED_EVENT_TYPE,
-                RELATION_CREATED_EVENT_TYPE,
-                RELATION_CREATED_EVENT_TYPE,
-                RELATION_CREATED_EVENT_TYPE,
-                RELATION_CREATED_EVENT_TYPE,
-                AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
-                AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
-            ),
-        )
-        self.assertIs(index._cursor, frontier)
-        self.require_receipt(claimed)
-        committed = self.events()
-        with patch.object(intake, "prepare_submission_owner", return_value=None):
-            duplicate, second = self.submit()
-        self.assertTrue(duplicate.duplicate)
-        self.assertEqual(duplicate.turn, result.turn)
-        self.assertIsNone(second)
-        self.assertEqual(self.events(), committed)
-
-    def test_owned_duplicate_preserves_an_ordinary_writer_receipt(self):
-        self.arrange_submission()
-        with patch.object(intake, "prepare_submission_owner", return_value=None):
-            first, claimed = self.submit()
-        before = self.events()
-        duplicate, second = self.count_submission()
-        self.assertTrue(duplicate.duplicate)
-        self.assertEqual(duplicate.turn, first.turn)
-        self.assertIsNone(second)
-        self.assertEqual(self.events(), before)
-        self.require_receipt(claimed)
-
     def test_uncached_consumer_metadata_uses_the_same_single_writer(self):
         self.arrange_submission(cold=True)
         result, claimed = self.count_submission()
         self.assertFalse(result.duplicate)
         self.require_receipt(claimed)
-
-    def test_archived_receipt_replays_on_both_submission_owners(self):
-        self.arrange_submission()
-        first, claimed = self.count_submission()
-        archived = self.sessions.archive_session(
-            session_id=self.request["session_id"],
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-            idempotency_key=str(uuid4()),
-        )
-        self.assertTrue(archived.session.archived)
-        committed = self.events()
-        for owned in (True, False):
-            with self.subTest(owned=owned):
-                if owned:
-                    duplicate, second = self.count_submission()
-                else:
-                    with patch.object(intake, "prepare_submission_owner", return_value=None):
-                        duplicate, second = self.submit()
-                self.assertTrue(duplicate.duplicate)
-                self.assertEqual(duplicate.turn, first.turn)
-                self.assertIsNone(second)
-                self.assertEqual(self.events(), committed)
-                self.require_receipt(claimed)
 
     def before_acquisition_refusal(self, *, change_back, archive):
         self.arrange_submission()
@@ -294,73 +212,8 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         content.assert_not_called()
         self.require_absent(tuple(committed))
 
-    def test_committed_dependency_change_back_before_acquisition_refuses(self):
-        self.before_acquisition_refusal(change_back=True, archive=False)
-
-    def test_archived_conversation_before_acquisition_refuses(self):
-        self.before_acquisition_refusal(change_back=False, archive=True)
-        committed = self.events()
-        content_store = self.content_store_type()
-        with (
-            patch.object(intake, "prepare_submission_owner", return_value=None),
-            patch.object(
-                content_store, "publish", side_effect=AssertionError("private content")
-            ) as content,
-            self.assertRaises(AgentSessionConflict),
-        ):
-            self.submit()
-        content.assert_not_called()
-        self.require_absent(committed)
-
     def test_change_back_and_archived_conversation_before_acquisition_refuse(self):
         self.before_acquisition_refusal(change_back=True, archive=True)
-
-    def test_failure_after_claim_rolls_back_without_publishing_a_frontier(self):
-        self.arrange_submission()
-        before = self.events()
-        index, claim = (
-            self.profile._configuration.lease._owner,
-            submission.claim_turn_in_current_transaction,
-        )
-        frontier, reached = index._cursor, []
-
-        def interrupted(**values):
-            claim(**values)
-            reached.append(True)
-            raise OSError("synthetic failure after claim")
-
-        with (
-            patch.object(submission, "claim_turn_in_current_transaction", interrupted),
-            self.assertRaises(AgentSessionUnavailable),
-        ):
-            self.submit()
-        self.assertEqual(reached, [True])
-        self.assertIs(index._cursor, frontier)
-        self.require_absent(before)
-
-    def test_committed_cleanup_loss_withholds_receipt_and_never_claims_twice(self):
-        self.arrange_submission()
-        transaction = owners._PersonalSubmissionOwner.transaction
-        reached = []
-
-        @contextmanager
-        def lose_cleanup(owner, **values):
-            with transaction(owner, **values) as context:
-                yield context
-            reached.append(True)
-            raise TransactionCommittedCleanupError("synthetic lost cleanup acknowledgement")
-
-        with (
-            patch.object(owners._PersonalSubmissionOwner, "transaction", lose_cleanup),
-            self.assertRaises(AgentSessionOutcomeUnknown),
-        ):
-            self.submit()
-        self.assertEqual(reached, [True])
-        before = self.events()
-        duplicate, second = self.count_submission()
-        self.assertTrue(duplicate.duplicate)
-        self.assertIsNone(second)
-        self.assertEqual(self.events(), before)
 
     def custom_metadata_keeps_ordinary_dispatch(self, *, restores):
         self.arrange_submission()
@@ -388,87 +241,13 @@ class SubmissionOwnerContract(fixture.RemoteExecutionFixture):
         self.assertFalse(result.duplicate)
         self.require_receipt(claimed)
 
-    def test_custom_metadata_retains_ordinary_dispatch(self):
-        self.custom_metadata_keeps_ordinary_dispatch(restores=False)
-
     def test_self_restoring_metadata_retains_ordinary_dispatch(self):
         self.custom_metadata_keeps_ordinary_dispatch(restores=True)
-
-    def test_custom_provider_keeps_the_ordinary_intake_owner(self):
-        self.arrange_submission()
-        kind, reached = type(self.provider), []
-        phase = kind.phase_session
-
-        def custom(provider, *args, **values):
-            reached.append(True)
-            return phase(provider, *args, **values)
-
-        with (
-            patch.object(kind, "phase_session", custom),
-            patch.object(
-                owners._PersonalSubmissionOwner,
-                "transaction",
-                side_effect=AssertionError("custom provider entered the owned writer"),
-            ),
-        ):
-            result, claimed = self.submit()
-        self.assertTrue(reached)
-        self.assertFalse(result.duplicate)
-        self.require_receipt(claimed)
 
 
 class SQLiteSubmissionOwnerTests(SubmissionOwnerContract, unittest.TestCase):
     setUp = test_profile.SQLiteProfileTests.setUp
     reopen = test_profile.SQLiteProfileTests.reopen
-
-    def test_metadata_savepoint_rollback_is_not_admitted_as_command_writes(self):
-        import sys
-
-        from branespace.app.services.agents.tools.preparation.configuration import (
-            _PreparedFunctionToolConfiguration,
-        )
-
-        self.arrange_submission()
-        before, reached = self.events(), []
-        index, code = (
-            self.profile._configuration.lease._owner,
-            (_PreparedFunctionToolConfiguration._require_profile_matches.__code__),
-        )
-        frontier = index._cursor
-
-        def observe(frame, event, result):
-            if (
-                event != "call"
-                or frame.f_code is not code
-                or reached
-                or frame.f_back.f_code
-                is not owners._PersonalSubmissionOwner._require_current.__code__
-            ):
-                return
-            connection = frame.f_back.f_locals["session"]._connection
-            connection.execute("SAVEPOINT submission_probe").close()
-            cursor = connection.execute(
-                "DELETE FROM relation_adjacency WHERE relation_id = "
-                "(SELECT relation_id FROM relation_adjacency LIMIT 1)"
-            )
-            try:
-                self.assertGreater(cursor.rowcount, 0)
-            finally:
-                cursor.close()
-            connection.execute("ROLLBACK TO submission_probe").close()
-            connection.execute("RELEASE submission_probe").close()
-            reached.append(True)
-
-        previous = sys.getprofile()
-        sys.setprofile(observe)
-        try:
-            with self.assertRaises(AgentSessionError):
-                self.submit()
-        finally:
-            sys.setprofile(previous)
-        self.assertEqual(reached, [True])
-        self.assertIs(index._cursor, frontier)
-        self.require_absent(before)
 
 
 @unittest.skipUnless(

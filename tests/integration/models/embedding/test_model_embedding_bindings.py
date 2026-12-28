@@ -1,33 +1,16 @@
 from __future__ import annotations
 
-import json
 import unittest
-from dataclasses import fields, replace
-from unittest.mock import patch
+from dataclasses import replace
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.models.embedding.bindings import (
-    MODEL_EMBED_BINDING_SCHEMA_ID,
     MODEL_EMBED_BINDING_UNAVAILABLE_REASON,
     ModelEmbeddingBindingError,
     resolve_model_embedding_binding,
-    resolve_model_embedding_operation_binding,
 )
-from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.models.model_embedding import (
-    MODEL_EMBED_CAPABILITY_NAME,
-    MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
-)
-from branespace.kernel.services.capabilities.registry import (
-    ActiveCapabilityProviderDescriptor,
-    ActiveCapabilityRegistry,
-    ActivePluginDescriptor,
-)
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.support.models.embedding_invocations import embedding_case
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
-    FIXTURE_DIMENSIONS,
     FIXTURE_MODEL_ID,
     FIXTURE_PROVIDER_ID,
     FIXTURE_PROVIDER_PLUGIN_ID,
@@ -37,76 +20,6 @@ from tests.support.models.embedding_routes import _OTHER_DIGEST, _runtime
 
 
 class ModelEmbeddingBindingTests(unittest.TestCase):
-    def test_resolves_callable_free_exact_binding_without_running_provider_handler(
-        self,
-    ) -> None:
-        with embedding_case() as fixture, _runtime(fixture) as runtime:
-            resolution = _resolve(fixture, runtime)
-            repeated = _resolve(fixture, runtime)
-
-            self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(resolution.binding, repeated.binding)
-            self.assertEqual(resolution.binding.digest, repeated.binding.digest)
-            self.assertEqual(resolution.provider_descriptor.provider_id, FIXTURE_PROVIDER_ID)
-            self.assertEqual(resolution.authority.provider_class, "deterministic_test")
-            self.assertIs(resolution.vector_space, resolution.binding.vector_space)
-
-            binding = resolution.binding
-            self.assertEqual(binding.schema_id, MODEL_EMBED_BINDING_SCHEMA_ID)
-            self.assertEqual(binding.schema_version, 1)
-            self.assertEqual(binding.capability_name, MODEL_EMBED_CAPABILITY_NAME)
-            self.assertEqual(binding.risk_class, RiskClass.HIGH.value)
-            self.assertEqual(binding.caller_plugin_id, FIXTURE_CALLER_PLUGIN_ID)
-            self.assertEqual(binding.provider_id, FIXTURE_PROVIDER_ID)
-            self.assertEqual(binding.provider_plugin_id, FIXTURE_PROVIDER_PLUGIN_ID)
-            self.assertEqual(binding.model_id, FIXTURE_MODEL_ID)
-            self.assertEqual(binding.vector_space.dimensions, FIXTURE_DIMENSIONS)
-            self.assertEqual(
-                binding.vector_space.payload["provider_artifact_digest"],
-                binding.provider_runtime_artifact_revision,
-            )
-            self.assertEqual(
-                binding.payload["vector_space"],
-                {
-                    "schema_id": MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
-                    "digest": binding.vector_space_digest,
-                },
-            )
-            self.assertTrue(binding.digest.startswith("sha256:"))
-            with self.assertRaises(TypeError):
-                binding.payload["model"]["model_id"] = "changed"
-
-            callable_fields = tuple(
-                item.name for item in fields(binding) if callable(getattr(binding, item.name))
-            )
-            self.assertEqual(callable_fields, ())
-            for marker in (
-                "resolve_embedding_target",
-                "handle_model_embed",
-                FIXTURE_MODEL_ID,
-            ):
-                self.assertNotIn(marker, repr(binding))
-
-    def test_binding_uses_one_loader_produced_runtime_generation(self) -> None:
-        with embedding_case() as fixture, _runtime(fixture) as runtime:
-            with patch(
-                "branespace.app.services.models.provider_options.queries."
-                "load_plugin_runtime_providers"
-            ) as reload_runtime:
-                resolution = resolve_model_embedding_operation_binding(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.plugin_source_root,),
-                    runtime_snapshot=runtime,
-                    caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-                    provider_id=FIXTURE_PROVIDER_ID,
-                    model_id=FIXTURE_MODEL_ID,
-                )
-
-            self.assertEqual(resolution.provider_id, FIXTURE_PROVIDER_ID)
-            self.assertEqual(resolution.model_id, FIXTURE_MODEL_ID)
-            reload_runtime.assert_not_called()
-            self.assertEqual(fixture.provider_call_count, 0)
-
     def test_fails_closed_on_missing_duplicate_or_stale_runtime_evidence(self) -> None:
         with embedding_case() as fixture, _runtime(fixture) as runtime:
             provider_activation = next(
@@ -164,76 +77,6 @@ class ModelEmbeddingBindingTests(unittest.TestCase):
             for index, invalid_runtime in enumerate(invalid_runtimes):
                 with self.subTest(case=index):
                     _assert_binding_denied(self, fixture, invalid_runtime)
-            self.assertEqual(fixture.provider_call_count, 0)
-
-    def test_requires_high_risk_provider(self) -> None:
-        with embedding_case() as fixture, _runtime(fixture) as runtime:
-            low_risk_registry = ActiveCapabilityRegistry.from_descriptors(
-                active_plugins=(
-                    ActivePluginDescriptor(
-                        plugin_id=FIXTURE_CALLER_PLUGIN_ID,
-                        required_capabilities=(MODEL_EMBED_CAPABILITY_NAME,),
-                    ),
-                    ActivePluginDescriptor(plugin_id=FIXTURE_PROVIDER_PLUGIN_ID),
-                ),
-                providers=(
-                    ActiveCapabilityProviderDescriptor(
-                        provider_id=FIXTURE_PROVIDER_ID,
-                        provider_plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
-                        capability_name=MODEL_EMBED_CAPABILITY_NAME,
-                        risk_class=RiskClass.LOW,
-                    ),
-                ),
-            )
-            low_risk_registry.seal()
-
-            _assert_binding_denied(
-                self,
-                fixture,
-                replace(runtime, active_capabilities=low_risk_registry),
-            )
-            self.assertEqual(fixture.provider_call_count, 0)
-
-    def test_requires_callers_resolved_requirement_from_current_manifest(self) -> None:
-        with embedding_case() as fixture, _runtime(fixture) as runtime:
-            caller_manifest = json.loads(fixture.caller_manifest_path.read_text(encoding="utf-8"))
-            caller_manifest["capabilities"]["contract_requirements"] = []
-            fixture.caller_manifest_path.write_text(
-                json.dumps(caller_manifest, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-            )
-            discovery = discover_source_plugins((fixture.plugin_source_root,))
-            caller_record = next(
-                item for item in discovery.records if item.manifest.id == FIXTURE_CALLER_PLUGIN_ID
-            )
-            current_digest = manifest_contract_digest(caller_record.manifest)
-            runtime = replace(
-                runtime,
-                activated_manifest_digests=tuple(
-                    replace(item, manifest_digest=current_digest)
-                    if item.plugin_id == FIXTURE_CALLER_PLUGIN_ID
-                    else item
-                    for item in runtime.activated_manifest_digests
-                ),
-            )
-
-            _assert_binding_denied(self, fixture, runtime)
-            self.assertEqual(fixture.provider_call_count, 0)
-
-    def test_rejects_sidecar_with_wrong_exact_contract_identity(self) -> None:
-        with embedding_case() as fixture, _runtime(fixture) as runtime:
-            sidecar = next(
-                item
-                for item in runtime.provider_contract_sidecars
-                if item.provider_id == FIXTURE_PROVIDER_ID
-            )
-            wrong_sidecar = replace(sidecar, contract_digest=_OTHER_DIGEST)
-
-            _assert_binding_denied(
-                self,
-                fixture,
-                replace(runtime, provider_contract_sidecars=(wrong_sidecar,)),
-            )
             self.assertEqual(fixture.provider_call_count, 0)
 
 

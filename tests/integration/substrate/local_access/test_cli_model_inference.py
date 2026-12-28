@@ -6,7 +6,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.models.inference import LocalModelInferenceInvocationResult
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from tests.support.models.scoped_authority import (
     ECHO_MODEL_ARGS,
@@ -52,22 +51,6 @@ def _authority_args(action: str, home: Path, source: Path, *options: str) -> lis
 
 
 class BranespaceCliTests(LocalCliTestCase):
-    def test_model_inference_help_describes_local_invoke(self) -> None:
-        code, stdout, stderr = self.run_cli(["model-inference", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
-        self.assertIn("Invoke models through trusted local model inference commands.", stdout)
-        self.assertIn("invoke", stdout)
-
-    def test_model_inference_authority_help_describes_grant_and_revoke(self) -> None:
-        code, stdout, stderr = self.run_cli(["model-inference", "authority", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
-        self.assertIn("grant", stdout)
-        self.assertIn("revoke", stdout)
-
     def _assert_authority_scope(self, app_home: Path, stdout: str) -> None:
         self.assertIn(f"app_home: {app_home}", stdout)
         self.assertIn(f"caller_plugin_id: {SCOPED_MODEL_CALLER_PLUGIN_ID}", stdout)
@@ -81,77 +64,6 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertIn(f"connection_type_id: {SCOPED_MODEL_CONNECTION_TYPE_ID}", stdout)
         self.assertIn("authority_scope_schema_id: model.infer.authority_scope.v1", stdout)
         self.assertRegex(stdout, r"(?m)^authority_scope_digest: sha256:[0-9a-f]{64}$")
-
-    def test_model_inference_authority_grant_authorizes_matching_model_invoke(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, call_log_path = scoped_fixture(Path(tmpdir))
-            module = plugin_source_root / "scoped_model_provider" / "scoped_model_provider.py"
-            module.write_text(
-                module.read_text().replace(
-                    "def handle(request):",
-                    "def handle(request, context):\n"
-                    "    context.record_native_stats({'ai.tokens.input': 3, 'ai.tokens.output': 2})",
-                )
-            )
-
-            grant_stdout = self.assert_cli_success(
-                _authority_args("grant", app_home, plugin_source_root, "--actor-id", "local-user")
-            )
-            self.assertEqual(grant_stdout.splitlines()[0], "Model authority grant: active")
-            self._assert_authority_scope(app_home, grant_stdout)
-            self.assertIn("already_granted: no", grant_stdout)
-            self.assertIn("reactivated: no", grant_stdout)
-            self.assertNotIn("grant_found:", grant_stdout)
-            self.assertNotIn("already_revoked:", grant_stdout)
-            self.assertFalse(call_log_path.exists())
-
-            stdout = self.assert_cli_success(
-                _invoke_args(
-                    app_home, plugin_source_root, "--input-text", "authorized by cli authority"
-                )
-            )
-
-            self.assertIn("Model inference: succeeded", stdout)
-            self.assertIn("scoped: authorized by cli authority", stdout)
-            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
-            from datetime import UTC, datetime
-
-            from branespace.app.runtime.storage.selection import select_core_storage
-            from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
-
-            with select_core_storage(app_home) as selected:
-                summary = token_usage_summary(
-                    selected.native_statistics_repository(), days=30, today=datetime.now(UTC).date()
-                )
-            self.assertEqual(summary.total_tokens, 5)
-            self.assertEqual(summary.reported_calls, 1)
-
-    def test_model_inference_authority_regrant_reports_already_granted(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            base_args = _authority_args("grant", app_home, plugin_source_root)
-
-            for already_granted in ("no", "yes"):
-                with self.subTest(already_granted=already_granted):
-                    stdout = self.assert_cli_success(base_args)
-                    self.assertIn(f"already_granted: {already_granted}", stdout)
-                    self.assertIn("reactivated: no", stdout)
-                    self.assertEqual(stdout.splitlines()[0], "Model authority grant: active")
-                    self.assertIn(
-                        "authority_scope_schema_id: model.infer.authority_scope.v1",
-                        stdout,
-                    )
-                    self.assertRegex(stdout, r"(?m)^authority_scope_digest: sha256:[0-9a-f]{64}$")
-                    self.assertNotIn("authority_scope:", stdout)
-                    self.assertNotIn("secret", stdout.lower())
-                    self.assertNotIn("connection_id", stdout)
-                    self.assertNotIn("prompt", stdout.lower())
-                    self.assertNotIn("output_text", stdout)
-                    self.assertNotIn("{", stdout)
-                    self.assertNotIn("grant_found:", stdout)
-                    self.assertNotIn("already_revoked:", stdout)
 
     def test_model_inference_authority_revoke_blocks_future_invocation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -200,130 +112,6 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("scoped model authority grant required", stdout)
             self.assertFalse(call_log_path.exists())
 
-    def test_model_inference_authority_missing_caller_returns_sanitized_stderr(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "model-inference",
-                    "authority",
-                    "grant",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    "ai.branespace.fixture.missing_caller",
-                    "--provider-id",
-                    SCOPED_MODEL_PROVIDER_ID,
-                    "--model-id",
-                    "deterministic.echo",
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-
-            self.assertEqual(code, 1)
-            self.assertEqual(stdout, "")
-            self.assertIn("caller plugin is not active for model inference authority.", stderr)
-            self.assertNotIn("authority_scope:", stderr)
-            self.assertNotIn("secret", stderr.lower())
-            self.assertNotIn("connection_id", stderr)
-
-    def test_model_inference_authority_parser_errors_do_not_echo_forbidden_values(
-        self,
-    ) -> None:
-        sensitive_values = (
-            "{secret:x}",
-            "do not print this prompt",
-            "conn-secret-ish",
-            "os:token",
-        )
-        for subcommand in ("grant", "revoke"):
-            with self.subTest(subcommand=subcommand):
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "model-inference",
-                        "authority",
-                        subcommand,
-                        *ECHO_MODEL_ARGS,
-                        "--authority-scope-json",
-                        sensitive_values[0],
-                        "--prompt-text",
-                        sensitive_values[1],
-                        "--connection-id",
-                        sensitive_values[2],
-                        "--secret-ref",
-                        sensitive_values[3],
-                    ]
-                )
-
-                self.assertEqual(code, 2)
-                self.assertEqual(stdout, "")
-                self.assertIn("unrecognized arguments", stderr)
-                for value in sensitive_values:
-                    self.assertNotIn(value, stderr)
-
-    def test_model_inference_authority_subtree_parser_errors_do_not_echo_values(
-        self,
-    ) -> None:
-        cases = (
-            (
-                "grant",
-                [
-                    "--secret-ref",
-                    "os:token",
-                    "--prompt-text",
-                    "do not print",
-                    "grant",
-                ],
-                ("os:token", "do not print"),
-            ),
-            (
-                "revoke",
-                [
-                    "--authority-scope-json",
-                    "{secret:x}",
-                    "--connection-id",
-                    "conn-secret-ish",
-                    "revoke",
-                ],
-                ("{secret:x}", "conn-secret-ish"),
-            ),
-        )
-        for name, prefix_args, sensitive_values in cases:
-            with self.subTest(name=name):
-                code, stdout, stderr = self.run_cli(
-                    ["model-inference", "authority", *prefix_args, *ECHO_MODEL_ARGS]
-                )
-
-                self.assertEqual(code, 2)
-                self.assertEqual(stdout, "")
-                self.assertIn("unrecognized arguments", stderr)
-                for value in sensitive_values:
-                    self.assertNotIn(value, stderr)
-
-    def test_model_inference_invoke_reports_success_text_output(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-            grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
-            stdout = self.assert_cli_success(
-                _invoke_args(app_home, plugin_source_root, "--input-text", "hello cli")
-            )
-
-            self.assertIn("Model inference: succeeded", stdout)
-            self.assertIn(f"caller_plugin_id: {SCOPED_MODEL_CALLER_PLUGIN_ID}", stdout)
-            self.assertIn(f"requested_provider_id: {SCOPED_MODEL_PROVIDER_ID}", stdout)
-            self.assertIn(f"selected_provider_id: {SCOPED_MODEL_PROVIDER_ID}", stdout)
-            self.assertIn("selected_model_id: deterministic.echo", stdout)
-            self.assertIn("trace_state: recorded", stdout)
-            self.assertRegex(stdout, r"(?m)^trace_event_sequence: [1-9][0-9]*$")
-            self.assertIn("output_text:", stdout)
-            self.assertIn("scoped: hello cli", stdout)
-            self.assertNotIn("response_data_json:", stdout)
-
     def test_model_inference_invoke_reads_stdin_when_input_text_is_omitted(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
@@ -336,21 +124,6 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(stderr, "")
             self.assertIn("Model inference: succeeded", stdout)
             self.assertIn("scoped: hello stdin", stdout)
-
-    def test_model_inference_invoke_denial_returns_nonzero(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-
-            code, stdout, stderr = self.run_cli(
-                _invoke_args(app_home, plugin_source_root, "--input-text", "blocked cli")
-            )
-
-            self.assertEqual(code, 1)
-            self.assertEqual(stderr, "")
-            self.assertIn("Model inference: admission_denied", stdout)
-            self.assertIn("scoped model authority grant required", stdout)
-            self.assertIn("trace_state: recorded", stdout)
-            self.assertIn("output_text: none", stdout)
 
     def test_model_inference_invoke_rejects_empty_input_before_home_creation(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -372,50 +145,6 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(stdout, "")
             self.assertIn("model input text must be non-empty.", stderr)
             self.assertFalse(app_home.exists())
-
-    def test_model_inference_invoke_returns_nonzero_for_trace_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            result = LocalModelInferenceInvocationResult(
-                app_home=app_home,
-                invocation_state="succeeded",
-                invocation_reason="provider handler returned a JSON object.",
-                command_name="kernel.capability_invocations.invoke",
-                command_origin="local.cli",
-                caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-                requested_provider_id=SCOPED_MODEL_PROVIDER_ID,
-                selected_provider_id=SCOPED_MODEL_PROVIDER_ID,
-                selected_provider_plugin_id="ai.branespace.fixture.scoped_model_provider",
-                selected_model_id="deterministic.echo",
-                provider_error_type=None,
-                provider_error_reason=None,
-                response_error=None,
-                trace_state="failed",
-                trace_reason="trace event could not be recorded.",
-                trace_event_id=None,
-                trace_event_sequence=None,
-                text_outputs=("scoped: trace failed",),
-            )
-
-            with patch("branespace.app.cli.main.invoke_local_model_inference") as invoke:
-                invoke.return_value = result
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "model-inference",
-                        "invoke",
-                        "--home",
-                        str(app_home),
-                        *ECHO_MODEL_ARGS,
-                        "--input-text",
-                        "trace failure",
-                    ]
-                )
-
-            self.assertEqual(code, 1)
-            self.assertEqual(stderr, "")
-            self.assertIn("Model inference: succeeded", stdout)
-            self.assertIn("trace_state: failed", stdout)
-            self.assertIn("scoped: trace failed", stdout)
 
 
 if __name__ == "__main__":

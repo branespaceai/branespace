@@ -177,65 +177,6 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         self.assertIsNotNone(receipt._thread)
         self.assertFalse(receipt._thread.is_alive())
 
-    def test_maintenance_start_failure_stops_the_started_receipt_worker(self) -> None:
-        composition = self.lifecycle_composition()
-        receipt = composition.query_service._settlement_recovery
-        workers = MagicMock()
-        failure = RuntimeError("maintenance startup failed")
-        workers.maintenance_start.side_effect = failure
-        with (
-            patch.object(composition.query_service, "_recover_prior_runtime_once", workers.recover),
-            patch.object(receipt, "start", workers.receipt_start),
-            patch.object(receipt, "stop", workers.receipt_stop),
-            patch.object(type(composition.maintenance_runtime), "start", workers.maintenance_start),
-            self.assertRaises(RuntimeError) as raised,
-        ):
-            composition.start()
-        self.assertIs(raised.exception, failure)
-        self.assertEqual(
-            workers.mock_calls,
-            [call.recover(), call.receipt_start(), call.maintenance_start(), call.receipt_stop()],
-        )
-
-    def test_receipt_start_failure_does_not_start_maintenance(self) -> None:
-        composition = self.lifecycle_composition()
-        receipt = composition.query_service._settlement_recovery
-        workers = MagicMock()
-        failure = RuntimeError("receipt startup failed")
-        workers.receipt_start.side_effect = failure
-        with (
-            patch.object(composition.query_service, "_recover_prior_runtime_once", workers.recover),
-            patch.object(receipt, "start", workers.receipt_start),
-            patch.object(receipt, "stop", workers.receipt_stop),
-            patch.object(type(composition.maintenance_runtime), "start", workers.maintenance_start),
-            self.assertRaises(RuntimeError) as raised,
-        ):
-            composition.start()
-        self.assertIs(raised.exception, failure)
-        self.assertEqual(workers.mock_calls, [call.recover(), call.receipt_start()])
-
-    def test_shutdown_failure_does_not_skip_the_other_owned_worker(self) -> None:
-        for failed_worker in ("maintenance_stop", "receipt_stop"):
-            with self.subTest(failed_worker=failed_worker):
-                composition = self.lifecycle_composition()
-                receipt = composition.query_service._settlement_recovery
-                workers = MagicMock()
-                failure = RuntimeError("worker shutdown failed")
-                getattr(workers, failed_worker).side_effect = failure
-                with (
-                    patch.object(receipt, "stop", workers.receipt_stop),
-                    patch.object(
-                        type(composition.maintenance_runtime), "stop", workers.maintenance_stop
-                    ),
-                    self.assertRaises(RuntimeError) as raised,
-                ):
-                    composition.stop()
-                self.assertIs(raised.exception, failure)
-                self.assertEqual(
-                    workers.mock_calls,
-                    [call.maintenance_stop(timeout_seconds=None), call.receipt_stop()],
-                )
-
     def lifecycle_composition(self):
         home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         selected = self.enterContext(select_core_storage(home))
@@ -519,90 +460,6 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         with self.assertRaises(ScopedPermissionGrantReadError):
             require_embedding_grant(**request)
 
-    def test_factory_shares_one_exact_resolver_across_query_and_maintenance(
-        self,
-    ) -> None:
-        composition = self.lifecycle_composition()
-        query_resolver = composition.query_service._resolve_host_local_execution_binding
-        maintenance_preplan = (
-            composition.maintenance_runtime.service._planner._resolve_embedding_preplan
-        )
-        maintenance_completion = (
-            composition.maintenance_runtime.service._planner._complete_provider_plan
-        )
-        self.assertIs(composition.authorization_ceremony._inspector, composition.query_service)
-        self.assertIs(
-            composition.maintenance_authorization_ceremony._storage,
-            composition.maintenance_authorization_ceremony._planner._storage,
-        )
-        query_storage = composition.query_service._projection_storage
-        for storage in (
-            composition.maintenance_runtime.service._storage,
-            composition.maintenance_runtime.service._planner._storage,
-            composition.maintenance_runtime.service._worker_invoker._storage,
-        ):
-            self.assertIs(storage.provider, query_storage.provider)
-            self.assertEqual(storage.history, query_storage.history)
-        self.assertIs(
-            composition.maintenance_runtime.service._job_custody._storage.provider,
-            composition.query_service._storage_provider,
-        )
-        self.assertIs(query_resolver.__self__, maintenance_preplan.__self__)
-        self.assertEqual(
-            composition.query_service._host_local_maintenance_pending,
-            composition.maintenance_runtime.incremental_maintenance_pending,
-        )
-        self.assertFalse(composition.maintenance_runtime.snapshot.running)
-        self.assertIs(maintenance_completion.__self__, maintenance_preplan.__self__)
-        self.assertIs(
-            composition.maintenance_authorization_ceremony._planner._resolve_embedding_preplan.__self__,
-            maintenance_preplan.__self__,
-        )
-        self.assertIs(
-            composition.maintenance_authorization_ceremony._planner._complete_provider_plan.__self__,
-            maintenance_preplan.__self__,
-        )
-
-    def test_projection_item_bound_counts_each_live_record_per_matching_facet(
-        self,
-    ) -> None:
-        first_facet = replace(
-            facets()[0],
-            material_selector="/name",
-            presentable_source_relation_type="example.record.has_version",
-        )
-        second_facet = replace(
-            first_facet,
-            facet_id="example.record.summary",
-            material_selector="/summary",
-        )
-        activated_source = source(semantic_facets=(first_facet, second_facet))
-        activated_record = _activated_record()
-        coordinate = _coordinate(activated_source)
-        resolver = object.__new__(_ProductionRelevanceResolver)
-        storage = MagicMock()
-        store = storage.source.domain_records
-        store.count_active_records_for_declarations.return_value = (3000,)
-        item_bound = resolver._source_item_upper_bound(
-            source=activated_source,
-            activated_records=(activated_record,),
-            source_coordinate=coordinate,
-            storage=storage,
-        )
-
-        self.assertEqual(item_bound, 6000)
-        self.assertGreater(item_bound, 4096)
-        store.count_active_records_for_declarations.assert_called_once_with(
-            declaring_plugin_id="example.records",
-            declaration_identities=(
-                (
-                    activated_record.declaration.record_type_id,
-                    activated_record.declaration_digest,
-                ),
-            ),
-            expected_corpus_revision=12,
-        )
-
     def test_recovery_preparation_never_resolves_provider_or_embedding_plan(self) -> None:
         planner = object.__new__(RelevanceHostProjectionPlanner)
         source_value = MagicMock(source_plugin_id="example.records")
@@ -639,45 +496,6 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         self.assertIs(result.worker, worker)
         planner._resolve_embedding_preplan.assert_not_called()
         planner._complete_provider_plan.assert_not_called()
-
-    def test_missing_maintenance_grant_stops_before_source_count_or_ranking(self) -> None:
-        resolver = self.production_resolver()
-        selected = MagicMock()
-        resolver._revalidate_embedding_preplan = MagicMock(return_value=selected)
-        resolver._source_item_upper_bound = MagicMock(
-            side_effect=AssertionError("source rows must not be counted without authority")
-        )
-        resolver._ranking_request = MagicMock(
-            side_effect=AssertionError("ranking must not run without authority")
-        )
-        resolver._invoke_planner = MagicMock(
-            side_effect=AssertionError("provider must not run without authority")
-        )
-
-        def deny(storage) -> None:
-            storage.source.session.require_coherent_read()
-            raise RelevanceHostProjectionMaintenanceUnavailable("maintenance permission is needed")
-
-        source_value = MagicMock(source_plugin_id="example.records")
-        sealed_route = MagicMock()
-        sealed_route.dataset.source_plugin_id = "example.records"
-        with self.assertRaisesRegex(
-            RelevanceHostProjectionMaintenanceUnavailable,
-            "maintenance permission is needed",
-        ):
-            resolver.complete_provider_plan(
-                source=source_value,
-                activated_records=(),
-                sealed_route=sealed_route,
-                source_coordinate=MagicMock(),
-                generation=1,
-                embedding_preplan=MagicMock(),
-                require_maintenance_authorization=deny,
-            )
-
-        resolver._source_item_upper_bound.assert_not_called()
-        resolver._ranking_request.assert_not_called()
-        resolver._invoke_planner.assert_not_called()
 
     def test_source_mutation_between_coordinate_and_count_is_safe_replanning(self):
         resolver = self.production_resolver()

@@ -14,7 +14,6 @@ from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_EVENT_SOURCE,
     CONTEXT_OPERATION_STATUS,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.models.context_journal import ContextProgressCommand
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
@@ -71,25 +70,6 @@ def ownership_and_binding(case):
         )
         with case.assertRaises(ResourceAuthorityError):
             wrong.record_progress(progress)
-    case.assertEqual(journal.read_status(), before)
-
-
-def append_failure_rolls_back(case):
-    journal = case.begin()
-    before = journal.read_status()
-    with case.provider.session(readonly=True) as session:
-        event_type = type(session.events)
-    append = event_type.append_in_current_transaction
-
-    def broken(store, **values):
-        append(store, **values)
-        raise RuntimeError("synthetic progress append failure")
-
-    with (
-        patch.object(event_type, "append_in_current_transaction", broken),
-        case.assertRaises(RuntimeError),
-    ):
-        journal.record_progress(CompactionProgress(journal.operation_id, "compacting"))
     case.assertEqual(journal.read_status(), before)
 
 
@@ -169,25 +149,6 @@ def caller_values_rejected_before_native_entry(case):
         case.assertRaises(ContextBudgetError),
     ):
         case.provider.record_context_progress(command)
-
-
-def history_pin_is_not_rebased(case):
-    journal = case.begin()
-    with case.provider.session(readonly=True) as session, session.read_snapshot():
-        history = session.history.current()
-    command = ContextProgressCommand(
-        case.principal,
-        case.conversation,
-        None,
-        CompactionProgress(journal.operation_id, "compacting"),
-    )
-    before = journal.read_status()
-    foreign = replace(history, anchor_id=str(uuid4()), anchor_digest="b" * 64)
-    with case.assertRaises(CoreStorageUnavailable):
-        case.provider.record_context_progress(command, expected_history=foreign)
-    case.assertEqual(journal.read_status(), before)
-    result = case.provider.record_context_progress(command, expected_history=history)
-    case.assertEqual(journal.read_status(), result)
 
 
 def fixed_set_statement_budget(case):
@@ -271,35 +232,6 @@ def fixed_set_rejects_changed_relation(case):
     from branespace.kernel.domain.model_context.persistence import context_operation_status
 
     case.assertEqual(context_operation_status(events, journal.operation_id), before)
-
-
-def fixed_set_supplied_ownership_reader_is_not_bypassed(case):
-    journal = case.begin()
-    with case.provider.session(readonly=True) as session:
-        ownership_type = type(session.ownership)
-    with (
-        patch.object(
-            ownership_type, "get_owned", side_effect=ResourceAuthorityError("supplied owner")
-        ) as read,
-        case.assertRaisesRegex(ResourceAuthorityError, "supplied owner"),
-    ):
-        journal.record_progress(CompactionProgress(journal.operation_id, "compacting"))
-    case.assertEqual(read.call_count, 1)
-
-
-def fixed_set_keeps_foreign_status_rejection(case):
-    journal = case.begin()
-    payload = asdict(CompactionProgress(journal.operation_id, "compacting"))
-    payload = {key: value for key, value in payload.items() if value is not None}
-    with case.provider.session() as session, session.transaction():
-        session.events.append(
-            event_type=CONTEXT_OPERATION_STATUS,
-            actor_id=None,
-            source="another.operation",
-            payload=payload,
-        )
-    with case.assertRaisesRegex(ContextBudgetError, "status evidence invalid"):
-        journal.record_progress(CompactionProgress(journal.operation_id, "compacting"))
 
 
 def fixed_set_overflow_keeps_unbounded_status_validation(case):

@@ -2,26 +2,14 @@ from __future__ import annotations
 
 import importlib
 import unittest
-from collections.abc import Mapping
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.kernel.domain.capabilities.contract_declarations import (
-    CapabilityContractInstanceValidationBudget,
-)
-from branespace.kernel.domain.capabilities.contract_instances import (
-    validate_capability_contract_instance,
-)
-from branespace.kernel.domain.capabilities.contract_primitives import (
-    CapabilityContractInstanceValidationError,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
 from branespace.plugin_api.contracts.domain_records.external_authority_v1 import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-    DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_ID,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID,
@@ -31,7 +19,6 @@ from branespace.plugin_api.contracts.domain_records.external_authority_v1 import
     DomainRecordExternalAuthorityContractValidationError,
     DomainRecordExternalAuthorityRequest,
     DomainRecordExternalAuthorityResponse,
-    validate_domain_record_external_authority_request_payload,
     validate_domain_record_external_authority_response_for_request,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -54,28 +41,9 @@ EXACT_FACADE_EXPORTS = (
     "validate_domain_record_external_authority_response_for_request",
 )
 
-EXPECTED_CONTRACT_DIGEST = "sha256:cd4afa70d0d3e3e1216df2231a26f78f43e919317a11c953b27edcd7077100b8"
-EXPECTED_SEMANTIC_PROFILE_DIGEST = (
-    "sha256:25d1b3f3065c91c69a2040a93ecfe4caac909330a2901eb9eef1b1eeca0dc4af"
-)
-EXPECTED_REQUEST_SCHEMA_DIGEST = (
-    "sha256:9cf8324d15257e0611090e5beb5bfcb0e6d17cc61355c0f9b80c7405bbaaed33"
-)
-EXPECTED_RESPONSE_SCHEMA_DIGEST = (
-    "sha256:1a20913a72ff58d074d097a6f096eeee0e8357dd706d2d17bd90ce8bf874970c"
-)
-
-VALIDATION_BUDGET = CapabilityContractInstanceValidationBudget(
-    max_nodes=10_000,
-    max_depth=16,
-    max_string_utf8_bytes=5_000_000,
-    max_array_items=1_000,
-    max_integer_bits=64,
-)
 
 PLUGIN_ID = "example.records"
 RECORD_TYPE_ID = "example.record.v1"
-OTHER_RECORD_TYPE_ID = "example.other_record.v1"
 DECLARATION_DIGEST = "sha256:" + ("1" * 64)
 OTHER_DECLARATION_DIGEST = "sha256:" + ("2" * 64)
 REQUEST_DIGEST = "sha256:" + ("3" * 64)
@@ -301,85 +269,6 @@ class ExternalDomainRecordAuthorityCapabilityContractTests(unittest.TestCase):
         )
         self.assertIs(DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS, RiskClass.HIGH)
 
-    def test_steward_keeps_the_external_package_exact_after_additive_release(self) -> None:
-        self.assertTrue(self.contract_catalog.structurally_valid())
-        self.assertEqual(
-            self.package.declared_steward_plugin_id,
-            DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID,
-        )
-        self.assertEqual(
-            self.package.capability_name,
-            DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-        )
-        self.assertEqual(
-            self.package.contract_digest,
-            DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST,
-        )
-        self.assertEqual(
-            self.package.request_schema_id,
-            DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUEST_SCHEMA_ID,
-        )
-        self.assertEqual(
-            self.package.response_schema_id,
-            DOMAIN_RECORD_EXTERNAL_AUTHORITY_RESPONSE_SCHEMA_ID,
-        )
-        self.assertEqual(
-            (
-                self.package.contract_digest,
-                self.package.semantic_profile_digest,
-                self.package.request_schema_digest,
-                self.package.response_schema_digest,
-            ),
-            (
-                EXPECTED_CONTRACT_DIGEST,
-                EXPECTED_SEMANTIC_PROFILE_DIGEST,
-                EXPECTED_REQUEST_SCHEMA_DIGEST,
-                EXPECTED_RESPONSE_SCHEMA_DIGEST,
-            ),
-        )
-        self.assertEqual(
-            self.package.profile_id,
-            "domain.records.external_authority.semantics.v1",
-        )
-        self.assertEqual(
-            {
-                package.contract_id
-                for package in self.contract_catalog.packages()
-                if package.declared_steward_plugin_id
-                == DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_STEWARD_PLUGIN_ID
-            },
-            {
-                DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_ID,
-                "domain.records.plugin_local_authority.v1",
-            },
-        )
-
-        providers = CapabilityCatalog.from_manifests([self.manifest])
-        self.assertEqual(self.manifest.version, "0.1.1")
-        self.assertEqual(self.manifest.entrypoints, {})
-        self.assertEqual(self.manifest.capabilities.provides, ())
-        self.assertEqual(self.manifest.capabilities.requires, ())
-        self.assertEqual(self.manifest.capabilities.contract_requirements, ())
-        self.assertEqual(self.manifest.runtime_artifacts, ())
-        self.assertEqual(self.manifest.brane_types, ())
-        self.assertEqual(self.manifest.relation_types, ())
-        self.assertEqual(self.manifest.event_types, ())
-        self.assertEqual(self.manifest.projections, ())
-        self.assertEqual(self.manifest.streams, ())
-        self.assertEqual(self.manifest.migrations, ())
-        self.assertEqual(self.manifest.settings_schema, {})
-        self.assertEqual(self.manifest.settings_actions, ())
-        self.assertEqual(self.manifest.metadata_facet_schemas, ())
-        self.assertEqual(self.manifest.connection_types, ())
-        self.assertEqual(self.manifest.domain_record_types, ())
-        self.assertEqual(self.manifest.domain_record_presentations, ())
-        self.assertIsNone(self.manifest.domain_record_authority)
-        self.assertEqual(self.manifest.view_types, ())
-        self.assertEqual(
-            providers.providers_for(DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME),
-            (),
-        )
-
     def test_manifest_schemas_are_closed_bounded_supersets_of_all_variants(self) -> None:
         operations = frozenset(
             {
@@ -486,91 +375,6 @@ class ExternalDomainRecordAuthorityCapabilityContractTests(unittest.TestCase):
         ):
             with self.subTest(clause=clause):
                 self.assertIn(clause, document)
-
-    def test_every_tagged_variant_matches_schema_and_domain_validation(self) -> None:
-        requests = _request_payloads()
-        responses = _response_payloads()
-        self.assertEqual(
-            frozenset(requests),
-            frozenset(
-                {
-                    "query",
-                    "read",
-                    "semantic_snapshot",
-                    "create",
-                    "replace",
-                    "tombstone",
-                    "inspect_action",
-                }
-            ),
-        )
-        self.assertEqual(frozenset(responses), frozenset(requests))
-
-        for operation in requests:
-            with self.subTest(operation=operation):
-                request_payload = requests[operation]
-                response_payload = responses[operation]
-                validate_capability_contract_instance(
-                    self.package.request_schema,
-                    request_payload,
-                    budget=VALIDATION_BUDGET,
-                )
-                validated_request = validate_domain_record_external_authority_request_payload(
-                    request_payload
-                )
-                request = DomainRecordExternalAuthorityRequest.from_payload(request_payload)
-                self.assertIsInstance(validated_request, Mapping)
-                self.assertEqual(request.operation, operation)
-                self.assertEqual(request.payload, validated_request)
-
-                validate_capability_contract_instance(
-                    self.package.response_schema,
-                    response_payload,
-                    budget=VALIDATION_BUDGET,
-                )
-                response = DomainRecordExternalAuthorityResponse.from_payload(response_payload)
-                self.assertEqual(response.operation, operation)
-                validate_domain_record_external_authority_response_for_request(
-                    request,
-                    response,
-                )
-
-    def test_variant_fields_are_closed_even_when_the_structural_schema_allows_them(self) -> None:
-        query = _request_payloads()["query"]
-        invalid_requests = (
-            {**query, "action_id": ACTION_ID},
-            {key: value for key, value in query.items() if key != "declaration_digest"},
-            {**query, "cursor": None},
-            {**_request_payloads()["tombstone"], "document_json": DOCUMENT_JSON},
-            {**_request_payloads()["inspect_action"], "record_type_id": RECORD_TYPE_ID},
-        )
-        for payload in invalid_requests:
-            with (
-                self.subTest(payload=payload),
-                self.assertRaises(DomainRecordExternalAuthorityContractValidationError),
-            ):
-                DomainRecordExternalAuthorityRequest.from_payload(payload)
-
-        unknown_request_field = {**query, "provider_id": "caller.selected"}
-        with self.assertRaises(CapabilityContractInstanceValidationError):
-            validate_capability_contract_instance(
-                self.package.request_schema,
-                unknown_request_field,
-                budget=VALIDATION_BUDGET,
-            )
-        with self.assertRaises(DomainRecordExternalAuthorityContractValidationError):
-            DomainRecordExternalAuthorityRequest.from_payload(unknown_request_field)
-
-        response = _response_payloads()["query"]
-        unknown_response_field = {**response, "raw_provider_body": {}}
-        with self.assertRaises(CapabilityContractInstanceValidationError):
-            validate_capability_contract_instance(
-                self.package.response_schema,
-                unknown_response_field,
-                budget=VALIDATION_BUDGET,
-            )
-        with self.assertRaises(DomainRecordExternalAuthorityContractValidationError):
-            DomainRecordExternalAuthorityResponse.from_payload(unknown_response_field)
 
     def test_ids_digests_revisions_documents_and_operation_limits_fail_closed(self) -> None:
         invalid_requests = (

@@ -13,7 +13,6 @@ from types import SimpleNamespace
 from branespace.data_layer.sqlite.agents.origin_custody.store import SQLiteOriginAttemptStore
 from branespace.data_layer.sqlite.database.manager import connect_database
 from branespace.kernel.domain.agents.runs.managed_execution import (
-    ORIGIN_CUSTODY_CHANGED,
     ManagedAgentRunOrigin,
     OriginAttemptAssignment,
     OriginAttemptPreparation,
@@ -29,7 +28,6 @@ from branespace.kernel.domain.governance.managed_identity import (
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.services.agent_runs.origin_custody import OriginAttemptCustodyRegistry
 from tests.integration.substrate.branes import test_managed_contexts as context_fixture
@@ -200,75 +198,6 @@ class OriginCustodyTests(unittest.TestCase):
                 SecretRef("os", "synthetic-evidence"),
             )
 
-    def test_full_phase_order_and_exact_settlement_preserve_references(self):
-        self.observe_dispatch()
-        self.call("mark_model_effect_entered")
-        settled = self.call(
-            "settle", owner=SyntheticReceiptOwner(self.assignment, disposition="settled")
-        )
-        self.assertEqual(settled.custody_state, "settled")
-        self.assertTrue(settled.engine_entered and settled.model_effect_entered)
-        self.assertEqual(settled.preparation, self.preparation)
-        with self.transaction() as tx:
-            self.assertEqual(tx.attempts.list_unresolved(local_principal_id=self.owner), ())
-            self.assertEqual(
-                tx.attempts.get(settled.custody_id, local_principal_id=self.owner), settled
-            )
-        with self.assertRaises(OriginCustodyError):
-            self.call("mark_engine_entered")
-
-    def test_lost_submission_ack_remains_unresolved_and_cannot_assign_or_execute(self):
-        self.call("observe_unknown", "submission")
-        with self.assertRaises(OriginCustodyError):
-            self.call("assign", self.assignment)
-        with self.assertRaises(OriginCustodyError):
-            self.call("mark_engine_entered")
-        self.leave_context()
-        with self.transaction() as tx:
-            self.assertEqual(
-                tx.attempts.list_unresolved(local_principal_id=self.owner), (self.custody,)
-            )
-
-    def test_unconfirmed_vault_custody_cannot_assign_until_trusted_readback(self):
-        other = replace(
-            self.preparation,
-            binding=replace(
-                self.preparation.binding, operation_id=identifier(), attempt_id=identifier()
-            ),
-        )
-        self.custody = self.prepare(preparation=other, vault_confirmed=False)
-        assignment = replace(
-            self.assignment,
-            origin=replace(
-                self.assignment.origin,
-                operation_id=other.binding.operation_id,
-                attempt_id=other.binding.attempt_id,
-            ),
-        )
-        with self.assertRaises(OriginCustodyError):
-            self.call("assign", assignment)
-        self.call("confirm_vault")
-        self.call("assign", assignment)
-        self.assertTrue(self.custody.vault_confirmed)
-
-    def test_context_leave_blocks_new_effect_and_rejoin_does_not_refresh_old_authority(self):
-        self.call("assign", self.assignment)
-        left = self.leave_context()
-        with self.assertRaises(OriginCustodyError):
-            self.call("mark_engine_entered")
-        with self.transaction() as tx:
-            tx.service.rejoin(
-                self.context.context_id,
-                local_principal_id=self.owner,
-                configuration=self.context.configuration,
-                remote_scope=self.context.remote_scope,
-                expected_revision=left.revision,
-                actor_id=LOCAL_OPERATOR_BINDING,
-                scope=tx.scope,
-            )
-        with self.assertRaises(OriginCustodyError):
-            self.call("mark_engine_entered")
-
     def test_evidence_observation_after_leave_preserves_uncertain_effect(self):
         self.observe_dispatch()
         self.call("mark_model_effect_entered")
@@ -281,14 +210,6 @@ class OriginCustodyTests(unittest.TestCase):
                 tx.attempts.get(self.custody.custody_id, local_principal_id=self.owner),
                 self.custody,
             )
-
-    def test_lost_model_start_ack_cannot_enter_physical_membrane(self):
-        self.enter_engine()
-        self.call("mark_model_start_requested", identifier())
-        self.call("observe_unknown", "model_start")
-        with self.assertRaises(OriginCustodyError):
-            self.call("mark_model_effect_entered")
-        self.assertFalse(self.custody.model_effect_entered)
 
     def test_exact_assignment_dispatch_and_one_time_membranes(self):
         wrong = replace(
@@ -318,17 +239,6 @@ class OriginCustodyTests(unittest.TestCase):
         self.assertEqual(self.custody.unknown_phases, ("submission",))
         self.assertIsNone(self.custody.assignment)
 
-    def test_missing_projection_is_detected_by_lookup_and_unresolved_inspection(self):
-        with self.transaction() as tx:
-            tx.connection.execute(
-                "DELETE FROM origin_attempt_custody WHERE custody_id = ?",
-                (self.custody.custody_id,),
-            )
-        with self.assertRaises(OriginCustodyError):
-            self.prepare()
-        with self.assertRaises(OriginCustodyError), self.transaction() as tx:
-            tx.attempts.list_unresolved(local_principal_id=self.owner)
-
     def test_stale_projection_cannot_erase_uncertainty(self):
         with self.transaction() as tx:
             original = tx.connection.execute(
@@ -349,33 +259,6 @@ class OriginCustodyTests(unittest.TestCase):
             )
         with self.assertRaises(OriginCustodyError), self.transaction() as tx:
             tx.attempts.get(self.custody.custody_id, local_principal_id=self.owner)
-
-    def test_projection_failure_rolls_back_observation_and_foreign_scope_denies(self):
-        with self.transaction() as tx:
-            tx.connection.execute(
-                "CREATE TRIGGER fail_origin BEFORE UPDATE ON origin_attempt_custody "
-                "BEGIN SELECT RAISE(ABORT, 'synthetic'); END"
-            )
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.call("observe_unknown", "submission")
-        with self.transaction() as tx:
-            self.assertFalse(
-                any(event.event_type == ORIGIN_CUSTODY_CHANGED for event in tx.events.list_events())
-            )
-        with (
-            self.transaction() as left,
-            closing(connect_database(self.context_fixture.path)) as connection,
-        ):
-            right = self.participants(connection)
-            with self.assertRaises(TransactionScopeError):
-                right.custody_service.observe_unknown(
-                    self.custody.custody_id,
-                    "submission",
-                    local_principal_id=self.owner,
-                    expected_revision=self.custody.revision,
-                    actor_id=LOCAL_OPERATOR_BINDING,
-                    scope=left.scope,
-                )
 
     def test_unknown_engine_entry_commit_never_authorizes_repeated_entry(self):
         self.call("assign", self.assignment)

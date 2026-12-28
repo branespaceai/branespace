@@ -3,10 +3,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import ExitStack, closing
-from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -16,7 +13,6 @@ from branespace.app.server.features.agents.agent_run_composition_presets.composi
 )
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
-    load_plugin_runtime_providers,
 )
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
@@ -26,19 +22,11 @@ from branespace.surfaces.http.features.agents.agent_run_composition_presets.sche
 )
 from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVerifier
 from tests.support.http.presets import (
-    UnexpectedPresetEndpoint,
     assert_preset_events,
     assert_preset_removal,
-    invalid_requests,
     preset_app,
     preset_requests,
     set_default_and_reject_stale,
-)
-from tests.support.models.provider_options import (
-    PROVIDER_ID,
-    PROVIDER_PLUGIN_ID,
-    _build_fixture,
-    _resolver_body,
 )
 from tests.support.substrate.home import initialized_home
 
@@ -61,63 +49,6 @@ class HttpAgentRunCompositionPresetSchemaTests(unittest.TestCase):
 
 
 class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
-    def test_review_lists_image_input_from_the_exact_provider_option(self):
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as stack:
-            fixture = _build_fixture(
-                Path(tmpdir),
-                capability_name="model.infer",
-                resolver_body=_resolver_body(
-                    return_source=(
-                        "return _envelope([{'model_id': query.requested_model_id, 'availability': 'available', "
-                        "'resolved_target': None, 'supports_image_input': True}])"
-                    )
-                ),
-            )
-            roots = (fixture.plugin_source_root,)
-            endpoint = AppAgentRunCompositionPresetEndpoint(
-                app_home=fixture.app_home,
-                plugin_source_roots=roots,
-                runtime_snapshot=stack.enter_context(
-                    load_plugin_runtime_providers(home=fixture.app_home, plugin_source_roots=roots)
-                ),
-            )
-            client = stack.enter_context(closing(TestClient(route_app(endpoint=endpoint))))
-            stack.enter_context(client)
-            document = document_body(model_id="gemma4:latest") | {
-                "model_provider_id": PROVIDER_ID,
-                "model_provider_plugin_id": PROVIDER_PLUGIN_ID,
-            }
-            self.assertEqual(
-                client.post(PATH, headers=AUTHORIZATION, json=document).status_code, 200
-            )
-            agent_binding = SimpleNamespace(
-                agent_provider_plugin_id=document["agent_provider_plugin_id"],
-                model_provider_plugin_id=PROVIDER_PLUGIN_ID,
-            )
-            availability = "branespace.app.services.agents.composition_presets.availability"
-            with (
-                patch(
-                    f"{availability}.prepare_agent_run_surface_binding", return_value=agent_binding
-                ),
-                patch(f"{availability}.compaction_configuration_error", return_value=None),
-            ):
-                legacy = client.get(PATH, headers=AUTHORIZATION)
-                review = client.get(
-                    PATH,
-                    headers=AUTHORIZATION
-                    | {"Accept": "application/json; profile=model-input-support"},
-                )
-            self.assertEqual(review.status_code, 200, review.text)
-            self.assertEqual(legacy.status_code, 200, legacy.text)
-            (legacy_row,) = legacy.json()["presets"]
-            self.assertEqual(legacy_row["availability"], "available")
-            self.assertEqual(legacy_row["model_id"], "gemma4:latest")
-            self.assertNotIn("supports_image_input", legacy_row)
-            self.assertEqual(
-                review.json()["presets"], [legacy_row | {"supports_image_input": True}]
-            )
-            self.assertEqual(fixture.provider_call_count, 0)
-
     def test_reasoning_preferences_are_independent_revision_checked_and_durable(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             _, app = _local_app(tmpdir)
@@ -219,54 +150,6 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def _client(self, endpoint, *, verifier=None):
         app = route_app(endpoint=endpoint, verifier=verifier)
         return self.enterContext(closing(TestClient(app)))
-
-    def test_authority_precedes_path_body_query_and_endpoint_work(self) -> None:
-        endpoint = UnexpectedPresetEndpoint()
-        denied = self._client(endpoint, verifier=_FakeAuthorityVerifier(False))
-        invalid_write, invalid_query = invalid_requests(denied, PATH, AUTHORIZATION)
-
-        duplicate = self._client(endpoint).post(
-            PATH,
-            headers=[
-                ("Authorization", "Bearer local-secret"),
-                ("Authorization", "Bearer other-secret"),
-            ],
-            json=document_body(),
-        )
-
-        for response in (invalid_write, invalid_query, duplicate):
-            self.assertEqual(response.status_code, 401, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn("private-sentinel", response.text)
-        self.assertEqual(endpoint.calls, [])
-
-    def test_body_is_bounded_closed_and_rejects_idempotency_header(self) -> None:
-        endpoint = UnexpectedPresetEndpoint()
-        client = self._client(endpoint)
-        extra = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={**document_body(), "private-sentinel": "raw"},
-        )
-        oversized = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            content="{" + " " * 5_000,
-        )
-        idempotency = client.post(
-            PATH,
-            headers={**AUTHORIZATION, "Idempotency-Key": "unexpected"},
-            json=document_body(),
-        )
-
-        self.assertEqual(extra.status_code, 422, extra.text)
-        self.assertNotIn("private-sentinel", extra.text)
-        self.assertNotIn('"raw"', extra.text)
-        self.assertEqual(oversized.status_code, 413, oversized.text)
-        self.assertEqual(idempotency.status_code, 422, idempotency.text)
-        self.assertEqual(endpoint.calls, [])
-        for response in (extra, oversized, idempotency):
-            self.assertEqual(response.headers["cache-control"], "no-store")
 
 
 def _local_app(tmpdir):

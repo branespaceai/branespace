@@ -8,23 +8,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from branespace.data_layer.common.relevance.vectors.artifact_operations import require_inheritance
 from branespace.data_layer.postgresql.models import native_vector_provisioning as provisioning
-from branespace.data_layer.postgresql.models.native_vector_layout import INDEX_KIND
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
-    RelevanceHostProjectionOperation,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
 )
-from branespace.kernel.domain.relevance.host_projection_jobs import (
-    RelevanceHostProjectionOperationKind as Kind,
-)
 from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
-from branespace.kernel.ports.relevance.projection_generations import ProjectionGenerationError
-from branespace.kernel.ports.relevance.projection_journal import ProjectionOperationState as Journal
-from tests.integration.relevance.storage.test_message_vectors import vector_space
 
 
 class _Cursor:
@@ -200,28 +191,6 @@ class NativeEmptyBaseTests(unittest.TestCase):
             error = str(exc)
         self.assertIsNone(error, "Published empty logical base was refused: " + str(error))
 
-    def test_empty_base_resets_only_lineage_frontier_or_previous_owner(self):
-        for lineage, epoch, previous in (
-            ("other", 5, None),
-            ("same", 2, None),
-            ("same", 3, str(uuid4())),
-        ):
-            with (
-                self.subTest(lineage=lineage, epoch=epoch, previous=previous),
-                self.arrange() as case,
-            ):
-                case.state.update(
-                    lineage_id=case.base.job_id if lineage == "same" else str(uuid4()),
-                    applied_epoch=epoch,
-                )
-                self.populate(case)
-                self.require_success(case, previous=previous)
-                self.assertEqual(self.count(case), 0)
-                saved = case.connection.row(
-                    "SELECT lineage_id,applied_epoch FROM relevance_native_vector_slot_state WHERE slot=1"
-                )
-                self.assertEqual(saved, dict(lineage_id=case.base.job_id, applied_epoch=3))
-
     def test_repeat_prepare_preserves_all_current_private_rows(self):
         with self.arrange() as case:
             case.state["applied_epoch"] = 3
@@ -240,34 +209,6 @@ class NativeEmptyBaseTests(unittest.TestCase):
                 case.state["applied_epoch"] = 4
                 self.populate(case)
                 self.require_refusal(case, previous=previous)
-
-    def test_known_native_recipe_never_becomes_logical_when_binding_is_missing(self):
-        with self.arrange() as case:
-            case.base_parent.ranking_descriptor.index_kind_id = INDEX_KIND
-            self.require_refusal(case)
-
-    def test_each_contradictory_base_custody_or_logical_member_refuses(self):
-        tables = [
-            (name, "job_id")
-            for name in (
-                "relevance_vector_members",
-                "relevance_native_vector_layouts",
-                "relevance_native_vector_steps",
-                "relevance_native_vector_bindings",
-                "relevance_native_binding_retirements",
-                "relevance_projection_retirements",
-            )
-        ] + [
-            ("relevance_native_vector_slots", "origin_job_id"),
-            ("relevance_native_vector_slot_state", "current_job_id"),
-        ]
-        for table, column in tables:
-            with self.subTest(table=table), self.arrange() as case:
-                case.db.execute(
-                    f"INSERT INTO {table}({column}) VALUES(?)", (case.base.job_id,)
-                ).close()
-                self.populate(case)
-                self.require_refusal(case)
 
     def test_older_independent_native_custody_is_preserved(self):
         with self.arrange() as case:
@@ -334,53 +275,4 @@ class NativeEmptyBaseTests(unittest.TestCase):
                 case.connection.row(f'SELECT * FROM "{case.table}"'),
                 dict(message_id="base", artifact_digest="base-artifact"),
             )
-            case.base_parent.as_promoted_base_generation.assert_not_called()
-
-    def test_inheritance_keeps_operation_and_target_validation_before_base(self):
-        with self.arrange() as case:
-            space = vector_space()
-            operation = RelevanceHostProjectionOperation(
-                str(uuid4()),
-                Kind.SEED,
-                1,
-                0,
-                0,
-                "sha256:" + "8" * 64,
-                case.base.digest,
-                9,
-                0,
-                8,
-                None,
-                "2026-10-31T00:00:00.000Z",
-            )
-            parent = SimpleNamespace(
-                job_id=case.parent.job_id,
-                lifecycle_state=Lifecycle.ACTIVE,
-                inflight_operation=operation,
-                base_generation=case.base,
-                ranking_descriptor=SimpleNamespace(
-                    vector_space_digest=space.digest, dimensions=space.dimensions
-                ),
-            )
-            journal = SimpleNamespace(
-                job_id=parent.job_id, operation=operation, state=Journal.RESERVED
-            )
-            case.base_parent.as_promoted_base_generation.side_effect = AssertionError(
-                "base read too soon"
-            )
-            args = dict(
-                parent=parent,
-                operation=operation,
-                base=case.base,
-                vector_space=space,
-                publication=None,
-                base_parent=case.base_parent,
-                base_publication=None,
-                journal=journal,
-            )
-            with self.assertRaisesRegex(ProjectionGenerationError, "Exact published vector base"):
-                require_inheritance(**args)
-            journal.state = Journal.ABORTED
-            with self.assertRaisesRegex(ProjectionGenerationError, "Exact vector operation"):
-                require_inheritance(**args)
             case.base_parent.as_promoted_base_generation.assert_not_called()

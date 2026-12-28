@@ -67,10 +67,6 @@ def permission_audit_mutation_route_registration_count(source: str) -> int:
     )
 
 
-def permission_audit_route_method_sets(source: str) -> tuple[frozenset[str], ...]:
-    return route_method_sets(source, route_path=PERMISSION_GRANT_AUDIT_ROUTE)
-
-
 def route_method_count(source: str, *, route_path: str, method: str) -> int:
     expected_method = method.casefold()
     return sum(

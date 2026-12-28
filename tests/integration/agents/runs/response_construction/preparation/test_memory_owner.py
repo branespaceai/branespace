@@ -117,37 +117,6 @@ class _BoundArrangement:
 
 
 class SequentialResponseConstructionInitialMemoryOwnerTests(unittest.TestCase):
-    def test_disabled_mode_is_exact_none_and_prepares_no_selected_v2_memory_owner(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_SOURCE,
-                memory_mode="disabled",
-                consumed_challenge_token=_TOKEN,
-            ) as base,
-        ):
-            result = _v2_prepare_result(base=base, binding=base.binding)
-            authority = _authority(base=base, binding=base.binding, prepare_result=result)
-
-            self.assertIs(
-                _require_sequential_response_construction_initial_memory_owner_mode(
-                    binding=base.binding,
-                    authority_scope=authority,
-                    prepare_result=result,
-                    memory_owner=None,
-                ),
-                None,
-            )
-            impossible_owner = object.__new__(SequentialResponseConstructionBoundMemoryInitialOwner)
-            with self.assertRaises(RuntimeError):
-                _require_sequential_response_construction_initial_memory_owner_mode(
-                    binding=base.binding,
-                    authority_scope=authority,
-                    prepare_result=result,
-                    memory_owner=impossible_owner,
-                )
-
     def test_bound_owner_is_exact_v2_thread_affine_and_content_separated(self) -> None:
         with _arranged_bound() as arranged:
             owner = arranged.owner

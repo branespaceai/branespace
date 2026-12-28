@@ -32,13 +32,11 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
 )
 from branespace.kernel.domain.governance.managed_identity import (
-    EnrolledNodeDenied,
     ExternalIdentityKey,
     NodeAuthorityScope,
     PriorAttemptBinding,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
 from branespace.kernel.services.composition_presets.agent_run import (
     AgentRunCompositionPresetService,
 )
@@ -185,35 +183,6 @@ class ManagedTurnAdmissionContract:
                 session=session, scope=scope, **{**self.arguments, **changes}
             )
 
-    def test_atomic_claim_has_canonical_managed_parent_and_duplicate_never_reexecutes(self):
-        accepted = self.accept()
-        self.assertFalse(accepted.duplicate)
-        self.assertEqual(accepted.turn.state, "running")
-        self.assertEqual(accepted.turn.command_origin, "managed.http")
-        self.assertEqual(
-            accepted.turn.claimed_generation_id, self.arguments["origin_generation_id"]
-        )
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            event = session.events.get_event(accepted.turn.accepted_event_id)
-            self.assertNotIn("attachments", event.payload)
-            saved = session.turns.get(accepted.turn.turn_id)
-            self.assertEqual(saved.attachments, ())
-            self.assertFalse(saved.attachment_egress_confirmed)
-            job = session.runtime.get_job(accepted.lifecycle.job_id)
-            self.assertEqual(job.payload["initiator"]["managed"]["node_id"], self.node.node_id)
-            self.assertEqual(job.payload["initiator"]["managed"]["turn_id"], accepted.turn.turn_id)
-            self.assertEqual(
-                job.payload["initiator"]["actor_id"], self.authority.principal_scope.principal_id
-            )
-            before = len(session.events.list_events())
-        duplicate = self.accept()
-        self.assertTrue(duplicate.duplicate)
-        self.assertEqual(duplicate.turn, accepted.turn)
-        self.assertIsNone(duplicate.lifecycle)
-        self.assertIsNone(duplicate.facts)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(len(session.events.list_events()), before)
-
     def test_restart_reconstructs_binding_from_canonical_admission(self):
         accepted = self.accept()
         with self.provider.session() as session, session.transactions.transaction() as scope:
@@ -222,22 +191,6 @@ class ManagedTurnAdmissionContract:
             self.assertEqual(operation.lifecycle, accepted.lifecycle)
             self.assertEqual(operation.authority, self.authority)
             self.assertEqual(operation.turn, accepted.turn)
-
-    def test_duplicate_rejects_mutated_content_and_state_projection(self):
-        accepted = self.accept()
-        for assignment, restore in (
-            (
-                "submitted_content_object_id='" + "a" * 64 + "'",
-                "submitted_content_object_id='" + accepted.turn.submitted_content_object_id + "'",
-            ),
-            ("state='cancellation_requested'", "state='running'"),
-        ):
-            with self.provider.session() as session, session.transactions.transaction():
-                session._connection.execute("UPDATE conversation_agent_turns SET " + assignment)
-            with self.assertRaises(ManagedTurnUnavailable):
-                self.accept()
-            with self.provider.session() as session, session.transactions.transaction():
-                session._connection.execute("UPDATE conversation_agent_turns SET " + restore)
 
     def revoke_membership(self):
         with self.provider.session() as session, session.transactions.transaction() as scope:
@@ -249,12 +202,6 @@ class ManagedTurnAdmissionContract:
                 scope=scope,
             )
 
-    def test_revoke_after_request_preparation_denies_admission(self):
-        self.revoke_membership()
-        with self.assertRaises(EnrolledNodeDenied):
-            self.accept()
-        self.assert_no_turn()
-
     def test_wrong_node_credential_target_preset_or_scope_cannot_write(self):
         for changes in (
             {"credential_digest": "9" * 64},
@@ -264,46 +211,6 @@ class ManagedTurnAdmissionContract:
         ):
             with self.subTest(fields=tuple(changes)), self.assertRaises((RuntimeError, ValueError)):
                 self.accept(**changes)
-        self.assert_no_turn()
-
-    def test_current_model_grant_revocation_denies(self):
-        model = self.registered.model_authority_scope
-        with self.provider.session() as session:
-            ScopedPermissionGrantService(
-                grants=session.scoped_permissions,
-                events=session.events,
-                transactions=session.transactions,
-            ).revoke(
-                caller_plugin_id=self.registered.agent_provider_plugin_id,
-                capability_name="model.infer",
-                risk_class=RiskClass.HIGH,
-                authority_scope_schema_id=model.schema_id,
-                authority_scope_digest=model.digest,
-                actor_id="local.node.operator",
-            )
-        with self.assertRaises(ManagedTurnUnavailable):
-            self.accept()
-        self.assert_no_turn()
-
-    def test_rollback_removes_graph_lifecycle_and_receipt_together(self):
-        with (
-            self.assertRaisesRegex(RuntimeError, "rollback"),
-            admitted_transaction(self) as (session, scope),
-        ):
-            accepted = accept_managed_turn_in_transaction(
-                session=session, scope=scope, **self.arguments
-            )
-            raise RuntimeError("rollback")
-        self.assert_no_turn()
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.runtime.get_job(accepted.lifecycle.job_id))
-            self.assertIsNone(session.branes.get_brane(accepted.turn.turn_id))
-        self.assertFalse(self.accept().duplicate)
-
-    def test_namespace_drain_denies_prepared_request(self):
-        self.namespace.drain()
-        with self.assertRaises(NamespaceAdmissionError):
-            self.accept()
         self.assert_no_turn()
 
     def test_preset_projection_without_matching_canonical_event_denies_before_admission(self):

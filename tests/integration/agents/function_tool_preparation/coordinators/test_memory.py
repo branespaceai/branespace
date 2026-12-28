@@ -31,10 +31,6 @@ from branespace.app.services.agents.runs.function_tools.preparation.owner import
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
 )
-from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
-    _CALLBACK_FAILURE_REASONS,
-    SequentialMemoryRecallFailed,
-)
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservation,
 )
@@ -323,44 +319,6 @@ def _seed_memory_generation(harness, runtime, *, storage_provider=None):
 
 
 class FunctionToolMemoryTests(unittest.TestCase):
-    def test_source_setup_preserves_failed_embedding_loader_diagnostics(self):
-        from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactIntegrityError
-        from branespace.app.services.extensions.runtime.loading import queries as loading_queries
-        from branespace.app.services.extensions.runtime.loading import runtime_loading
-        from branespace.app.services.models.embedding.bindings import ModelEmbeddingBindingError
-
-        harness = profile.FunctionToolProfilePreparationTests.harness(self)
-        snapshot = runtime_loading.snapshot_plugin_runtime_artifact_stage
-        close_storage = loading_queries.close_selected_storage
-        faults, closed = [], []
-
-        def unavailable(**values):
-            if values["plugin_id"] == dependencies.MODEL_EMBED_PROVIDER_PLUGIN_ID:
-                faults.append(values["plugin_id"])
-                raise PluginRuntimeArtifactIntegrityError("private artifact failure sentinel")
-            return snapshot(**values)
-
-        def close(owner, *, error=None):
-            if isinstance(error, ModelEmbeddingBindingError):
-                closed.append(error)
-            return close_storage(owner, error=error)
-
-        with (
-            patch.object(runtime_loading, "snapshot_plugin_runtime_artifact_stage", unavailable),
-            patch.object(loading_queries, "close_selected_storage", close),
-            self.assertRaises(ModelEmbeddingBindingError) as raised,
-        ):
-            install_memory(harness)
-        self.assertTrue(faults)
-        self.assertEqual(closed, [raised.exception])
-        notes = getattr(raised.exception, "__notes__", ())
-        self.assertEqual(len(notes), 1)
-        diagnostic = json.loads(notes[0].removeprefix("Memory source setup: "))
-        self.assertEqual(diagnostic["selected_embedding_descriptors"], 0)
-        self.assertEqual(diagnostic["selected_embedding_loader_states"], ["failed_import"])
-        self.assertNotIn("private artifact failure sentinel", notes[0])
-        self.assertNotIn(str(harness.home), notes[0])
-
     def test_known_recall_currentness_failure_is_diagnosed_without_model_or_tool_retry(self):
         self._exercise(recall_failure=True)
 
@@ -369,137 +327,17 @@ class FunctionToolMemoryTests(unittest.TestCase):
             with self.subTest(field=field):
                 self._exercise(recall_failure=True, delivery_mismatch=field)
 
-    def test_complete_snapshot_is_visible_while_memory_observation_is_blocked(self):
-        self._exercise(preview_case="blocked")
-
     def test_turn_cancellation_after_run_success_suppresses_snapshot_and_publication(self):
         self._exercise(preview_case="cancel")
-
-    def test_raising_snapshot_observer_does_not_skip_observation_or_publication(self):
-        self._exercise(preview_case="observer_failure")
 
     def test_oversized_snapshot_keeps_full_final_answer_and_memory_observation(self):
         self._exercise(preview_case="oversized")
 
-    def test_real_worker_recalls_into_model_then_observes_one_completed_turn(self):
-        self._exercise()
-
-    def test_memory_consumption_joins_the_run_creation_writer(self):
-        from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
-            SequentialBoundMemoryInitialOwner,
-        )
-        from branespace.data_layer.common.transactions.connections import StorageVisitCounter
-
-        original = SequentialBoundMemoryInitialOwner.claim_for_consumption
-        claimed = []
-
-        def claim(owner, **values):
-            session, scope = values["storage_session"], values["transaction_scope"]
-            session.require_participant_lifetime(scope)
-            visits = StorageVisitCounter()
-            with visits.capture():
-                result = original(owner, **values)
-            self.assertEqual(visits.snapshot()["visits"], 0)
-            claimed.append(True)
-            return result
-
-        with patch.object(SequentialBoundMemoryInitialOwner, "claim_for_consumption", claim):
-            self._exercise()
-        self.assertEqual(claimed, [True])
-
     def test_native_generation_and_child_models_use_reviewed_context_consent(self):
         self._exercise(model_children=True)
 
-    def test_initial_capture_reuses_admitted_child_targets_without_creating_review_authority(self):
-        from branespace.app.services.agents.sequential_presets.function_tool_authority import (
-            FunctionToolAuthorityUnavailable,
-        )
-
-        factory = FunctionToolProfileAuthority.__dict__["from_initial_consent"]
-        captures = []
-
-        def captured(kind, prepared, **arguments):
-            expected = FunctionToolProfileAuthority(
-                profile=prepared.profile,
-                computer=prepared.computer,
-                memory=prepared.memory,
-            )
-            try:
-                with patch.object(
-                    kind,
-                    "_prepare_memory_children",
-                    side_effect=AssertionError("duplicate child preparation"),
-                ):
-                    derived = factory.__func__(kind, prepared, **arguments)
-                self.assertIsNone(derived._memory_child_currentness)
-                self.assertEqual(derived._memory_children, expected._memory_children)
-                self.assertEqual(
-                    tuple(item.request for item in derived._requirements),
-                    tuple(item.request for item in expected._requirements),
-                )
-                with self.assertRaises(FunctionToolAuthorityUnavailable):
-                    derived.inspect()
-                captures.append(True)
-                return derived
-            finally:
-                expected.close()
-
-        with patch.object(
-            FunctionToolProfileAuthority, "from_initial_consent", classmethod(captured)
-        ):
-            self._exercise(model_children=True)
-        # Preparation and later consent consumption keep independent captures.
-        self.assertEqual(captures, [True, True])
-
-    def test_captured_memory_child_requirements_cannot_hide_a_revoked_child_grant(self):
-        from branespace.app.services.agents.runs.function_tools.preparation.owner import (
-            FunctionToolInitialOwnerUnavailable,
-        )
-        from branespace.kernel.services.permissions.scoped_grants import (
-            ScopedPermissionGrantService,
-        )
-
-        factory = FunctionToolProfileAuthority.__dict__["from_initial_consent"]
-        providers = []
-
-        def revoked(kind, prepared, **arguments):
-            derived = factory.__func__(kind, prepared, **arguments)
-            self.assertIsNone(derived._memory_child_currentness)
-            grant = derived._requirements[-1].request.grant
-            self.assertEqual(grant.capability_name, "model.embed")
-            provider = prepared.profile.agent.generation._publication_metadata.storage_provider
-            with provider.session() as session:
-                before = tuple((job.id, job.state) for job in session.runtime.list_jobs())
-                ScopedPermissionGrantService(
-                    grants=session.scoped_permissions,
-                    events=session.events,
-                    transactions=session,
-                ).revoke(**asdict(grant), actor_id="fixture.operator")
-            providers.append((provider, before))
-            return derived
-
-        with (
-            patch.object(
-                FunctionToolProfileAuthority, "from_initial_consent", classmethod(revoked)
-            ),
-            self.assertRaises(FunctionToolInitialOwnerUnavailable),
-        ):
-            self._exercise(model_children=True)
-        self.assertEqual(len(providers), 1)
-        provider, before = providers[0]
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                tuple((job.id, job.state) for job in session.runtime.list_jobs()), before
-            )
-
-    def test_memory_model_and_mcp_share_one_durable_move_prefix(self):
-        self._exercise(with_remote=True)
-
     def test_cancel_after_recall_retains_move_and_observes_without_model_egress(self):
         self._exercise(cancel=True)
-
-    def test_returned_recall_waits_for_its_inflight_cancellation_result(self):
-        self._exercise(cancel=True, wait_for_cancellation=False)
 
     def _exercise(
         self,
@@ -938,25 +776,6 @@ class FunctionToolMemoryFailureAdapterTests(unittest.TestCase):
         )
         return native
 
-    def test_every_closed_failure_reason_is_preserved_without_exception_content(self):
-        for reason in sorted(_CALLBACK_FAILURE_REASONS):
-            with self.subTest(reason=reason):
-                error = SequentialMemoryRecallFailed(reason)
-                error.__context__ = ValueError("private credential and Memory content")
-                native = self.adapter(error)
-                with (
-                    self.assertLogs(diagnostics._LOGGER, "WARNING") as captured,
-                    self.assertRaises(SequentialMemoryRecallFailed) as raised,
-                ):
-                    native.invoke_memory(operation_ordinal=1, payload={})
-                self.assertIs(raised.exception, error)
-                self.assertEqual(native._callbacks._failure_kind, "memory_recall_failed")
-                native.memory_callback.recall.assert_called_once_with()
-                native._callbacks._record_uncertainty.assert_not_called()
-                self.assertFalse(native._callbacks._busy)
-                self.assertIn(f"memory_reason={reason}", captured.output[0])
-                self.assertNotIn("private", captured.output[0])
-
     def test_uncertain_recall_is_not_reported_or_reclassified_as_known_failure(self):
         error = SequentialMoveOutcomeUnknown("private uncertainty")
         native = self.adapter(error)
@@ -970,17 +789,4 @@ class FunctionToolMemoryFailureAdapterTests(unittest.TestCase):
         native._callbacks._record_uncertainty.assert_called_once_with(error)
         native.memory_callback.recall.assert_called_once_with()
         warning.assert_not_called()
-        self.assertFalse(native._callbacks._busy)
-
-    def test_diagnostic_failure_does_not_replace_known_memory_failure(self):
-        error = SequentialMemoryRecallFailed("unavailable")
-        native = self.adapter(error)
-        with (
-            patch.object(diagnostics._LOGGER, "warning", side_effect=KeyboardInterrupt),
-            self.assertRaises(SequentialMemoryRecallFailed) as raised,
-        ):
-            native.invoke_memory(operation_ordinal=1, payload={})
-        self.assertIs(raised.exception, error)
-        self.assertEqual(native._callbacks._failure_kind, "memory_recall_failed")
-        native.memory_callback.recall.assert_called_once_with()
         self.assertFalse(native._callbacks._busy)

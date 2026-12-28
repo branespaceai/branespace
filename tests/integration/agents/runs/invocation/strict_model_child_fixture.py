@@ -131,10 +131,6 @@ def grant_model_infer(app_home: Path) -> None:
     mutate_model_grant(app_home, operation="grant")
 
 
-def revoke_model_grant(app_home: Path) -> None:
-    mutate_model_grant(app_home, operation="revoke")
-
-
 def mutate_model_grant(app_home: Path, *, operation: str) -> None:
     scope = model_authority_scope()
     with closing(connect_database(database_path(app_home))) as connection:

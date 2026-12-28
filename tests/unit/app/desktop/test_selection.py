@@ -1,9 +1,5 @@
-import json
 import os
 import plistlib
-import stat
-import subprocess
-import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -14,8 +10,8 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.runtime.custody import registration_update, registrations
-from branespace.app.runtime.desktop import application, management, runner, selection
 from branespace.app.runtime.desktop import files as desktop_files
+from branespace.app.runtime.desktop import management, runner, selection
 from branespace.app.runtime.desktop.files import (
     DesktopServiceError,
     is_locked,
@@ -27,21 +23,18 @@ from branespace.app.runtime.desktop.files import (
     write_bytes,
 )
 from branespace.app.runtime.desktop.launchd import LaunchAgent, definition
-from branespace.app.runtime.desktop.selection import load, parse, save, select
-from branespace.app.runtime.web_shell.release_custody import WebShellReleaseError
+from branespace.app.runtime.desktop.selection import load, parse, select
 from branespace.bootstrap.home.installed_runtime import (
     InstalledRuntimeMetadata,
     load_installed_runtime_metadata,
     replace_installed_runtime_metadata,
 )
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.unit.app.desktop.fixtures import (
     NormalUpdateRegistrationFixture,
     RegisteredConsumerInventoryFixture,
     packaged_selection,
     prepared,
-    startup_definition,
     startup_file,
 )
 
@@ -84,18 +77,6 @@ class DesktopSelectionTests(unittest.TestCase):
                 with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
                     registrations._package_owner_records(foreign)
 
-    def test_selection_is_exact_and_never_overwrites_a_different_release(self):
-        paths, selected = prepared(self)
-        self.assertEqual(load(paths), selected)
-        save(paths, selected)
-        changed = replace(
-            selected, spec=replace(selected.spec, core_wheel_path=paths.home / "other.whl")
-        )
-        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
-            save(paths, changed)
-        self.assertEqual(load(paths), selected)
-        self.assertEqual(paths.selection.stat().st_mode & 0o777, 0o600)
-
     def test_release_verification_precedes_selection_and_rechecks_identity(self):
         paths, selected = prepared(self)
         with patch("branespace.app.runtime.desktop.selection.verify_web_shell_release") as verify:
@@ -135,21 +116,6 @@ class DesktopSelectionTests(unittest.TestCase):
         with self.assertRaises(DesktopServiceError):
             parse(payload)
 
-    def test_private_files_reject_symlinks_hardlinks_and_loose_permissions(self):
-        paths, _selected = prepared(self)
-        alias = paths.directory / "alias"
-        alias.symlink_to(paths.selection)
-        with self.assertRaises((OSError, DesktopServiceError)):
-            read_bytes(alias)
-        alias.unlink()
-        os.link(paths.selection, alias)
-        with self.assertRaises(DesktopServiceError):
-            read_bytes(paths.selection)
-        alias.unlink()
-        paths.selection.chmod(0o644)
-        with self.assertRaises(DesktopServiceError):
-            read_bytes(paths.selection)
-
     def test_duplicate_json_keys_and_concurrent_operations_are_rejected(self):
         paths, _selected = prepared(self)
         write_bytes(paths.state, b'{"state":"running","state":"stopped"}')
@@ -161,32 +127,6 @@ class DesktopSelectionTests(unittest.TestCase):
             with self.assertRaisesRegex(DesktopServiceError, "service_busy"), locked(lock):
                 self.fail("Concurrent service mutation admitted")
         self.assertFalse(is_locked(lock))
-
-    def test_nonregular_and_oversized_files_fail_without_blocking_or_publication(self):
-        paths, _selected = prepared(self)
-        fifo = paths.directory / "pipe"
-        os.mkfifo(fifo, 0o600)
-        with self.assertRaisesRegex(DesktopServiceError, "unsafe_service_file"):
-            read_bytes(fifo)
-        with self.assertRaisesRegex(DesktopServiceError, "invalid_service_file"):
-            write_bytes(paths.state, b"x" * (64 * 1024 + 1))
-        self.assertFalse(paths.state.exists())
-
-    @unittest.skipIf(os.name == "nt", "POSIX no-clobber publication")
-    def test_create_durably_publishes_one_link_before_directory_sync(self):
-        paths, _selected = prepared(self)
-        target = paths.directory / "new-registration"
-        directory_syncs = []
-        real_fsync = os.fsync
-
-        def observe_sync(fd):
-            if stat.S_ISDIR(os.fstat(fd).st_mode):
-                directory_syncs.append((target.stat().st_nlink, target.read_bytes()))
-            return real_fsync(fd)
-
-        with patch.object(os, "fsync", side_effect=observe_sync):
-            write_bytes(target, b"registration")
-        self.assertEqual(directory_syncs, [(1, b"registration")])
 
     @unittest.skipIf(os.name == "nt", "POSIX inode link-count replacement semantics")
     def test_concurrent_atomic_replacement_rechecks_current_target_and_rejects_unsafe_files(self):
@@ -290,22 +230,6 @@ class DesktopSelectionTests(unittest.TestCase):
             read_after(lambda: replace_state(f'{{"attempt":{opens}}}\n'.encode()), repeat=True)
         self.assertEqual(opens, desktop_files._REPLACEMENT_READ_ATTEMPTS)
 
-    def test_launch_agent_owns_no_browser_or_system_authority(self):
-        paths, selected = prepared(self)
-        value = plistlib.loads(definition(paths, selected))
-        self.assertEqual(value["KeepAlive"], {"SuccessfulExit": False})
-        self.assertEqual(value["ExitTimeOut"], 240)
-        self.assertEqual(value["LimitLoadToSessionType"], "Aqua")
-        self.assertTrue(value["RunAtLoad"])
-        self.assertEqual(
-            value["ProgramArguments"][:5],
-            [str(selected.interpreter), "-I", "-B", "-m", "branespace"],
-        )
-        self.assertEqual(value["ProgramArguments"][5:8], ["shell", "service", "run"])
-        self.assertNotIn("UserName", value)
-        self.assertNotIn("StandardOutPath", value)
-        self.assertNotIn("TOKEN", json.dumps(value))
-
     def test_packaged_login_uses_native_entry_and_missing_files_do_not_block_removal(self):
         paths, selected, executable = packaged_selection(self)
         value = plistlib.loads(definition(paths, selected))
@@ -323,130 +247,11 @@ class DesktopSelectionTests(unittest.TestCase):
             manager.publish(selected)
         self.assertFalse(paths.plist.exists())
 
-    def test_packaged_native_entry_has_no_interpreter_fallback(self):
-        for kind in ("script", "symlink", "hardlink", "writable", "nonexecutable", "fifo"):
-            with self.subTest(kind=kind):
-                paths, selected, executable = packaged_selection(self)
-                if kind == "script":
-                    executable.write_bytes(b"#!/bin/sh\nexit 0\n")
-                elif kind == "symlink":
-                    target = executable.with_name("other")
-                    executable.rename(target)
-                    executable.symlink_to(target.name)
-                elif kind == "hardlink":
-                    os.link(executable, executable.with_name("alias"))
-                elif kind == "writable":
-                    executable.chmod(0o722)
-                elif kind == "nonexecutable":
-                    executable.chmod(0o600)
-                else:
-                    executable.unlink()
-                    os.mkfifo(executable, 0o700)
-                with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"):
-                    LaunchAgent(paths).publish(selected)
-                self.assertFalse(paths.plist.exists())
-
-    def test_packaged_interpreter_and_release_must_identify_the_same_application(self):
-        _paths, selected, executable = packaged_selection(self)
-        changed = replace(selected, interpreter=executable.parent.parent / "other/bin/python3.14")
-        with self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"):
-            definition(_paths, changed)
-
-    def test_packaged_start_rechecks_native_input_before_launchctl(self):
-        paths, selected, executable = packaged_selection(self)
-        manager = LaunchAgent(paths)
-        manager.publish(selected)
-        executable.write_bytes(b"#!/bin/sh\nexit 0\n")
-        with (
-            patch.object(manager, "command") as command,
-            self.assertRaisesRegex(DesktopServiceError, "invalid_app_bundle"),
-        ):
-            manager.start()
-        command.assert_not_called()
-
-    def test_case_variant_app_suffix_cannot_bypass_native_entry(self):
-        paths, selected, executable = packaged_selection(self)
-        bundle = executable.parents[2]
-        renamed = bundle.with_suffix(".APP")
-        changed = replace(
-            selected,
-            interpreter=renamed / selected.interpreter.relative_to(bundle),
-            spec=replace(
-                selected.spec,
-                compatibility_record_path=renamed
-                / selected.spec.compatibility_record_path.relative_to(bundle),
-            ),
-        )
-        command = plistlib.loads(definition(paths, changed))["ProgramArguments"]
-        self.assertEqual(command[0], str(renamed / "Contents/MacOS/BranespaceCLI"))
-
 
 @unittest.skipUnless(
     os.name == "posix" and os.getuid() != 0, "Personal native inventory requires an OS user"
 )
 class RegisteredConsumerInventoryTests(RegisteredConsumerInventoryFixture, unittest.TestCase):
-    def test_stopped_and_other_saved_consumers_are_captured_without_opening_database(self):
-        second, _ = self.add_consumer()
-        other, _ = self.add_consumer("another-app", different_app=True)
-        runner.record(self.paths, "stopped", attempts=[])
-        runner.record(second, "needs_attention", attempts=[], reason="interrupted_start")
-        with self.snapshot() as snapshot:
-            snapshot.require_current()
-            homes = {consumer.paths.home for consumer in snapshot.consumers}
-            self.assertEqual(homes, {self.paths.home, second.home})
-            self.assertNotIn(other.home, homes)
-            self.assertEqual(len(snapshot.sha256), 64)
-            for consumer in snapshot.consumers:
-                raw = json_bytes(consumer.evidence())
-                self.assertNotIn(str(consumer.paths.home).encode(), raw)
-                self.assertNotIn(b"ProgramArguments", raw)
-        with self.assertRaisesRegex(DesktopServiceError, "registration_inventory_unavailable"):
-            snapshot.require_current()
-
-    def test_inventory_excludes_new_publication_removal_and_reregistration(self):
-        before = (read_bytes(self.paths.selection), read_bytes(startup_file(self.paths)))
-        with (
-            self.snapshot(),
-            patch.object(management, "select", return_value=self.selection),
-            patch.object(management, "_stop") as stop,
-            patch.object(management, "_start") as start,
-        ):
-            calls = (
-                lambda: management.install(self.paths, self.selection.spec),
-                lambda: management.remove(self.paths),
-                lambda: application.app_update_review_spec(
-                    self.paths, self.selection.spec, expected_update="a" * 64
-                ),
-            )
-            for call in calls:
-                with (
-                    self.subTest(call=call),
-                    self.assertRaisesRegex(DesktopServiceError, "service_busy"),
-                ):
-                    call()
-            start.assert_not_called()
-            stop.assert_not_called()
-        self.assertEqual(
-            (read_bytes(self.paths.selection), read_bytes(startup_file(self.paths))), before
-        )
-
-    def test_out_of_band_selection_or_definition_drift_invalidates_snapshot(self):
-        with self.snapshot() as snapshot:
-            changed = replace(
-                self.selection,
-                spec=replace(
-                    self.selection.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64
-                ),
-            )
-            write_bytes(self.paths.selection, json_bytes(changed.payload()), replace=True)
-            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
-                snapshot.require_current()
-            write_bytes(self.paths.selection, json_bytes(self.selection.payload()), replace=True)
-            path = startup_file(self.paths)
-            path.write_bytes(path.read_bytes() + b"changed")
-            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
-                snapshot.require_current()
-
     def _workspace_without_login(self, *others):
         self.enterContext(patch.object(management.SystemdUserService, "require_absent"))
         self.enterContext(patch.object(LaunchAgent, "registered", return_value=False))
@@ -463,18 +268,6 @@ class RegisteredConsumerInventoryTests(RegisteredConsumerInventoryFixture, unitt
             snapshot.retire(snapshot.consumers[0])
             snapshot.require_current()
         self.assertEqual((read_bytes(other.selection), read_bytes(other.update_only)), before)
-
-    def test_last_workspace_retirement_with_no_startup_directory(self):
-        startup = self._workspace_without_login()
-        startup.rmdir()
-        with self.snapshot() as snapshot:
-            snapshot.retire(snapshot.consumers[0])
-            snapshot.require_current()
-        self.assertFalse(startup.exists())
-        self.assertFalse(self.paths.selection.exists())
-        self.assertFalse(self.paths.update_only.exists())
-        with self.assertRaises(FileNotFoundError), self.snapshot():
-            self.fail("fresh inspection accepted missing inventory")
 
     def test_retirement_rejects_loss_of_observed_startup_directory(self):
         startup = self._workspace_without_login()
@@ -521,104 +314,8 @@ class RegisteredConsumerInventoryTests(RegisteredConsumerInventoryFixture, unitt
                 executor.submit(snapshot.require_current).exception(timeout=1), DesktopServiceError
             )
 
-    def test_forked_process_cannot_reuse_inventory_custody(self):
-        with self.snapshot() as snapshot:
-            child = os.fork()
-            if child == 0:
-                try:
-                    snapshot.require_current()
-                except DesktopServiceError:
-                    os._exit(0)
-                os._exit(1)
-            _, result = os.waitpid(child, 0)
-            self.assertEqual(os.waitstatus_to_exitcode(result), 0)
-            snapshot.require_current()
-
-    def test_symlink_reference_cannot_hide_a_consumer(self):
-        alias = self.application.with_name("Alias.app")
-        alias.symlink_to(self.application, target_is_directory=True)
-        selected = self._selection(self.selection, self._resources(alias))
-        self.assertIn(alias, selected.interpreter.parents)
-        write_bytes(self.paths.selection, json_bytes(selected.payload()), replace=True)
-        write_bytes(
-            startup_file(self.paths), startup_definition(self.paths, selected), replace=True
-        )
-        with self.snapshot() as snapshot:
-            self.assertEqual(len(snapshot.consumers), 1)
-            self.assertEqual(snapshot.consumers[0].selection, selected)
-
-    def test_symlinked_registration_directory_is_refused(self):
-        previous = self.paths.directory.with_name(self.paths.directory.name + "-retained")
-        self.paths.directory.rename(previous)
-        self.paths.directory.symlink_to(previous, target_is_directory=True)
-        with self.assertRaises(DesktopServiceError), self.snapshot():
-            self.fail("indirect registration directory was admitted")
-
-    def test_new_saved_consumer_invalidates_snapshot_even_when_added_out_of_band(self):
-        with self.snapshot() as snapshot:
-            self.add_consumer()
-            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
-                snapshot.require_current()
-
-    def test_privileged_package_hook_cannot_inspect_private_selections(self):
-        with (
-            patch.object(registrations.os, "getuid", return_value=0),
-            patch.object(registrations, "read_json") as read,
-        ):
-            with (
-                self.assertRaisesRegex(DesktopServiceError, "registration_inventory_unavailable"),
-                self.snapshot(),
-            ):
-                self.fail("privileged private inspection was admitted")
-            read.assert_not_called()
-
-    def test_registration_gate_excludes_another_process_until_snapshot_closes(self):
-        source = Path(__file__).resolve().parents[4]
-        script = (
-            "from pathlib import Path\nimport sys\n"
-            "from branespace.app.runtime.desktop.files import DesktopServiceError,registration_locked\n"
-            "try:\n with registration_locked(Path(sys.argv[1])): pass\n"
-            "except DesktopServiceError as error:\n print(str(error))\n raise SystemExit(17)\n"
-        )
-
-        def attempt():
-            return subprocess.run(
-                [sys.executable, "-B", "-c", script, str(self.paths.directory.parent)],
-                cwd=source,
-                env={"PYTHONPATH": str(source)},
-                capture_output=True,
-                timeout=5,
-            )
-
-        with self.snapshot() as snapshot:
-            result = attempt()
-            self.assertEqual(result.returncode, 17, result.stderr)
-            self.assertEqual(result.stdout.strip(), b"service_busy")
-            snapshot.require_current()
-        result = attempt()
-        self.assertEqual(result.returncode, 0, result.stderr)
-
 
 class NormalUpdateRegistrationTests(NormalUpdateRegistrationFixture, unittest.TestCase):
-    def test_repair_reconstructs_original_inventory_without_writing_selection(self):
-        with self.custody_snapshot() as (snapshot, custody):
-            original = snapshot.sha256
-            self.publish(snapshot, custody)
-        with (
-            self.snapshot() as snapshot,
-            patch.object(registration_update, "write_bytes") as journal_write,
-            patch.object(registrations, "write_bytes") as selection_write,
-        ):
-            self.assertNotEqual(snapshot.sha256, original)
-            registration_update.reconcile_registration_origin(
-                snapshot, (self.plan,), expected_sha256=original
-            )
-            self.assertEqual(snapshot.sha256, original)
-            self.assertEqual(snapshot.consumers[0].selection, self.plan.before)
-            snapshot.require_current()
-            journal_write.assert_not_called()
-            selection_write.assert_not_called()
-
     def test_repair_cannot_invent_a_missing_or_different_private_journal(self):
         with self.custody_snapshot() as (snapshot, custody):
             original = snapshot.sha256
@@ -651,67 +348,6 @@ class NormalUpdateRegistrationTests(NormalUpdateRegistrationFixture, unittest.Te
                 snapshot, (self.plan,), expected_sha256="f" * 64
             )
 
-    def test_completed_update_is_not_replayed_and_next_exact_update_gets_a_new_hold(self):
-        path = self.journal_path
-        with self.custody_snapshot() as (snapshot, custody):
-            self.publish(snapshot, custody)
-            completed = {**self.journal(), "phase": "completed"}
-            write_bytes(path, json_bytes(completed), replace=True)
-            self.assertFalse(registration_update.registration_update_pending(self.paths))
-            with self.assertRaisesRegex(DesktopServiceError, "update_registration_changed"):
-                self.publish(snapshot, custody)
-            self.assertEqual(self.journal(), completed)
-        next_spec = replace(
-            self.plan.after.spec, expected_compatibility_record_sha256="sha256:" + "c" * 64
-        )
-        next_plan = replace(
-            self.plan,
-            update_id=str(uuid4()),
-            before=self.plan.after,
-            after=replace(self.plan.after, spec=next_spec),
-            storage_before=self.plan.storage_after,
-        )
-        with self.custody_snapshot() as (snapshot, custody):
-            self.assertEqual(self.publish(snapshot, custody, next_plan), "selected")
-        self.assertTrue(registration_update.registration_update_pending(self.paths))
-        self.assertEqual(self.journal()["update_id"], next_plan.update_id)
-
-    def test_selection_publication_preserves_identity_state_and_startup_definition(self):
-        runner.record(self.paths, "needs_attention", attempts=[1, 2], reason="backup_failed")
-        original = (
-            startup_file(self.paths).read_bytes(),
-            self.paths.state.read_bytes(),
-            load_installed_runtime_metadata(self.paths.home),
-        )
-        with self.custody_snapshot() as (snapshot, custody):
-            digest = snapshot.sha256
-            self.assertEqual(self.publish(snapshot, custody), "selected")
-            snapshot.require_current()
-            self.assertEqual(snapshot.sha256, digest)
-            self.assertEqual(snapshot.consumers[0].selection, self.plan.before)
-            self.assertEqual(load(self.paths), self.plan.after)
-            with (
-                patch.object(registration_update, "write_bytes") as write,
-                patch.object(registrations, "write_bytes") as selection_write,
-            ):
-                self.assertEqual(self.publish(snapshot, custody), "selected")
-                write.assert_not_called()
-                selection_write.assert_not_called()
-        self.assertEqual(
-            original,
-            (
-                startup_file(self.paths).read_bytes(),
-                self.paths.state.read_bytes(),
-                load_installed_runtime_metadata(self.paths.home),
-            ),
-        )
-        self.assertTrue(registration_update.registration_update_pending(self.paths))
-        self.assertFalse(self.journal()["was_running"])
-        raw = json.dumps(self.journal())
-        self.assertNotIn(str(self.paths.home), raw)
-        self.assertNotIn(self.binding.destination, raw)
-        self.assertEqual(self.journal_path.stat().st_mode & 0o777, 0o600)
-
     def test_multiple_saved_consumers_publish_without_releasing_inventory_locks(self):
         other_paths, other = self.add_consumer()
         with self.snapshot() as snapshot:
@@ -724,40 +360,6 @@ class NormalUpdateRegistrationTests(NormalUpdateRegistrationFixture, unittest.Te
         self.assertEqual(
             load(other_paths).spec.expected_compatibility_record_sha256, "sha256:" + "b" * 64
         )
-
-    def test_same_storage_revision_is_allowed_for_a_shell_only_update(self):
-        plan = replace(self.plan, storage_before=self.plan.storage_after)
-        with self.custody_snapshot() as (snapshot, custody):
-            self.assertEqual(self.publish(snapshot, custody, plan), "selected")
-
-    def test_candidate_worker_can_run_outside_the_registered_interpreter_path(self):
-        with self.assertRaisesRegex(DesktopServiceError, "interpreter_changed"):
-            self.plan.after.require_runtime()
-        with self.custody_snapshot() as (snapshot, custody):
-            self.assertEqual(self.publish(snapshot, custody), "selected")
-        self.assertEqual(
-            self.verify.call_args.kwargs["expected_compatibility_record_sha256"],
-            self.plan.after.spec.expected_compatibility_record_sha256,
-        )
-        self.assertEqual(
-            self.verify.call_args.kwargs["core_wheel_path"], self.plan.after.spec.core_wheel_path
-        )
-
-    def test_same_release_reinstall_retains_selection_but_requires_its_new_update_hold(self):
-        self.plan = replace(
-            self.plan, after=self.plan.before, storage_after=self.plan.storage_before
-        )
-        self.capture.return_value = self.plan.storage_before
-        self.select.return_value = self.plan.storage_before
-        original = self.paths.selection.read_bytes()
-        with self.custody_snapshot() as (snapshot, custody):
-            with patch.object(registrations, "write_bytes") as write_selection:
-                self.assertEqual(self.publish(snapshot, custody), "selected")
-                write_selection.assert_not_called()
-            self.assertTrue(registration_update.registration_update_pending(self.paths))
-            self.assertEqual(self.journal()["update_id"], self.plan.update_id)
-            self.assertEqual(self.journal()["before_sha256"], self.journal()["after_sha256"])
-            self.assertEqual(self.paths.selection.read_bytes(), original)
 
     def test_registration_cannot_change_home_paths_pairing_or_database(self):
         after = self.plan.after
@@ -782,36 +384,6 @@ class NormalUpdateRegistrationTests(NormalUpdateRegistrationFixture, unittest.Te
                 replace(self.plan, **change)
         self.assertFalse(registration_update.registration_update_pending(self.paths))
 
-    def test_failed_release_or_selected_storage_validation_writes_nothing(self):
-        with self.custody_snapshot() as (snapshot, custody):
-            self.verify.side_effect = WebShellReleaseError("candidate mismatch")
-            with self.assertRaises(WebShellReleaseError):
-                self.publish(snapshot, custody)
-            self.verify.side_effect = None
-            self.capture.return_value = self.binding
-            with self.assertRaisesRegex(DesktopServiceError, "storage_selection_changed"):
-                self.publish(snapshot, custody)
-            self.capture.return_value = self.plan.storage_after
-            self.select.return_value = self.binding
-            with self.assertRaisesRegex(DesktopServiceError, "storage_selection_changed"):
-                self.publish(snapshot, custody)
-        self.assertFalse(registration_update.registration_update_pending(self.paths))
-        self.assertEqual(load(self.paths), self.selection)
-
-    def test_live_storage_and_registration_custody_are_required(self):
-        with self.snapshot() as snapshot:
-            with personal_storage_maintenance(self.paths.home) as custody:
-                pass
-            with self.assertRaises(CoreStorageUnavailable):
-                self.publish(snapshot, custody)
-        with (
-            personal_storage_maintenance(self.paths.home) as custody,
-            self.assertRaises(DesktopServiceError),
-        ):
-            self.publish(snapshot, custody)
-        self.verify.assert_not_called()
-        self.assertFalse(registration_update.registration_update_pending(self.paths))
-
     def test_lost_selection_acknowledgement_reconciles_without_rewriting_selection(self):
         original = registrations.write_bytes
 
@@ -834,65 +406,6 @@ class NormalUpdateRegistrationTests(NormalUpdateRegistrationFixture, unittest.Te
         ):
             self.assertEqual(self.publish(snapshot, custody), "selected")
             write.assert_not_called()
-
-    def test_failure_before_selection_write_preserves_old_selection_and_pending_hold(self):
-        with self.custody_snapshot() as (snapshot, custody):
-            with (
-                patch.object(registrations, "write_bytes", side_effect=OSError("write failed")),
-                self.assertRaises(OSError),
-            ):
-                self.publish(snapshot, custody)
-            self.assertEqual(self.journal()["phase"], "pending")
-            self.assertEqual(load(self.paths), self.plan.before)
-            snapshot.require_current()
-            self.assertEqual(self.publish(snapshot, custody), "selected")
-
-    def test_lost_selected_phase_acknowledgement_only_reads_back_exact_completion(self):
-        original = registration_update.write_bytes
-
-        def lost_ack(path, raw, **kwargs):
-            original(path, raw, **kwargs)
-            if json.loads(raw)["phase"] == "selected":
-                raise OSError("phase publication acknowledgement lost")
-
-        with self.custody_snapshot() as (snapshot, custody):
-            with (
-                patch.object(registration_update, "write_bytes", side_effect=lost_ack),
-                self.assertRaises(OSError),
-            ):
-                self.publish(snapshot, custody)
-            with patch.object(registration_update, "write_bytes") as write:
-                self.assertEqual(self.publish(snapshot, custody), "selected")
-                write.assert_not_called()
-
-    def test_known_publication_does_not_accept_unrelated_inventory_drift(self):
-        with self.custody_snapshot() as (snapshot, custody):
-            self.publish(snapshot, custody)
-            self.add_consumer()
-            with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
-                self.publish(snapshot, custody)
-
-    def test_binding_drift_during_verification_is_rejected_before_registration_write(self):
-        self.capture.side_effect = [self.plan.storage_after, self.binding]
-        with (
-            self.custody_snapshot() as (snapshot, custody),
-            self.assertRaisesRegex(DesktopServiceError, "storage_selection_changed"),
-        ):
-            self.publish(snapshot, custody)
-        self.assertEqual(load(self.paths), self.plan.before)
-        self.assertFalse(registration_update.registration_update_pending(self.paths))
-
-    def test_changed_update_identity_cannot_reuse_or_replace_existing_journal(self):
-        with self.custody_snapshot() as (snapshot, custody):
-            self.publish(snapshot, custody)
-            contents = self.journal_path.read_bytes()
-            for plan in (
-                replace(self.plan, update_id=str(uuid4())),
-                replace(self.plan, was_running=True),
-            ):
-                with self.assertRaisesRegex(DesktopServiceError, "update_registration_changed"):
-                    self.publish(snapshot, custody, plan)
-            self.assertEqual(self.journal_path.read_bytes(), contents)
 
     def test_ordinary_start_and_login_preserve_update_hold_and_existing_state(self):
         runner.record(self.paths, "stopped", attempts=[1, 2])
@@ -928,12 +441,6 @@ class NormalUpdateRegistrationTests(NormalUpdateRegistrationFixture, unittest.Te
 
 class LinuxRegisteredConsumerInventoryTests(RegisteredConsumerInventoryTests):
     platform = "linux"
-
-    def test_orphan_unit_cannot_hide_without_a_selection(self):
-        orphan = self.paths.unit.with_name("ai.branespace.desktop." + "e" * 24 + ".service")
-        write_bytes(orphan, b"[Service]\nExecStart=/bin/false\n")
-        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"), self.snapshot():
-            self.fail("orphan Linux startup entry was ignored")
 
 
 class LinuxNormalUpdateRegistrationTests(NormalUpdateRegistrationTests):

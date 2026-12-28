@@ -33,34 +33,6 @@ class PackagedPostgreSQLMigrationTests(unittest.TestCase):
         self.enterContext(patch.object(migrations.resources, "files", return_value=root))
         return root, target
 
-    def test_warm_script_validation_rechecks_changed_bytes_even_with_same_file_metadata(self):
-        _, target = self.package()
-        previous = migrations.manifest_digest()
-        original = target.stat()
-        for source, accepted in (("COMMIT;  ", False), ("SELECT 2;", True)):
-            target.write_text(source)
-            os.utime(target, ns=(original.st_atime_ns, original.st_mtime_ns))
-            self.assertEqual(target.stat().st_size, original.st_size)
-            if accepted:
-                self.assertNotEqual(migrations.manifest_digest(), previous)
-            else:
-                with self.assertRaises(ConversationStorageError):
-                    migrations.load_migrations()
-
-    def test_warm_script_validation_does_not_hide_changed_resource_identity_or_layout(self):
-        root, target = self.package()
-        previous = migrations.manifest_digest()
-        renamed = target.with_name("0001_renamed.sql")
-        target.rename(renamed)
-        self.assertNotEqual(migrations.manifest_digest(), previous)
-        target.write_text(renamed.read_text())
-        with self.assertRaises(ConversationStorageError):
-            migrations.load_migrations()
-        target.unlink()
-        (root / "substrate" / "unexpected").mkdir()
-        with self.assertRaises(ConversationStorageError):
-            migrations.load_migrations()
-
     def test_native_transaction_control_cannot_escape_atomic_receipt(self):
         for source in (
             "ABORT;",

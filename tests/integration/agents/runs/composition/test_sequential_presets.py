@@ -264,7 +264,7 @@ class SelectedSequentialProfileContract:
         from branespace.app.services.extensions.runtime.computer.computer_mounts import (
             MountedComputerResourceCatalog,
         )
-        from tests.integration.agents.runs.composition import test_cli_sequential_presets as cli
+        from tests.integration.agents.runs.composition import cli_sequential_presets_support as cli
         from tests.integration.agents.runs.composition import test_http_sequential_presets as http
 
         with (

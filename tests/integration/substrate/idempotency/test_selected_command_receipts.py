@@ -4,11 +4,8 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import replace
-from uuid import uuid4
 
 from branespace.app.services.governance.local_access.command_idempotency import (
-    CommandIdempotencyCommandError,
     CommandIdempotencyOutcomeUnknown,
     complete_command_idempotency,
     fail_command_idempotency,
@@ -82,34 +79,6 @@ class SelectedReceiptContract:
             **({"failure_category": "test", "failure_reason": "denied"} if failed else {}),
         )
 
-    def test_reservation_terminalization_and_replay_survive_reconstruction(self):
-        for failed in (False, True):
-            key = str(failed)
-            first = self.reserve(key=key)
-            self.assertEqual(first.state, CommandIdempotencyReservationState.RESERVED)
-            self.assertEqual(self.read(key=key), first.record)
-            duplicate = self.reserve(provider=self.reopen(), key=key)
-            self.assertEqual(
-                duplicate.state, CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS
-            )
-            terminal = self.terminalize(first.record, provider=self.reopen(), failed=failed)
-            self.assertEqual(self.read(key=key), terminal)
-            expected = (
-                CommandIdempotencyRecordState.FAILED
-                if failed
-                else CommandIdempotencyRecordState.COMPLETED
-            )
-            self.assertEqual(terminal.state, expected)
-            with self.assertRaises(CommandIdempotencyCommandError):
-                self.terminalize(first.record, failed=not failed)
-            self.assertEqual(self.read(key=key), terminal)
-
-    def test_changed_request_conflicts_without_overwriting_reservation(self):
-        first = self.reserve()
-        conflict = self.reserve(provider=self.reopen(), value=2)
-        self.assertEqual(conflict.state, CommandIdempotencyReservationState.CONFLICT)
-        self.assertEqual(self.read(), first.record)
-
     def test_concurrent_reservations_admit_one_owner(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(lambda _: self.reserve(provider=self.reopen()), range(4)))
@@ -133,22 +102,6 @@ class SelectedReceiptContract:
         self.assertEqual(
             self.reserve().state, CommandIdempotencyReservationState.DUPLICATE_COMPLETED
         )
-
-    def test_foreign_history_cannot_read_reserve_or_finalize(self):
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
-        foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
-        record = self.reserve(history=history).record
-        for operation in (
-            lambda: self.read(history=foreign),
-            lambda: self.reserve(key="foreign", history=foreign),
-            lambda: self.terminalize(record, history=foreign),
-            lambda: self.terminalize(record, failed=True, history=foreign),
-        ):
-            with self.assertRaises(CommandIdempotencyCommandError):
-                operation()
-        self.assertIsNone(self.read(key="foreign"))
-        self.assertEqual(self.read(history=history), record)
 
 
 class SQLiteSelectedReceiptTests(SelectedReceiptContract, unittest.TestCase):

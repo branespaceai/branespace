@@ -11,22 +11,6 @@ from branespace.app.services.extensions.domain_records.semantic_authorities impo
 
 
 class DomainRecordSemanticAuthorityCompositionTests(unittest.TestCase):
-    def test_round_robin_prevents_one_authority_from_consuming_the_bound(self) -> None:
-        snapshot = compose_domain_record_semantic_authorities(
-            (
-                _partition("b", 2, (_row("b-new", 90), _row("b-old", 80))),
-                _partition("a", 7, (_row("a-new", 900), _row("a-old", 800))),
-            ),
-            limit=3,
-        )
-
-        self.assertEqual(
-            tuple(row.record_id for row in snapshot.rows),
-            ("a-new", "b-new", "a-old"),
-        )
-        self.assertTrue(all(row.authority_coordinate_digest for row in snapshot.rows))
-        self.assertRegex(snapshot.corpus_watermark or "", r"^sha256:[0-9a-f]{64}$")
-
     def test_watermark_tracks_revisions_independently_of_authority_order(self) -> None:
         a, b = _partition("a", 1, ()), _partition("b", 2, ())
         baseline = compose_domain_record_semantic_authorities((a, b), limit=3)

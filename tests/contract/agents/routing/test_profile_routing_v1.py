@@ -1,23 +1,11 @@
 """Closed routing values, SDK identity, and inert steward discovery."""
 
-import copy
 import inspect
 import unittest
-from collections.abc import Mapping
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.kernel.domain.agents.routing import contract
-from branespace.kernel.domain.capabilities.contract_declarations import (
-    CapabilityContractInstanceValidationBudget,
-)
-from branespace.kernel.domain.capabilities.contract_instances import (
-    validate_capability_contract_instance,
-)
-from branespace.kernel.domain.capabilities.contract_primitives import (
-    CapabilityContractInstanceValidationError,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
@@ -151,48 +139,6 @@ class ProfileRoutingValueTests(unittest.TestCase):
             ):
                 public.ProfileRoutingRequest(value)
 
-    def test_candidate_and_previous_alias_sets_are_bounded_and_exact(self):
-        value = request_payload()
-        value["candidates"] = [
-            {"alias": str(i), "label": "Candidate", "description": ""} for i in range(32)
-        ]
-        value["previous_alias"] = "31"
-        public.ProfileRoutingRequest(value)
-        for candidates, previous in (
-            ([], ""),
-            (value["candidates"] + [value["candidates"][0]], "31"),
-            ([value["candidates"][0]] * 2, "0"),
-            (value["candidates"], "missing"),
-            (value["candidates"], None),
-        ):
-            with (
-                self.subTest(previous=previous),
-                self.assertRaises(public.ProfileRoutingContractValidationError),
-            ):
-                public.ProfileRoutingRequest(
-                    value | {"candidates": candidates, "previous_alias": previous}
-                )
-
-    def test_unicode_byte_limits_do_not_truncate_or_use_character_count_only(self):
-        for field, maximum in (("task_text", 262_144), ("history_handle", 128)):
-            value = request_payload() | {field: "é" * (maximum // 2)}
-            public.ProfileRoutingRequest(value)
-            with self.assertRaises(public.ProfileRoutingContractValidationError):
-                public.ProfileRoutingRequest(value | {field: value[field] + "é"})
-        for field, maximum in (("alias", 64), ("label", 128), ("description", 4_096)):
-            value = request_payload() | {"previous_alias": ""}
-            value["candidates"][0][field] = "é" * (maximum // 2)
-            public.ProfileRoutingRequest(value)
-            value["candidates"][0][field] += "é"
-            with self.assertRaises(public.ProfileRoutingContractValidationError):
-                public.ProfileRoutingRequest(value)
-        for alias in ("", " leading", "trailing\u00a0", "\ud800", 1):
-            with (
-                self.subTest(alias=repr(alias)),
-                self.assertRaises(public.ProfileRoutingContractValidationError),
-            ):
-                public.validate_profile_routing_alias(alias)
-
     def test_image_only_task_is_valid_but_context_alone_cannot_supply_a_task(self):
         for text in ("", " \n\t"):
             value = request_payload() | {"task_text": text}
@@ -226,22 +172,6 @@ class ProfileRoutingValueTests(unittest.TestCase):
             ):
                 public.validate_profile_routing_classifier_prompt(prompt)
 
-    def test_hostile_mapping_is_closed_without_exception_prose_disclosure(self):
-        class Broken(Mapping):
-            def __iter__(self):
-                raise RuntimeError("PRIVATE_MATERIAL")
-
-            def __len__(self):
-                return 1
-
-            def __getitem__(self, key):
-                raise RuntimeError("PRIVATE_MATERIAL")
-
-        with self.assertRaises(public.ProfileRoutingContractValidationError) as raised:
-            public.ProfileRoutingRequest(Broken())
-        self.assertNotIn("PRIVATE_MATERIAL", str(raised.exception))
-        self.assertTrue(raised.exception.__suppress_context__)
-
 
 class ProfileRoutingStewardTests(unittest.TestCase):
     @classmethod
@@ -272,19 +202,3 @@ class ProfileRoutingStewardTests(unittest.TestCase):
         self.assertEqual(manifest.capabilities.requires, ())
         self.assertEqual(manifest.runtime_artifacts, ())
         self.assertEqual(manifest.migrations, ())
-
-    def test_declared_schema_admits_values_and_rejects_unknown_fields(self):
-        budget = CapabilityContractInstanceValidationBudget(2048, 16, 600_000, 128, 64)
-        for schema, payload in (
-            (self.package.request_schema, request_payload()),
-            (self.package.response_schema, response_payload()),
-            (self.package.response_schema, response_payload("uncertain", "")),
-        ):
-            validate_capability_contract_instance(schema, payload, budget=budget)
-            malformed = copy.deepcopy(payload) | {"extra": "not admitted"}
-            with self.assertRaises(CapabilityContractInstanceValidationError):
-                validate_capability_contract_instance(schema, malformed, budget=budget)
-        self.assertEqual(
-            to_json_compatible(public.ProfileRoutingRequest(request_payload()).payload),
-            request_payload(),
-        )

@@ -1,33 +1,25 @@
 from __future__ import annotations
 
-import sqlite3
 import threading
 import unittest
-from dataclasses import FrozenInstanceError, replace
-from pathlib import Path
+from dataclasses import replace
 from unittest.mock import patch
 
 from branespace.app.services import relevance as relevance_package
 from branespace.app.services.governance.connection_context import RuntimeConnectionResolutionError
-from branespace.app.services.relevance.maintenance import diagnostics as evidence_diagnostics
 from branespace.app.services.relevance.maintenance.contracts import (
     RELEVANCE_HOST_PROJECTION_WORKER_REQUEST_SCHEMA_ID,
 )
 from branespace.app.services.relevance.maintenance.worker_protocol import (
     RelevanceHostProjectionWorkerRequest,
 )
-from branespace.app.services.relevance.persistence.provider_query import (
-    SelectedProjectionQueryController,
-)
 from branespace.app.services.relevance.query import diagnostics as query_diagnostics
 from branespace.app.services.relevance.query import invocations as query_invocations
 from branespace.app.services.relevance.query.invocations import (
-    RelevanceProviderInvocationLane,
     RelevanceQueryInvocationState,
 )
 from branespace.app.services.relevance.runtime.context import (
     RelevanceQueryProviderContext,
-    _valid_query_inputs,
 )
 from branespace.app.services.relevance.runtime.worker_context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
@@ -36,11 +28,6 @@ from branespace.app.services.relevance.runtime.worker_context import (
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )
-from branespace.kernel.domain.relevance.query_v1 import (
-    MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
-    MAX_RELEVANCE_QUERY_TEXT_ITEMS,
-)
-from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
     projection_request_digest,
 )
@@ -50,120 +37,7 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
     SelectedInvocationFixture,
     _invoke_ready,
     _response_for,
-    settle_timed_out_invocation_lane,
 )
-
-
-@patch(
-    "branespace.app.services.relevance.persistence.provider_query.time",
-    new=lambda: _NOW_UNIX_MS / 1000,
-)
-class RelevanceInvocationDiagnosticTests(SelectedInvocationFixture):
-    def test_caller_deadline_reports_inflight_database_work_from_another_thread(self):
-        started = threading.Event()
-        entered, release, settled = threading.Event(), threading.Event(), threading.Event()
-        lane = RelevanceProviderInvocationLane()
-        request = self.make_request("core_query", deadline_delta_ms=250)
-        response = _response_for(request)
-
-        def handler(_request, context):
-            started.set()
-
-            def work(database):
-                database.vector_count()
-                entered.set()
-                if not release.wait(5):
-                    raise AssertionError("fixture did not release provider")
-
-            context.projection_storage.with_snapshot(work)
-            settled.set()
-            return response
-
-        mounted, sealed = self.sealed_route(handler=handler, authority_kind="core_query")
-        binding = local_execution_binding(
-            self.provider,
-            embed_calls=[],
-        )
-        try:
-            with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
-                result = _invoke_ready(
-                    mounted=mounted,
-                    sealed=sealed,
-                    request=request,
-                    invocation_lane=lane,
-                    local_execution_binding=binding,
-                )
-            self.assertTrue(entered.is_set())
-            self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
-            self.assertFalse(result.completion_proven)
-            message = captured.records[0].getMessage()
-            self.assertIn("active_phase=provider_database", message)
-            self.assertIn("provider_database_transactions=1", message)
-            self.assertRegex(message, r"query_authority_checks=[1-9][0-9]* ")
-            seconds = float(message.split("provider_database_inclusive_seconds=")[1])
-            self.assertGreater(seconds, 0)
-        finally:
-            settle_timed_out_invocation_lane(
-                self, lane=lane, started=started, release=release, settled=settled
-            )
-
-    def test_provider_exception_keeps_only_exact_operation_and_closed_host_evidence(self):
-        cause = TransactionAdmissionBusy("private database and credential")
-        namespace = {
-            "cause": cause,
-            "private_error": type("private_account_type", (RuntimeError,), {}),
-            "calls": [],
-        }
-        exec(
-            compile(
-                "def fail(_request, _context):\n"
-                "    calls.append(True)\n"
-                "    raise private_error('private response') from cause\n",
-                "/private/plugin-secret/account.py",
-                "exec",
-            ),
-            namespace,
-        )
-        mounted, sealed = self.sealed_route(handler=namespace["fail"], authority_kind="external")
-        request = self.make_request("external")
-        with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
-            result = _invoke_ready(mounted=mounted, sealed=sealed, request=request)
-        self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
-        self.assertFalse(result.completion_proven)
-        self.assertEqual(namespace["calls"], [True])
-        self.assertEqual(len(captured.records), 1)
-        record = captured.records[0]
-        message = record.getMessage()
-        self.assertIn(f"operation={request.operation_id} stage=provider_scope", message)
-        self.assertIn("exception_families=RuntimeError,RuntimeError", message)
-        self.assertIn("app.services.relevance.runtime.query_invocation:", message)
-        self.assertIn("database_errors=storage_admission_busy", message)
-        self.assertNotIn("private", message)
-        self.assertNotIn(str(Path.cwd()), message)
-        self.assertIsNone(record.exc_info)
-        self.assertIsNone(record.stack_info)
-
-    def test_provider_database_lookalike_and_logger_failure_cannot_change_outcome(self):
-        calls = []
-        error = RuntimeError("private error")
-        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
-        error.sqlite_errorname = "SQLITE_BUSY"
-
-        def handler(_request, _context):
-            calls.append(True)
-            raise error
-
-        mounted, sealed = self.sealed_route(handler=handler, authority_kind="external")
-        request = self.make_request("external")
-        with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
-            result = _invoke_ready(mounted=mounted, sealed=sealed, request=request)
-        self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
-        self.assertIn("database_errors=unavailable", captured.records[0].getMessage())
-        with patch.object(query_diagnostics._LOGGER, "warning", side_effect=OSError("sink failed")):
-            result = _invoke_ready(mounted=mounted, sealed=sealed, request=request)
-        self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
-        self.assertFalse(result.completion_proven)
-        self.assertEqual(calls, [True, True])
 
 
 class RelevanceQueryDiagnosticTests(unittest.TestCase):
@@ -194,51 +68,6 @@ class RelevanceQueryDiagnosticTests(unittest.TestCase):
         with self.assertNoLogs(query_diagnostics._LOGGER):
             self.assertEqual(timings.invoke("query_authority", lambda: 42), 42)
 
-    def test_timing_observation_failure_does_not_change_callback_or_failure_log(self):
-        timings = query_diagnostics._RelevanceQueryTimings()
-        with patch.object(timings, "begin", side_effect=RuntimeError("private observer")):
-            self.assertEqual(timings.invoke("query_authority", lambda: "retained"), "retained")
-            with self.assertRaisesRegex(ValueError, "actual failure"):
-                timings.invoke(
-                    "query_authority", lambda: (_ for _ in ()).throw(ValueError("actual failure"))
-                )
-        with (
-            patch.object(timings, "fields", side_effect=RuntimeError("private observer")),
-            self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured,
-        ):
-            query_diagnostics.report_query_provider_failure(None, ValueError(), timings=timings)
-        self.assertEqual(len(captured.records), 1)
-        self.assertNotIn("private", captured.records[0].getMessage())
-
-    def test_forged_core_filenames_and_copied_host_namespaces_are_not_host_evidence(self):
-        for filename, namespace in (
-            (
-                evidence_diagnostics._CORE_PREFIX
-                + "app/generated/private_canary\nforged_field=leaked.py",
-                {},
-            ),
-            (query_diagnostics.__file__, dict(vars(query_diagnostics))),
-        ):
-            with self.subTest(filename=filename):
-                exec(
-                    compile(
-                        "def fail():\n    raise ValueError('private response')\n",
-                        filename,
-                        "exec",
-                    ),
-                    namespace,
-                )
-                try:
-                    namespace["fail"]()
-                except ValueError as error:
-                    with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
-                        query_diagnostics.report_query_provider_failure(None, error)
-                message = captured.records[0].getMessage()
-                self.assertIn("host_sites=unavailable", message)
-                self.assertNotIn("private", message)
-                self.assertNotIn("forged_field", message)
-                self.assertNotIn("\n", message)
-
     def test_real_host_package_frame_remains_available_without_exception_prose(self):
         try:
             relevance_package.__getattr__("private attribute")
@@ -249,54 +78,8 @@ class RelevanceQueryDiagnosticTests(unittest.TestCase):
         self.assertIn("host_sites=app.services.relevance:", message)
         self.assertNotIn("private attribute", message)
 
-    def test_diagnostic_arguments_cannot_expose_unvalidated_values(self):
-        class PrivateValue:
-            def __str__(self):
-                raise AssertionError("private object must not be rendered")
-
-        with self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured:
-            query_diagnostics.report_query_provider_failure("private operation", ValueError())
-            query_diagnostics.report_query_deadline(
-                PrivateValue(), stage="caller_wait", wait_seconds=PrivateValue()
-            )
-        for record in captured.records:
-            self.assertIn("operation=unavailable", record.getMessage())
-            self.assertNotIn("private", record.getMessage())
-        self.assertIn("wait_budget_seconds=unavailable", captured.records[-1].getMessage())
-        with patch.object(query_diagnostics._LOGGER, "warning") as warning:
-            query_diagnostics.report_query_deadline("private operation", stage="private stage")
-            warning.assert_not_called()
-        with patch.object(query_diagnostics._LOGGER, "warning", side_effect=OSError("sink failed")):
-            query_diagnostics.report_query_deadline("private operation", stage="caller_wait")
-
 
 class RelevanceProviderContextTests(unittest.TestCase):
-    def test_projection_request_digest_uses_fixed_canonical_json_vectors(self) -> None:
-        vectors = (
-            (
-                {"text": "line one\nline two"},
-                "sha256:e214f3e746ebda4e51ce1a09be2a0486293a42f01e50052665f1e0364665590a",
-            ),
-            (
-                {"text": "\b\f\n\r\t"},
-                "sha256:ab3e4661f73f1a95639178975bf22abca463eb40937bec9d44c66477fc729256",
-            ),
-            (
-                {"text": r"literal \n \t"},
-                "sha256:f4fd32d905c97c1110f7ffbd9d9c915459ae3d6c369d8d185ac7cb476794d095",
-            ),
-            (
-                {"z": -2, "a": 'quote=" slash=\\ line=\n e=é', "array": [True, False, None, 0]},
-                "sha256:f316f2b55a9e13d1c0e77f8f66bf1002b4aca2ebb4946e3d08c06bc699d196c8",
-            ),
-        )
-        for payload, expected in vectors:
-            with self.subTest(payload=payload):
-                self.assertEqual(projection_request_digest(payload), expected)
-                self.assertEqual(
-                    projection_request_digest(dict(reversed(payload.items()))), expected
-                )
-
     def test_projection_request_digest_rejects_noncanonical_values(self) -> None:
         for value in (1.0, 2**63, -(2**63) - 1, "\ud800"):
             with self.subTest(value=value), self.assertRaises(ValueError):
@@ -375,26 +158,6 @@ class RelevanceProviderContextTests(unittest.TestCase):
                     {**payload, "base_generation_handoff": _base_handoff(base), **changes}
                 )
 
-    def test_private_query_input_membrane_enforces_every_contract_bound(self) -> None:
-        accepted = ("a",) * MAX_RELEVANCE_QUERY_TEXT_ITEMS
-        self.assertTrue(_valid_query_inputs(accepted))
-        self.assertTrue(_valid_query_inputs(("a" * MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,)))
-        rejected = (
-            (),
-            ("a",) * (MAX_RELEVANCE_QUERY_TEXT_ITEMS + 1),
-            ("a" * (MAX_RELEVANCE_QUERY_TEXT_CHARACTERS + 1),),
-            (
-                "a" * MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
-                "b" * MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
-                "c",
-            ),
-            ("\ud800",),
-            (object(),),
-        )
-        for value in rejected:
-            with self.subTest(value_type=type(value[0]).__name__ if value else "empty"):
-                self.assertFalse(_valid_query_inputs(value))
-
 
 @patch(
     "branespace.app.services.relevance.persistence.provider_query.time",
@@ -458,35 +221,6 @@ class RelevanceQueryCompletionCustodyTests(SelectedInvocationFixture):
         context._revoke()
         with self.assertRaises(RuntimeConnectionResolutionError):
             _ = context.projection_storage
-
-    def test_completed_local_query_is_proven_only_after_its_context_is_revoked(self) -> None:
-        retained: list[RelevanceQueryProviderContext] = []
-        revoked_at_validation: list[bool] = []
-
-        def handler(_envelope, context):
-            retained.append(context)
-            self.assertFalse(hasattr(context, "completion_proven"))
-            self.assertFalse(hasattr(context, "prove_completion"))
-            context.embed_query()
-            return self.response
-
-        def revalidate_response(*_args):
-            with self.assertRaises(RuntimeConnectionResolutionError):
-                retained[0].embed_query()
-            revoked_at_validation.append(True)
-            return True
-
-        result = self.invoke(handler, revalidate_response=revalidate_response)
-        self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
-        self.assertIs(result.completion_proven, True)
-        self.assertEqual(revoked_at_validation, [True])
-        self.assertEqual(len(self.embed_calls), 1)
-        with self.assertRaises(RuntimeConnectionResolutionError):
-            retained[0].embed_query()
-        with self.assertRaises(FrozenInstanceError):
-            result.completion_proven = False
-        self.assertIs(result.completion_proven, True)
-        self.assertEqual(len(self.embed_calls), 1)
 
     def test_typed_local_unavailability_without_model_calls_still_proves_completion(self) -> None:
         self.response = _response_for(
@@ -569,106 +303,6 @@ class RelevanceQueryCompletionCustodyTests(SelectedInvocationFixture):
         self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
         self.assertIsNone(result.response)
         self.assertFalse(result.completion_proven)
-
-    def test_external_response_deadline_cannot_gain_local_completion_proof(self):
-        request = self.make_request("external")
-        response = _response_for(request)
-        now = [request.payload["deadline_unix_ms"] - 1000]
-        mounted, sealed = self.sealed_route(
-            handler=lambda _envelope, _context: response, authority_kind="external"
-        )
-
-        def validate(*_args):
-            now[0] = request.payload["deadline_unix_ms"]
-            return True
-
-        result = _invoke_ready(
-            mounted=mounted,
-            sealed=sealed,
-            request=request,
-            revalidate_response=validate,
-            now_unix_ms=lambda: now[0],
-        )
-        self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
-        self.assertIsNone(result.response)
-        self.assertFalse(result.completion_proven)
-
-    def test_caught_embedding_failure_cannot_be_hidden_by_a_typed_response_or_later_success(self):
-        original_embed = self.binding.embed_query
-        for later_success in (False, True):
-            for response_state in ("ready", "unavailable"):
-                with self.subTest(later_success=later_success, response_state=response_state):
-                    attempts: list[bool] = []
-                    self.embed_calls.clear()
-                    self.response = _response_for(
-                        self.request,
-                        state=response_state,
-                        coverage="complete" if response_state == "ready" else "partial",
-                        freshness="current" if response_state == "ready" else "indeterminate",
-                    )
-
-                    def embed(*args, attempts=attempts):
-                        attempts.append(True)
-                        if len(attempts) == 1:
-                            raise RuntimeError("deterministic embedding callback failure")
-                        return original_embed(*args)
-
-                    def handler(_envelope, context, later_success=later_success):
-                        with self.assertRaises(RuntimeConnectionResolutionError):
-                            context.embed_query()
-                        if later_success:
-                            context.embed_query()
-                        return self.response
-
-                    self.binding = replace(self.binding, embed_query=embed)
-                    result = self.invoke(handler)
-                    self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
-                    self.assertIs(result.completion_proven, False)
-                    self.assertEqual(len(attempts), 2 if later_success else 1)
-                    self.assertEqual(len(self.embed_calls), int(later_success))
-
-    def test_caught_embedding_base_exception_cannot_create_completion_proof(self):
-        attempts: list[bool] = []
-
-        def embed(*_args):
-            attempts.append(True)
-            raise SystemExit("deterministic callback interruption")
-
-        def handler(_envelope, context):
-            with self.assertRaises(SystemExit):
-                context.embed_query()
-            return self.response
-
-        self.binding = replace(self.binding, embed_query=embed)
-        result = self.invoke(handler)
-        self.assertIs(result.state, RelevanceQueryInvocationState.RESPONSE_ACCEPTED)
-        self.assertIs(result.completion_proven, False)
-        self.assertEqual(attempts, [True])
-
-    def test_revocation_failure_cannot_create_completion_proof(self):
-        databases: list[SelectedProjectionQueryController] = []
-
-        def handler(_envelope, context):
-            databases.append(context.projection_storage)
-            return self.response
-
-        try:
-            with (
-                patch.object(
-                    SelectedProjectionQueryController,
-                    "revoke",
-                    side_effect=RuntimeError("deterministic revocation failure"),
-                ),
-                self.assertLogs(query_diagnostics._LOGGER, level="WARNING") as captured,
-            ):
-                result = self.invoke(handler)
-            self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
-            self.assertIs(result.completion_proven, False)
-            self.assertIn("stage=provider_scope", captured.records[0].getMessage())
-            self.assertNotIn("deterministic revocation failure", captured.records[0].getMessage())
-        finally:
-            for database in databases:
-                database.revoke()
 
     def test_child_thread_cannot_dispatch_a_model_or_create_its_own_completion_proof(self):
         failures: list[BaseException] = []

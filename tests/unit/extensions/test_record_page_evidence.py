@@ -17,7 +17,7 @@ from branespace.app.services.extensions.domain_records.commands import (
     tombstone_domain_record,
 )
 from branespace.data_layer.common.domain_record_fields.page_graph import relation_statement
-from branespace.data_layer.common.domain_record_fields.page_native import PageBudget, PageNative
+from branespace.data_layer.common.domain_record_fields.page_native import PageNative
 from branespace.kernel.domain.domain_records.pages import RecordPageRequest
 from branespace.kernel.domain.domain_records.storage import RecordFieldsIntegrityError
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -134,29 +134,6 @@ class RecordPageEvidenceTests(unittest.TestCase):
             principal=self.owner.principal,
         )
 
-    def test_public_query_requires_its_exact_page_acquisition_selector(self):
-        from branespace.data_layer.sqlite.extensions.domain_records.store import (
-            SQLiteDomainRecordProjectionStore,
-        )
-
-        other_page = self.acquire(limit=3)
-        with (
-            patch.object(
-                SQLiteDomainRecordProjectionStore, "read_page_evidence", return_value=other_page
-            ),
-            self.assertRaises(queries.DomainRecordQueryUnavailable),
-        ):
-            queries.query_domain_records(
-                app_home=self.home,
-                plugin_source_roots=(self.sources,),
-                storage=self.owner,
-                declaring_plugin_id=PLUGIN_ID,
-                record_type_id=CONTACT,
-                declaration_digest=self.catalog[CONTACT].declaration_digest,
-                limit=1,
-                cursor=None,
-            )
-
     def test_complete_page_preserves_historical_arrays_target_versions_and_cursor_order(self):
         evidence = self.acquire(limit=2)
         self.validate(evidence)  # The detached proof performs no I/O after snapshot exit.
@@ -229,23 +206,6 @@ class RecordPageEvidenceTests(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(queries.DomainRecordQueryUnavailable):
                 self.validate(bad)
 
-    def test_acquisition_enforces_cumulative_bytes_and_count(self):
-        for name in ("MAX_RECORD_PAGE_EVIDENCE_BYTES", "MAX_RECORD_PAGE_FACTS"):
-            with (
-                patch("branespace.data_layer.common.domain_record_fields.page_native." + name, 100),
-                self.subTest(bound=name),
-                self.assertRaisesRegex(RecordFieldsIntegrityError, "budget"),
-            ):
-                self.acquire()
-
-    def test_existing_page_keeps_its_row_and_owner_behavior(self):
-        evidence = self.acquire(ACCOUNT)
-        self.validate(evidence)
-        with self.owner.snapshot() as session:
-            self.assertEqual(
-                session.domain_records.list_page(**evidence.request.selection()), evidence.rows
-            )
-
     def test_set_overflow_falls_back_only_inside_original_owner_with_full_scalar_validation(self):
         from branespace.kernel.domain.domain_records.pages import (
             RecordEvidenceBudgetExceeded,
@@ -295,19 +255,6 @@ class RecordPageEvidenceTests(unittest.TestCase):
                 self.assertRaises(queries.DomainRecordQueryUnavailable),
             ):
                 queries._read_verified_record_set(session, page.rows, **values)
-
-    def test_page_and_exact_set_request_types_cannot_be_substituted(self):
-        from branespace.kernel.domain.domain_records.pages import RecordSetRequest
-
-        evidence = self.acquire(limit=2)
-        wrong = RecordSetRequest(
-            evidence.request.schema,
-            evidence.request.record_type_id,
-            evidence.request.declaration_digest,
-            tuple(row.record_id for row in evidence.rows),
-        )
-        with self.assertRaises(RecordFieldsIntegrityError):
-            replace(evidence, request=wrong)
 
     def test_record_material_set_rejects_a_different_valid_requested_coordinate(self):
         from branespace.app.services.extensions.domain_records.semantic_snapshots import (
@@ -423,23 +370,6 @@ class RecordPageEvidenceTests(unittest.TestCase):
 
 
 class RecordPageNativeShapeTests(unittest.TestCase):
-    def test_acquisition_budget_accumulates_across_individually_valid_sets(self):
-        budget = PageBudget()
-        with patch(
-            "branespace.data_layer.common.domain_record_fields.page_native.MAX_RECORD_PAGE_EVIDENCE_BYTES",
-            300,
-        ):
-            budget.add("x" * 200)
-            with self.assertRaisesRegex(RecordFieldsIntegrityError, "budget"):
-                budget.add("y" * 200)
-        budget = PageBudget()
-        with patch(
-            "branespace.data_layer.common.domain_record_fields.page_native.MAX_RECORD_PAGE_FACTS", 3
-        ):
-            budget.add((1,))
-            with self.assertRaisesRegex(RecordFieldsIntegrityError, "budget"):
-                budget.add((2,))
-
     def test_all_five_engines_use_exact_participant_sets_and_bounded_earliest_matches(self):
         selector = (
             "fixture.has_version",

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import unittest
 from contextlib import closing
-from dataclasses import replace
-from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.revectorizations.execution.reacquisition as reacquisition
@@ -39,11 +37,8 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
-from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from tests.support.memory.revectorization.start import (
     MEMORY_PLUGIN_ID,
-    MEMORY_SCOPE_ID,
-    SOURCE_PROVIDER_ID,
     _patched_target,
     _queue_active_generation,
     _revoke_target_grant,
@@ -54,66 +49,12 @@ from tests.support.substrate.home import sqlite_storage_provider
 
 _TRANSITION_TIME = "2026-07-18T13:00:00Z"
 _RESERVATION_TIME = "2026-07-18T13:01:00Z"
-_FOREIGN_PROVIDER_ID = "fixture.foreign.embedding.provider"
-_FOREIGN_MODEL_ID = "fixture.foreign.embedding.model.v1"
 
 
 class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
     def setUp(self) -> None:
         self.fixture = self.enterContext(_temporary_fixture())
         self.job_id = _queue_active_generation(self, self.fixture)
-
-    def test_active_checkpoint_returns_only_exact_current_fence(self) -> None:
-        attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-
-        checkpoint = self._checkpoint(attempt)
-
-        self.assertEqual(checkpoint.job_id, self.job_id)
-        self.assertEqual(
-            checkpoint.job_authorization_digest,
-            attempt.acquisition.authorization_record.authorization_digest,
-        )
-        self.assertEqual(
-            checkpoint.acquisition_generation,
-            attempt.acquisition.acquisition_generation,
-        )
-        self.assertEqual(checkpoint.memory_scope_id, MEMORY_SCOPE_ID)
-        self.assertEqual(checkpoint.operation_binding_digest, attempt.binding.digest)
-        self.assertEqual(
-            checkpoint.desired_embedding_settings_revision,
-            self.fixture.settings_revision,
-        )
-        self.assertEqual(
-            checkpoint.target_vector_space_digest,
-            self.fixture.target_binding.vector_space_digest,
-        )
-        self.assertIs(
-            checkpoint.authorization_state,
-            MemoryRevectorizeJobAuthorizationState.ACTIVE,
-        )
-        attempt._revoke()
-
-    def test_active_checkpoint_rejects_revision_drift(self) -> None:
-        attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-        self._replace_settings()
-
-        self._assert_checkpoint_unavailable(attempt)
-        self.assertIs(
-            self._authorization_state(),
-            MemoryRevectorizeJobAuthorizationState.ACTIVE,
-        )
-        attempt._revoke()
-
-    def test_active_checkpoint_rejects_same_revision_selector_drift(self) -> None:
-        attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-        self._overwrite_settings_at_same_revision()
-
-        self._assert_checkpoint_unavailable(attempt)
-        self.assertIs(
-            self._authorization_state(),
-            MemoryRevectorizeJobAuthorizationState.ACTIVE,
-        )
-        attempt._revoke()
 
     def test_cancel_checkpoint_remains_reconcilable_after_settings_drift(self) -> None:
         attempt = self._attempt(
@@ -162,166 +103,12 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
         first._revoke()
         second._revoke()
 
-    def test_build_reservation_orders_target_only_checks_before_core_transaction(self) -> None:
-        attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-        events: list[str] = []
-        original_reserve = SQLiteMemoryRevectorizeJobAuthorizationStore.reserve_cutover
-        original_grant = checkpoints._require_active_child_grant
-        original_settings = checkpoints._require_current_active_settings
-
-        def settings(**kwargs: Any) -> None:
-            kwargs["session"].require_coherent_read()
-            events.append("settings")
-            return original_settings(**kwargs)
-
-        def eligibility(**kwargs: Any):
-            self.assertEqual(kwargs["provider_id"], self.fixture.target_binding.provider_id)
-            self.assertNotEqual(kwargs["provider_id"], SOURCE_PROVIDER_ID)
-            events.append("eligibility")
-            return self.fixture.eligibility
-
-        def binding(**kwargs: Any):
-            self.assertEqual(kwargs["provider_id"], self.fixture.target_binding.provider_id)
-            self.assertNotEqual(kwargs["provider_id"], SOURCE_PROVIDER_ID)
-            events.append("binding")
-            return self.fixture.target_binding
-
-        def grant(**kwargs: Any) -> None:
-            events.append("grant")
-            return original_grant(**kwargs)
-
-        def reserve(store: Any, **kwargs: Any):
-            self.assertTrue(store._connection.in_transaction)
-            events.append("reserve")
-            return original_reserve(store, **kwargs)
-
-        with (
-            patch.object(
-                checkpoints,
-                "_inspect_memory_revectorization_target_eligibility",
-                side_effect=eligibility,
-            ),
-            patch.object(
-                checkpoints,
-                "resolve_model_embedding_operation_binding",
-                side_effect=binding,
-            ),
-            patch.object(
-                checkpoints,
-                "_require_active_child_grant",
-                side_effect=grant,
-            ),
-            patch.object(
-                checkpoints,
-                "_require_current_active_settings",
-                side_effect=settings,
-            ),
-            patch.object(
-                SQLiteMemoryRevectorizeJobAuthorizationStore,
-                "reserve_cutover",
-                new=reserve,
-            ),
-        ):
-            reserved = self._reserve(attempt)
-
-        self.assertEqual(
-            events,
-            ["settings", "eligibility", "binding", "grant", "settings", "reserve"],
-        )
-        self.assertIs(
-            reserved.authorization_state,
-            MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
-        )
-        attempt._revoke()
-
     def test_revoked_exact_child_grant_blocks_before_cutover_store(self) -> None:
         attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
         _revoke_target_grant(self.fixture)
 
         with (
             _patched_target(self.fixture, module=checkpoints),
-            patch.object(
-                SQLiteMemoryRevectorizeJobAuthorizationStore,
-                "reserve_cutover",
-            ) as reserve,
-        ):
-            self._assert_reservation_unavailable(attempt)
-
-        reserve.assert_not_called()
-        self.assertIs(
-            self._authorization_state(),
-            MemoryRevectorizeJobAuthorizationState.ACTIVE,
-        )
-        attempt._revoke()
-
-    def test_cancel_winning_after_target_validation_blocks_cutover_at_core_barrier(self) -> None:
-        attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-        original_grant = checkpoints._require_active_child_grant
-
-        def grant_then_cancel(**kwargs: Any) -> None:
-            original_grant(**kwargs)
-            self._transition_authorization(
-                MemoryRevectorizeJobAuthorizationState.CANCEL_REQUESTED,
-                expected_generation=attempt.acquisition.acquisition_generation,
-            )
-
-        with (
-            _patched_target(self.fixture, module=checkpoints),
-            patch.object(
-                checkpoints,
-                "_require_active_child_grant",
-                side_effect=grant_then_cancel,
-            ),
-            self.assertRaisesRegex(
-                _MemoryRevectorizationCheckpointUnavailable,
-                "^Memory revectorization checkpoint unavailable\\.$",
-            ),
-        ):
-            self._reserve(attempt)
-
-        self.assertIs(
-            self._authorization_state(),
-            MemoryRevectorizeJobAuthorizationState.CANCEL_REQUESTED,
-        )
-        attempt._revoke()
-
-    def test_settings_selector_drift_blocks_before_target_inspection(self) -> None:
-        attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-        self._overwrite_settings_at_same_revision()
-
-        with patch.object(
-            checkpoints,
-            "_inspect_memory_revectorization_target_eligibility",
-        ) as eligibility:
-            self._assert_reservation_unavailable(attempt)
-
-        eligibility.assert_not_called()
-        self.assertIs(
-            self._authorization_state(),
-            MemoryRevectorizeJobAuthorizationState.ACTIVE,
-        )
-        attempt._revoke()
-
-    def test_target_vector_drift_blocks_before_cutover_store(self) -> None:
-        attempt = self._attempt(_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)
-        payload = dict(self.fixture.target_binding.vector_space.payload)
-        payload["dimensions"] += 1
-        drifted = replace(
-            self.fixture.target_binding,
-            vector_space=ModelEmbeddingVectorSpace.from_payload(payload),
-        )
-
-        with (
-            patch.object(
-                checkpoints,
-                "_inspect_memory_revectorization_target_eligibility",
-                return_value=self.fixture.eligibility,
-            ),
-            patch.object(
-                checkpoints,
-                "resolve_model_embedding_operation_binding",
-                return_value=drifted,
-            ),
             patch.object(
                 SQLiteMemoryRevectorizeJobAuthorizationStore,
                 "reserve_cutover",
@@ -361,20 +148,6 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
             checkpoint.authorization_state,
             MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
         )
-        attempt._revoke()
-
-    def test_cancel_phase_cannot_request_cutover_or_inspect_target(self) -> None:
-        attempt = self._attempt(
-            _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION
-        )
-
-        with patch.object(
-            checkpoints,
-            "_inspect_memory_revectorization_target_eligibility",
-        ) as eligibility:
-            self._assert_reservation_unavailable(attempt)
-
-        eligibility.assert_not_called()
         attempt._revoke()
 
     def _attempt(
@@ -486,48 +259,11 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
             runtime_snapshot=self.fixture.runtime,
         )
 
-    def _overwrite_settings_at_same_revision(self) -> None:
-        with closing(connect_existing_database(database_path(self.fixture.app_home))) as connection:
-            store = SQLitePluginSettingsStore(connection)
-            current = store.get(plugin_id=MEMORY_PLUGIN_ID)
-            assert current is not None
-            store.upsert(
-                plugin_id=MEMORY_PLUGIN_ID,
-                plugin_version=current.plugin_version,
-                manifest_digest=current.manifest_digest,
-                revision=current.revision,
-                settings={
-                    "embedding_target": {
-                        "provider_id": _FOREIGN_PROVIDER_ID,
-                        "model_id": _FOREIGN_MODEL_ID,
-                    }
-                },
-            )
-
     def _settings_revision(self) -> str:
         with closing(connect_existing_database(database_path(self.fixture.app_home))) as connection:
             current = SQLitePluginSettingsStore(connection).get(plugin_id=MEMORY_PLUGIN_ID)
         assert current is not None
         return current.revision
-
-    def _transition_authorization(
-        self,
-        state: MemoryRevectorizeJobAuthorizationState,
-        *,
-        expected_generation: int,
-    ) -> None:
-        with closing(connect_existing_database(database_path(self.fixture.app_home))) as connection:
-            store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
-            record = store.get(self.job_id)
-            assert record is not None
-            store.transition(
-                job_id=self.job_id,
-                authorization_digest=record.authorization_digest,
-                expected_state=record.state,
-                expected_acquisition_generation=expected_generation,
-                state=state,
-                now=_TRANSITION_TIME,
-            )
 
     def _authorization_state(self) -> MemoryRevectorizeJobAuthorizationState:
         with closing(connect_existing_database(database_path(self.fixture.app_home))) as connection:

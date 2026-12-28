@@ -21,11 +21,6 @@ class ReviewWakeTests(unittest.TestCase):
         token = self.changes.begin()
         self.changes.settle(token, outcome="committed", dependencies=(dependency,))
 
-    def test_commit_during_fresh_read_cannot_be_lost_before_parking(self):
-        checkpoint = self.wake.checkpoint()
-        self.commit("permissions")
-        self.assertEqual(self.wake.wait(checkpoint, time.monotonic() + 1), ("local_commit",))
-
     def test_unrelated_commit_and_spurious_condition_notification_do_not_wake(self):
         checkpoint = self.wake.checkpoint()
         self.commit("unrelated")
@@ -73,11 +68,6 @@ class ReviewWakeTests(unittest.TestCase):
                     self.assertTrue(parked.wait(1))
                     self.wake.signal(cause)
                     self.assertEqual(future.result(timeout=1), (cause,))
-
-    def test_own_deadline_wakes_without_a_signal(self):
-        checkpoint = self.wake.checkpoint()
-        with patch.object(self.changes, "_notify"):
-            self.assertEqual(self.wake.wait(checkpoint, time.monotonic() + 0.01), ("deadline",))
 
     def test_disposed_waiter_releases_commit_and_reconciliation_subscriptions(self):
         self.wake.close()

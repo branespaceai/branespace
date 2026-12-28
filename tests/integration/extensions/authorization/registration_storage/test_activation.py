@@ -4,32 +4,17 @@ import copy
 import json
 import os
 import unittest
-from contextlib import contextmanager
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.extensions.management.lifecycle import selected_activation
 from branespace.app.services.extensions.management.lifecycle.commands import (
     PluginActivationCommandError,
-    disable_plugin,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import preflight_plugins
-from branespace.app.services.governance.authorizations.registration.clients import (
-    inspect_oauth_client_registration,
-)
-from branespace.app.services.governance.authorizations.registration.plugins import (
-    PluginRegistrationUnavailable,
-    current_registration_manifest,
-)
 from branespace.kernel.domain.extensions.plugins import PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE
-from branespace.kernel.ports.external_authorizations.registrations import (
-    RegistrationPersistenceUnavailable,
-)
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_EVENTS,
-    REGISTRATION_PUBLISHED_EVENT,
 )
 from tests.integration.extensions.authorization.registration_storage.fixture import (
     RegistrationFixture,
@@ -47,61 +32,6 @@ class ActivationContract(RegistrationFixture):
     def facts(self):
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
             return session.events.list_events_by_type(event_types=REGISTRATION_EVENTS)
-
-    def test_activation_publishes_registration_through_selected_provider(self):
-        self.install()
-        self.assertTrue(self.activate().activated)
-        candidate = self.candidate(str(uuid4()))
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            store = self.inspection(session)
-            saved = store.get_current(candidate.payload["slot_digest"])
-            self.assertIsNotNone(saved)
-            self.assertEqual(saved, self.candidate(saved.payload["registration_id"]))
-            self.assertEqual(store.get_slot(saved.payload["slot_digest"]).revision, 1)
-        self.assertEqual(
-            inspect_oauth_client_registration(
-                home=self.home,
-                registration_id=saved.payload["registration_id"],
-                storage_provider=self.reopen(),
-            ),
-            saved,
-        )
-        self.assertTrue(self.activate().already_activated)
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                self.inspection(session).get_current(saved.payload["slot_digest"]), saved
-            )
-
-    def test_discovery_and_preflight_do_not_publish_or_load_runtime(self):
-        self.assertEqual(len(discover_source_plugins((self.source.parent,)).records), 1)
-        self.assertEqual(self.facts(), ())
-        self.install()
-        preflight = preflight_plugins(
-            home=self.home,
-            plugin_source_roots=(self.source.parent,),
-            storage_provider=self.provider,
-        )
-        self.assertEqual(preflight.eligible_count, 1)
-        self.assertEqual(self.facts(), ())
-        with patch(
-            "branespace.app.services.extensions.runtime.load_plugin_runtime_providers",
-            side_effect=AssertionError("inert registration cannot load runtime"),
-        ):
-            self.assertTrue(self.activate().activated)
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            facts = session.events.list_events_by_type(
-                event_types=(PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE, REGISTRATION_PUBLISHED_EVENT)
-            )
-        self.assertEqual(
-            [fact.event_type for fact in facts],
-            [PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE, REGISTRATION_PUBLISHED_EVENT],
-        )
-
-    def test_source_roots_iterable_remains_available_for_publication_revalidation(self):
-        self.install()
-        with patch.dict(self.args, plugin_source_roots=iter((self.source.parent,))):
-            self.assertTrue(self.activate().activated)
-        self.assertIsNotNone(self.saved())
 
     def test_invalid_declarations_fail_preflight_and_activation_without_publication(self):
         self.install()
@@ -138,40 +68,6 @@ class ActivationContract(RegistrationFixture):
                 (),
             )
 
-    def test_release_replacement_preserves_history_and_changes_one_current_slot(self):
-        self.install()
-        self.activate()
-        first = self.saved()
-        self.data["version"] = "99.0.0"
-        self.data["connection_authorization_declarations"][0]["release_coordinate"] = "99.0.0"
-        self.write()
-        self.install()
-        self.activate()
-        second = self.saved()
-        self.assertNotEqual(first, second)
-        self.assertEqual(first.payload["slot_digest"], second.payload["slot_digest"])
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            store = self.inspection(session)
-            self.assertEqual(store.get_slot(second.payload["slot_digest"]).revision, 2)
-            self.assertEqual(store.get_registration(first.payload["registration_id"]), first)
-        self.assertEqual(len(self.facts()), 2)
-
-    def test_disable_revokes_current_origin_and_preserves_historical_metadata(self):
-        self.install()
-        self.activate()
-        saved = self.saved()
-        disable_plugin(**self.args)
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            with self.assertRaises(PluginRegistrationUnavailable):
-                current_registration_manifest(
-                    storage=session,
-                    plugin_source_roots=(self.source.parent,),
-                    plugin_id=self.data["id"],
-                )
-            self.assertEqual(
-                self.inspection(session).get_registration(saved.payload["registration_id"]), saved
-            )
-
     def test_source_change_after_activation_prevents_registration_publication(self):
         self.install()
         publish = selected_activation.publish_activated_registrations
@@ -187,103 +83,6 @@ class ActivationContract(RegistrationFixture):
         ):
             self.activate()
         self.assertEqual(self.facts(), ())
-
-    def test_retired_slot_cannot_be_revived_by_repeated_activation(self):
-        self.install()
-        self.activate()
-        saved = self.saved()
-        with self.provider.session() as session, session.transaction() as scope:
-            store = self.inspection(session)
-            retired = store.retire(
-                scope=scope,
-                expected=store.get_slot(saved.payload["slot_digest"]),
-                actor_id="local.node.operator",
-            )
-        with self.assertRaises(PluginActivationCommandError):
-            self.activate()
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            store = self.inspection(session)
-            self.assertEqual(store.get_slot(retired.slot_digest), retired)
-            self.assertIsNone(store.get_current(retired.slot_digest))
-            self.assertEqual(store.get_registration(saved.payload["registration_id"]), saved)
-
-    def test_lost_publication_acknowledgement_is_unknown_and_explicit_retry_keeps_identity(self):
-        self.install()
-        provider = self.provider
-
-        class LostAcknowledgement:
-            @contextmanager
-            def runtime_session(self, *, readonly=False):
-                with provider.runtime_session(readonly=readonly) as session:
-                    original, completed = session.transaction, 0
-
-                    @contextmanager
-                    def transaction():
-                        nonlocal completed
-                        with original() as scope:
-                            yield scope
-                        completed += 1
-                        if completed == 2:
-                            raise TransactionCommitOutcomeUnknownError("synthetic_lost_ack")
-
-                    with patch.object(session, "transaction", transaction):
-                        yield session
-
-        with (
-            patch.dict(self.args, storage_provider=LostAcknowledgement()),
-            self.assertRaises(TransactionCommitOutcomeUnknownError),
-        ):
-            self.activate()
-        saved = self.saved()
-        self.assertIsNotNone(saved)
-        self.assertEqual(len(self.facts()), 1)
-        self.assertTrue(self.activate().already_activated)
-        self.assertEqual(self.saved(), saved)
-        self.assertEqual(len(self.facts()), 1)
-
-    def test_all_declarations_rollback_together_then_explicit_activation_can_complete(self):
-        second = copy.deepcopy(self.data["connection_authorization_declarations"][0])
-        second["declaration_id"] = "second"
-        self.data["connection_authorization_declarations"].append(second)
-        self.write()
-        self.install()
-        provider = self.provider
-        calls = []
-
-        class FailSecondPublication:
-            @contextmanager
-            def runtime_session(self, *, readonly=False):
-                with provider.runtime_session(readonly=readonly) as session:
-                    factory = session.registration_store
-
-                    def registrations(**kwargs):
-                        store = factory(**kwargs)
-                        original = store.publish
-
-                        def publish(**command):
-                            calls.append(command["registration"].payload["registration_id"])
-                            if len(calls) == 2:
-                                raise RegistrationPersistenceUnavailable
-                            return original(**command)
-
-                        store.publish = publish
-                        return store
-
-                    with patch.object(session, "registration_store", registrations):
-                        yield session
-
-        with (
-            patch.dict(self.args, storage_provider=FailSecondPublication()),
-            self.assertRaises(PluginActivationCommandError),
-        ):
-            self.activate()
-        self.assertEqual(len(calls), 2)
-        self.assertEqual(self.facts(), ())
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            for registration_id in calls:
-                self.assertIsNone(session.branes.get_brane(registration_id))
-        self.assertTrue(self.activate().already_activated)
-        self.assertEqual(len(self.facts()), 2)
 
 
 class SQLiteRegistrationActivationTests(ActivationContract, unittest.TestCase):

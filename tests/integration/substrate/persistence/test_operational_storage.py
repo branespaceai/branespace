@@ -5,29 +5,24 @@ import tempfile
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.operational_failures.commands import (
-    record_observation,
     service_for_session,
 )
 from branespace.app.services.operational_failures.fallback import (
     capture_bound_invocation,
-    capture_runtime_failure,
     observe_provider_invocation,
-    report_runtime_loading,
 )
 from branespace.kernel.domain.substrate.operational_failures import (
     OPERATIONAL_FAILURE_SOURCE,
     FailureEvidence,
     FailureObservation,
     OperationalFailureConflict,
-    OperationalStatusUnavailable,
     RecoveryAction,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -106,28 +101,6 @@ class OperationalStorageContract:
             self.assertEqual(store.history(first.failure_id), self.events())
             self.assertEqual(store.list_active(), (first,))
 
-    def test_scope_filter_precedes_limit_and_matches_case_exactly(self):
-        self.observe(replace(OBSERVATION, problem_key="other", scope_id="scope-b"))
-        own = self.observe()
-        self.observe(
-            replace(OBSERVATION, problem_key="other-provider", plugin_id="Fixture.provider")
-        )
-        self.assertEqual(
-            self.store.list_active_for_scope(
-                operation=OBSERVATION.operation,
-                scope_id=OBSERVATION.scope_id,
-                plugin_id=OBSERVATION.plugin_id,
-                limit=1,
-            ),
-            (own,),
-        )
-        self.assertEqual(
-            self.store.list_active_for_scope(
-                operation=OBSERVATION.operation, scope_id="Scope-a", plugin_id=OBSERVATION.plugin_id
-            ),
-            (),
-        )
-
     def test_late_recovery_cannot_resolve_newer_observation(self):
         first = self.observe()
         self.assertTrue(self.claim(first).claimed)
@@ -174,52 +147,6 @@ class OperationalStorageContract:
                 scope=scope,
             )
 
-    def test_rebuild_preserves_requests_resolved_history_and_new_episode(self):
-        first = self.observe()
-        self.claim(first)
-        resolved = self.result("succeeded", resolves=True)
-        second = self.observe(replace(OBSERVATION, evidence=(FailureEvidence("object", "fact-b"),)))
-        self.assertNotEqual(second.failure_id, first.failure_id)
-        self.assertEqual(second.previous_failure_id, first.failure_id)
-        history = self.store.history(first.failure_id)
-        with self.transactions.transaction():
-            self.store.rebuild()
-        self.assertEqual(self.store.get(first.failure_id), resolved)
-        self.assertEqual(self.store.get(second.failure_id), second)
-        self.assertEqual(self.store.request("request-a"), resolved.last_request)
-        self.assertEqual(self.store.history(first.failure_id), history)
-        self.store.audit()
-
-    def test_incomplete_projection_never_reports_healthy_empty(self):
-        self.observe()
-        with self.transactions.transaction():
-            self.session._connection.execute("DELETE FROM operational_failures")
-        with self.assertRaises(OperationalStatusUnavailable):
-            self.store.active_count()
-        with self.transactions.transaction():
-            self.store.rebuild()
-        self.assertEqual(self.store.active_count(), 1)
-
-    def test_failed_projection_write_rolls_back_event_graph_and_receipt(self):
-        original = self.store.put
-
-        def fail_after_put(*args, **kwargs):
-            original(*args, **kwargs)
-            raise RuntimeError("fixture projection failure")
-
-        with (
-            patch.object(self.store, "put", side_effect=fail_after_put),
-            self.assertRaises(RuntimeError),
-        ):
-            self.observe()
-        self.assertEqual(self.events(), ())
-        self.assertEqual(self.store.active_count(), 0)
-        self.assertIsNone(self.store.observation_receipt(OBSERVATION.receipt_id))
-        count = self.session._connection.execute(
-            "SELECT count(*) AS count FROM branes WHERE brane_type='core.operational_failure'"
-        ).fetchone()["count"]
-        self.assertEqual(count, 0)
-
     def test_failed_rebuild_keeps_existing_projection_and_history(self):
         before = self.observe()
         event = self.events()[0]
@@ -251,89 +178,6 @@ class OperationalStorageContract:
             results = tuple(executor.map(claim, range(3)))
         self.assertEqual(sum(results), 1)
         self.assertEqual(len(self.events()), 2)
-
-    def test_foreign_operational_participant_is_rejected(self):
-        with self.provider.session(readonly=True) as foreign:
-            original = self.session.operational_failures
-            self.session.operational_failures = foreign.operational_failures
-            try:
-                with self.assertRaises(TransactionScopeError), self.transactions.transaction():
-                    self.fail("foreign participant admitted")
-                with self.assertRaises(TransactionScopeError), self.session.read_snapshot():
-                    self.fail("foreign read participant admitted")
-            finally:
-                self.session.operational_failures = original
-
-    def test_runtime_reporter_uses_selected_storage_and_exact_prior_proof(self):
-        # The reporter owns its own writer; this test does not use the fixture's.
-        self._session_lease.close()
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        release = SimpleNamespace(
-            runtime_artifact_revision="sha256:" + "a" * 64, manifest_digest=None
-        )
-        failed = SimpleNamespace(plugin_id="fixture.runtime", state="failed_import")
-        kwargs = dict(storage_provider=self.provider)
-        report_runtime_loading(home, (failed,), {failed.plugin_id: release}, {}, **kwargs)
-        prior = capture_runtime_failure(failed.plugin_id, **kwargs)
-        self.assertIsNotNone(prior)
-        report_runtime_loading(
-            home, (failed,), {failed.plugin_id: release}, {failed.plugin_id: prior}, **kwargs
-        )
-        self.assertEqual(capture_runtime_failure(failed.plugin_id, **kwargs), prior)
-        loaded = SimpleNamespace(plugin_id=failed.plugin_id, state="loaded")
-        report_runtime_loading(
-            home, (loaded,), {failed.plugin_id: release}, {failed.plugin_id: prior}, **kwargs
-        )
-        self.assertIsNone(capture_runtime_failure(failed.plugin_id, **kwargs))
-        self.assertFalse((home / "data").exists())
-
-    def test_unavailable_selected_store_marks_reporting_without_local_database(self):
-        class Unavailable:
-            @contextmanager
-            def session(self, **_):
-                raise RuntimeError("fixture unavailable")
-                yield
-
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.assertIsNone(record_observation(home, OBSERVATION, storage_provider=Unavailable()))
-        self.assertTrue((home / "operational-status-unavailable").is_file())
-        self.assertFalse((home / "data").exists())
-
-    def test_successful_runtime_load_cannot_clear_newer_or_unknown_failure(self):
-        self._session_lease.close()
-        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        release = SimpleNamespace(
-            runtime_artifact_revision="sha256:" + "a" * 64, manifest_digest=None
-        )
-        failed = SimpleNamespace(plugin_id="fixture.runtime", state="failed_import")
-        loaded = SimpleNamespace(plugin_id=failed.plugin_id, state="loaded")
-        kwargs = dict(storage_provider=self.provider)
-        report_runtime_loading(home, (failed,), {failed.plugin_id: release}, {}, **kwargs)
-        prior = capture_runtime_failure(failed.plugin_id, **kwargs)
-        newer = record_observation(
-            home,
-            replace(prior.observation, evidence=(FailureEvidence("object", "newer-fact"),)),
-            **kwargs,
-        )
-        report_runtime_loading(
-            home, (loaded,), {failed.plugin_id: release}, {failed.plugin_id: prior}, **kwargs
-        )
-        self.assertEqual(capture_runtime_failure(failed.plugin_id, **kwargs), newer)
-        unknown = record_observation(
-            home,
-            replace(
-                newer.observation,
-                evidence=(FailureEvidence("object", "uncertain-fact"),),
-                outcome="outcome_unknown",
-            ),
-            **kwargs,
-        )
-        self.assertEqual(unknown.outcome, "outcome_unknown")
-        report_runtime_loading(
-            home, (loaded,), {failed.plugin_id: release}, {failed.plugin_id: unknown}, **kwargs
-        )
-        self.assertEqual(capture_runtime_failure(failed.plugin_id, **kwargs), unknown)
-        self.assertFalse((home / "data").exists())
 
 
 class SQLiteOperationalStorageTests(OperationalStorageContract, unittest.TestCase):

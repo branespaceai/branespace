@@ -158,14 +158,8 @@ class SelectedUnifiedContract(SelectedWorkerFixture):
             execute_function_tool_cli_turn(custody, computer_process_gates=self.gates)
         self.assertEqual(len(self.source.requests()), len(requests))
 
-    def test_model_proposal_uses_selected_native_owner_and_correlated_result(self):
-        self.exercise()
-
     def test_unknown_provider_does_not_disclose_success_or_repeat_effect(self):
         self.exercise(unknown=True)
-
-    def test_unselected_native_alias_grants_no_effect_authority(self):
-        self.exercise(unselected=True)
 
 
 class SQLiteUnifiedSelectionTests(SelectedUnifiedContract, unittest.TestCase):

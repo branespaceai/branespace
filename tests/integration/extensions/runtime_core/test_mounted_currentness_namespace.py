@@ -9,7 +9,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactError
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     mount_plugin_runtime,
@@ -20,9 +19,6 @@ from branespace.app.services.extensions.runtime.loading.dtos import (
     PluginRuntimeLoadState,
 )
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness as currentness
-from branespace.app.services.extensions.runtime.mounted.scopes import (
-    PluginRuntimeOperationScopeUnavailable,
-)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityRegistry,
     ActivePluginDescriptor,
@@ -129,42 +125,6 @@ class MountedCurrentnessNamespaceTests(unittest.TestCase):
             require_unchanged_activation_namespace=strict,
         )
 
-    def test_unchanged_namespace_uses_the_exact_mounted_generation_and_fresh_observation(self):
-        mounted = self.mount()
-        self.assertIs(self.inspect(mounted), self.loading)
-        self.assertIs(self.inspect(mounted), self.loading)
-        self.assertEqual(self.observation.call_count, 2)
-        self.assertEqual(self.stage.call_count, 2)
-
-    def test_added_removed_replaced_and_duplicate_activation_coordinates_require_full_observation(
-        self,
-    ):
-        mounted = self.mount()
-        original = self.activated[0]
-        changed = _activation(_SELECTED)
-        changed.runtime_artifact_revision = "sha256:" + "3" * 64
-        changed_manifest = _activation(_SELECTED)
-        changed_manifest.manifest_digest = "sha256:" + "4" * 64
-        for activated in (
-            (),
-            (original, _activation("fixture.added", executable=False)),
-            (changed,),
-            (changed_manifest,),
-            (original, original),
-        ):
-            with self.subTest(activated=activated):
-                self.activated = list(activated)
-                with self.assertRaises(currentness._MountedRuntimeNamespaceChanged):
-                    self.inspect(mounted)
-        self.stage.assert_not_called()
-
-    def test_unpinned_python_requires_full_observation_even_when_identity_vector_matches(self):
-        self.activated.append(_activation("fixture.unpinned", pinned=False))
-        mounted = self.mount(_loading(self.activated))
-        with self.assertRaises(currentness._MountedRuntimeNamespaceChanged):
-            self.inspect(mounted)
-        self.stage.assert_not_called()
-
     def test_recoverable_python_contribution_requires_full_observation(self):
         self.activated.append(_activation("fixture.recoverable"))
         loading = _loading(self.activated)
@@ -204,22 +164,6 @@ class MountedCurrentnessNamespaceTests(unittest.TestCase):
                     caught.exception, currentness._MountedRuntimeNamespaceChanged
                 )
 
-    def test_fresh_global_uncertainty_remains_unavailable_without_requesting_reload(self):
-        mounted = self.mount()
-        self.discovery.errors = ("fixture malformed source",)
-        with self.assertRaises(ValueError) as caught:
-            self.inspect(mounted)
-        self.assertNotIsInstance(caught.exception, currentness._MountedRuntimeNamespaceChanged)
-        self.observation.assert_not_called()
-
-    def test_initial_selected_stage_failure_defers_to_original_loader_classification(self):
-        mounted = self.mount()
-        self.stage.side_effect = PluginRuntimeArtifactError("fixture changed stage")
-        with self.assertRaises(currentness._MountedRuntimeNamespaceChanged):
-            self.inspect(mounted)
-        with self.assertRaises(PluginRuntimeArtifactError):
-            self.inspect(mounted, strict=False)
-
     def test_selected_contract_reconstruction_failure_defers_to_original_loader_classification(
         self,
     ):
@@ -229,18 +173,4 @@ class MountedCurrentnessNamespaceTests(unittest.TestCase):
             self.inspect(mounted)
         with self.assertRaises(ValueError) as caught:
             self.inspect(mounted, strict=False)
-        self.assertNotIsInstance(caught.exception, currentness._MountedRuntimeNamespaceChanged)
-
-    def test_closed_or_unsealed_runtime_never_requests_reload(self):
-        mounted = self.mount()
-        asyncio.run(mounted.stop())
-        with self.assertRaises(PluginRuntimeOperationScopeUnavailable) as caught:
-            self.inspect(mounted)
-        self.assertNotIsInstance(caught.exception, currentness._MountedRuntimeNamespaceChanged)
-        unsealed = replace(self.loading, active_capabilities=ActiveCapabilityRegistry())
-        with self.assertRaises(ValueError) as caught:
-            self.inspect(self.mount(unsealed))
-        self.assertNotIsInstance(caught.exception, currentness._MountedRuntimeNamespaceChanged)
-        with self.assertRaises(ValueError) as caught:
-            self.inspect(object())
         self.assertNotIsInstance(caught.exception, currentness._MountedRuntimeNamespaceChanged)

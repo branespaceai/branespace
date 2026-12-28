@@ -71,10 +71,6 @@ from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_NONE,
     PROVIDER_CLASS_DETERMINISTIC_TEST,
 )
-from branespace.kernel.services.capabilities.registry import (
-    ActiveCapabilityRegistry,
-    ActivePluginDescriptor,
-)
 from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
 from tests.support.plugins.lifecycle import write_fixture_json as _write_json
@@ -526,29 +522,6 @@ def _revalidate_recall_plan(fixture: _Fixture, prepared: PreparedMemoryRecallPla
         runtime_snapshot=fixture.runtime,
         prepared=prepared,
     )
-
-
-def _registry_without_provider(fixture: _Fixture, provider_id: str) -> ActiveCapabilityRegistry:
-    registry = ActiveCapabilityRegistry.from_descriptors(
-        active_plugins=(
-            ActivePluginDescriptor(
-                CALLER_PLUGIN_ID,
-                required_capabilities=(
-                    MEMORY_OBSERVE_CAPABILITY_NAME,
-                    MEMORY_RECALL_CAPABILITY_NAME,
-                ),
-            ),
-            ActivePluginDescriptor(PROVIDER_ONE_PLUGIN_ID),
-            ActivePluginDescriptor(PROVIDER_TWO_PLUGIN_ID),
-        ),
-        providers=tuple(
-            descriptor
-            for descriptor in fixture.runtime.active_capabilities.descriptors()
-            if descriptor.provider_id != provider_id
-        ),
-    )
-    registry.seal()
-    return registry
 
 
 def _stale_embedding_binding(

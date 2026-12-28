@@ -58,9 +58,6 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
 )
-from tests.support.memory.operations.operation_plans import (
-    _write_json,
-)
 from tests.support.memory.profiles.profile_scoped_callers import (
     _AGENT_PLUGIN_ID,
     _AGENT_PROVIDER_ID,
@@ -75,6 +72,7 @@ from tests.support.memory.profiles.profile_scoped_callers import (
     _recall_begin_arguments,
     _total_memory_provider_calls,
 )
+from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 _OTHER_REQUIREMENT_DIGEST = "sha256:" + ("d" * 64)

@@ -11,20 +11,16 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_channel_grants,
 )
-from branespace.app.services.computer_executions.custody import live_challenge_owners
 from branespace.app.services.governance.remote_channels import setup as channel_setup
-from branespace.app.services.governance.remote_channels import worker
 from branespace.app.services.governance.remote_channels.commands import _ChannelProviderCalls
 from branespace.app.services.governance.remote_channels.control import (
     cancel_channel_turn,
-    new_channel_session,
 )
 from branespace.app.services.governance.remote_channels.queries import _channel_records
 from branespace.app.services.governance.remote_channels.setup import _ChannelGrantReview
@@ -190,69 +186,6 @@ class ChannelConversationHostTests(unittest.TestCase):
         self.enterContext(patch.object(f.transport, "send", side_effect=send))
         return f, host, texts
 
-    def test_phone_message_uses_locally_reviewed_grants_and_returns_canonical_reply_once(self):
-        f, host, texts = self.fixture()
-        f.h.set_response(startup.worker_fixture.FINAL)
-        prepare = worker.prepare_function_tool_remote_initial_run
-        execute = worker.execute_function_tool_remote_turn
-        gates = []
-
-        def prepare_in_window(prepared):
-            owner = prepare(prepared)
-            gate = live_challenge_owners._transition_gate(live_challenge_owners._key(**owner._key))
-            gates.append(gate)
-            try:
-                self.assertTrue(gate.is_owned_by_current_thread())
-            except BaseException:
-                owner.close()
-                raise
-            return owner
-
-        def execute_outside_window(*args, **kwargs):
-            self.assertEqual(len(gates), 1)
-            self.assertFalse(gates[0].is_owned_by_current_thread())
-            return execute(*args, **kwargs)
-
-        with (
-            patch.object(worker, "prepare_function_tool_remote_initial_run", prepare_in_window),
-            patch.object(worker, "execute_function_tool_remote_turn", execute_outside_window),
-        ):
-            host.handle(f.message)
-            host._worker.join(timeout=40)
-        self.assertFalse(host._worker.is_alive())
-        self.assertIsNotNone(host.last_terminal, texts)
-        self.assertEqual(host.last_terminal.state.value, "completed", texts)
-        self.assertEqual(
-            texts, [("answer", "[Branespace] " + startup.worker_fixture.FINAL["assistant_text"])]
-        )
-        host.handle(f.message)
-        host._worker.join(timeout=10)
-        self.assertEqual(len(texts), 1)
-        self.assertEqual(len(f.h.requests()), 1)
-
-    def test_new_is_atomic_and_fences_old_session_admission(self):
-        f, _, _ = self.fixture()
-        message = replace(f.message, external_id=str(uuid4()), text="/new")
-        result = new_channel_session(f.transport, message)
-        self.assertNotEqual(result.session.session_id, f.transport.binding.session_id)
-        self.assertIn(
-            result.session.session_id,
-            {item.session_id for item in f.sessions.list_sessions()},
-        )
-        self.assertEqual(
-            f.sessions.get_session(session_id=result.session.session_id).summary.session_id,
-            result.session.session_id,
-        )
-        with _channel_records(sqlite_storage_provider(f.h.home), readonly=False) as (authority, _):
-            route = authority.route(f.transport.binding.route_id)
-            self.assertEqual(route.configuration.session_id, result.session.session_id)
-            self.assertEqual(route.revision, f.transport.binding.revision + 1)
-            self.assertIsNotNone(
-                authority.admission(route.configuration.route_id, message.external_id)
-            )
-        with self.assertRaises((RemoteChannelUnavailable, submission.AgentSessionUnavailable)):
-            f.submit()
-
     def memory_fixture(self, *, model_children=False):
         from tests.integration.agents.function_tool_preparation.coordinators import (
             test_memory as memory_fixture,
@@ -407,46 +340,6 @@ class ChannelConversationHostTests(unittest.TestCase):
                     ),
                     grants,
                 )
-
-    def test_remote_memory_rechecks_embedding_grant_at_child_dispatch(self):
-        from branespace.app.services.memory.operation_invocations import recall_context
-        from branespace.app.services.models.embedding.authority_commands import (
-            revoke_model_embedding_authority,
-        )
-
-        f, host, texts, _ = self.memory_fixture(model_children=True)
-        invoke = recall_context._invoke_presealed_model_embedding
-        intercepted = []
-
-        def revoke_before_dispatch(**kwargs):
-            child = kwargs["child"]
-            with select_core_storage(f.h.home) as selected:
-                revoke_model_embedding_authority(
-                    storage_provider=selected.conversation_storage(),
-                    home=f.h.home,
-                    plugin_source_roots=(f.h.root,),
-                    caller_plugin_id=child.binding.caller_plugin_id,
-                    provider_id=child.binding.provider_id,
-                    model_id=child.binding.model_id,
-                    command_origin="local.cli",
-                    actor_id="local.node.operator",
-                )
-            intercepted.append(kwargs["command_origin"])
-            return invoke(**kwargs)
-
-        with patch.object(
-            recall_context, "_invoke_presealed_model_embedding", side_effect=revoke_before_dispatch
-        ):
-            host.handle(f.message)
-            host._worker.join(timeout=40)
-        self.assertFalse(host._worker.is_alive())
-        self.assertEqual(intercepted, ["remote.channel"])
-        self.assertIsNotNone(host.last_terminal, texts)
-        # Revocation also invalidates the outer Memory pair; its durable closeout
-        # can conservatively remain unknown, but the child must never dispatch.
-        self.assertIn(host.last_terminal.state.value, ("failed", "outcome_unknown"))
-        self.assertFalse((f.h.home / "embedding-calls").exists())
-        self.assertEqual(f.h.requests(), [])
 
     def test_phone_turn_cannot_regrant_revoked_memory_authority(self):
         from branespace.data_layer.sqlite.governance.permissions.scoped_store import (

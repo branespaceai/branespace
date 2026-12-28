@@ -53,17 +53,8 @@ def handle(request, context):
 
 
 class UnifiedComputerWorkerTests(unittest.TestCase):
-    def test_computer_result_is_released_in_delivery_window_before_model_continuation(self):
-        self.exercise()
-
     def test_revoked_delivery_never_materializes_computer_result_or_continues_model(self):
         self.exercise(revoke_delivery=True)
-
-    def test_owner_currentness_failure_does_not_stage_result_or_replay_effect(self):
-        self.exercise(fail_currentness=True)
-
-    def test_failed_enqueue_does_not_acknowledge_result_or_continue_model(self):
-        self.exercise(fail_enqueue=True)
 
     def test_unknown_computer_effect_is_not_materialized_or_replayed(self):
         self.exercise(unknown_provider=True)

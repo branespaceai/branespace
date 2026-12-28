@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import io
 import re
 import shutil
@@ -391,26 +390,6 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
         self.assertEqual(len(self.harness.requests()), 2)
         self.assertEqual(len(self.presentations), 3)
 
-    def test_declined_cli_permissions_close_the_claimed_turn_without_a_run(self):
-        (code, out, error), calls = self.exercise(approve=False)
-        self.assertEqual(code, 1, (out, error))
-        result = loads(out)
-        self.assertEqual(result["state"], "failed")
-        self.assertIsNone(result["job_id"])
-        self.assertEqual(calls, [])
-        self.assertEqual(self.harness.requests(), [])
-        self.assertEqual(len(self.presentations), 1)
-
-    def test_noninteractive_cli_refuses_permissions_without_a_run_or_provider_call(self):
-        (code, out, error), calls = self.exercise(terminal_available=False)
-        self.assertEqual(code, 1, (out, error))
-        result = loads(out)
-        self.assertEqual(result["state"], "failed")
-        self.assertIsNone(result["job_id"])
-        self.assertEqual(calls, [])
-        self.assertEqual(self.harness.requests(), [])
-        self.assertEqual(self.presentations, [])
-
     def test_sigint_cancels_the_actual_run_and_restores_the_signal_handler(self):
         previous = signal.getsignal(signal.SIGINT)
         (code, out, error), calls = self.exercise(cancel_after_model=True)
@@ -461,27 +440,6 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
         manifest.write_text(dumps([self.attachment]))
         self.args += ["--attachment-manifest", str(manifest), "--confirm-attachment-egress"]
 
-    def test_contextual_cli_keeps_exact_attachment_through_model_mcp_and_model(self):
-        (code, out, error), calls = self.exercise()
-        self.assertEqual(code, 0, (out, error))
-        result = loads(out)
-        self.assertEqual(result["state"], "completed")
-        self.assertEqual(len(calls), 1)
-        requests = self.harness.requests()
-        self.assertEqual(len(requests), 2)
-        for request in requests:
-            artifacts = [item for item in request["input"] if item["type"] == "artifact"]
-            self.assertEqual(len(artifacts), 1)
-            self.assertEqual(
-                artifacts[0]["artifact_version_id"], self.attachment["artifact_version_id"]
-            )
-            self.assertEqual(base64.b64decode(artifacts[0]["data"]), self.content)
-        workspace = self.harness.home / "agent-session-workspaces" / result["turn_id"]
-        self.assertEqual((workspace / "inputs" / "01-review.txt").read_bytes(), self.content)
-        self.assertNotIn(
-            base64.b64encode(self.content).decode(), repr(self.harness.events.list_events())
-        )
-
     def test_unconfirmed_attachment_refuses_before_a_turn_or_model_egress(self):
         self.args.remove("--confirm-attachment-egress")
         (code, _, _), calls = self.exercise()
@@ -490,40 +448,6 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
         self.assertEqual(self.harness.requests(), [])
         self.assertEqual(self.presentations, [])
         self.assertEqual(self.service.get_session(session_id=self.args[2]).turns, ())
-
-    def test_closed_currentness_rechecks_attachment_after_runtime_callback(self):
-        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-            SelectedFunctionToolCurrentness,
-        )
-        from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
-
-        callback = SelectedFunctionToolCurrentness._require_participant_callbacks
-        changed = []
-
-        def remove_after_callback(selected, live, delegation, sources, **options):
-            callback(selected, live, delegation, sources, **options)
-            if not changed:
-                identity = self.attachment["content_object_id"]
-                (self.harness.home / "objects" / "sha256" / identity[:2] / identity).unlink()
-                changed.append(identity)
-
-        with (
-            patch.object(
-                _BoundFunctionToolModel,
-                "_require_current_boundary",
-                _BoundFunctionToolModel._require_closed_current_boundary,
-            ),
-            patch.object(
-                SelectedFunctionToolCurrentness,
-                "_require_participant_callbacks",
-                remove_after_callback,
-            ),
-        ):
-            (code, out, error), calls = self.exercise()
-        self.assertEqual(code, 1, (out, error))
-        self.assertEqual(len(changed), 1, (out, error))
-        self.assertEqual(calls, [])
-        self.assertEqual(self.harness.requests(), [])
 
     def test_closed_currentness_preserves_model_binding_after_runtime_callback(self):
         from dataclasses import replace

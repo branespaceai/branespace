@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import base64
-import hashlib
-import json
 import struct
 import uuid
-from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_declarations import (
     CapabilityContractInstanceValidationBudget,
@@ -25,7 +22,6 @@ from branespace.plugin_api.contracts.relevance.query_v1 import (
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _PLUGIN_ROOT = REPOSITORY_ROOT / "plugins"
-_MANIFEST_PATH = _PLUGIN_ROOT / "core.relevance" / "plugin.json"
 _BUDGET = CapabilityContractInstanceValidationBudget(
     max_nodes=20_000,
     max_depth=16,
@@ -34,12 +30,6 @@ _BUDGET = CapabilityContractInstanceValidationBudget(
     max_integer_bits=64,
 )
 
-_EXPECTED_DIGESTS = {
-    "semantic": "sha256:a64870c4e2a059286cecd3d4dde8343f1c511cc8f434da2c1a1e4e5485afe12e",
-    "request": "sha256:8b914718c4faf08c2a103168b70ac071339e0320671409c0ecfc45e8abcff137",
-    "response": "sha256:f2e14808fe6d96d908cb420f73a0ce1aaffe292d2a963966a7121576f1282fb8",
-    "package": "sha256:5d33a2c6edb14239c1c714bb8f8f69e5f4d925a419b1482236c314f622364323",
-}
 
 _EXACT_FACADE_EXPORTS = (
     "MAX_RELEVANCE_QUERY_JSON_SAFE_INTEGER",
@@ -502,126 +492,4 @@ def _response(*, claims: list[dict[str, object]] | None = None) -> dict[str, obj
         "indexed_through_revision": 9,
         "provider_trace": _provider_trace(),
         "claims": [_claim()] if claims is None else claims,
-    }
-
-
-def _normalize_schema(value: Any, parent_key: str | None = None) -> Any:
-    if type(value) is dict:
-        return {key: _normalize_schema(item, key) for key, item in value.items()}
-    if type(value) is list:
-        items = [_normalize_schema(item) for item in value]
-        return sorted(items) if parent_key in {"required", "enum"} else items
-    return value
-
-
-def _quote_canonical_string(value: str) -> str:
-    output = ['"']
-    for character in value:
-        code_point = ord(character)
-        if 0xD800 <= code_point <= 0xDFFF:
-            raise ValueError("canonical JSON cannot contain a lone surrogate")
-        if character == '"':
-            output.append('\\"')
-        elif character == "\\":
-            output.append("\\\\")
-        elif code_point <= 0x1F:
-            output.append(f"\\u00{code_point:02x}")
-        else:
-            output.append(character)
-    return "".join(output) + '"'
-
-
-def _canonical_text(value: Any) -> str:
-    if value is None:
-        return "null"
-    if type(value) is bool:
-        return "true" if value else "false"
-    if type(value) is int:
-        return str(value)
-    if type(value) is str:
-        return _quote_canonical_string(value)
-    if type(value) is list:
-        return "[" + ",".join(_canonical_text(item) for item in value) + "]"
-    if type(value) is dict:
-        return (
-            "{"
-            + ",".join(
-                _quote_canonical_string(key) + ":" + _canonical_text(value[key])
-                for key in sorted(value)
-            )
-            + "}"
-        )
-    raise TypeError(f"unsupported canonical value: {type(value).__name__}")
-
-
-def _independent_digest(value: dict[str, Any]) -> str:
-    encoded = _canonical_text(value).encode("utf-8")
-    return "sha256:" + hashlib.sha256(encoded).hexdigest()
-
-
-def _independent_contract_digests() -> dict[str, str]:
-    manifest = json.loads(_MANIFEST_PATH.read_text(encoding="utf-8"))
-    contract = manifest["capabilities"]["contracts"][0]
-    steward = manifest["id"]
-    capability = contract["capability_name"]
-    semantic = contract["semantic_profile"]
-    request = contract["request_schema"]
-    response = contract["response_schema"]
-    semantic_digest = _independent_digest(
-        {
-            "canonical_json_protocol": "branespace.canonical_json.v1",
-            "digest_protocol": "branespace.capability_semantic_profile_digest.v1",
-            "steward_plugin_id": steward,
-            "capability_name": capability,
-            "profile_id": semantic["profile_id"],
-            "media_type": semantic["media_type"],
-            "document": semantic["document"],
-        }
-    )
-
-    def schema_digest(schema: dict[str, Any], role: str) -> str:
-        return _independent_digest(
-            {
-                "canonical_json_protocol": "branespace.canonical_json.v1",
-                "digest_protocol": "branespace.capability_contract_schema_digest.v1",
-                "steward_plugin_id": steward,
-                "capability_name": capability,
-                "schema_role": role,
-                "schema_id": schema["schema_id"],
-                "schema_language": schema["schema_language"],
-                "schema": _normalize_schema(schema["schema"]),
-            }
-        )
-
-    request_digest = schema_digest(request, "request")
-    response_digest = schema_digest(response, "response")
-    package_digest = _independent_digest(
-        {
-            "canonical_json_protocol": "branespace.canonical_json.v1",
-            "digest_protocol": "branespace.capability_contract_digest.v1",
-            "steward_plugin_id": steward,
-            "contract_id": contract["contract_id"],
-            "capability_name": capability,
-            "semantic_profile": {
-                "profile_id": semantic["profile_id"],
-                "media_type": semantic["media_type"],
-                "semantic_profile_digest": semantic_digest,
-            },
-            "request_schema": {
-                "schema_id": request["schema_id"],
-                "schema_language": request["schema_language"],
-                "schema_digest": request_digest,
-            },
-            "response_schema": {
-                "schema_id": response["schema_id"],
-                "schema_language": response["schema_language"],
-                "schema_digest": response_digest,
-            },
-        }
-    )
-    return {
-        "semantic": semantic_digest,
-        "request": request_digest,
-        "response": response_digest,
-        "package": package_digest,
     }

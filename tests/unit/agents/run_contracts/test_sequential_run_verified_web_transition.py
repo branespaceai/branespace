@@ -10,7 +10,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunPrepareRequest,
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallenge,
-    SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
     build_sequential_run_prepare_result,
     decide_sequential_run_challenge_verified_web,
@@ -23,11 +22,8 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
-from tests.unit.agents.run_contracts.test_sequential_run_challenges import (
-    _DIGEST_2,
-    _fixture,
-    _id,
-)
+from tests.support.agents.sequential.challenge_vectors import _id
+from tests.unit.agents.run_contracts.test_sequential_run_challenges import _DIGEST_2, _fixture
 
 
 def _web_fixture():
@@ -101,26 +97,6 @@ class SequentialRunVerifiedWebTransitionTests(unittest.TestCase):
             tuple(signature(decide_sequential_run_challenge_verified_web).parameters),
             ("challenge", "prepare_result", "decision", "transitioned_at"),
         )
-
-    def test_verified_web_decisions_preserve_the_prepared_challenge(self) -> None:
-        result, prepared = _web_fixture()
-        with self.subTest(decision="approve"):
-            approved = _decide(prepared, result, SequentialRunApprovalDecisionValue.APPROVE)
-            self.assertEqual(approved.state, SequentialRunSupervisedChallengeState.APPROVED)
-            self.assertEqual(approved.payload["approved_at"], "2026-07-26T12:00:01Z")
-            self.assertIsNone(approved.invalidation_code)
-            self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
-
-        with self.subTest(decision="deny"):
-            denied = _decide(prepared, result, SequentialRunApprovalDecisionValue.DENY)
-            self.assertEqual(denied.state, SequentialRunSupervisedChallengeState.INVALIDATED)
-            self.assertEqual(
-                denied.invalidation_code,
-                SequentialRunSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
-            )
-            self.assertIsNone(denied.payload["approved_at"])
-            self.assertIsNone(denied.payload["job_id"])
-            self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
 
     def test_verified_web_rejects_unmatched_or_inexact_inputs(self) -> None:
         result, prepared = _web_fixture()

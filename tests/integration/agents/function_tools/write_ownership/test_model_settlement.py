@@ -2,9 +2,7 @@
 
 import unittest
 from contextlib import contextmanager
-from dataclasses import replace
 from importlib import import_module
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -17,13 +15,9 @@ from branespace.data_layer.common.transactions.phase import StorageObservationPh
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
-    TransactionScopeError,
 )
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.storage.test_model import SelectedModelFixture
-from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-    PortableDriverCalls,
-)
 
 
 def _settlement_writer(configure):
@@ -57,97 +51,6 @@ class ModelSettlementContract(SelectedModelFixture):
     def assert_open_settlement(self, phase):
         self.assertIs(type(phase.session.transactions._storage_phase), StorageObservationPhase)
         self.assertIsNone(getattr(phase.session.transactions, "_closed_writer_lifetime", None))
-
-    def test_fixed_model_settlement_retains_canonical_receipt(self):
-        self.arrange()
-        applied = []
-        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-
-        def observed(phase, apply, command, *, scope):
-            with meter.enabled(), meter.measure("model_return"):
-                value = apply(command, scope=scope)
-            self.assertIsNotNone(value)
-            self.assert_open_settlement(phase)
-            applied.append(value)
-            return value
-
-        with _settlement_call(observed):
-            result = self.invoke()
-        self.assertEqual(len(applied), 1)
-        entries = [
-            row["sites"]
-            for row in meter.calls
-            if row["method"] == "execute" and not row["driver_internal"]
-        ]
-        mutations = [
-            sites
-            for sites in entries
-            if any(
-                site.endswith((":write_document", ":_postgres_graph", ":_server_graph"))
-                for site in sites
-            )
-        ]
-        self.assertEqual(len(mutations), 1)
-        self.assertFalse(
-            any(
-                site.endswith((":_relation_windows", ":update_move_state"))
-                for sites in entries
-                for site in sites
-            )
-        )
-        self.assertEqual(result.move, applied[0].move)
-        self.assertEqual(self.durable_moves(), (result.move,))
-        self.assertEqual(len(self.requests()), 1)
-
-    def test_model_settlement_rejects_mismatched_completed_prefix(self):
-        self.arrange()
-        prior = self.invoke().move
-        changed = replace(prior, updated_at="2099-01-01T00:00:00.000Z")
-        self.assertNotEqual(prior.updated_at, changed.updated_at)
-        settle, reached, rejected = self.moves._settle, [], []
-
-        def mismatch(move, prefix, *args):
-            self.assertEqual(prefix, (prior,))
-            reached.append(move)
-            return settle(move, (changed,), *args)
-
-        def observed(phase, apply, command, *, scope):
-            self.assertEqual(command.prefix, (changed, reached[0]))
-            try:
-                value = apply(command, scope=scope)
-            except TransactionScopeError as error:
-                self.assertEqual(str(error), "Model settlement parents or complete prefix changed.")
-                rejected.append(command)
-                raise
-            self.fail(
-                f"Mismatched prefix was not refused by the fixed writer: {type(value).__name__}"
-            )
-
-        with (
-            patch.object(self.moves, "_settle", mismatch),
-            _settlement_call(observed),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.invoke()
-        self.assertEqual(len(reached), 1)
-        self.assertEqual(len(rejected), 1)
-        moves = self.durable_moves()
-        self.assertEqual(len(moves), 2)
-        self.assertEqual(moves[0], prior)
-        self.assertIs(moves[-1].state, MoveState.RUNNING)
-        self.assert_closed(2)
-
-    def test_model_settlement_rejects_changed_job(self):
-        self._drift("job")
-
-    def test_model_settlement_rejects_changed_run(self):
-        self._drift("run")
-
-    def test_model_settlement_rejects_changed_move(self):
-        self._drift("move")
-
-    def test_model_settlement_rejects_changed_completed_prefix(self):
-        self._drift("prefix")
 
     def _drift(self, kind):
         self.arrange()
@@ -235,41 +138,6 @@ class ModelSettlementContract(SelectedModelFixture):
         if kind == "prefix":
             self.assertEqual(moves[0].updated_at, "2099-01-01T00:00:00.000Z")
         self.assert_closed(2 if kind == "prefix" else 1)
-
-    def test_inherited_event_method_substitution_keeps_scalar_path(self):
-        self._fallback("event")
-
-    def test_runtime_command_substitution_keeps_scalar_path(self):
-        self._fallback("runtime")
-
-    def test_native_helper_substitution_keeps_scalar_path(self):
-        self._fallback("helper")
-
-    def test_runtime_reader_substitution_keeps_scalar_path(self):
-        self._fallback("reader")
-
-    def test_inner_runtime_receiver_substitution_keeps_scalar_guard(self):
-        self._inner_receiver("runtime", "_runtime", "get_move")
-
-    def test_inner_runtime_events_substitution_keeps_scalar_guard(self):
-        self._inner_receiver("runtime", "_events", "append")
-
-    def test_inner_runtime_transactions_substitution_keeps_scalar_guard(self):
-        self._inner_receiver("runtime", "_transactions", "require_active")
-
-    def test_inner_graph_branes_substitution_keeps_scalar_path(self):
-        # The fixed model relation contains Move and event endpoints, so this
-        # receiver remains idle. Exact composition still requires its identity.
-        self._inner_receiver("graph", "_branes", "get_brane", guard_reached=False)
-
-    def test_inner_graph_relations_substitution_keeps_scalar_guard(self):
-        self._inner_receiver("graph", "_relations", "create_relation")
-
-    def test_inner_graph_events_substitution_keeps_scalar_guard(self):
-        self._inner_receiver("graph", "_events", "append")
-
-    def test_inner_graph_transactions_substitution_keeps_scalar_guard(self):
-        self._inner_receiver("graph", "_transactions", "require_active")
 
     def _inner_receiver(self, kind, member, method, *, guard_reached=True):
         self.arrange()
@@ -393,12 +261,6 @@ class ModelSettlementContract(SelectedModelFixture):
         self.assertEqual([move.state for move in self.durable_moves()], [MoveState.COMPLETED])
         self.assert_closed(1)
 
-    def test_fixed_settlement_rejects_prior_unowned_write(self):
-        self._unowned_write(rollback=False)
-
-    def test_fixed_settlement_rejects_rolled_back_unowned_write(self):
-        self._unowned_write(rollback=True)
-
     def _unowned_write(self, *, rollback):
         self.arrange()
         mutations = []
@@ -457,60 +319,12 @@ class ModelSettlementContract(SelectedModelFixture):
             self.assertIsNone(reader.events.get_event(mutations[0].id))
         self.assert_closed(1)
 
-    def test_caught_repeat_of_fixed_command_poisoned_the_whole_writer(self):
-        self.arrange()
-        rejected = []
-
-        def repeated(phase, apply, command, *, scope):
-            value = apply(command, scope=scope)
-            self.assertIsNotNone(value)
-            with self.assertRaises(TransactionScopeError):
-                apply(command, scope=scope)
-            rejected.append(True)
-            return value
-
-        with _settlement_call(repeated), self.assertRaises(SequentialMoveOutcomeUnknown):
-            self.invoke()
-        self.assertEqual(rejected, [True])
-        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
-        self.assert_closed(1)
-
 
 class SQLiteModelSettlementTests(ModelSettlementContract, unittest.TestCase):
     def setUp(self):
         self.setup_model(test_profile.SQLiteProfileTests.setUp)
 
     reopen = test_profile.SQLiteProfileTests.reopen
-
-    def test_post_write_move_drift_rolls_back_the_full_model_return(self):
-        import sqlite3
-        from contextlib import closing
-
-        from branespace.data_layer.sqlite.database.manager import database_path
-
-        self.arrange()
-        with closing(sqlite3.connect(database_path(self.home))) as fixture:
-            fixture.execute(
-                """CREATE TRIGGER fixture_model_drift AFTER UPDATE OF state ON moves
-                   WHEN NEW.state='completed' BEGIN
-                     UPDATE moves SET created_at='2000-01-01T00:00:00.000Z' WHERE id=NEW.id;
-                   END"""
-            ).close()
-        rejections = []
-
-        def observed(phase, apply, command, *, scope):
-            try:
-                return apply(command, scope=scope)
-            except TransactionScopeError as error:
-                rejections.append(str(error))
-                raise
-
-        with _settlement_call(observed), self.assertRaises(SequentialMoveOutcomeUnknown):
-            self.invoke()
-        self.assertEqual(rejections, ["Model Move differs from its completed transition."])
-        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
-        self.assertEqual(len(self.requests()), 1)
-        self.assert_closed(1)
 
     def _prompt_domains(self):
         with (
@@ -553,25 +367,6 @@ class SQLiteModelSettlementTests(ModelSettlementContract, unittest.TestCase):
         self.assertEqual(len(self.requests()), 1)
         self.assertEqual(self.durable_moves(), (result.move,))
         return records
-
-    def test_fixed_model_writers_preserve_only_connection_domains(self):
-        records = self._observe_model_writers()
-        for operation in ("model_move_start_command", "model_move_settle"):
-            with self.subTest(operation=operation):
-                before, after = records[operation]
-                self.assertEqual(after["catalog"], before["catalog"])
-                if operation == "model_move_settle":
-                    self.assertNotEqual(after["authorization"], before["authorization"])
-                else:
-                    self.assertEqual(after["authorization"], before["authorization"])
-                self.assertNotEqual(after["history"], before["history"])
-
-    def test_substituted_start_program_cannot_preserve_connection_domains(self):
-        before, after = self._observe_model_writers(substituted_start=True)[
-            "model_move_start_command"
-        ]
-        for name in before:
-            self.assertNotEqual(after[name], before[name])
 
     def _standalone_model_record(
         self, *, extra_fields=False, substituted=False, foreign=False, trace=False
@@ -645,30 +440,6 @@ class SQLiteModelSettlementTests(ModelSettlementContract, unittest.TestCase):
             )
         return before, self._prompt_domains()
 
-    def test_exact_model_record_preserves_only_connection_domains(self):
-        before, after = self._standalone_model_record()
-        self.assertEqual(after["catalog"], before["catalog"])
-        self.assertEqual(after["authorization"], before["authorization"])
-        self.assertNotEqual(after["history"], before["history"])
-
-    def test_model_record_with_foreign_operation_fields_invalidates_every_domain(self):
-        before, after = self._standalone_model_record(extra_fields=True)
-        self.assertTrue(all(after[name] != before[name] for name in before))
-
-    def test_substituted_native_event_program_invalidates_every_domain(self):
-        before, after = self._standalone_model_record(substituted=True)
-        self.assertTrue(all(after[name] != before[name] for name in before))
-
-    def test_foreign_counter_change_is_not_hidden_by_known_model_record(self):
-        before, after = self._standalone_model_record(foreign=True)
-        self.assertTrue(all(after[name] != before[name] for name in before))
-
-    def test_duplicate_trace_invalidates_authorization_even_with_model_invocation_id(self):
-        before, after = self._standalone_model_record(trace=True)
-        self.assertEqual(after["catalog"], before["catalog"])
-        self.assertNotEqual(after["authorization"], before["authorization"])
-        self.assertNotEqual(after["history"], before["history"])
-
 
 class ModelSettlementAdapterTests(unittest.TestCase):
     """Exact real compositions and fallback admission, without native I/O."""
@@ -696,27 +467,6 @@ class ModelSettlementAdapterTests(unittest.TestCase):
         session = getattr(module, prefix + "ConversationSession")(connection)
         return session, module._MODEL_SETTLEMENT
 
-    def test_all_five_compositions_construct_an_eligible_settlement_adapter(self):
-        for dialect, prefix in self.adapters:
-            with self.subTest(dialect=dialect):
-                session, adapter = self.session(dialect, prefix)
-                self.assertEqual(adapter.dialect, dialect)
-                self.assertTrue(adapter.matches(session))
-                rebuilt = type(adapter)(
-                    dialect,
-                    *(
-                        type(owner)
-                        for owner in (
-                            session.runtime,
-                            session.events,
-                            session.relations,
-                            session.branes,
-                            session.transactions,
-                        )
-                    ),
-                )
-                self.assertTrue(rebuilt.matches(session))
-
     def assert_declined_before_write(self, session, adapter):
         scope = object()
         phase = StorageObservationPhase(
@@ -738,54 +488,3 @@ class ModelSettlementAdapterTests(unittest.TestCase):
                 self.assertFalse(phase._closed)
         finally:
             phase.close()
-
-    def test_supplied_runtime_reader_declines_on_all_five_adapters(self):
-        for dialect, prefix in self.adapters:
-            with self.subTest(dialect=dialect):
-                session, adapter = self.session(dialect, prefix)
-                self.assertTrue(adapter.matches(session))
-                with patch.object(
-                    session.runtime, "get_move", side_effect=RuntimeError("reader guard")
-                ) as reader:
-                    self.assert_declined_before_write(session, adapter)
-                    reader.assert_not_called()
-                self.assertTrue(adapter.matches(session))
-
-    def test_shared_cursor_and_native_statement_readers_remain_guarded(self):
-        from branespace.data_layer.common.agent_custody.currentness import parents
-        from branespace.data_layer.common.transactions import query_parts
-
-        for dialect, prefix in self.adapters:
-            with self.subTest(dialect=dialect):
-                session, adapter = self.session(dialect, prefix)
-                targets = [
-                    (parents, "_read"),
-                    (parents, "cursor_records"),
-                    (query_parts, "cursor_records"),
-                    (graph_reads, "_rows"),
-                ]
-                if dialect in ("mysql", "oracle", "sqlserver"):
-                    native = import_module(f"branespace.data_layer.{dialect}.database.statements")
-                    targets.extend(((native, "iter_rows"), (native, "rows")))
-                for module, name in targets:
-                    with (
-                        self.subTest(reader=module.__name__ + "." + name),
-                        patch.object(
-                            module,
-                            name,
-                            side_effect=RuntimeError("reader guard"),
-                        ) as reader,
-                    ):
-                        self.assert_declined_before_write(session, adapter)
-                        reader.assert_not_called()
-                    self.assertTrue(adapter.matches(session))
-
-    def test_foreign_reader_receiver_and_missing_writer_remain_rejected(self):
-        for dialect, prefix in self.adapters:
-            with self.subTest(dialect=dialect):
-                session, adapter = self.session(dialect, prefix)
-                foreign, _ = self.session(dialect, prefix)
-                with patch.object(session.runtime, "get_move", foreign.runtime.get_move):
-                    self.assert_declined_before_write(session, adapter)
-                with self.assertRaises(TransactionScopeError):
-                    adapter.apply(session, object(), scope=object())

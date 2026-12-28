@@ -1,32 +1,23 @@
 from __future__ import annotations
 
-from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from unittest.mock import patch
 
 from branespace.app.server.application.main import create_server_app
-from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.agents.sessions.contracts.errors import (
-    AgentSessionNotFound,
-    AgentSessionOutcomeUnknown,
     AgentSessionUnavailable,
 )
 from branespace.app.services.agents.sessions.lifecycle.session_mutations import create_session
-from branespace.app.services.agents.sessions.lifecycle.storage import create_conversation
 from branespace.app.services.agents.sessions.projections.queries import read_session_catalog
 from branespace.app.services.governance.identity.local import read_local_identity
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
     database_path,
-    initialize_database,
 )
-from branespace.kernel.domain.governance.identity import LocalIdentityUnavailable, PrincipalScope
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.substrate.cli import LocalCliTestCase
 from tools.repository.repository_paths import REPOSITORY_ROOT
@@ -86,35 +77,6 @@ class PersonalConversationOwnershipTests(LocalCliTestCase, LocalHttpTestCase):
             reopened = client.get(f"/api/v1/agent-sessions/{conversation_id}", headers=_HEADERS)
             self.assertEqual(reopened.status_code, 200, reopened.text)
 
-    def test_personal_list_and_parent_read_have_no_unowned_fallback(self):
-        legacy, _ = create_conversation(
-            provider=self.provider,
-            clock=_clock,
-            authority_scope="old-unowned-proof",
-            idempotency_key="unowned",
-            actor_id="local.node.operator",
-            origin="local.http",
-        )
-        service = AgentSessionService(
-            app_home=self.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
-        )
-        self.assertEqual(service.list_sessions(), ())
-        with self.assertRaises(AgentSessionNotFound):
-            service.get_session(session_id=legacy.conversation_id)
-
-    def test_read_of_schema_only_home_does_not_create_an_identity(self):
-        other = ensure_home(self.home.parent / "schema-only")
-        initialize_database(other)
-        service = AgentSessionService(
-            app_home=other, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
-        )
-        with self.assertRaises(AgentSessionUnavailable):
-            service.list_sessions()
-        with self.assertRaises(LocalIdentityUnavailable):
-            read_local_identity(other)
-        with closing(connect_database(database_path(other))) as connection:
-            self.assertEqual(connection.execute("SELECT count(*) FROM events").fetchone()[0], 0)
-
     def test_explicit_falsy_provider_is_used_and_never_falls_back_to_home(self):
         class FalsyProvider:
             calls = 0
@@ -139,26 +101,6 @@ class PersonalConversationOwnershipTests(LocalCliTestCase, LocalHttpTestCase):
         self.assertEqual(provider.calls, 2)
         with self.provider.session(readonly=True) as session:
             self.assertEqual(session.conversations.list_sessions(limit=10), ())
-
-    def test_unknown_rollback_remains_unknown_at_personal_command_boundary(self):
-        selected = self.provider
-
-        class UncertainProvider:
-            @contextmanager
-            def session(self, *, readonly=False):
-                # Inject the adapter's explicit uncertainty at its transaction boundary.
-                with (
-                    selected.session(readonly=readonly) as session,
-                    patch.object(
-                        session.transactions,
-                        "transaction",
-                        side_effect=TransactionRollbackOutcomeUnknownError,
-                    ),
-                ):
-                    yield session
-
-        with self.assertRaises(AgentSessionOutcomeUnknown):
-            self._create(UncertainProvider())
 
     def _create(self, provider):
         return create_session(

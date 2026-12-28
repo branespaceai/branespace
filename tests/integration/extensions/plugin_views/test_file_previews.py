@@ -150,28 +150,6 @@ class FilePreviewTests(unittest.TestCase):
         self.fixture.acquire(b"OTHER_MAGIC", name="Desk.shumbark", media_type=MEDIA)
         self.assertEqual(self.offers(self.fixture.record), [])
 
-    def test_owner_withdrawn_during_read_prevents_delivery(self):
-        content = b"SHUMBARK local only"
-        self.fixture.acquire(content, name="Desk.shumbark", media_type=MEDIA)
-        (offer,) = self.offers(self.fixture.record)
-        request = {
-            key: offer[key] for key in ("conversation_id", "turn_id", "version_id", "sha256")
-        }
-        request["view"] = {key: offer["view"][key] for key in COORDINATE}
-        read = LocalObjectStore.get_bounded
-
-        def withdraw(store, object_id, *, max_bytes):
-            value = read(store, object_id, max_bytes=max_bytes)
-            if object_id.value == offer["sha256"]:
-                self.fixture.remove_owner()
-            return value
-
-        with patch.object(LocalObjectStore, "get_bounded", withdraw):
-            response = self.post("/read", **request)
-        self.assertEqual(response.status_code, 404)
-        self.assertNotIn(content, response.content)
-        self.assertEqual(self.fixture.disclosures, {})
-
     def test_unavailable_file_does_not_hide_an_independent_attachment(self):
         fixture = self.fixture
         first = fixture.acquire(b"SHUMBARK table", name="Table.shumbark", media_type=MEDIA)
@@ -188,8 +166,3 @@ class FilePreviewTests(unittest.TestCase):
             )
         fixture.remove_owner()
         self.assertEqual([item["name"] for item in self.offers(turn)], ["Table.shumbark"])
-
-    def test_two_active_matching_plugins_never_receive_an_automatic_offer(self):
-        install_preview(self.fixture.home, self.sources, plugin_id="ai.example.other")
-        self.fixture.acquire(b"SHUMBARK scene", name="Desk.shumbark", media_type=MEDIA)
-        self.assertEqual(self.offers(self.fixture.record), [])

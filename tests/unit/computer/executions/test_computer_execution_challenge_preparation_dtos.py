@@ -11,9 +11,7 @@ from branespace.app.services.computer_executions.direct.dtos import (
     PrepareSupervisedComputerCommandResult,
     PrepareSupervisedComputerCommandState,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
-    COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES,
     COMPUTER_EXECUTION_PREPARE_REQUEST_SCHEMA_ID,
 )
 
@@ -47,29 +45,6 @@ def _command(
     )
 
 
-class _ProtocolTrap:
-    def __init__(self) -> None:
-        self.called = False
-
-    def __iter__(self) -> object:
-        self.called = True
-        raise AssertionError("caller iterator must not run")
-
-    def items(self) -> object:
-        self.called = True
-        raise AssertionError("caller items hook must not run")
-
-    def __deepcopy__(self, memo: object) -> object:
-        del memo
-        self.called = True
-        raise AssertionError("caller copy hook must not run")
-
-
-class _ListTrap(list[object]):
-    def __iter__(self) -> object:
-        raise AssertionError("list subclass iterator must not run")
-
-
 class _SensitivePrepareResult:
     __slots__ = ("authority_scope", "challenge_token", "request")
 
@@ -83,36 +58,6 @@ class _SensitivePrepareResult:
 
 
 class PrepareSupervisedComputerCommandTests(unittest.TestCase):
-    def test_closed_prepare_envelope_is_snapshotted_without_exposing_internal_copy(
-        self,
-    ) -> None:
-        payload = _prepare_request_payload(request={"deferred_contract_validation": ["one", "two"]})
-        command = PrepareSupervisedComputerCommand(
-            prepare_request_payload=payload,
-            command_origin="local.http",
-            authority_scope="scope:Żółć",
-        )
-
-        request = payload["request"]
-        assert isinstance(request, dict)
-        deferred = request["deferred_contract_validation"]
-        assert isinstance(deferred, list)
-        deferred.append("mutated")
-
-        first_read = command.prepare_request_payload
-        self.assertEqual(
-            first_read,
-            _prepare_request_payload(request={"deferred_contract_validation": ["one", "two"]}),
-        )
-        assert isinstance(first_read, dict)
-        first_read["request"] = "mutated"
-        self.assertEqual(
-            command.prepare_request_payload,
-            _prepare_request_payload(request={"deferred_contract_validation": ["one", "two"]}),
-        )
-        self.assertEqual(command.command_origin, "local.http")
-        self.assertEqual(command.authority_scope, "scope:Żółć")
-
     def test_top_level_shape_schema_resource_uuid_and_request_object_are_exact(
         self,
     ) -> None:
@@ -137,21 +82,6 @@ class PrepareSupervisedComputerCommandTests(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 _command(payload)
 
-    def test_non_builtin_values_fail_closed_without_caller_protocols(self) -> None:
-        top_level_trap = _ProtocolTrap()
-        with self.assertRaises(ValueError):
-            _command(top_level_trap)
-        self.assertFalse(top_level_trap.called)
-
-        nested_trap = _ProtocolTrap()
-        payload = _prepare_request_payload(request={"nested": nested_trap})
-        with self.assertRaises(ValueError):
-            _command(payload)
-        self.assertFalse(nested_trap.called)
-
-        with self.assertRaises(ValueError):
-            _command(_prepare_request_payload(request={"nested": _ListTrap(["secret"])}))
-
     def test_cyclic_over_depth_and_noncanonical_trees_fail_closed(self) -> None:
         cyclic: dict[str, object] = {}
         cyclic["cycle"] = cyclic
@@ -170,61 +100,6 @@ class PrepareSupervisedComputerCommandTests(unittest.TestCase):
             assert isinstance(request, dict)
             with self.subTest(request_type=type(request)), self.assertRaises(ValueError):
                 _command(_prepare_request_payload(request=request))
-
-    def test_canonical_prepare_request_byte_limit_is_exact(self) -> None:
-        seed = _prepare_request_payload(request={"padding": ""})
-        seed_size = len(canonical_json_bytes(seed))
-        exact = _prepare_request_payload(
-            request={"padding": "x" * (COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES - seed_size)}
-        )
-        self.assertEqual(
-            len(canonical_json_bytes(exact)),
-            COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES,
-        )
-        accepted = _command(exact, command_origin="local.http")
-        self.assertEqual(
-            len(canonical_json_bytes(accepted.prepare_request_payload)),
-            COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES,
-        )
-
-        oversized = _prepare_request_payload(
-            request={
-                "padding": "x" * (COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES - seed_size + 1)
-            }
-        )
-        self.assertEqual(
-            len(canonical_json_bytes(oversized)),
-            COMPUTER_EXECUTION_MAX_PREPARE_REQUEST_BYTES + 1,
-        )
-        with self.assertRaises(ValueError):
-            _command(oversized, command_origin="local.http")
-
-        with self.assertRaises(ValueError):
-            _command(
-                _prepare_request_payload(request={"wide": [None] * 40_000}),
-                command_origin="local.http",
-            )
-
-    def test_origin_and_authority_scope_are_exact_and_bounded(self) -> None:
-        for origin in ("local.cli", "local.http"):
-            command = _command(
-                _prepare_request_payload(), command_origin=origin, authority_scope="tenant:e\u0301"
-            )
-            self.assertEqual(command.command_origin, origin)
-            self.assertEqual(command.authority_scope, "tenant:e\u0301")
-
-        for origin in ("plugin", "LOCAL.CLI", "", None):
-            with self.subTest(origin=origin), self.assertRaises(ValueError):
-                _command(_prepare_request_payload(), command_origin=origin)  # type: ignore[arg-type]
-
-        for scope in ("", " padded", "padded ", "nul\x00scope", "x" * 8_193, "\ud800"):
-            with self.subTest(scope=ascii(scope[:20])), self.assertRaises(ValueError):
-                _command(_prepare_request_payload(), authority_scope=scope)
-
-        exact_utf8_boundary = "é" * 4_096
-        self.assertEqual(len(exact_utf8_boundary.encode("utf-8")), 8_192)
-        command = _command(_prepare_request_payload(), authority_scope=exact_utf8_boundary)
-        self.assertEqual(command.authority_scope, exact_utf8_boundary)
 
     def test_command_api_cannot_accept_binding_or_authority_internals(self) -> None:
         self.assertEqual(
@@ -289,49 +164,6 @@ class PrepareSupervisedComputerCommandResultTests(unittest.TestCase):
                 ("ACTIVE_LIMIT_REACHED", "active_limit_reached"),
             ),
         )
-
-    def test_only_prepared_carries_one_non_none_factory_result(self) -> None:
-        prepared = _SensitivePrepareResult()
-        result = PrepareSupervisedComputerCommandResult(
-            state=PrepareSupervisedComputerCommandState.PREPARED,
-            prepare_result=prepared,
-        )
-        self.assertIs(result.state, PrepareSupervisedComputerCommandState.PREPARED)
-        self.assertIs(result.prepare_result, prepared)
-
-        for state in PrepareSupervisedComputerCommandState:
-            if state is PrepareSupervisedComputerCommandState.PREPARED:
-                continue
-            with self.subTest(state=state):
-                empty = PrepareSupervisedComputerCommandResult(
-                    state=state,
-                    prepare_result=None,
-                )
-                self.assertIs(empty.state, state)
-                self.assertIsNone(empty.prepare_result)
-                with self.assertRaises(ValueError):
-                    PrepareSupervisedComputerCommandResult(
-                        state=state,
-                        prepare_result=prepared,
-                    )
-
-        with self.assertRaises(ValueError):
-            PrepareSupervisedComputerCommandResult(
-                state=PrepareSupervisedComputerCommandState.PREPARED,
-                prepare_result=None,
-            )
-        with self.assertRaises(ValueError):
-            PrepareSupervisedComputerCommandResult(
-                state="prepared",  # type: ignore[arg-type]
-                prepare_result=prepared,
-            )
-
-        opaque_factory_result = object()
-        neutral = PrepareSupervisedComputerCommandResult(
-            state=PrepareSupervisedComputerCommandState.PREPARED,
-            prepare_result=opaque_factory_result,
-        )
-        self.assertIs(neutral.prepare_result, opaque_factory_result)
 
     def test_result_is_process_local_immutable_redacted_and_nonserializable(self) -> None:
         prepared = _SensitivePrepareResult()

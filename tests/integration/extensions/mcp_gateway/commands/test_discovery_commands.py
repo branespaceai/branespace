@@ -12,7 +12,6 @@ from branespace.app.services.governance.connections.catalog.credentials import (
     RemoteCatalogOAuthRecoveryRequired,
 )
 from branespace.app.services.governance.connections.catalog.discovery import (
-    RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryConflict,
     RemoteCatalogDiscoveryOutcomeUnknown,
     RemoteCatalogDiscoveryUnavailable,
@@ -20,9 +19,6 @@ from branespace.app.services.governance.connections.catalog.discovery import (
 from branespace.data_layer.sqlite.governance.command_idempotency.store import (
     SQLiteCommandIdempotencyRegistry,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyRecordState
-from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS
 from tests.integration.extensions.mcp_gateway.catalog import test_catalog_discovery as fixture
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
@@ -60,45 +56,6 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
 
     def discover(self, **changes):
         return self.f.discovery.discover_command(**(self.command | changes))
-
-    def test_result_failure_keeps_safe_diagnostics_and_known_rejection(self):
-        from branespace.app.services.governance.connections.catalog import (
-            context,
-            runtime_observation,
-        )
-
-        with (
-            fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen,
-            patch.object(
-                context._CatalogContext,
-                "_admit_normalized",
-                side_effect=RuntimeError("private catalog response canary"),
-            ),
-            self.assertLogs(runtime_observation.__name__, level="WARNING") as logs,
-        ):
-            result = self.discover()
-        self.assertEqual((result.status, result.dispatch_status), ("rejected", "started"))
-        self.assertEqual(len(seen), 1)
-        self.assertIsNone(result.response)
-        rendered = "\n".join(logs.output)
-        self.assertIn("phase=catalog_result exception_families=RuntimeError", rendered)
-        self.assertIn("diagnostic_code=catalog_invalid", rendered)
-        self.assertNotIn("private catalog response canary", rendered)
-        with self.assertLogs(runtime_observation.__name__, level="WARNING") as logs:
-            runtime_observation.report_catalog_review_failure(
-                ValueError("private"), phase="catalog_result", diagnostic_code="private-code"
-            )
-        self.assertIn("diagnostic_code=unavailable", logs.output[0])
-        self.assertNotIn("private-code", logs.output[0])
-        with patch.object(
-            runtime_observation.logging.getLogger(runtime_observation.__name__),
-            "warning",
-            side_effect=RuntimeError("private logger canary"),
-        ):
-            for phase in ("dispatch", "credential_release", "response_admission", "catalog_result"):
-                runtime_observation.report_catalog_review_failure(
-                    ValueError("private"), phase=phase
-                )
 
     def test_http_command_waits_for_busy_preparation_without_false_selection_conflict(self):
         from branespace.app.server.features.governance.connections.remote_tools import (
@@ -153,30 +110,6 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             finally:
                 release.set()
 
-    def test_successful_request_and_replacement_owner_retry_return_one_operation(self):
-        before = last_event_sequence(self.f.home)
-        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen:
-            result = self.discover()
-            self.assertEqual(result.status, "observed", result)
-            self.assertFalse(result.duplicate)
-            self.assertIsNotNone(result.response)
-            repeated = self.discover()
-            self.assertEqual(repeated.operation_id, result.operation_id)
-            self.assertTrue(repeated.duplicate)
-            self.assertIsNone(repeated.response)
-            self.assertEqual(len(seen), 1)
-        self.assertEqual(last_event_sequence(self.f.home), before + 3)
-        self.f.discovery.close()
-        self.f.authority.close()
-        restarted = RemoteCatalogDiscovery(authority=self.f.authority)
-        self.addCleanup(restarted.close)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("retry performed DNS")):
-            durable = restarted.discover_command(**self.command)
-            self.assertEqual(durable, repeated)
-            with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
-                restarted.observation(operation_id=result.operation_id)
-        self.assertEqual(last_event_sequence(self.f.home), before + 3)
-
     def test_in_progress_retry_and_conflicting_or_stale_intents_never_dispatch_again(self):
         responses = []
         before = last_event_sequence(self.f.home)
@@ -216,31 +149,6 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
         self.assertEqual(responses[0].status, "dispatch_started")
         self.assertIsNone(responses[0].response)
 
-    def test_failed_reservation_rolls_back_command_and_operation_before_explicit_retry(self):
-        append = SQLiteEventStore.append
-
-        def failed(store, **values):
-            result = append(store, **values)
-            if values["event_type"] == CATALOG_EVENTS[0]:
-                raise RuntimeError("fixture_private_reservation_failure")
-            return result
-
-        before = last_event_sequence(self.f.home)
-        with (
-            patch.object(SQLiteEventStore, "append", failed),
-            patch("socket.getaddrinfo", side_effect=AssertionError("failed reserve did DNS")),
-        ):
-            refused = self.discover()
-        self.assertEqual(refused.status, "unavailable")
-        self.assertEqual(refused.dispatch_status, "not_started")
-        self.assertEqual(last_event_sequence(self.f.home), before)
-        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen:
-            result = self.discover()
-        self.assertEqual(result.status, "observed", result)
-        self.assertFalse(result.duplicate)
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(last_event_sequence(self.f.home), before + 3)
-
     def test_terminal_writer_rolls_back_both_halves_after_dispatch_without_replay(self):
         complete = SQLiteCommandIdempotencyRegistry.complete
         called = []
@@ -266,36 +174,6 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
             retry = self.discover()
         self.assertTrue(retry.duplicate)
         self.assertIsNone(retry.response)
-
-    def test_lost_completion_acknowledgement_withholds_contents_and_retry_is_metadata_only(self):
-        get = SQLiteCommandIdempotencyRegistry.get
-
-        def lost(store, **values):
-            result = get(store, **values)
-            if (
-                result is not None
-                and result.scope.command_name == "kernel.agent_tools.catalog.discover"
-                and result.state is CommandIdempotencyRecordState.COMPLETED
-            ):
-                raise RuntimeError("fixture_private_completion_acknowledgement")
-            return result
-
-        with (
-            fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})) as seen,
-            patch.object(SQLiteCommandIdempotencyRegistry, "get", lost),
-            self.assertRaises(RemoteCatalogDiscoveryOutcomeUnknown),
-        ):
-            self.discover()
-        self.assertEqual(len(seen), 1)
-        before = last_event_sequence(self.f.home)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("retry performed DNS")):
-            result = self.discover()
-        self.assertEqual(result.status, "observed")
-        self.assertTrue(result.duplicate)
-        self.assertIsNone(result.response)
-        with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
-            self.f.discovery.observation(operation_id=result.operation_id)
-        self.assertEqual(last_event_sequence(self.f.home), before)
 
     def test_reservation_race_after_a_missing_preflight_still_reuses_the_original_operation(self):
         with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool()]})):

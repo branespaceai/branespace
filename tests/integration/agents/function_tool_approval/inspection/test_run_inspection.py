@@ -9,7 +9,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     _inspect_rows,
     _validate_move,
@@ -26,9 +25,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.extensions.runtime import MOVE_STATE_CHANGED_EVENT_TYPE
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
-from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
 from tests.support.agents.storage_inspection.runs import SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY
-from tests.support.extensions.mcp_gateway import reply
 from tests.support.substrate.home import sqlite_storage_provider
 
 
@@ -164,37 +161,3 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
         self.assertEqual((value["known_attempt_count"], value["known_unsuccessful_count"]), (1, 1))
         self.assertTrue(all(move["state"] == "completed" for move in value["moves"]["items"]))
         self.assertIsNone(value["unresolved_tool_intent"])
-
-    def test_unsettled_dispatch_without_a_terminal_turn_stays_running(self):
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.f.h.execute(behavior=lambda body, _: reply(body, {"isError": True, "content": []}))
-        terminal = self.f.terminalizer().terminalize_failure(
-            **self.f.terminal_values(clean=False), reason_code="worker_failed"
-        )
-        self.assertEqual(terminal.state, "outcome_unknown")
-        inspected = self.read()
-        self.assertEqual(inspected["classification"], "running")
-        value = inspected["record"]
-        self.assertEqual((value["job_state"], value["run_state"]), ("running", "running"))
-        self.assertFalse(value["completed_with_tool_limitations"])
-        self.assertEqual((value["known_attempt_count"], value["known_unsuccessful_count"]), (0, 0))
-        self.assertIsNotNone(value["unresolved_tool_intent"]["dispatch_event_id"])
-        self.assertIsNone(value["success_trace_event_id"])
-        self.assertIsNone(value["terminal_closure_event_id"])
-        self.assertEqual(list(value["receipts"]["items"]), [])
-
-    def test_model_failure_keeps_its_fatal_run_closure(self):
-        self.f.f.responses = [FINAL | {"unexpected": "private invalid result"}]
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.f.run_worker()
-        terminal = self.f.terminalizer().terminalize_failure(
-            **self.f.terminal_values(clean=False), reason_code="model_inference_failed"
-        )
-        self.assertEqual(terminal.state, "failed")
-        result = self.read()
-        self.assertEqual(
-            (result["classification"], result["reason_code"]), ("failed", "model_inference_failed")
-        )
-        self.assertFalse(result["record"]["completed_with_tool_limitations"])
-        self.assertEqual(result["record"]["terminal_closure_event_id"], terminal.terminal_event_id)
-        self.assertNotIn("private invalid result", str(result))

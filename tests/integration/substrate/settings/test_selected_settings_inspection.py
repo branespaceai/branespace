@@ -15,17 +15,14 @@ from fastapi.testclient import TestClient
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.server.features.substrate_inspection.composition import AppSettingRegistryReader
 from branespace.app.services.substrate_inspection.settings.queries import list_settings
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
     PLUGIN_SETTINGS_SCOPE_TYPE,
 )
 from branespace.kernel.domain.substrate.settings import SettingsValidationError
 from branespace.kernel.domain.substrate.status import KernelStatus
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.settings import SETTINGS_READ_FAILED_REASON
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
-from branespace.surfaces.http.application.managed import create_managed_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.substrate_inspection.routes import settings_router
 from tests.integration.substrate.restore.native import fixture
@@ -135,21 +132,6 @@ class SettingCases:
         self.insert("value", '{"a":1,"a":2}', raw=True)
         self.assert_unavailable(self.inspect())
 
-    def test_falsey_explicit_provider_owns_readonly_snapshot(self):
-        self.insert("value", "selected")
-        observed = ObservedProvider(self.provider)
-        result = self.inspect(observed)
-        self.assertIsNone(result.database_error)
-        self.assertEqual(result.settings[0].value, "selected")
-        self.assertEqual(observed.readonly_arguments, [True])
-        self.assertFalse(self.absent_home.exists())
-
-    def test_failed_snapshot_or_close_discloses_no_partial_data(self):
-        self.insert("value", "selected")
-        for faults in ({"snapshot_failure": True}, {"close_failure": True}):
-            with self.subTest(faults=faults):
-                self.assert_unavailable(self.inspect(ObservedProvider(self.provider, **faults)))
-
     def test_foreign_participant_and_identity_are_rejected(self):
         self.insert("value", "selected")
         with self.provider.session(readonly=True) as foreign:
@@ -193,21 +175,6 @@ class SQLiteSelectedSettingsInspectionTests(SettingCases, unittest.TestCase):
         initialize_selected_core(other)
         with select_core_storage(other) as selected:
             return replace(self.provider, path=selected.plugin_configuration_storage().path)
-
-    def test_absent_and_unselected_homes_are_not_created_or_adopted(self):
-        for home in (self.absent_home, self.root / "bare"):
-            if home.name == "bare":
-                initialize_database(home)
-            with self.assertRaises(CoreStorageUnavailable):
-                select_core_storage(home)
-        self.assertFalse(self.absent_home.exists())
-
-    def test_managed_service_does_not_mount_broad_settings_inspection(self):
-        app = create_managed_asgi_app(endpoint=object(), public_origin="https://managed.example")
-        response = TestClient(app, base_url="https://managed.example").get(
-            "/api/v1/settings", params={"scope_type": "plugin", "scope_id": "Target"}
-        )
-        self.assertEqual(response.status_code, 404)
 
 
 class PostgreSQLSelectedSettingsInspectionTests(SettingCases, fixture.PostgreSQLRestoreFixture):

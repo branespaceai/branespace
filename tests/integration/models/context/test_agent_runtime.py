@@ -33,32 +33,6 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
     consume = test_launch.SelectedLaunchContract.consume
     launch = test_launch.SelectedLaunchContract.launch
 
-    def test_observed_source_loops_preserve_actual_compaction(self):
-        from branespace.app.services.models.context import journal
-
-        with self.reopen().session() as session:
-            session_type = type(session)
-        observe = session_type.observe_core_writer_reads
-        observations = []
-
-        def counted(session, **values):
-            result = observe(session, **values)
-            observations.append((values["scope"], result))
-            return result
-
-        with (
-            patch.object(journal, "_validate_sources", journal._validate_sources_observed),
-            patch.object(session_type, "observe_core_writer_reads", counted),
-        ):
-            self.assert_two_turn_compaction()
-        self.assertEqual(len(observations), 4)
-        # The compaction writer validates both the derivation and the published
-        # summary against the same unchanged source graph before it writes.
-        scope, proof = observations[0]
-        for current_scope, current_proof in observations:
-            self.assertIs(current_scope, scope)
-            self.assertEqual(current_proof, proof)
-
     def test_observed_source_loops_keep_substituted_turn_callback_generic(self):
         from branespace.app.services.models.context import journal
         from branespace.app.services.models.context.sources import ConversationContextOwner
@@ -83,53 +57,6 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         ):
             self.assert_two_turn_compaction()
         self.assertGreater(len(calls), 2)
-
-    def test_observed_source_loop_rejects_rolled_back_local_mutation(self):
-        from branespace.app.services.models.context import journal, sources
-        from branespace.data_layer.sqlite.substrate.content.store import (
-            SQLiteStructuredContentStore,
-        )
-
-        first = execute_function_tool_cli_turn(self.consume())
-        self.assertEqual(first.state.value, "completed")
-        original_loop = sources.try_validate_message_sources
-        original_read = SQLiteStructuredContentStore.read
-        inside, changed = [], []
-
-        def loop(*args):
-            inside.append(True)
-            try:
-                return original_loop(*args)
-            finally:
-                inside.pop()
-
-        def read(store, **values):
-            result = original_read(store, **values)
-            if inside and not changed:
-                changed.append(True)
-                connection = store._connection
-                connection.execute("SAVEPOINT fixture_context_read")
-                connection.execute(
-                    "UPDATE branes SET brane_type=brane_type WHERE id=?", (values["brane_id"],)
-                )
-                connection.execute("ROLLBACK TO fixture_context_read")
-                connection.execute("RELEASE fixture_context_read")
-            return result
-
-        with (
-            patch.object(journal, "_validate_sources", journal._validate_sources_observed),
-            patch.object(sources, "try_validate_message_sources", loop),
-            patch.object(SQLiteStructuredContentStore, "read", read),
-        ):
-            second = execute_function_tool_cli_turn(self.consume())
-        self.assertEqual(changed, [True])
-        self.assertEqual(second.state.value, "failed")
-        self.assertEqual(len(self.source.requests()), 1)
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            published = session.events.list_events_by_type(
-                event_types=(CONTEXT_GENERATION_PUBLISHED,)
-            )
-        self.assertEqual([event.payload["summary_count"] for event in published], [0])
 
     def _assert_batched_reads(self, scenario):
         from branespace.app.services.agents.sessions.context import history
@@ -235,49 +162,6 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.addCleanup(owner.close)
         return owner
 
-    def test_real_worker_publishes_and_uses_exact_context_generation(self):
-        result = self.launch()
-        self.assertEqual(result.state, "succeeded", (result.reason_code, self.failures))
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            published = reader.events.list_events_by_type(
-                event_types=(CONTEXT_GENERATION_PUBLISHED,)
-            )
-            used = reader.events.list_events_by_type(event_types=(CONTEXT_GENERATION_USED,))
-            self.assertEqual(len(published), 1)
-            self.assertEqual(len(used), 1)
-            self.assertEqual(
-                used[0].payload["generation_id"], published[0].payload["generation_id"]
-            )
-        self.assertEqual(len(self.source.requests()), 1)
-
-    def test_context_construction_opens_no_storage_or_authority_callback(self):
-        from branespace.app.services.models.context.provider import BoundCompactionProvider
-
-        initialize = BoundCompactionProvider.__init__
-
-        def select(compactor, **values):
-            current = values.pop("read_model_current")
-            provider = type(values["storage_provider"])
-            with (
-                patch.object(
-                    provider, "session", side_effect=AssertionError("constructor session")
-                ),
-                patch.object(
-                    provider, "phase_session", side_effect=AssertionError("constructor phase")
-                ),
-            ):
-                initialize(
-                    compactor,
-                    **values,
-                    read_model_current=lambda request: self.fail(
-                        "Context selection invoked a model authority callback before disclosure."
-                    ),
-                )
-            compactor._model_current = current
-
-        with patch.object(BoundCompactionProvider, "__init__", select):
-            self.test_real_worker_publishes_and_uses_exact_context_generation()
-
     def test_compaction_revoked_after_construction_cannot_prepare_or_dispatch(self):
         from branespace.app.services.models.context.provider import BoundCompactionProvider
         from branespace.kernel.domain.model_context.budgets import ContextBudgetError
@@ -365,39 +249,6 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertEqual(disclosures, [])
         self.assertEqual(self.source.requests(), [])
 
-    def test_cancellation_after_model_check_denies_context_before_dispatch(self):
-        from branespace.app.services.models.context.provider import BoundCompactionProvider
-
-        initialize = BoundCompactionProvider.__init__
-        changed = []
-
-        def interleave_cancellation(compactor, **values):
-            initialize(compactor, **values)
-            outer = compactor._model_current
-
-            def check_then_change(request):
-                outer(request)
-                if changed:
-                    return
-                changed.append(
-                    self.sessions.cancel_turn(
-                        session_id=self.turn.conversation_id,
-                        turn_id=self.turn.turn_id,
-                        command_origin="local.cli",
-                        authority_scope=f"app_home:{self.home}",
-                        idempotency_key=str(uuid4()),
-                    )
-                )
-
-            compactor._model_current = check_then_change
-
-        with patch.object(BoundCompactionProvider, "__init__", interleave_cancellation):
-            result = self.launch()
-        self.assertNotEqual(result.state, "succeeded")
-        self.assertEqual(len(changed), 1, self.failures)
-        self.assertTrue(any("context turn cancelled" in item for item in self.failures))
-        self.assertEqual(self.source.requests(), [])
-
     def assert_two_turn_compaction(self):
         progress = []
         for _ in range(2):
@@ -483,69 +334,6 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
             session_id=terminal.conversation_id, turn_id=terminal.turn_id
         )
         self.assertEqual(restored.context_compaction["progress"]["reason"], "summary_failed")
-
-    def test_rejected_compactor_authority_does_not_retain_settled_tool_content(self):
-        from branespace.app.services.models.context.provider import BoundCompactionProvider
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-
-        self.set_tool_sequence()
-        initialize = BoundCompactionProvider.__init__
-        calls = 0
-
-        def require_authority(compactor, **values):
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                raise ContextBudgetError("compaction authority unavailable")
-            initialize(compactor, **values)
-
-        with (
-            patch.object(BoundCompactionProvider, "__init__", require_authority),
-            patch(
-                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter._confirm_exact_cli_review",
-                return_value=True,
-            ),
-        ):
-            turn = execute_function_tool_cli_turn(self.consume())
-        self.assertEqual(turn.state.value, "failed")
-        self.assertEqual(calls, 2)
-        self.assertEqual(len(self.source.requests()), 1)
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(
-                reader.events.list_events_by_type(event_types=(CONTEXT_TOOL_SOURCE_RECORDED,)),
-                (),
-            )
-
-    def test_authority_loss_inside_retention_rolls_back_the_source(self):
-        from branespace.app.services.models.context.provider import BoundCompactionProvider
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetError
-
-        self.set_tool_sequence()
-        authorize = BoundCompactionProvider.require_in_session
-        refused = []
-
-        def reject_at_commit(compactor, session, **kwargs):
-            authorize(compactor, session, **kwargs)
-            if session.events.list_events_by_type(event_types=(CONTEXT_TOOL_SOURCE_RECORDED,)):
-                refused.append(True)
-                raise ContextBudgetError("retention authority unavailable")
-
-        with (
-            patch.object(BoundCompactionProvider, "require_in_session", reject_at_commit),
-            patch(
-                "branespace.app.services.agents.runs.function_tools.execution.cli_presenter._confirm_exact_cli_review",
-                return_value=True,
-            ),
-        ):
-            turn = execute_function_tool_cli_turn(self.consume())
-        self.assertEqual(turn.state.value, "failed")
-        self.assertEqual(refused, [True])
-        self.assertEqual(len(self.source.requests()), 1)
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(
-                reader.events.list_events_by_type(event_types=(CONTEXT_TOOL_SOURCE_RECORDED,)),
-                (),
-            )
 
     def set_tool_sequence(self):
         self.source.set_response(

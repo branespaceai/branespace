@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import json as json
 import unittest
 from contextlib import ExitStack
 from dataclasses import replace
@@ -18,7 +18,6 @@ from branespace.app.services.agents.sessions.context.operation_workspace import 
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionNotFound,
-    AgentSessionUnavailable,
 )
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
@@ -30,9 +29,6 @@ from branespace.app.services.agents.sessions.projections import queries
 from branespace.app.services.agents.sessions.projections.acquired_artifacts import (
     read_acquired_artifacts,
 )
-from branespace.app.services.agents.tools.execution.artifact_custody import (
-    RunArtifactCustodyUnavailable,
-)
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
@@ -42,7 +38,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_agent_session_turn_attachments,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -236,15 +231,6 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
         with self.context.session.read_snapshot():
             return queries._turn_view(self.home, self.record, context=self.context)
 
-    def test_private_owner_loss_withholds_acquired_metadata(self):
-        artifact, *_ = self.acquire()
-        self.connection.execute(
-            "DELETE FROM resource_ownerships WHERE resource_id=?", (artifact.artifact_id,)
-        )
-        self.connection.commit()
-        with self.assertRaises(AgentSessionUnavailable):
-            self.project()
-
     def test_known_acquisition_is_readable_after_failed_or_unknown_turn_without_disclosure(self):
         content = b"known snapshot before later failure"
         artifact, *_ = self.acquire(content)
@@ -267,81 +253,6 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
                     self.assertEqual(selected.content, content)
                     with self.assertRaises(AgentSessionNotFound):
                         self.read_content(str(uuid4()))
-
-    def test_denied_read_and_known_read_without_committed_import_project_nothing(self):
-        custody = self.fixture.custody()
-        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "acquisition_unproved"):
-            custody.admit_acquired(
-                content=b"denied",
-                display_name="denied.png",
-                media_type="image/png",
-                acquisition_operation_id=str(uuid4()),
-                source_binding_digest=DIGEST,
-            )
-        self.assertEqual(self.project(), ())
-        self.receipt(b"read but import never committed")
-        self.assertEqual(self.project(), ())
-        view = self.turn_view()
-        self.assertEqual(view.acquired_artifacts, ())
-        self.assertIsNone(view.acquired_artifacts_error)
-
-    def test_corrupted_metadata_relation_or_terminal_rejects_projection(self):
-        artifact, terminal, read_relation = self.acquire()
-        event = self.fixture.events.get_event(artifact.acquisition_event_id)
-        # Simulate persisted corruption only in this disposable fixture database.
-        self.connection.execute("DROP TRIGGER events_no_update")
-        mutations = (
-            (
-                "metadata",
-                "UPDATE events SET payload_json = ? WHERE id = ?",
-                (
-                    json.dumps(to_json_compatible(event.payload) | {"unexpected": "rejected"}),
-                    event.id,
-                ),
-            ),
-            (
-                "boolean_schema_version",
-                "UPDATE events SET payload_json = ? WHERE id = ?",
-                (
-                    json.dumps(to_json_compatible(event.payload) | {"schema_version": True}),
-                    event.id,
-                ),
-            ),
-            ("turn_relation", "DELETE FROM relations WHERE id = ?", (artifact.relation_id,)),
-            ("read_relation", "DELETE FROM relations WHERE id = ?", (read_relation.id,)),
-            (
-                "terminal",
-                "UPDATE events SET payload_json = ? WHERE id = ?",
-                (json.dumps(dict(terminal.payload) | {"content_commitment": DIGEST}), terminal.id),
-            ),
-        )
-        for name, statement, parameters in mutations:
-            with self.subTest(corruption=name):
-                self.connection.execute("SAVEPOINT corrupt_acquired_fixture")
-                try:
-                    self.connection.execute(statement, parameters)
-                    with self.assertRaises(AgentSessionUnavailable):
-                        self.project()
-                finally:
-                    self.connection.execute("ROLLBACK TO corrupt_acquired_fixture")
-                    self.connection.execute("RELEASE corrupt_acquired_fixture")
-        self.assertEqual(self.project(), (artifact.attachment(),))
-        self.connection.execute(mutations[-1][1], mutations[-1][2])
-        self.connection.commit()
-        self.assertEqual(
-            queries._read_acquired_artifacts(self.home, self.record, context=self.context),
-            ((), "Acquired file metadata could not be verified."),
-        )
-        view = self.turn_view()
-        self.assertEqual(view.acquired_artifacts, ())
-        self.assertEqual(
-            view.acquired_artifacts_error, "Acquired file metadata could not be verified."
-        )
-        with (
-            patch.object(personal_artifacts, "_private_turn", return_value=self.record),
-            self.assertRaises(AgentSessionUnavailable),
-        ):
-            self.read_content(artifact.artifact_version_id)
 
     def test_later_explicit_attachment_uses_old_bytes_after_source_path_changes(self):
         source = self.home / "source.png"

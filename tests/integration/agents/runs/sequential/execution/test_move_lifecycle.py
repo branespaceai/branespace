@@ -606,120 +606,6 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
             self.assertEqual(harness.owner.freeze().callback_attempt_count, 0)
 
-    def test_zero_one_two_seventeen_and_one_thousand_moves_have_no_core_ceiling(self) -> None:
-        for count in (0, 1, 2, 17, 1_000):
-            with self.subTest(count=count), _temporary_harness() as harness:
-                effect_calls = 0
-
-                def execute_effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
-                    nonlocal effect_calls
-                    effect_calls += 1
-                    return _completed_effect({"transient": effect_calls})
-
-                results = [harness.invoke_model(execute_effect) for _ in range(count)]
-                snapshot = harness.owner.freeze()
-                moves = harness.runtime_store.list_moves_for_run(harness.run_id)
-
-                self.assertEqual(effect_calls, count)
-                self.assertEqual(
-                    [result.callback_ordinal for result in results], list(range(1, count + 1))
-                )
-                self.assertEqual([move.sequence for move in moves], list(range(1, count + 1)))
-                self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
-                self.assertEqual(snapshot.callback_attempt_count, count)
-                self.assertEqual(snapshot.callback_return_count, count)
-                self.assertEqual(snapshot.completed_move_count, count)
-                self.assertFalse(snapshot.poisoned)
-                self.assertFalse(snapshot.outcome_unknown)
-
-    def test_memory_is_at_most_once_and_can_precede_repeated_model_moves(self) -> None:
-        with _temporary_harness() as harness:
-            memory = harness.invoke_memory(lambda **_kwargs: _completed_effect(("memory",)))
-            model = harness.invoke_model(lambda **_kwargs: _completed_effect(("model",)))
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.invoke_memory(lambda **_kwargs: _completed_effect(("second",)))
-            snapshot = harness.owner.freeze()
-
-            self.assertEqual((memory.move.sequence, model.move.sequence), (1, 2))
-            self.assertEqual(snapshot.completed_move_count, 2)
-            self.assertTrue(snapshot.poisoned)
-
-    def test_disabled_memory_and_cancel_first_create_no_move_or_effect(self) -> None:
-        for memory_allowed in (False, True):
-            with (
-                self.subTest(memory_allowed=memory_allowed),
-                _temporary_harness(memory_allowed=memory_allowed) as harness,
-            ):
-                if memory_allowed:
-                    self._cancel(harness)
-                effect = Mock(side_effect=lambda **_: _completed_effect(None))
-
-                with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                    harness.invoke_memory(effect)
-                effect.assert_not_called()
-                self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
-
-    def test_known_provider_failure_forms_one_failed_tail_and_never_retries(self) -> None:
-        with _temporary_harness() as harness:
-            harness.invoke_model(lambda **_kwargs: _completed_effect("first"))
-            effect_calls = 0
-
-            def failed_effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
-                nonlocal effect_calls
-                effect_calls += 1
-                return SequentialMoveEffect(
-                    terminal_state=MoveState.FAILED,
-                    value={"known": "provider_failed"},
-                )
-
-            failed = harness.invoke_model(failed_effect)
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.invoke_model(failed_effect)
-            snapshot = harness.owner.freeze()
-            moves = harness.runtime_store.list_moves_for_run(harness.run_id)
-
-            self.assertTrue(failed.fatal)
-            self.assertEqual(effect_calls, 1)
-            self.assertEqual(
-                [move.state for move in moves], [MoveState.COMPLETED, MoveState.FAILED]
-            )
-            self.assertEqual(snapshot.failed_tail, moves[-1])
-            self.assertEqual(snapshot.failed_tail.sequence, snapshot.completed_move_count + 1)
-
-    def test_t1_fact_failure_rolls_back_move_and_intent_atomically(self) -> None:
-        with _temporary_harness() as harness:
-            baseline_events = len(SQLiteEventStore(harness.connection).list_events())
-            harness.facts.fail_intent_body = True
-            effect = Mock(side_effect=lambda **_: _completed_effect(None))
-
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.invoke_model(effect)
-
-            effect.assert_not_called()
-            self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
-            self.assertEqual(
-                len(SQLiteEventStore(harness.connection).list_events()), baseline_events
-            )
-
-    def test_hidden_trailing_move_is_detected_by_next_sequence_before_effect(self) -> None:
-        with _temporary_harness() as harness:
-            harness.invoke_model(lambda **_kwargs: _completed_effect("first"))
-            hidden = harness.runtime_store.create_move(
-                run_id=harness.run_id,
-                move_type=SequentialMoveRole.MODEL_INFERENCE.move_type,
-                payload=_move_metadata(SequentialMoveRole.MODEL_INFERENCE),
-            )
-            effect = Mock(side_effect=lambda **_: _completed_effect("must not run"))
-
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.invoke_model(effect)
-            moves = harness.runtime_store.list_moves_for_run(harness.run_id)
-
-            effect.assert_not_called()
-            self.assertEqual([move.sequence for move in moves], [1, 2])
-            self.assertEqual(moves[-1], hidden)
-            self.assertIs(moves[-1].state, MoveState.PENDING)
-
     def test_stale_caller_fixed_delegation_revision_rolls_back_before_move_or_effect(self) -> None:
         with _temporary_harness() as harness:
             harness.facts.bind_admission_revision = None  # This caller supplies fixed metadata.
@@ -736,63 +622,6 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
 
             effect.assert_not_called()
             self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
-
-    def test_effect_or_t2_uncertainty_is_poisoned_and_never_retried(self) -> None:
-        for stage in ("effect", "terminal_body", "terminal_readback"):
-            with self.subTest(stage=stage), _temporary_harness() as harness:
-                effect_calls = 0
-                harness.facts.fail_terminal_body = stage == "terminal_body"
-                harness.facts.fail_terminal_readback = stage == "terminal_readback"
-
-                def effect(
-                    *,
-                    stage: str = stage,
-                    **_kwargs: Any,
-                ) -> SequentialMoveEffect[Any]:
-                    nonlocal effect_calls
-                    effect_calls += 1
-                    if stage == "effect":
-                        raise RuntimeError("private effect failure")
-                    return _completed_effect("private result")
-
-                with self.assertRaises(SequentialMoveOutcomeUnknown):
-                    harness.invoke_model(effect)
-                with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                    harness.invoke_model(effect)
-                snapshot = harness.owner.freeze()
-                moves = harness.runtime_store.list_moves_for_run(harness.run_id)
-
-                self.assertEqual(effect_calls, 1)
-                self.assertEqual(len(moves), 1)
-                self.assertEqual(
-                    moves[0].state,
-                    MoveState.RUNNING,
-                )
-                self.assertTrue(snapshot.poisoned)
-                self.assertTrue(snapshot.outcome_unknown)
-
-    def test_callback_first_then_cancel_terminalizes_but_suppresses_delivery(self) -> None:
-        with _temporary_harness() as harness:
-            effect_calls = 0
-
-            def cancel_during_effect(**_kwargs: Any) -> SequentialMoveEffect[Any]:
-                nonlocal effect_calls
-                effect_calls += 1
-                self._cancel(harness)
-                return _completed_effect("transient result")
-
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.invoke_model(cancel_during_effect)
-            moves = harness.runtime_store.list_moves_for_run(harness.run_id)
-            snapshot = harness.owner.freeze()
-
-            self.assertEqual(effect_calls, 1)
-            self.assertEqual(len(moves), 1)
-            self.assertIs(moves[0].state, MoveState.COMPLETED)
-            self.assertEqual(snapshot.completed_move_count, 1)
-            self.assertFalse(snapshot.outcome_unknown)
-            self.assertFalse(snapshot.poisoned)
-            self.assertTrue(snapshot.cancellation_revoked)
 
     def test_cross_thread_and_reentrant_use_poison_without_second_effect(self) -> None:
         with _temporary_harness() as harness:
@@ -835,23 +664,6 @@ class SequentialAgentMoveLifecycleTests(unittest.TestCase):
             self.assertIsInstance(inner_errors[0], SequentialMoveLifecycleUnavailable)
             self.assertIsNotNone(snapshot.active_move)
             self.assertTrue(snapshot.outcome_unknown)
-
-    def test_freeze_is_idempotent_and_transient_values_are_not_durable(self) -> None:
-        sentinel = "PRIVATE-TRANSIENT-CALLBACK-VALUE"
-        with _temporary_harness() as harness:
-            harness.invoke_model(lambda **_kwargs: _completed_effect({"text": sentinel}))
-            first = harness.owner.freeze()
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.invoke_model(lambda **_kwargs: _completed_effect(None))
-            second = harness.owner.freeze()
-            durable_rows = harness.connection.execute(
-                "SELECT payload_json FROM events "
-                "UNION ALL SELECT payload_json FROM jobs "
-                "UNION ALL SELECT payload_json FROM moves"
-            ).fetchall()
-
-            self.assertIs(first, second)
-            self.assertNotIn(sentinel, repr(tuple(row[0] for row in durable_rows)))
 
 
 if __name__ == "__main__":

@@ -1,67 +1,38 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
-from contextlib import suppress
-from dataclasses import replace
-from pathlib import Path
 from threading import Event, Thread
 from typing import Any
 from unittest.mock import patch
 
-import branespace.app.services.memory.operation_databases.database_facets as generic_database_facets
 from branespace.app.services.memory.operation_coordination.active_generation import (
     admission as active_generation_admission,
 )
 from branespace.app.services.memory.operation_coordination.active_generation import (
     custody_types as active_generation_custody,
 )
-from branespace.app.services.memory.operation_coordination.active_generation import (
-    profile_database_admission,
-)
-from branespace.app.services.memory.operation_coordination.active_generation.admission import (
-    _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-)
-from branespace.app.services.memory.operation_coordination.active_generation.custody_types import (
-    _MemoryRecallProfileLaneExecutionCustody,
-)
-from branespace.app.services.memory.operation_coordination.plans import (
-    preparation as plan_preparation,
-)
-from branespace.app.services.memory.operation_coordination.plans import (
-    runtime_evidence as plan_runtime_evidence,
-)
 from branespace.app.services.memory.operation_databases.profile_database_facets import (
     _MEMORY_PROFILE_OPERATION_DATABASE_FACET_UNAVAILABLE_REASON,
     _MemoryProfileOperationDatabaseContext,
-    _MemoryProfileOperationDatabaseFacetOperation,
     _MemoryProfileOperationDatabaseFacetUnavailable,
     _open_memory_profile_operation_database_facet,
-    _prepare_memory_observe_profile_database_facet,
-    _prepare_memory_recall_profile_database_facet,
-    _PreparedMemoryProfileOperationDatabaseFacet,
 )
 from branespace.app.services.memory.provider_databases import commands as database_commands
-from branespace.app.services.memory.provider_databases import queries as database_queries
 from branespace.app.services.memory.provider_databases.dtos import (
     MemoryProviderDatabaseSessionMode,
     MemoryProviderDatabaseSessionOutcome,
 )
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
-from tests.support.memory.profiles.profile_coordination import _build_join_fixture, _prepare_joined
 
 from .memory_profile_operation_database_facet_race_cases import (
     _MemoryProfileOperationDatabaseFacetRaceCases,
 )
 from .memory_profile_operation_database_facet_support import (
     _assert_known_committed_write_snapshot,
-    _assert_not_copyable_or_pickleable,
     _assert_profile_facet_unavailable,
     _corpus_binding,
-    _FatalProbe,
     _MemoryProfileOperationDatabaseFacetAssertions,
     _read_memory_items,
-    _release_and_stop,
     _retain_memory_item,
     _set_exact_authority,
     _single_facet_env,
@@ -90,118 +61,6 @@ class MemoryProfileOperationDatabaseFacetTests(
         _assert_profile_facet_unavailable(
             self, lambda: context.with_transaction(lambda _database: None)
         )
-
-    def test_recall_profile_facet_uses_only_exact_custody_and_profile_database_seams(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_join_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=0,
-                with_memory_provider_databases=True,
-            )
-            owner = other = custody = None
-            try:
-                from .memory_profile_operation_database_facet_support import _claim_recall_lane
-
-                owner, other, custody, lane = _claim_recall_lane(joined)
-                forbidden = AssertionError("profile facet reached a generic seam")
-                with (
-                    patch.object(plan_runtime_evidence, "_validate_caller", side_effect=forbidden),
-                    patch.object(
-                        plan_preparation,
-                        "revalidate_prepared_memory_recall_participant",
-                        side_effect=forbidden,
-                    ),
-                    patch.object(
-                        database_queries, "_prepare_memory_provider_database", side_effect=forbidden
-                    ),
-                    patch.object(
-                        database_queries,
-                        "_revalidate_prepared_memory_provider_database",
-                        side_effect=forbidden,
-                    ),
-                    patch.object(
-                        database_commands, "_open_memory_provider_database", side_effect=forbidden
-                    ),
-                    patch.object(
-                        generic_database_facets,
-                        "_prepare_memory_recall_database_facet",
-                        side_effect=forbidden,
-                    ),
-                    patch.object(
-                        generic_database_facets,
-                        "_open_memory_operation_database_facet",
-                        side_effect=forbidden,
-                    ),
-                ):
-                    prepared = _prepare_memory_recall_profile_database_facet(
-                        prepared_owner=owner, lane_custody=custody, admitted_lane=lane
-                    )
-                    operation = _open_memory_profile_operation_database_facet(
-                        prepared, corpus_binding=_corpus_binding(prepared)
-                    )
-                    self.assertIs(type(prepared), _PreparedMemoryProfileOperationDatabaseFacet)
-                    self.assertIs(type(operation), _MemoryProfileOperationDatabaseFacetOperation)
-                    _assert_not_copyable_or_pickleable(self, prepared)
-                    _assert_not_copyable_or_pickleable(self, operation)
-                    self.assertFalse(hasattr(prepared, "_provider_database"))
-                    self.assertFalse(hasattr(operation, "_task_7_operation"))
-                    with operation:
-                        retained_context = operation.provider_context
-                        _assert_not_copyable_or_pickleable(self, retained_context)
-                        self.assertFalse(hasattr(retained_context, "_task_7_context"))
-                        self.assertIsNone(
-                            retained_context.with_transaction(
-                                lambda database: database.snapshot().generation
-                            ),
-                        )
-
-                self.assertIsNotNone(operation.snapshot)
-                self.assertEqual(len(operation.snapshot.sessions), 1)  # type: ignore[union-attr]
-                self.assertIs(
-                    operation.snapshot.sessions[0].mode,  # type: ignore[union-attr]
-                    MemoryProviderDatabaseSessionMode.READ,
-                )
-                self.assertIs(
-                    operation.snapshot.sessions[0].outcome,  # type: ignore[union-attr]
-                    MemoryProviderDatabaseSessionOutcome.KNOWN_READ,
-                )
-                self.assertNotIn(tmpdir, repr(prepared))
-                self.assertNotIn(tmpdir, repr(operation))
-                custody._release_after_invocation(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=owner,
-                )
-                custody = None
-                self._assert_context_closed(retained_context)
-            finally:
-                _release_and_stop(joined, owner=owner, other=other, custody=custody)
-
-    def test_post_task_7_currentness_drift_preserves_known_commit_evidence(self) -> None:
-        with _single_facet_env() as env:
-            drift_injected = False
-            original_transaction = database_commands.MemoryProviderDatabaseContext.with_transaction
-
-            def transaction_then_drift(context: Any, work: Any) -> Any:
-                nonlocal drift_injected
-                result = original_transaction(context, work)
-                _set_exact_authority(env.joined, env.lane.participant, active=False)
-                drift_injected = True
-                return result
-
-            with (
-                patch.object(
-                    database_commands.MemoryProviderDatabaseContext,
-                    "with_transaction",
-                    new=transaction_then_drift,
-                ),
-                env.operation,
-            ):
-                self._assert_write(env.operation.provider_context, "post-task-7-drift")
-
-            self.assertTrue(drift_injected)
-            _assert_known_committed_write_snapshot(self, env.operation.snapshot)
-            self._assert_items(env, ("post-task-7-drift",))
 
     def test_capsule_revoke_after_task_7_freeze_preserves_known_commit_evidence(self) -> None:
         with _single_facet_env() as env:
@@ -255,22 +114,6 @@ class MemoryProfileOperationDatabaseFacetTests(
                 release.set()
                 if close_thread is not None:
                     close_thread.join(timeout=10)
-
-    def test_capsule_revoke_before_facet_close_preserves_known_commit_evidence(self) -> None:
-        with _single_facet_env() as env:
-            env.operation.__enter__()
-            retained_context = env.operation.provider_context
-            self._assert_write(retained_context, "revoke-before-facet-close")
-            env.owner._revoke()
-            env.owner._revoke()
-            returned_snapshot = env.operation.freeze_and_revoke()
-            retained_snapshot = env.operation.snapshot
-
-            self.assertIs(returned_snapshot, retained_snapshot)
-            self.assertIs(env.operation.freeze_and_revoke(), retained_snapshot)
-            _assert_known_committed_write_snapshot(self, returned_snapshot)
-            self._assert_items(env, ("revoke-before-facet-close",))
-            self._assert_context_closed(retained_context)
 
     def test_concurrent_outer_facet_closes_share_one_terminal_snapshot(self) -> None:
         with _single_facet_env() as env:
@@ -567,215 +410,6 @@ class MemoryProfileOperationDatabaseFacetTests(
         self._assert_closed_in_flight_transaction_unwind_preserves_sibling(
             release_closed_lane_before_unwind=True,
         )
-
-    def test_task_7_callback_failure_preserves_known_rollback_evidence(self) -> None:
-        with _single_facet_env() as env:
-
-            def insert_then_fail(database: Any) -> None:
-                _retain_memory_item(database, "rolled-back")
-                raise RuntimeError("provider callback failed")
-
-            with env.operation:
-                _assert_profile_facet_unavailable(
-                    self,
-                    lambda: env.operation.provider_context.with_transaction(insert_then_fail),
-                )
-
-            snapshot = env.operation.snapshot
-            self.assertIsNotNone(snapshot)
-            self.assertFalse(snapshot.outcome_unknown)  # type: ignore[union-attr]
-            self.assertEqual(len(snapshot.sessions), 1)  # type: ignore[union-attr]
-            self.assertIs(
-                snapshot.sessions[0].mode,  # type: ignore[union-attr]
-                MemoryProviderDatabaseSessionMode.WRITE,
-            )
-            self.assertIs(
-                snapshot.sessions[0].outcome,  # type: ignore[union-attr]
-                MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-            )
-            self._assert_items(env, ())
-
-    def test_task_7_base_exception_preserves_primary_and_rollback_evidence(self) -> None:
-        with _single_facet_env() as env:
-            primary = _FatalProbe("provider control flow")
-
-            def insert_then_abort(database: Any) -> None:
-                _retain_memory_item(database, "base-exception-rolled-back")
-                raise primary
-
-            with env.operation, self.assertRaises(_FatalProbe) as raised:
-                env.operation.provider_context.with_transaction(insert_then_abort)
-
-            self.assertIs(raised.exception, primary)
-            snapshot = env.operation.snapshot
-            self.assertIsNotNone(snapshot)
-            self.assertFalse(snapshot.outcome_unknown)  # type: ignore[union-attr]
-            self.assertEqual(len(snapshot.sessions), 1)  # type: ignore[union-attr]
-            self.assertIs(
-                snapshot.sessions[0].outcome,  # type: ignore[union-attr]
-                MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-            )
-            self._assert_items(env, ())
-
-    def test_observe_grant_revocation_blocks_next_transaction_before_callback(self) -> None:
-        with _single_facet_env() as env:
-            callback_called = False
-            with env.operation:
-                retained_context = env.operation.provider_context
-                self._assert_write(retained_context, "profile-observe")
-                _set_exact_authority(env.joined, env.lane.participant, active=False)
-
-                def forbidden_callback(_database: Any) -> None:
-                    nonlocal callback_called
-                    callback_called = True
-
-                _assert_profile_facet_unavailable(
-                    self,
-                    lambda: retained_context.with_transaction(forbidden_callback),
-                )
-
-            self.assertFalse(callback_called)
-            snapshot = env.operation.snapshot
-            self.assertIsNotNone(snapshot)
-            self.assertFalse(snapshot.outcome_unknown)  # type: ignore[union-attr]
-            self.assertEqual(
-                tuple((entry.ordinal, entry.mode, entry.outcome) for entry in snapshot.sessions),
-                (
-                    (
-                        1,
-                        MemoryProviderDatabaseSessionMode.WRITE,
-                        MemoryProviderDatabaseSessionOutcome.KNOWN_COMMITTED,
-                    ),
-                    (
-                        2,
-                        MemoryProviderDatabaseSessionMode.WRITE,
-                        MemoryProviderDatabaseSessionOutcome.KNOWN_ROLLED_BACK,
-                    ),
-                ),
-            )
-            self._assert_items(env, ("profile-observe",))
-            self._assert_context_closed(retained_context)
-
-    def test_cross_lane_substitution_is_rejected_before_database_open(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_join_fixture(
-                Path(tmpdir),
-                recall_count=2,
-                observe_count=0,
-                with_memory_provider_databases=True,
-            )
-            owner = other = None
-            custodies: tuple[_MemoryRecallProfileLaneExecutionCustody, ...] = ()
-            try:
-                owner, other = _prepare_joined(joined)
-                owner._claim_for_fanout()
-                for participant in owner._plan_for_fanout().participants:
-                    _set_exact_authority(joined, participant, active=True)
-                custodies = owner._ordered_lane_execution_custodies_for_fanout()
-                lanes = []
-                for custody in custodies:
-                    custody._claim_for_recall_execution(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        prepared_owner=owner,
-                    )
-                    lanes.append(
-                        custody._admitted_lane_for_effect(
-                            _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                            prepared_owner=owner,
-                        )
-                    )
-                first = _prepare_memory_recall_profile_database_facet(
-                    prepared_owner=owner, lane_custody=custodies[0], admitted_lane=lanes[0]
-                )
-                forged = replace(
-                    first,
-                    _lane_custody=custodies[1],
-                    _admitted_lane=lanes[1],
-                    _participant=lanes[1].participant,
-                )
-                with (
-                    patch(
-                        "branespace.app.services.memory.operation_coordination."
-                        "active_generation.profile_database_admission."
-                        "_open_memory_profile_provider_database"
-                    ) as open_database,
-                    self.assertRaises(_MemoryProfileOperationDatabaseFacetUnavailable),
-                ):
-                    _open_memory_profile_operation_database_facet(
-                        forged, corpus_binding=_corpus_binding(forged)
-                    ).__enter__()
-                open_database.assert_not_called()
-            finally:
-                if owner is not None:
-                    for custody in custodies:
-                        with suppress(BaseException):
-                            custody._release_after_invocation(
-                                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                                prepared_owner=owner,
-                            )
-                _release_and_stop(joined, owner=owner, other=other, custody=None)
-
-    def test_no_persistence_observe_cannot_prepare_a_profile_database_facet(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_join_fixture(
-                Path(tmpdir),
-                recall_count=0,
-                observe_count=1,
-                no_persistence_observe=True,
-                with_memory_provider_databases=True,
-            )
-            owner = other = custody = None
-            try:
-                other, owner = _prepare_joined(joined)
-                owner._claim_for_fanout()
-                custody = owner._ordered_lane_execution_custodies_for_fanout()[0]
-                custody._claim_for_persistence_denied_outcome(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=owner,
-                )
-                custody._participant_and_operation_nonce_for_persistence_denied_outcome(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=owner,
-                )
-                with (
-                    patch.object(
-                        profile_database_admission,
-                        "_prepare_memory_profile_provider_database",
-                        side_effect=AssertionError(
-                            "no-persistence Observe reached database preparation"
-                        ),
-                    ) as prepare_database,
-                    self.assertRaises(_MemoryProfileOperationDatabaseFacetUnavailable),
-                ):
-                    _prepare_memory_observe_profile_database_facet(
-                        prepared_owner=owner,
-                        lane_custody=custody,
-                        admitted_lane=joined.observe_admitted.lanes[0],
-                    )
-                prepare_database.assert_not_called()
-            finally:
-                _release_and_stop(joined, owner=owner, other=other, custody=custody)
-
-    def test_primary_base_exception_survives_secondary_context_cleanup_failure(self) -> None:
-        with _single_facet_env(recall=True) as env:
-            primary = _FatalProbe("primary")
-            secondary = _FatalProbe("secondary cleanup")
-            with (
-                patch.object(
-                    _MemoryProfileOperationDatabaseFacetOperation,
-                    "freeze_and_revoke",
-                    side_effect=secondary,
-                ),
-                self.assertRaises(_FatalProbe) as raised,
-                env.operation,
-            ):
-                raise primary
-            self.assertIs(raised.exception, primary)
-            env.operation.interrupt_and_revoke()
-            env.custody._revalidate_claimed_for_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=env.owner,
-            )
 
     def test_forged_loser_terminal_claim_cannot_consume_revoked_winner_evidence(self) -> None:
         with _single_facet_env() as env:

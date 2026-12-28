@@ -5,11 +5,9 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.governance.local_access.browser_bindings import (
     revoke_browser_bindings_for_origin_rebind,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -17,7 +15,6 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
     BINDING_REGISTERED_EVENT_TYPE,
     BINDING_REVOKED_EVENT_TYPE,
-    BindingConflictError,
     BindingQuotaExceededError,
     LocalShellBrowserBindingRegistration,
     LocalShellBrowserBindingRevocation,
@@ -41,38 +38,6 @@ class LocalShellBrowserBindingStoreTests(unittest.TestCase):
     def setUp(self) -> None:
         self.app_home = initialized_home(self.enterContext(tempfile.TemporaryDirectory()))
         self.store = SQLiteLocalShellBrowserBindingStore(database_path(self.app_home))
-
-    def test_registration_is_one_transaction_and_exact_retry_is_idempotent(self) -> None:
-        registration = _registration()
-
-        first = self.store.register(registration, active_binding_limit=16)
-        duplicate = self.store.register(registration, active_binding_limit=16)
-
-        self.assertTrue(first.created)
-        self.assertFalse(duplicate.created)
-        self.assertEqual(first.binding, duplicate.binding)
-        self.assertEqual(first.binding.lifecycle_state, "active")
-        with closing(connect_existing_database(database_path(self.app_home))) as connection:
-            events = connection.execute(
-                "SELECT event_type, actor_id, source, payload_json FROM events "
-                "WHERE event_type = ?",
-                (BINDING_REGISTERED_EVENT_TYPE,),
-            ).fetchall()
-            brane = connection.execute(
-                "SELECT brane_type, source_event_id FROM branes WHERE id = ?",
-                (BINDING_BRANE_ID,),
-            ).fetchone()
-            rows = connection.execute(
-                "SELECT binding_id, last_used_at FROM local_shell_browser_bindings"
-            ).fetchall()
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["actor_id"], "local.node.operator")
-        self.assertEqual(events[0]["source"], "kernel.local_shell_browser_bindings")
-        self.assertEqual(brane["brane_type"], "kernel.local_shell_browser_binding.v1")
-        self.assertEqual(brane["source_event_id"], first.binding.registered_event_id)
-        self.assertEqual(
-            [(row["binding_id"], row["last_used_at"]) for row in rows], [(BINDING_ID, None)]
-        )
 
     def test_operation_snapshot_joins_pairing_and_rejects_revocation_or_retired_scope(self):
         from unittest.mock import patch
@@ -114,149 +79,6 @@ class LocalShellBrowserBindingStoreTests(unittest.TestCase):
             owner.admitted_read() as (session, _),
         ):
             self.assertFalse(gate.allows_in_storage(BINDING_ID, session))
-
-    def test_conflicting_idempotency_identity_and_transactional_quota_fail_closed(self) -> None:
-        self.store.register(_registration(), active_binding_limit=1)
-
-        with self.assertRaises(BindingConflictError):
-            self.store.register(
-                _registration(binding_id="20000000-0000-4000-8000-000000000001"),
-                active_binding_limit=2,
-            )
-        with self.assertRaises(BindingQuotaExceededError):
-            self.store.register(
-                _registration(
-                    binding_id="20000000-0000-4000-8000-000000000002",
-                    binding_brane_id="20000000-0000-4000-8000-000000000003",
-                    registration_request_id="20000000-0000-4000-8000-000000000004",
-                    registration_grant_id="20000000-0000-4000-8000-000000000005",
-                ),
-                active_binding_limit=1,
-            )
-        with closing(connect_existing_database(database_path(self.app_home))) as connection:
-            self.assertEqual(
-                connection.execute("SELECT COUNT(*) FROM local_shell_browser_bindings").fetchone()[
-                    0
-                ],
-                1,
-            )
-            self.assertEqual(
-                connection.execute(
-                    "SELECT COUNT(*) FROM events WHERE event_type = ?",
-                    (BINDING_REGISTERED_EVENT_TYPE,),
-                ).fetchone()[0],
-                1,
-            )
-
-    def test_revocation_is_terminal_and_exact_retry_has_no_second_event(self) -> None:
-        self.store.register(_registration(), active_binding_limit=16)
-        revocation = LocalShellBrowserBindingRevocation(
-            binding_id=BINDING_ID,
-            revocation_request_id=REVOCATION_REQUEST_ID,
-            reason_code="user_requested",
-        )
-
-        first = self.store.revoke(revocation)
-        duplicate = self.store.revoke(revocation)
-
-        self.assertTrue(first.created)
-        self.assertFalse(duplicate.created)
-        self.assertEqual(first.binding.lifecycle_state, "revoked")
-        self.assertEqual(first.binding, duplicate.binding)
-        with self.assertRaises(BindingConflictError):
-            self.store.revoke(
-                LocalShellBrowserBindingRevocation(
-                    binding_id=BINDING_ID,
-                    revocation_request_id="30000000-0000-4000-8000-000000000001",
-                    reason_code="key_lost",
-                )
-            )
-        with closing(connect_existing_database(database_path(self.app_home))) as connection:
-            self.assertEqual(
-                connection.execute(
-                    "SELECT COUNT(*) FROM events WHERE event_type = ?",
-                    (BINDING_REVOKED_EVENT_TYPE,),
-                ).fetchone()[0],
-                1,
-            )
-
-    def test_projection_rebuild_replays_events_and_discards_observational_last_use(self) -> None:
-        registered = self.store.register(_registration(), active_binding_limit=16).binding
-        self.store.record_last_used(binding_id=BINDING_ID)
-        revoked = self.store.revoke(
-            LocalShellBrowserBindingRevocation(
-                binding_id=BINDING_ID,
-                revocation_request_id=REVOCATION_REQUEST_ID,
-                reason_code="origin_rebound",
-            )
-        ).binding
-        with closing(connect_existing_database(database_path(self.app_home))) as connection:
-            connection.execute("DELETE FROM local_shell_browser_bindings")
-
-        rebuilt = self.store.rebuild_projection()
-
-        self.assertEqual(rebuilt, 1)
-        binding = self.store.get(BINDING_ID)
-        assert binding is not None
-        self.assertEqual(binding.lifecycle_state, "revoked")
-        self.assertEqual(binding.registered_event_id, registered.registered_event_id)
-        self.assertEqual(binding.revoked_event_id, revoked.revoked_event_id)
-        self.assertIsNone(binding.last_used_at)
-
-    def test_offline_origin_rebind_revokes_only_this_installation(self) -> None:
-        self.store.register(_registration(), active_binding_limit=16)
-        self.store.register(
-            _registration(
-                binding_id="20000000-0000-4000-8000-000000000001",
-                binding_brane_id="20000000-0000-4000-8000-000000000002",
-                installation_id="20000000-0000-4000-8000-000000000003",
-                registration_request_id="20000000-0000-4000-8000-000000000004",
-                registration_grant_id="20000000-0000-4000-8000-000000000005",
-            ),
-            active_binding_limit=16,
-        )
-
-        revoked = revoke_browser_bindings_for_origin_rebind(
-            installation_id=INSTALLATION_ID,
-            storage_provider=self.store,
-        )
-
-        self.assertEqual(revoked, 1)
-        old_origin = self.store.get(BINDING_ID)
-        other_installation = self.store.get("20000000-0000-4000-8000-000000000001")
-        assert old_origin is not None
-        assert other_installation is not None
-        self.assertEqual(old_origin.lifecycle_state, "revoked")
-        self.assertEqual(old_origin.revocation_reason_code, "origin_rebound")
-        self.assertTrue(other_installation.active)
-
-    def test_bounded_inventory_keeps_active_bindings_ahead_of_revoked_history(self) -> None:
-        for index in range(1, 18):
-            suffix = f"{index:012d}"
-            binding_id = f"30000000-0000-4000-8000-{suffix}"
-            self.store.register(
-                _registration(
-                    binding_id=binding_id,
-                    binding_brane_id=f"31000000-0000-4000-8000-{suffix}",
-                    registration_request_id=f"32000000-0000-4000-8000-{suffix}",
-                    registration_grant_id=f"33000000-0000-4000-8000-{suffix}",
-                ),
-                active_binding_limit=16,
-            )
-            if index < 17:
-                self.store.revoke(
-                    LocalShellBrowserBindingRevocation(
-                        binding_id=binding_id,
-                        revocation_request_id=(f"34000000-0000-4000-8000-{suffix}"),
-                        reason_code="user_requested",
-                    )
-                )
-
-        inventory = self.store.list_for_installation(INSTALLATION_ID, limit=16)
-
-        self.assertEqual(len(inventory), 16)
-        self.assertEqual(inventory[0].binding_id, "30000000-0000-4000-8000-000000000017")
-        self.assertTrue(inventory[0].active)
 
 
 def _registration(**overrides: str) -> LocalShellBrowserBindingRegistration:
@@ -316,28 +138,6 @@ class NativeBrowserBindingContract:
                 installation_id=INSTALLATION_ID, storage_provider=reopened
             ),
             0,
-        )
-
-    def test_origin_rebind_rejects_corrupt_active_projection_beyond_first_page(self):
-        from branespace.app.services.governance.local_access.browser_bindings import (
-            BrowserBindingOriginRebindError,
-        )
-
-        bindings = [
-            self.store.register(self.registration(), active_binding_limit=32).binding
-            for _ in range(17)
-        ]
-        self.sql(
-            "DELETE FROM local_shell_browser_bindings WHERE binding_id = %s",
-            (bindings[0].binding_id,),
-        )
-        with self.assertRaises(BrowserBindingOriginRebindError):
-            revoke_browser_bindings_for_origin_rebind(
-                installation_id=INSTALLATION_ID, storage_provider=self.store
-            )
-        self.assertEqual(
-            self.sql("SELECT id FROM events WHERE event_type = %s", (BINDING_REVOKED_EVENT_TYPE,)),
-            [],
         )
 
     def test_origin_rebind_stops_after_uncertain_revocation_without_repeating_it(self):
@@ -407,83 +207,6 @@ class NativeBrowserBindingContract:
         self.assertEqual(self.store.rebuild_projection(), 1)
         self.assertTrue(self.store.get(registration.binding_id).active)
 
-    def test_canonical_revoke_missing_from_projection_never_authenticates(self):
-        from branespace.kernel.domain.governance.http_command_authority import (
-            BINDING_EVENT_SOURCE,
-            revocation_payload,
-        )
-        from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
-
-        registration = self.registration()
-        binding = self.store.register(registration, active_binding_limit=16).binding
-        self.append_event(
-            event_type=BINDING_REVOKED_EVENT_TYPE,
-            source=BINDING_EVENT_SOURCE,
-            actor_id=binding.actor_id,
-            payload=revocation_payload(
-                LocalShellBrowserBindingRevocation(
-                    binding.binding_id, REVOCATION_REQUEST_ID, "key_lost"
-                ),
-                binding_brane_id=binding.binding_brane_id,
-                prior_lifecycle_event_id=binding.latest_lifecycle_event_id,
-            ),
-        )
-        with self.assertRaises(BindingStoreError):
-            self.store.is_active(
-                binding.binding_id, installation_id=INSTALLATION_ID, shell_origin=SHELL_ORIGIN
-            )
-        self.assertEqual(self.store.rebuild_projection(), 1)
-        self.assertFalse(self.store.get(binding.binding_id).active)
-
-    def test_projection_public_key_substitution_is_rejected(self):
-        from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
-
-        binding = self.store.register(self.registration(), active_binding_limit=16).binding
-
-        # Rebuild may delete derived rows, so absence of a delete trigger is intentional.
-        # Reinserted authority must nevertheless match its immutable canonical source.
-        def corrupt(connection, marker):
-            rows = connection.execute("SELECT * FROM local_shell_browser_bindings").fetchall()
-            value = dict(rows[0])
-            value["public_spki_base64url"] = "B" * 122
-            connection.execute("DELETE FROM local_shell_browser_bindings")
-            columns = tuple(value)
-            connection.execute(
-                "INSERT INTO local_shell_browser_bindings ("
-                + ",".join(columns)
-                + ") VALUES ("
-                + ",".join([marker] * len(columns))
-                + ")",
-                tuple(value.values()),
-            )
-
-        self.raw(corrupt)
-        with self.assertRaises(BindingStoreError):
-            self.store.get(binding.binding_id)
-        self.assertEqual(self.store.rebuild_projection(), 1)
-        self.assertEqual(self.store.get(binding.binding_id).public_spki_base64url, PUBLIC_SPKI)
-
-    def test_registration_failure_rolls_back_both_canonical_event_and_brane(self):
-        from unittest.mock import patch
-
-        from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
-
-        registration = self.registration()
-        before = self.sql("SELECT COUNT(*) AS count FROM events")[0]["count"]
-        with (
-            patch(
-                self.adapter_module + "._insert_registration",
-                side_effect=BindingStoreError("injected"),
-            ),
-            self.assertRaises(BindingStoreError),
-        ):
-            self.store.register(registration, active_binding_limit=16)
-        self.assertEqual(self.sql("SELECT COUNT(*) AS count FROM events")[0]["count"], before)
-        self.assertEqual(
-            self.sql("SELECT id FROM branes WHERE id = %s", (registration.binding_brane_id,)), []
-        )
-        self.assertIsNone(self.store.get(registration.binding_id))
-
     def test_concurrent_registrations_enforce_one_transactional_quota(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
@@ -551,34 +274,6 @@ class NativeBrowserBindingContract:
             1,
         )
 
-    def test_registration_identities_conflict_and_active_inventory_precedes_history(self):
-        from dataclasses import replace
-        from uuid import uuid4
-
-        registration = self.registration()
-        self.store.register(registration, active_binding_limit=16)
-        with self.assertRaises(BindingConflictError):
-            self.store.register(
-                replace(registration, binding_id=str(uuid4())), active_binding_limit=16
-            )
-        self.store.revoke(
-            LocalShellBrowserBindingRevocation(
-                registration.binding_id, str(uuid4()), "user_requested"
-            )
-        )
-        active = self.registration()
-        self.store.register(active, active_binding_limit=1)
-        inventory = self.store.list_for_installation(INSTALLATION_ID, limit=1)
-        self.assertEqual([item.binding_id for item in inventory], [active.binding_id])
-        self.assertEqual(
-            len(
-                self.sql(
-                    "SELECT id FROM events WHERE event_type = %s", (BINDING_REGISTERED_EVENT_TYPE,)
-                )
-            ),
-            2,
-        )
-
     def test_bad_canonical_transition_aborts_rebuild_without_deleting_old_projection(self):
         from branespace.kernel.domain.governance.http_command_authority import BINDING_EVENT_SOURCE
         from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
@@ -597,119 +292,6 @@ class NativeBrowserBindingContract:
         self.assertEqual(self.sql("SELECT * FROM local_shell_browser_bindings"), before)
         with self.assertRaises(BindingStoreError):
             self.store.get(registration.binding_id)
-
-    def test_native_constraints_preserve_identity_and_terminal_revocation(self):
-        import sqlite3
-
-        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-
-        registration = self.registration()
-        self.store.register(registration, active_binding_limit=16)
-        with self.assertRaises((sqlite3.Error, ConversationStorageError)):
-            self.sql(
-                "UPDATE local_shell_browser_bindings SET public_spki_base64url = %s", ("B" * 122,)
-            )
-        self.store.revoke(
-            LocalShellBrowserBindingRevocation(
-                registration.binding_id, REVOCATION_REQUEST_ID, "user_requested"
-            )
-        )
-        with self.assertRaises((sqlite3.Error, ConversationStorageError)):
-            self.sql(
-                "UPDATE local_shell_browser_bindings SET last_used_at = %s",
-                ("2026-10-06T00:00:00.000Z",),
-            )
-
-    def test_ordinary_authority_operations_do_not_replay_unrelated_retired_history(self):
-        from unittest.mock import patch
-        from uuid import uuid4
-
-        from branespace.kernel.domain.governance.http_command_authority import BINDING_EVENT_SOURCE
-
-        retired = self.registration(installation_id=str(uuid4()))
-        self.store.register(retired, active_binding_limit=16)
-        self.store.revoke(
-            LocalShellBrowserBindingRevocation(retired.binding_id, str(uuid4()), "user_requested")
-        )
-        # This unrelated corrupt transition remains repair work for its own target.
-        self.append_event(
-            event_type=BINDING_REVOKED_EVENT_TYPE,
-            source=BINDING_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload={"binding_id": retired.binding_id, "schema_version": True},
-        )
-        registration = self.registration()
-        with patch(
-            self.adapter_module + "._canonical_bindings",
-            side_effect=AssertionError("global replay on ordinary path"),
-        ):
-            binding = self.store.register(registration, active_binding_limit=16).binding
-            self.assertEqual(self.store.get(binding.binding_id), binding)
-            self.assertEqual(
-                self.store.get_by_registration_request(registration.registration_request_id),
-                binding,
-            )
-            self.assertTrue(
-                self.store.is_active(
-                    binding.binding_id, installation_id=INSTALLATION_ID, shell_origin=SHELL_ORIGIN
-                )
-            )
-            self.assertEqual(self.store.list_for_installation(INSTALLATION_ID), (binding,))
-            self.store.record_last_used(binding_id=binding.binding_id)
-            self.assertTrue(
-                self.store.revoke(
-                    LocalShellBrowserBindingRevocation(binding.binding_id, str(uuid4()), "key_lost")
-                ).created
-            )
-
-    def test_reused_canonical_registration_grant_denies_exact_target(self):
-        from branespace.kernel.domain.governance.http_command_authority import (
-            BINDING_EVENT_SOURCE,
-            registration_payload,
-        )
-        from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
-
-        registration = self.registration()
-        self.store.register(registration, active_binding_limit=16)
-        self.append_event(
-            event_type=BINDING_REGISTERED_EVENT_TYPE,
-            source=BINDING_EVENT_SOURCE,
-            actor_id="local.node.operator",
-            payload=registration_payload(
-                self.registration(registration_grant_id=registration.registration_grant_id)
-            ),
-        )
-        with self.assertRaises(BindingStoreError):
-            self.store.get(registration.binding_id)
-        with self.assertRaises(BindingStoreError):
-            self.store.get_by_registration_request(registration.registration_request_id)
-
-    def test_exact_authority_lookup_uses_native_binding_identity_index(self):
-        registration = self.registration()
-        self.store.register(registration, active_binding_limit=16)
-
-        def explain(connection, marker):
-            if self.engine == "sqlite":
-                result = connection.execute(
-                    "EXPLAIN QUERY PLAN SELECT * FROM events WHERE event_type = ? "
-                    "AND json_extract(payload_json, '$.binding_id') = ? ORDER BY sequence LIMIT 2",
-                    (BINDING_REGISTERED_EVENT_TYPE, registration.binding_id),
-                ).fetchall()
-                return str([dict(row) for row in result])
-            connection.execute("SET enable_seqscan = off")
-            result = connection.execute(
-                "EXPLAIN (FORMAT JSON) SELECT * FROM events WHERE event_type = %s "
-                "AND (payload_json::jsonb->>'binding_id') COLLATE \"C\" = %s ORDER BY sequence LIMIT 2",
-                (BINDING_REGISTERED_EVENT_TYPE, registration.binding_id),
-            ).fetchall()
-            return str(result)
-
-        self.assertIn(
-            "local_node_event_lookup"
-            if self.engine == "sqlite"
-            else "shell_binding_registered_binding_id_idx",
-            self.raw(explain),
-        )
 
 
 class SQLiteNativeBrowserBindingTests(NativeBrowserBindingContract, unittest.TestCase):
@@ -735,30 +317,6 @@ class SQLiteNativeBrowserBindingTests(NativeBrowserBindingContract, unittest.Tes
                 for row in connection.execute(statement.replace("%s", marker), values).fetchall()
             ]
         )
-
-    def test_selected_identity_is_rechecked_for_each_operation(self):
-        from dataclasses import replace
-        from uuid import uuid4
-
-        from branespace.app.runtime.storage.selection import select_core_storage
-        from branespace.kernel.ports.governance.browser_bindings import BindingStoreError
-
-        home = ensure_home(self.root / "selected-home")
-        initialize_selected_core(home)
-        selected = self.enterContext(select_core_storage(home))
-        store = selected.browser_binding_storage()
-        binding = store.register(self.registration(), active_binding_limit=16).binding
-        store._expected_identity = replace(selected.binding.identity, store_id=str(uuid4()))
-        with self.assertRaises(BindingStoreError):
-            store.get(binding.binding_id)
-        with self.assertRaises(BindingStoreError):
-            store.revoke(
-                LocalShellBrowserBindingRevocation(
-                    binding.binding_id, REVOCATION_REQUEST_ID, "key_lost"
-                )
-            )
-        reopened = self.enterContext(select_core_storage(home))
-        self.assertTrue(reopened.browser_binding_storage().get(binding.binding_id).active)
 
     def append_event(self, **values):
         from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore

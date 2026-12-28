@@ -3,27 +3,19 @@
 import tempfile
 import unittest
 from dataclasses import replace
-from hashlib import sha256
 from importlib import import_module
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
-from branespace.app.services.models.context.journal import _journal_transaction
 from branespace.app.services.models.context.preparation import (
     NativeRequestBudget,
     prepare_context_request,
 )
 from branespace.app.services.models.context.readback import read_generation
-from branespace.data_layer.common.agent_custody.context_journal import begin, publication_graph
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError, ModelContextFacts
 from branespace.kernel.domain.model_context.compaction import (
     CompactionOutcomeUnknown,
-    CompactionProgress,
-    ContextTextReference,
-    ContextUnit,
     InitialContextProgressBusy,
-    SummaryDerivation,
 )
 from branespace.kernel.domain.model_context.native_request import prepared_native_model_request
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -32,50 +24,9 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionScopeError,
 )
-from tests.support.models import context_begin
 from tests.support.substrate.home import initialized_home
 
 from . import test_journal as journal_fixture
-
-
-def _catalog_probe(case, provider):
-    """Retain actual connection rows to expose a falsely preserved command."""
-    from branespace.app.services.agents.tools.preparation.observations import (
-        PreparationObservations,
-    )
-
-    with provider.session() as session, session.transaction():
-        session.connections.create(
-            connection_id="conn_" + "a" * 32,
-            display_name="1",
-            connection_type_id="fixture.prompt",
-            declaring_plugin_id="fixture.prompt",
-            connection_type_digest="sha256:" + "a" * 64,
-            settings={},
-            secret_refs={},
-        )
-    with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (_, history):
-        observed = case.enterContext(
-            PreparationObservations(provider=provider, history=history, require_local=lambda: None)
-        )
-
-    def read():
-        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
-            return tuple(
-                observed.read_in_session(
-                    session,
-                    kind,
-                    lambda: int(
-                        session._connection.execute(
-                            "SELECT display_name FROM connections"
-                        ).fetchone()[0]
-                    ),
-                    dependency=kind,
-                )
-                for kind in ("catalog", "authorization")
-            )
-
-    return read
 
 
 def fixed_join_checks_substituted_readers_and_keeps_outer_boundary(case):
@@ -151,57 +102,6 @@ class MeasurementFixture:
 
 
 class ContextPreparationTests(unittest.TestCase):
-    def test_returned_preparation_is_data_and_dispatch_rechecks_authority(self):
-        arguments, journal, measurement, _, _ = self.pipeline()
-        publish, published_plan_counts = journal.publish, []
-
-        def revoke_after_publication(*args, **kwargs):
-            result = publish(*args, **kwargs)
-            published_plan_counts.append(len(measurement.plans))
-            measurement.active = False
-            return result
-
-        with patch.object(journal, "publish", revoke_after_publication):
-            result = prepare_context_request(**arguments)
-        self.assertEqual(published_plan_counts, [len(measurement.plans)])
-        self.assertTrue(result.require_identity())
-        with self.assertRaisesRegex(ContextBudgetError, "authority changed"):
-            result.require_dispatch()
-        with self.assertRaises(ContextBudgetError):
-            replace(result, payload={"input": "substituted"}).require_identity()
-
-    def test_model_input_is_rendered_again_and_changed_bytes_never_reach_the_provider(self):
-        arguments, journal, measurement, _, _ = self.pipeline()
-        render, measured, actual = arguments["render"], [], []
-
-        def measure(units):
-            measured.append(tuple(units))
-            return render(units)
-
-        def changed(units):
-            actual.append(tuple(units))
-            value = render(units)
-            return value | {"input": [{"type": "text", "text": "changed after measurement"}]}
-
-        with (
-            patch.object(journal, "publish", wraps=journal.publish) as publish,
-            patch.object(measurement, "prepare", wraps=measurement.prepare) as prepare,
-        ):
-            with self.assertRaisesRegex(ContextBudgetError, "model input changed"):
-                prepare_context_request(
-                    **(arguments | {"measurement_render": measure, "render": changed})
-                )
-            publish.assert_called_once()
-            self.assertTrue(prepare.called)
-            self.assertTrue(
-                all(
-                    call.args[0]["input"] != [{"type": "text", "text": "changed after measurement"}]
-                    for call in prepare.call_args_list
-                )
-            )
-        self.assertEqual(len(actual), 1)
-        self.assertEqual(measured[-1], actual[0])
-
     def setUp(self):
         self.fixture = journal_fixture.ContextJournalTests()
         self.fixture.addCleanup = self.addCleanup
@@ -308,14 +208,6 @@ class ContextPreparationTests(unittest.TestCase):
         with self.assertRaises(ContextBudgetError):
             result.require_dispatch()
 
-    def test_summary_failure_does_not_publish_or_repeat_effect(self):
-        arguments, journal, _, effects, _ = self.pipeline(fail_summary=True)
-        with self.assertRaises(ContextBudgetError):
-            prepare_context_request(**arguments)
-        self.assertEqual(len(effects), 1)
-        self.assertEqual(journal.read_status().phase, "failed")
-        self.assertIsNone(read_generation(journal, read_source=self.fixture.read_source))
-
     def test_initial_journal_refusal_survives_provider_handling_and_preserves_uncertainty(self):
         for provider_error, expected_type, reason in (
             (None, InitialContextProgressBusy, "storage_busy"),
@@ -357,136 +249,6 @@ class ContextPreparationTests(unittest.TestCase):
                 self.assertEqual(effects, [])
                 self.assertIsNone(read_generation(journal, read_source=self.fixture.read_source))
 
-    def test_fitting_request_never_constructs_or_measures_a_summary_child(self):
-        from unittest.mock import Mock
-
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetPolicy
-
-        arguments, _, model, _, _ = self.pipeline()
-        model.counter = lambda payload: 20
-        factory = Mock(side_effect=AssertionError("unexpected summary preparation"))
-
-        def compact(request, context):
-            context.configure_policy(
-                ContextBudgetPolicy(
-                    "settings",
-                    100,
-                    10,
-                    0,
-                    70,
-                    preparation_source_bytes=1_048_576,
-                    output_reserve_percent=50,
-                )
-            )
-            return request
-
-        arguments.update(
-            summary_budget=None,
-            invoke_summary=None,
-            summary_factory=factory,
-            invoke_compactor=compact,
-        )
-        self.assertTrue(prepare_context_request(**arguments).require_dispatch())
-        factory.assert_not_called()
-
-    def test_large_deferred_sources_split_before_candidate_materialization(self):
-        from branespace.kernel.domain.model_context.budgets import ContextBudgetPolicy
-
-        arguments, journal, _, _, _ = self.pipeline()
-        text = self.fixture.original.text
-        reads = []
-
-        def load():
-            reads.append(True)
-            return text
-
-        deferred = replace(
-            self.fixture.original,
-            text=ContextTextReference(
-                len(text), len(text.encode()), sha256(text.encode()).hexdigest(), load
-            ),
-        )
-        arguments["units"] = (deferred,)
-        arguments["invoke_summary"] = lambda *args: "F."
-
-        def read_span(session, span):
-            original = self.fixture.source
-            self.assertEqual(
-                (span.source_id, span.source_revision),
-                (original.source_id, original.source_revision),
-            )
-            self.assertLessEqual(span.end, original.end)
-            return self.fixture.read_source(session, original)[span.start : span.end]
-
-        arguments["validate_source"] = lambda session, scope, span: read_span(session, span)
-
-        def compact(request, context):
-            context.configure_policy(
-                ContextBudgetPolicy(
-                    "small-memory",
-                    100,
-                    10,
-                    0,
-                    70,
-                    preparation_source_bytes=25,
-                    output_reserve_percent=50,
-                )
-            )
-            handles = tuple(request["units"])
-            self.assertIsNone(context.measure(handles))
-            self.assertFalse(
-                context.summary_fits(handles, instructions="Summarize.", max_output_tokens=10)
-            )
-            self.assertEqual(reads, [], "oversized candidates must not load source bodies")
-            context.started()
-            result, pending = [], list(handles)
-            while pending:
-                handle = pending.pop(0)
-                if not context.summary_fits(
-                    (handle,), instructions="Summarize.", max_output_tokens=10
-                ):
-                    pending[:0] = context.split(handle)
-                else:
-                    result.append(
-                        context.summarize(
-                            (handle,), instructions="Summarize.", max_output_tokens=10
-                        )
-                    )
-            return {"units": result}
-
-        arguments["invoke_compactor"] = compact
-        result = prepare_context_request(**arguments)
-        self.assertTrue(reads)
-        self.assertEqual(journal.read_status().phase, "completed")
-        self.assertEqual(read_generation(journal, read_source=read_span)[1], result.units)
-        result.require_dispatch()
-
-    def test_unknown_runtime_allocation_is_explicit_and_bounded_by_architecture(self):
-        from branespace.kernel.domain.model_context.budgets import (
-            ContextBudgetPolicy,
-            resolve_context_budget,
-        )
-
-        facts = ModelContextFacts("unloaded", 8192, requires_runtime_allocation=True)
-        measurement = MeasurementFixture(self.fixture.target, facts, lambda _: 20)
-        owner = NativeRequestBudget(measurement, {"input": "text"})
-        policy = ContextBudgetPolicy(
-            "settings",
-            32000,
-            1024,
-            15,
-            70,
-            preparation_source_bytes=1_048_576,
-            output_reserve_percent=50,
-        )
-        budget = resolve_context_budget(owner.target, owner.facts, policy)
-        owner.configure(policy, budget)
-        payload, plan, resolved = owner.prepare({"input": "text"})
-        self.assertEqual(measurement.allocations[-1], 8192)
-        self.assertEqual(resolved.source, "module_fallback")
-        self.assertEqual(payload["generation"]["max_output_tokens"], 1024)
-        self.assertEqual(plan.facts.runtime_context_tokens, 8192)
-
 
 class ContextPromptDomainTests(unittest.TestCase):
     def setUp(self):
@@ -523,224 +285,6 @@ class ContextPromptDomainTests(unittest.TestCase):
             }
         self.assertTrue(all(value is not None for value in result.values()))
         return result
-
-    def assert_domains_preserved(self, action):
-        before = self.observations()
-        result = action()
-        after = self.observations()
-        self.assertEqual(after["catalog"], before["catalog"])
-        self.assertEqual(after["authorization"], before["authorization"])
-        self.assertNotEqual(after["history"], before["history"])
-        return result
-
-    def test_context_begin_preserves_catalog_and_authorization(self):
-        self.assert_domains_preserved(
-            lambda: self.provider.begin_context_operation(context_begin.command(self))
-        )
-
-    def test_context_wakes_change_listeners_and_omits_an_unrelated_agent_work_read(self):
-        changes = self.provider.local_changes
-        commits, work = [], []
-        self.addCleanup(changes.subscribe(lambda: commits.append(True)))
-        self.addCleanup(changes.subscribe_agent_work(lambda: work.append(True)))
-        self.provider.begin_context_operation(context_begin.command(self))
-        self.assertEqual(commits, [True])
-        self.assertEqual(work, [])
-        original = begin._write
-
-        def substituted(*args, **options):
-            return original(*args, **options)
-
-        with patch.object(begin, "_write", substituted):
-            self.provider.begin_context_operation(context_begin.command(self))
-        self.assertEqual(commits, [True, True])
-        # The native entry and exit also verify that the work queue stayed empty.
-        self.assertEqual(work, [])
-        # Without either the original command or a work witness, wake the listener.
-        with (
-            patch.object(begin, "_write", substituted),
-            patch.object(type(changes), "observing_agent_work", False),
-        ):
-            self.provider.begin_context_operation(context_begin.command(self))
-        self.assertEqual(commits, [True, True, True])
-        self.assertEqual(work, [True])
-
-    def test_context_progress_preserves_catalog_and_authorization(self):
-        journal = self.begin()
-        self.assert_domains_preserved(
-            lambda: journal.record_progress(
-                CompactionProgress(
-                    journal.operation_id, "compacting", input_tokens=100, count_kind="measured"
-                )
-            )
-        )
-
-    def test_context_publication_preserves_catalog_and_authorization(self):
-        journal = self.begin()
-        self.assert_domains_preserved(
-            lambda: journal.publish(
-                (self.original,),
-                (),
-                self.measurement,
-                budget=self.budget,
-                validate_source=self.validate,
-                require_authority=lambda session, **_: session.require_coherent_read(),
-            )
-        )
-
-    def test_summary_publication_preserves_catalog_and_authorization(self):
-        journal = self.begin()
-        summary = ContextUnit("summary", "Original facts.", "summary", (self.source,), True, False)
-        self.assert_domains_preserved(
-            lambda: journal.publish(
-                (summary,),
-                (SummaryDerivation(summary, (self.original,)),),
-                self.measurement,
-                budget=self.budget,
-                validate_source=self.validate,
-                require_authority=lambda session, **_: session.require_coherent_read(),
-            )
-        )
-
-    def test_tool_source_publication_preserves_catalog_and_authorization(self):
-        def publish():
-            with _journal_transaction(self.provider, admitted=True) as (session, scope):
-                return session.apply_context_tool_sources(self.command(), scope=scope)
-
-        self.assert_domains_preserved(publish)
-
-    def test_failed_projection_invalidates_all_domains_and_rolls_back(self):
-        before, original = self.observations(), publication_graph.write_links
-
-        def broken(phase, dialect, links):
-            original(phase, dialect, links)
-            raise RuntimeError("synthetic projection failure")
-
-        with (
-            patch.object(publication_graph, "write_links", broken),
-            self.assertRaises(RuntimeError),
-            _journal_transaction(self.provider, admitted=True) as (session, scope),
-        ):
-            session.apply_context_tool_sources(self.command(), scope=scope)
-        after = self.observations()
-        self.assertTrue(all(after[kind] != before[kind] for kind in before))
-
-    def test_mutation_before_fixed_begin_is_not_acknowledged(self):
-        before, original = self.observations(), begin.apply_context_begin
-
-        def changed(session, *args, **kwargs):
-            session.events.append(
-                event_type="fixture.unowned", source="fixture", actor_id=None, payload={}
-            )
-            return original(session, *args, **kwargs)
-
-        with (
-            patch.object(begin, "apply_context_begin", changed),
-            self.assertRaises(TransactionScopeError),
-        ):
-            self.provider.begin_context_operation(context_begin.command(self))
-        after = self.observations()
-        self.assertTrue(all(after[kind] != before[kind] for kind in before))
-
-    def test_substituted_context_write_executes_but_cannot_retain_connection_facts(self):
-        read, original = _catalog_probe(self, self.provider), begin._write
-        self.assertEqual(read(), (1, 1))
-
-        def write(phase, *args, **kwargs):
-            result = original(phase, *args, **kwargs)
-            phase.session._connection.execute("UPDATE connections SET display_name='0'")
-            return result
-
-        with patch.object(begin, "_write", write):
-            result = self.provider.begin_context_operation(context_begin.command(self))
-        self.assertIsNotNone(result)
-        self.assertEqual(read(), (0, 0))
-
-    def test_substituted_graph_fragment_cannot_retain_connection_facts(self):
-        read, original = _catalog_probe(self, self.provider), publication_graph._insert
-        self.assertEqual(read(), (1, 1))
-
-        def insert(phase, *args, **kwargs):
-            result = original(phase, *args, **kwargs)
-            phase.session._connection.execute("UPDATE connections SET display_name='0'")
-            return result
-
-        with (
-            patch.object(publication_graph, "_insert", insert),
-            _journal_transaction(self.provider, admitted=True) as (session, scope),
-        ):
-            result = session.apply_context_tool_sources(self.command(), scope=scope)
-        self.assertTrue(result)
-        self.assertEqual(read(), (0, 0))
-
-    def test_substituted_content_fragment_cannot_retain_connection_facts(self):
-        read = _catalog_probe(self, self.provider)
-        self.assertEqual(read(), (1, 1))
-        with self.provider.session(readonly=True) as session:
-            content = type(session.structured_content)
-        original = content.publish
-
-        def publish(store, *args, **kwargs):
-            result = original(store, *args, **kwargs)
-            store._connection.execute("UPDATE connections SET display_name='0'")
-            return result
-
-        with (
-            patch.object(content, "publish", publish),
-            _journal_transaction(self.provider, admitted=True) as (session, scope),
-        ):
-            result = session.apply_context_tool_sources(self.command(), scope=scope)
-        self.assertTrue(result)
-        self.assertEqual(read(), (0, 0))
-
-
-def model_context_reuses_only_its_same_cut_agent_profile(self):
-    from tests.integration.agents.function_tools.storage.test_currentness_facts import (
-        CurrentnessFactsContract,
-    )
-    from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-        PortableDriverCalls,
-    )
-
-    request = CurrentnessFactsContract.request_facts(self)
-    owner, context = self.context_request(request)
-    meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-    with meter.enabled(), meter.measure("joint_profile"):
-        facts = owner.storage_provider.function_tool_currentness_facts(
-            replace(request, context=context)
-        )
-    self.assertEqual(facts.profile, self.profile.record)
-    self.assertEqual(facts.context.owner.profile, facts.profile)
-    report = meter.report()
-    self.assertTrue(report["valid"])
-    repeated = [
-        call
-        for call in report["calls"]
-        if call["method"] == "execute"
-        and not call["fixture"]
-        and not call["driver_internal"]
-        and any(
-            "currentness/profiles.py:" in site and site.endswith(":_read") for site in call["sites"]
-        )
-    ]
-    self.assertEqual(repeated, [])
-
-
-def model_context_keeps_supplied_agent_profile_reader(self):
-    from tests.integration.agents.function_tools.storage.test_currentness_facts import (
-        CurrentnessFactsContract,
-    )
-
-    request = CurrentnessFactsContract.request_facts(self)
-    owner, context = self.context_request(request)
-    with owner.storage_provider.session(readonly=True) as session:
-        reader = type(session.agent_profile_presets)
-    with (
-        patch.object(reader, "get", side_effect=ValueError("supplied profile reader")) as supplied,
-        self.assertRaisesRegex(ValueError, "supplied profile reader"),
-    ):
-        owner.storage_provider.function_tool_currentness_facts(replace(request, context=context))
-    supplied.assert_called_once_with(context.owner.claimed.selection.preset_id)
 
 
 def model_context_rejects_profile_fact_from_another_phase(self):

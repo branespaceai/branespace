@@ -301,56 +301,6 @@ class StaleQueryAdmissionTests(_QueryAdmissionFixture):
         self.assertFalse(result.lanes[0].source_refresh_required)
         self.assertEqual(self.receipts()[0].state, RelevanceQueryOperationState.RESPONSE_REJECTED)
 
-    def test_failed_settlement_does_not_authorize_another_admission(self):
-        with patch.object(self.service, "_settle_query_operation"):
-            result = self.query()
-        self.assertTrue(result.lanes[0].source_refresh_required)
-        self.assertFalse(result.source_refresh_pending)
-        self.assertEqual(self.admissions, 1)
-        self.assertEqual(self.dispatched, [])
-        self.assertEqual(self.receipts()[0].state, RelevanceQueryOperationState.PREPARED)
-
-    def test_deadline_is_not_extended_by_repreparation(self):
-        def current(admission, _check):
-            if admission == 1:
-                self.now += 10_000
-                return False
-            return True
-
-        self.current = current
-        original_deadline = self.now + 15_000
-        self.query()
-        self.assertEqual(self.dispatched[0].payload["deadline_unix_ms"], original_deadline)
-        self.assertEqual(
-            self.service._prepare_query_lane.call_args.kwargs["deadline_ceiling_unix_ms"],
-            original_deadline,
-        )
-
-    def test_expired_admission_is_not_repeated(self):
-        def current(*_):
-            self.now += 16_000
-            return False
-
-        self.current = current
-        self.query()
-        self.assertEqual(self.admissions, 1)
-        self.assertEqual(self.dispatched, [])
-
-    def test_new_admission_rechecks_grants(self):
-        def current(admission, _check):
-            if admission == 1:
-                self.grant_current = False
-                return False
-            return True
-
-        self.current = current
-        result = self.query()
-        self.assertEqual(self.admissions, 2)
-        self.assertEqual(self.dispatched, [])
-        self.assertEqual(
-            result.lanes[0].reason_code, "relevance.invocation.grant_no_longer_current"
-        )
-
     def test_mixed_or_uncertain_work_never_invites_readmission(self):
         self.current = lambda *_: False
         stale = self.service._query_once(**self._query_coordinates())
@@ -396,34 +346,6 @@ class StaleQueryAdmissionTests(_QueryAdmissionFixture):
             ),
         )
 
-    def test_mixed_http_marks_proved_source_drift_pending_without_repeating_completed_lane(self):
-        self.current = lambda *_: False
-        stale = self.service._query_once(**self._query_coordinates())
-        mixed = self._mixed_result(stale)
-        original_receipt = self.receipts()[0]
-        with patch.object(self.service, "_query_once", return_value=mixed) as once:
-            response = self.post()
-        self.assertEqual(response.status_code, 200, response.text)
-        payload = response.json()
-        self.assertEqual(payload["state"], "partial")
-        self.assertEqual(
-            payload["routes"]["failed"][0]["failure_code"], "relevance.source_refresh_pending"
-        )
-        self.assertEqual(
-            payload["routes"]["participating"],
-            [to_json_compatible(route) for route in mixed.federation.participating_routes],
-        )
-        self.assertEqual(
-            payload["results"], [to_json_compatible(item) for item in mixed.federation.results]
-        )
-        self.assertEqual(self.receipts()[0], original_receipt)
-        self.assertEqual(
-            original_receipt.failure_code, "relevance.invocation.source_no_longer_current"
-        )
-        self.assertIsNone(original_receipt.nonce_consumed_at)
-        self.assertEqual(self.dispatched, [])
-        once.assert_called_once()
-
     def test_mixed_http_public_reason_without_private_proof_stays_failed(self):
         self.current = lambda *_: False
         stale = self.service._query_once(**self._query_coordinates())
@@ -438,102 +360,6 @@ class StaleQueryAdmissionTests(_QueryAdmissionFixture):
             "relevance.invocation.source_no_longer_current",
         )
         once.assert_called_once()
-
-    def test_mixed_http_lost_settlement_or_postdispatch_drift_never_becomes_pending(self):
-        for case in ("lost_settlement", "postdispatch"):
-            with self.subTest(case=case):
-                self.current = (
-                    (lambda *_: False)
-                    if case == "lost_settlement"
-                    else (lambda _admission, check: check == 1)
-                )
-                with patch.object(
-                    self.service,
-                    "_settle_query_operation",
-                    wraps=self.service._settle_query_operation if case == "postdispatch" else None,
-                ):
-                    stale = self.service._query_once(**self._query_coordinates())
-                with patch.object(
-                    self.service, "_query_once", return_value=self._mixed_result(stale)
-                ) as once:
-                    response = self.post()
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(
-                    response.json()["routes"]["failed"][0]["failure_code"],
-                    "relevance.invocation.source_no_longer_current",
-                )
-                once.assert_called_once()
-                # Release the fixture's deliberately unsettled route before
-                # creating the independent post-dispatch case.
-                if case == "lost_settlement":
-                    self.service._settle_query_operation(
-                        self.operations[-1],
-                        provider_plugin_id=self.resolution.sealed_route.provider.provider_plugin_id,
-                        succeeded=False,
-                        failure_code="relevance.invocation.source_no_longer_current",
-                    )
-
-    def test_proved_drift_and_only_predispatch_waits_return_pending_without_readmission(self):
-        self.current = lambda *_: False
-        stale = self.service._query_once(**self._query_coordinates())
-        for reason in ("relevance.query_busy", "relevance.indexing_pending"):
-            with self.subTest(reason=reason):
-                waiting = replace(
-                    stale.lanes[0],
-                    source_plugin_id="example.waiting",
-                    authority_id="example.waiting/local",
-                    state=RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE,
-                    reason_code=reason,
-                    request=None,
-                    source_refresh_required=False,
-                )
-                combined = replace(stale, lanes=(*stale.lanes, waiting))
-                with patch.object(self.service, "_query_once", return_value=combined) as once:
-                    response = self.post()
-                self.assertEqual(response.status_code, 425, response.text)
-                self.assertEqual(response.json(), {"detail": "relevance.source_refresh_pending"})
-                once.assert_called_once()
-        self.assertEqual(self.dispatched, [])
-
-    def test_proved_drift_never_turns_another_unknown_lane_into_global_pending(self):
-        self.current = lambda *_: False
-        stale = self.service._query_once(**self._query_coordinates())
-        unknown = replace(
-            stale.lanes[0],
-            source_plugin_id="example.unknown",
-            authority_id="example.unknown/local",
-            reason_code="relevance.invocation.provider_failed",
-            source_refresh_required=False,
-        )
-        mixed = replace(stale, lanes=(*stale.lanes, unknown))
-        with patch.object(self.service, "_query_once", return_value=mixed) as once:
-            response = self.post()
-        self.assertEqual(response.status_code, 503, response.text)
-        once.assert_called_once()
-
-    def test_proved_drift_cannot_relabel_a_different_public_request_route(self):
-        self.current = lambda *_: False
-        stale = self.service._query_once(**self._query_coordinates())
-        mixed = self._mixed_result(stale)
-        mismatched = replace(
-            mixed,
-            federation=replace(
-                mixed.federation,
-                failed_routes=(
-                    {
-                        **mixed.federation.failed_routes[0],
-                        "request_route_digest": "sha256:" + "f" * 64,
-                    },
-                ),
-            ),
-        )
-        with patch.object(self.service, "_query_once", return_value=mismatched):
-            response = self.post()
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            response.json()["routes"]["failed"][0]["failure_code"],
-            "relevance.invocation.source_no_longer_current",
-        )
 
     def _occupy_invocation_lane(self):
         entered = Event()

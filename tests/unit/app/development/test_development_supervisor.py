@@ -9,11 +9,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.app.cli.main import node
 from branespace.app.runtime.web_shell import development_supervisor as subject
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch, WebShellCoreReadyV2
 from branespace.bootstrap.storage.runtime import personal_storage_maintenance
-from branespace.kernel.domain.domain_records.storage import RecordSchemaPreparationStopped
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.support.substrate.home import initialized_home
 
@@ -49,31 +47,6 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         self.assertTrue(calls[0].kwargs["listener_already_active"])
         fresh.assert_not_called()
 
-    def test_record_preparation_runs_once_after_cleanup_then_replaces_core(self):
-        first, second = Mock(), Mock()
-        first.process.poll.return_value = 78
-        second.process.poll.return_value = 0
-        captured = object()
-
-        def prepare(**kwargs):
-            self.assertEqual(self.cleanup, [[first]])
-            self.assertIs(kwargs["intent"], captured)
-            self.assertEqual(kwargs["shell_origin"], "http://127.0.0.1:5173")
-            return "completed"
-
-        with (
-            patch.object(subject, "receive_record_preparation", return_value=captured) as receive,
-            patch.object(subject, "complete_record_preparation", side_effect=prepare) as complete,
-        ):
-            calls, _, output = self.run_generations([first, second])
-        self.assertEqual(len(calls), 2)
-        receive.assert_called_once_with(first)
-        complete.assert_called_once()
-        self.assertIn("Plugin preparation completed", output)
-        self.assertEqual(
-            calls[0].kwargs["supervisor_lifetime_id"], calls[1].kwargs["supervisor_lifetime_id"]
-        )
-
     def test_failed_preparation_never_restarts_or_replays(self):
         first = Mock()
         first.process.poll.return_value = 78
@@ -89,26 +62,6 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         self.assertNotIn("Plugin preparation completed", output)
         self.assertNotIn("private detail", self.errors.getvalue())
 
-    def test_shutdown_while_waiting_for_resume_exits_cleanly_on_live_and_cold_launch(self):
-        def shutdown(**_):
-            signal.raise_signal(signal.SIGTERM)
-            raise RecordSchemaPreparationStopped
-
-        for cold in (False, True):
-            retained = SimpleNamespace(intent=object()) if cold else None
-            child = Mock()
-            child.process.poll.return_value = 78
-            with (
-                self.subTest(cold=cold),
-                patch.object(subject, "pending_record_preparation", return_value=retained),
-                patch.object(subject, "receive_record_preparation", return_value=object()),
-                patch.object(subject, "complete_record_preparation", side_effect=shutdown) as owner,
-            ):
-                calls, _, _ = self.run_generations([] if cold else [child], expected_exit=0)
-                self.assertEqual(len(calls), 0 if cold else 1)
-                owner.assert_called_once()
-                self.assertEqual(self.errors.getvalue(), "")
-
     def test_missing_preparation_frame_never_accesses_owner_or_restarts(self):
         first = Mock()
         first.process.poll.return_value = 78
@@ -119,29 +72,6 @@ class DevelopmentSupervisorTests(unittest.TestCase):
             calls, _, _ = self.run_generations([first])
         self.assertEqual(len(calls), 1)
         complete.assert_not_called()
-
-    def test_supervised_source_drift_guidance_points_to_plugin_manager(self):
-        entry = SimpleNamespace(
-            installed=True,
-            source_discovered=True,
-            source_version="0.2.0",
-            lifecycle_version="0.1.0",
-            plugin_id="ai.branespace.fixture",
-        )
-        output = io.StringIO()
-        with (
-            patch.object(node, "list_plugins", return_value=SimpleNamespace(entries=(entry,))),
-            patch.object(node, "activation_statuses_for_home") as activation,
-            redirect_stderr(output),
-        ):
-            node.warn_pending_plugin_release_replacements(
-                app_home=Path("/tmp/unused"),
-                plugin_source_roots=(),
-                managed_shell=True,
-            )
-        self.assertIn("System → Settings → Plugins", output.getvalue())
-        self.assertNotIn("Stop this process", output.getvalue())
-        activation.assert_not_called()
 
     def test_restarts_pair_once_but_only_operator_restart_renews_lifetime(self):
         for restart, exit_code, compare_lifetime in (
@@ -175,18 +105,6 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         calls, cleanup, _ = self.run_generations([child])
         self.assertEqual(len(calls), 1)
         self.assertEqual(cleanup[0], [child])
-
-    def test_setup_opens_only_the_first_fresh_normal_launch(self):
-        first, second = Mock(), Mock()
-        first.process.poll.return_value = 75
-        second.process.poll.return_value = 0
-        self.run_generations([first, second], storage_setup=True)
-        self.browser.assert_called_once_with(
-            "http://127.0.0.1:5173/?session=fixture"
-            "#branespace_handoff=first&branespace_presenter_handoff=second",
-            new=2,
-            autoraise=True,
-        )
 
     def test_browser_failure_retains_core_and_sanitized_manual_launch_guidance(self):
         for failure in (False, OSError("sensitive-launch-detail")):

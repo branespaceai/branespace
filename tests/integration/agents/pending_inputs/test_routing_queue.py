@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from threading import Event
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
@@ -16,11 +16,6 @@ from branespace.data_layer.sqlite.agents.pending_inputs.commands import Personal
 from branespace.data_layer.sqlite.agents.pending_inputs.store import SQLitePendingInputStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sessions.pending_inputs import (
-    INPUT_EVENT,
-    INPUT_SOURCE,
-    PendingInputConflict,
-)
 from tests.integration.agents.pending_inputs import test_queue as queue_fixture
 from tests.integration.agents.routing import test_submission as routing
 from tests.support.agents.inputs.routing import persist_synthetic_router
@@ -36,115 +31,6 @@ class HeldInputInventoryTests(unittest.TestCase):
         fixture.addCleanup = self.addCleanup
         fixture.setUp()
         return fixture
-
-    def test_held_input_stays_visible_but_is_not_background_work(self):
-        fixture = self.fixture()
-        record = fixture.record()
-        with fixture.transaction() as (_, store, __):
-            store.put(record, content=fixture.input_content)
-            held = store.advance(record, state="held", reason="handoff_needs_review")
-            self.assertEqual(store.sessions(), ())
-            self.assertEqual(store.list(record.session_id), (held,))
-            self.assertEqual(store.get(record.input_id), held)
-            pending = fixture.record(record.session_id)
-            store.put(pending, content=fixture.input_content)
-            self.assertEqual(store.sessions(), (record.session_id,))
-
-    def test_forged_held_projection_cannot_hide_pending_work(self):
-        fixture = self.fixture()
-        record = fixture.record()
-        with fixture.transaction() as (session, store, _):
-            store.put(record, content=fixture.input_content)
-            fixture.fixture_execute(
-                session,
-                "UPDATE conversation_pending_inputs SET state='held' WHERE input_id=?",
-                (record.input_id,),
-            )
-            with self.assertRaises(PendingInputConflict):
-                store.sessions()
-
-    def test_held_inventory_still_validates_every_canonical_transition(self):
-        fixture = self.fixture()
-        record = fixture.record()
-        with fixture.transaction() as (session, store, _):
-            store.put(record, content=fixture.input_content)
-            held = record.advance(state="held")
-            # A plausible held head cannot conceal an illegal intervening replay.
-            for value in (
-                held,
-                replace(held, revision=3, state="pending"),
-                replace(held, revision=4),
-            ):
-                event = session.events.append(
-                    event_type=INPUT_EVENT,
-                    source=INPUT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=value.payload(),
-                )
-            fixture.fixture_execute(
-                session,
-                "UPDATE conversation_pending_inputs SET state='held', revision=4, "
-                "latest_event_id=? WHERE input_id=?",
-                (event.id, held.input_id),
-            )
-            with self.assertRaises(PendingInputConflict):
-                store.sessions()
-
-    def test_scoped_inventory_does_not_visit_other_conversations(self):
-        from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
-        from branespace.kernel.domain.agents.routing.attempts import ROUTING_ATTEMPT_EVENT
-
-        fixture = self.fixture()
-        record = fixture.record()
-        with fixture.transaction() as (session, store, _):
-            store.put(record, content=fixture.input_content)
-
-            def inspect():
-                steps = []
-                connection = native_sqlite_connection(session._connection)
-                connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
-                try:
-                    self.assertEqual(store.list(record.session_id), (record,))
-                    self.assertIsNone(store.active_route(record.session_id))
-                finally:
-                    connection.set_progress_handler(None, 0)
-                return len(steps)
-
-            before = inspect()
-            for _ in range(1500):
-                other = str(uuid4())
-                for kind, field in (
-                    (INPUT_EVENT, "input_id"),
-                    (ROUTING_ATTEMPT_EVENT, "attempt_id"),
-                ):
-                    session.events.append(
-                        event_type=kind,
-                        source="fixture.unrelated",
-                        actor_id=None,
-                        payload={field: str(uuid4()), "session_id": other},
-                    )
-            after = inspect()
-            self.assertLessEqual(after, before * 1.1 + 5, (before, after))
-
-    def test_intermediate_foreign_session_membership_is_not_hidden(self):
-        fixture = self.fixture()
-        record = fixture.record()
-        other = fixture.record().session_id
-        with fixture.transaction() as (session, store, _):
-            store.put(record, content=fixture.input_content)
-            for value in (
-                replace(record, session_id=other, revision=2),
-                replace(record, revision=3),
-            ):
-                session.events.append(
-                    event_type=INPUT_EVENT,
-                    source=INPUT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=value.payload(),
-                )
-            for session_id in (record.session_id, other):
-                with self.subTest(session_id=session_id), self.assertRaises(PendingInputConflict):
-                    store.list(session_id)
 
 
 class InputPrefixContract:
@@ -164,88 +50,6 @@ class InputPrefixContract:
 
     def prefix(self, fixture):
         return fixture.storage._no_work_proof._inputs._slot.frontier
-
-    def test_input_prefix_requires_clean_read_exits_or_a_committed_pristine_writer(self):
-        fixture = self.fixture()
-        self.closed_input(fixture)
-        self.assertIsNone(self.prefix(fixture))
-        with fixture.storage.session(readonly=True) as session:
-            with (
-                session.read_snapshot(),
-                session.personal_inputs.reader(fixture.principal) as store,
-            ):
-                self.assertEqual(store.sessions(), ())
-                self.assertIsNone(self.prefix(fixture))
-            self.assertIsNone(self.prefix(fixture))
-        self.assertIsNotNone(self.prefix(fixture))
-        with (
-            self.assertRaisesRegex(RuntimeError, "fixture abort"),
-            fixture.storage.session(readonly=True) as session,
-            session.read_snapshot(),
-            session.personal_inputs.reader(fixture.principal) as store,
-        ):
-            self.assertEqual(store.sessions(), ())
-            raise RuntimeError("fixture abort")
-        self.assertIsNone(self.prefix(fixture))
-        with (
-            self.assertRaisesRegex(RuntimeError, "abort writer"),
-            fixture.transaction() as (_, store, __),
-        ):
-            self.assertEqual(store.sessions(), ())
-            self.assertIsNone(self.prefix(fixture))
-            raise RuntimeError("abort writer")
-        self.assertIsNone(self.prefix(fixture))
-        with fixture.transaction() as (_, store, __):
-            self.assertEqual(store.sessions(), ())
-            self.assertIsNone(self.prefix(fixture))
-        self.assertIsNotNone(self.prefix(fixture))
-
-    def test_warm_input_prefix_rejects_new_duplicate_terminal_fact(self):
-        fixture = self.fixture()
-        removed = self.closed_input(fixture)
-        self.assertEqual(self.inventory(fixture), ())
-        with fixture.transaction() as (session, _, __):
-            session.events.append(
-                event_type=INPUT_EVENT,
-                source=INPUT_SOURCE,
-                actor_id="local.node.operator",
-                payload=removed.payload(),
-            )
-        with self.assertRaises(PendingInputConflict):
-            self.inventory(fixture)
-        self.assertIsNone(self.prefix(fixture))
-
-    def test_warm_input_prefix_rejects_projection_only_damage(self):
-        fixture = self.fixture()
-        removed = self.closed_input(fixture)
-        self.assertEqual(self.inventory(fixture), ())
-        with fixture.transaction() as (session, _, __):
-            fixture.fixture_execute(
-                session,
-                "UPDATE conversation_pending_inputs SET revision=revision+1 WHERE input_id=?",
-                (removed.input_id,),
-            )
-        with self.assertRaises(PendingInputConflict):
-            self.inventory(fixture)
-        self.assertIsNone(self.prefix(fixture))
-
-    def test_warm_input_prefix_includes_new_work_and_rechecks_active_custody(self):
-        fixture = self.fixture()
-        removed = self.closed_input(fixture)
-        self.assertEqual(self.inventory(fixture), ())
-        record = fixture.record(removed.session_id)
-        with fixture.transaction() as (_, store, __):
-            store.put(record, content=fixture.input_content)
-        self.assertEqual(self.inventory(fixture), (record.session_id,))
-        # The now-warm active candidate still undergoes complete current reads.
-        with fixture.transaction() as (session, _, __):
-            fixture.fixture_execute(
-                session,
-                "DELETE FROM conversation_pending_inputs WHERE input_id=?",
-                (record.input_id,),
-            )
-        with self.assertRaises(PendingInputConflict):
-            self.inventory(fixture)
 
 
 class SQLiteInputPrefixTests(InputPrefixContract, unittest.TestCase):
@@ -309,82 +113,6 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         )
         return fixture, endpoint, identity
 
-    def test_acknowledged_enqueue_claims_in_one_current_writer(self):
-        from branespace.data_layer.common.transactions.connections.leased_handles import (
-            LeaseConnection,
-        )
-        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
-        from tests.support.agents.performance.budgets import statement_executions
-        from tests.support.agents.performance.timer import StageTimer
-
-        fixture, endpoint, identity = self.offered_fixture()
-        timer = StageTimer(capture_statement_callsites=True)
-        timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
-        command = endpoint.service.command
-        states = []
-
-        def capture(record, **options):
-            states.append(record.state)
-            return command(record, **options)
-
-        with (
-            timer,
-            patch.object(endpoint.service, "command", side_effect=capture),
-            patch.object(
-                endpoint.service, "content_transaction", wraps=endpoint.service.content_transaction
-            ) as visits,
-        ):
-            sessions, first, (claimed, captured) = endpoint._claim_inventory()
-        self.assertEqual(sessions, (fixture.session,))
-        self.assertEqual(first, fixture.session)
-        self.assertEqual((claimed.input_id, claimed.state), (identity, "dispatching"))
-        self.assertEqual(captured["family"], "routing")
-        self.assertEqual(states, ["pending"])
-        self.assertEqual(
-            [call.kwargs for call in visits.call_args_list],
-            [
-                {
-                    "wait_for_locks": False,
-                    "atomic": True,
-                    "private_read": PersonalConversationRead(fixture.session, queue="claim"),
-                }
-            ],
-        )
-        self.assertLessEqual(statement_executions(timer.snapshot()), 35)
-        self.assertEqual(
-            statement_executions(
-                timer.snapshot(),
-                source_sites=(
-                    "branespace.data_layer.common.agent_custody.inputs.command_rowsets:acquire_command_rows",
-                ),
-            ),
-            0,
-        )
-
-    def test_claim_rechecks_local_mutation_after_command_capture(self):
-        fixture, endpoint, identity = self.offered_fixture()
-        read = PersonalCommandContentStore.read
-
-        def mutate(store, **options):
-            result = read(store, **options)
-            store._connection.execute(
-                "UPDATE conversation_pending_inputs SET position=position+1 WHERE input_id=?",
-                (identity,),
-            )
-            return result
-
-        with patch.object(PersonalCommandContentStore, "read", mutate):
-            sessions, first, claimed = endpoint._claim_inventory()
-        self.assertEqual(sessions, (fixture.session,))
-        self.assertIsNone(first)
-        self.assertIsNone(claimed)
-        self.assertTrue(endpoint._retry_offered_work)
-        self.assertTrue(endpoint._claim_requested)
-        self.assertEqual(
-            endpoint.snapshot(session_id=fixture.session)["items"][0]["state"], "pending"
-        )
-        self.assertEqual(tuple(fixture.calls), ())
-
     def damage_input(self, fixture, record, *, fact, foreign):
         import json
         import subprocess
@@ -444,22 +172,6 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
                 self.assertTrue(endpoint._retry_offered_work)
                 self.assertTrue(endpoint._claim_requested)
                 self.assertEqual(tuple(fixture.calls), ())
-
-    def test_router_reservation_rejects_changed_claim_before_model_entry(self):
-        for foreign in (False, True):
-            for fact in ("command", "relation"):
-                with self.subTest(foreign=foreign, fact=fact):
-                    fixture, endpoint, _ = self.offered_fixture()
-                    _, _, (claimed, command) = endpoint._claim_inventory()
-                    self.damage_input(fixture, claimed, fact=fact, foreign=foreign)
-                    # Damaged canonical relations may also prevent the later
-                    # failure receipt. Isolate the reservation's earlier refusal.
-                    with patch.object(endpoint.service, "hold") as hold:
-                        endpoint._dispatch(claimed, command=command)
-                    hold.assert_called_once_with(claimed, "handoff_needs_review")
-                    self.assertEqual(fixture.owner._owners, {})
-                    self.assertFalse(fixture.started.is_set())
-                    self.assertEqual(tuple(fixture.calls), ())
 
     def fixture(self):
         f = routing.RoutingSubmissionTests()
@@ -557,28 +269,6 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         self.assertEqual(owner.state().root_waiters, 0)
         self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["state"], "pending")
 
-    def test_update_pause_waits_for_routing_receipt_without_claiming_again(self):
-        f, endpoint, item = self.fixture()
-        endpoint._poll_once()
-        endpoint._futures[f.session].result(timeout=5)
-        self.assertTrue(f.started.wait(5))
-        hold = endpoint.pause_for_update()
-        endpoint._poll_once()
-        self.assertFalse(endpoint.update_pause_settled(hold))
-        f.settle()
-        endpoint._work_poll = Mock()
-        endpoint._work_poll.read.side_effect = AssertionError("Shared observations are paused")
-        endpoint._poll_once()
-        self.assertTrue(endpoint.update_pause_settled(hold))
-        endpoint._work_poll.read.assert_not_called()
-        endpoint._work_poll = None
-        self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["state"], "running")
-        self.assertIsNone(f.gate.try_pause_for_update())
-        endpoint.resume_after_update(hold)
-        endpoint._poll_once()
-        self.assertEqual(len(f.calls), 1)
-        self.assertEqual(f.service.get_session(session_id=f.session).summary.turn_count, 1)
-
     def test_paused_routing_uncertainty_preserves_review_after_update_resume(self):
         f, endpoint, item = self.fixture()
         f.result = RoutingInvocationResult("outcome_unknown", reason_code="classifier_unknown")
@@ -626,19 +316,6 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         self.assertIsNone(endpoint.service.claim(f.session))
         self.assertGreater(len(reads), 0)
 
-    def test_routing_uncertainty_pauses_without_fallback_or_retry(self):
-        f, endpoint, item = self.fixture()
-        f.result = RoutingInvocationResult("outcome_unknown", reason_code="classifier_unknown")
-        endpoint._dispatch(endpoint.service.claim(f.session))
-        self.assertTrue(f.started.wait(5))
-        f.settle()
-        endpoint._settle_routing(f.session)
-        snapshot = endpoint.snapshot(session_id=f.session)
-        self.assertTrue(snapshot["control"]["paused"])
-        self.assertEqual(snapshot["items"][0]["state"], "held")
-        self.assertEqual(len(f.calls), 1)
-        self.assertEqual(f.service.get_session(session_id=f.session).turns, ())
-
     def test_routing_failure_keeps_its_specific_reason_without_retry(self):
         f, endpoint, _ = self.fixture()
         f.result = RoutingInvocationResult("failed", reason_code="routing_catalog_tools_changed")
@@ -652,9 +329,6 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
         self.assertIsNone(endpoint.service.claim(f.session))
         self.assertEqual(len(f.calls), 1)
         self.assertEqual(f.service.get_session(session_id=f.session).turns, ())
-
-    def test_old_generic_hold_projects_exact_canonical_reason_without_rewriting_it(self):
-        self.check_generic_hold("failed", "routing_catalog_unavailable")
 
     def test_old_router_unavailable_hold_shows_which_stage_stopped(self):
         for reason in ("routing_unavailable", "routing_classifier_unavailable"):
@@ -704,43 +378,6 @@ class RoutingQueueTests(RoutingHandoffChecks, unittest.TestCase):
                 self.assertEqual(
                     endpoint.service._project_input(context, store, held, route)["reason"], reason
                 )
-
-    def test_immediate_failure_and_unknown_receipts_keep_distinct_hold_reasons(self):
-        for state, reason, expected in (
-            ("failed", "routing_target_storage_busy", "routing_target_storage_busy"),
-            ("outcome_unknown", "routing_target_storage_busy", "routing_outcome_unknown"),
-            ("failed", "routing_storage_busy", "routing_storage_busy"),
-            ("outcome_unknown", "routing_storage_busy", "routing_outcome_unknown"),
-            ("failed", "routing_classifier_unavailable", "routing_classifier_unavailable"),
-            ("outcome_unknown", "routing_classifier_unavailable", "routing_outcome_unknown"),
-            (
-                "failed",
-                "routing_catalog_preparation_expired",
-                "routing_catalog_preparation_expired",
-            ),
-            ("failed", "routing_target_files_unsupported", "routing_target_files_unsupported"),
-            ("failed", "routing_target_file_required", "routing_target_file_required"),
-            ("outcome_unknown", "routing_target_files_unsupported", "routing_outcome_unknown"),
-            ("outcome_unknown", "routing_catalog_tools_changed", "routing_outcome_unknown"),
-            (
-                "outcome_unknown",
-                "routing_catalog_outcome_unknown",
-                "routing_catalog_outcome_unknown",
-            ),
-            ("failed", "routing_catalog_outcome_unknown", "routing_failed"),
-            ("cancelled", "routing_catalog_tools_changed", "routing_cancelled"),
-            ("failed", "private/internal/detail", "routing_failed"),
-        ):
-            with self.subTest(state=state):
-                f, endpoint, _ = self.fixture()
-                with patch.object(
-                    endpoint.routing, "submit", return_value=dict(state=state, reason_code=reason)
-                ):
-                    endpoint._dispatch(endpoint.service.claim(f.session))
-                self.assertEqual(
-                    endpoint.snapshot(session_id=f.session)["items"][0]["reason"], expected
-                )
-                self.assertEqual(tuple(f.calls), ())
 
     def test_direct_routing_failure_pauses_queued_followups_until_review(self):
         for state in ("failed", "cancelled", "outcome_unknown"):

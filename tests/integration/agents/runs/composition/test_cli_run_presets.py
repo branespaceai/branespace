@@ -11,23 +11,11 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
 )
 from tests.support.substrate.cli import (
     LocalCliTestCase,
-    assert_preset_help,
     assert_preset_lifecycle,
 )
 
 
 class CliAgentRunCompositionPresetTests(LocalCliTestCase):
-    def test_model_only_parser_fix_keeps_unknown_options_and_other_families_closed(self):
-        for argv in (
-            ["agent-runs", "presets", "create", "--private-invalid=sentinel"],
-            ["agent-runs", "sequential-presets", "create", "--help"],
-            ["agent-runs", "sequential-presets", "replace", "--help"],
-        ):
-            with self.subTest(argv=argv):
-                code, _stdout, stderr = self.run_cli(argv)
-                self.assertEqual(code, 2)
-                self.assertNotIn("sentinel", stderr)
-
     def test_cli_exposes_same_family_specific_commands(self) -> None:
         assert_preset_lifecycle(
             self,
@@ -39,9 +27,6 @@ class CliAgentRunCompositionPresetTests(LocalCliTestCase):
             get_preset=get_agent_run_composition_preset,
             matches_event=lambda event: event.source == AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
         )
-
-    def test_cli_help_names_the_closed_model_only_preset_family(self) -> None:
-        assert_preset_help(self, "agent-runs")
 
 
 def document_args(

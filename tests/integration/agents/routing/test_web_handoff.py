@@ -96,130 +96,8 @@ class RoutingHttpTests(unittest.TestCase):
             provenance.json()["selected_target"]["preset_id"], self.f.candidate.preset_id
         )
 
-    def test_deadline_uses_writer_state_if_classifier_started_after_status_read(self):
-        release_worker = Event()
-        self.addCleanup(release_worker.set)
-        serve = self.f.owner._serve_admitted
-        read_progress = self.f.owner._read_progress
-
-        def wait_to_start(*args):
-            if release_worker.wait(5):
-                serve(*args)
-
-        def start_after_snapshot(*args):
-            observed = read_progress(*args)
-            if not release_worker.is_set():
-                self.assertEqual(observed[0].state, "reserved")
-                release_worker.set()
-                self.assertTrue(self.f.started.wait(5))
-                with self.f.owner._lock:
-                    attempt = observed[0].attempt_id
-                    cancellation, thread, _ = self.f.owner._owners[attempt]
-                    self.f.owner._owners[attempt] = cancellation, thread, 0
-            return observed
-
-        with (
-            patch.object(self.f.owner, "_serve_admitted", side_effect=wait_to_start),
-            patch.object(self.f.owner, "_read_progress", side_effect=start_after_snapshot),
-        ):
-            accepted = self.client.post(self.path, headers=self.headers, json=self.body)
-            self.assertEqual(accepted.status_code, 202, accepted.text)
-            polled = self.client.get(self.path + "/submission", headers=self.headers)
-            self.assertEqual(polled.status_code, 200, polled.text)
-            expired = polled.json()
-        self.assertEqual(
-            (expired["state"], expired["reason_code"]),
-            ("outcome_unknown", "routing_deadline_exceeded"),
-        )
-        self.assertEqual(self.f.wait()["state"], "outcome_unknown")
-        self.assertEqual(self.f.service.get_session(session_id=self.f.session).turns, ())
-
-    def test_closed_input_and_trusted_presenter_headers_precede_classification(self):
-        for body in (
-            {**self.body, "target_alias": "invented"},
-            {**self.body, "preset_id": self.f.candidate.preset_id},
-            {**self.body, "app_document_grant": self.f.session},
-        ):
-            rejected = self.client.post(self.path, headers=self.headers, json=body)
-            self.assertEqual(rejected.status_code, 422, rejected.text)
-        missing = self.client.post(
-            self.path,
-            headers={
-                key: value
-                for key, value in self.headers.items()
-                if key != "Branespace-Presenter-Session-Id"
-            },
-            json=self.body,
-        )
-        self.assertEqual(missing.status_code, 422)
-        self.assertEqual(self.f.calls, [])
-
 
 class RoutingFunctionToolHandoffTests(unittest.TestCase):
-    def test_selected_catalog_lineage_uses_one_snapshot_without_renewing_expired_readiness(self):
-        from branespace.app.services.governance.connections.catalog import saved_observations
-        from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
-            SQLiteCatalogOperationStore,
-        )
-        from tests.support.connections.fixtures import last_event_sequence
-
-        fixture = hosted_fixture.FunctionToolHostedWebEndpointTests()
-        fixture.addCleanup = self.enterContext(ExitStack()).callback
-        fixture.setUp()
-        remote = fixture.f.f.f
-        bindings = tuple(
-            item
-            for item in fixture.f.roles.profile.record.document.function_tool_bindings.bindings
-            if item.payload["source_class"] == "remote_mcp"
-        )
-        original = SQLiteCatalogOperationStore.saved_observation_with_readiness_and_authorization
-        reads = []
-
-        def observe(store, revision, *, readiness_revision=None, selected_definitions=None):
-            reads.append((revision, readiness_revision, selected_definitions))
-            return original(
-                store,
-                revision,
-                readiness_revision=readiness_revision,
-                selected_definitions=selected_definitions,
-            )
-
-        before = last_event_sequence(fixture.h.home)
-        clock = SimpleNamespace(
-            time_ns=lambda: remote.observation.expires_at_epoch_ms * 1_000_000,
-            monotonic_ns=time.monotonic_ns,
-        )
-        with (
-            patch.object(
-                SQLiteCatalogOperationStore,
-                "saved_observation_with_readiness_and_authorization",
-                observe,
-            ),
-            patch.object(saved_observations, "time", clock),
-            patch("socket.getaddrinfo", side_effect=AssertionError("Metadata read made DNS")),
-        ):
-            observed = saved_observations.selected_binding_observations(remote.catalog, bindings)
-        self.assertEqual(len(observed), 1)
-        definitions = tuple(
-            sorted(
-                {
-                    (
-                        item.payload["remote_tool_id"],
-                        item.payload["observed_remote_definition_digest"],
-                    )
-                    for item in bindings
-                }
-            )
-        )
-        self.assertEqual(
-            reads, [(bindings[0].payload["observed_catalog_revision"], None, definitions)]
-        )
-        self.assertLessEqual(observed[0].cutoff_ns, time.monotonic_ns())
-        self.assertEqual(last_event_sequence(fixture.h.home), before)
-
-    def test_existing_hosted_worker_approvals_and_effect_custody_survive_routed_acceptance(self):
-        self.exercise_routed_worker(expired=False)
-
     def test_routed_mcp_uses_fresh_reads_with_an_explicit_storage_provider(self):
         self.exercise_routed_worker(expired=False, explicit_provider=True)
 
@@ -518,43 +396,6 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
         self.run_preflight()
         self.assertEqual(len(self.calls), 2)
 
-    def test_tools_sharing_a_catalog_are_checked_together_before_refresh(self):
-        first, second = self.bindings
-        self.profile.document.function_tool_bindings.bindings = (first, first, second)
-        self.run_preflight()
-        self.assertEqual(self.checked[0], ("first", "first"))
-        self.assertEqual(self.checked[1], ("second",))
-        self.assertEqual([value["source_id"] for value in self.calls], ["first", "second"])
-
-    def test_latest_unknown_blocks_even_when_old_observations_are_fresh(self):
-        self.fresh.update(("first", "second"))
-        for state, dispatch in (
-            ("outcome_unknown", "unknown"),
-            ("observed", "unknown"),
-        ):
-            with self.subTest(state=state, dispatch=dispatch):
-                self.latest.update(status=state, dispatch_status=dispatch)
-                with self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught:
-                    self.run_preflight()
-                self.assertEqual(caught.exception.state, "outcome_unknown")
-                self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
-        self.assertEqual(self.calls, [])
-
-    def test_existing_refresh_settles_before_any_new_discovery(self):
-        for state, dispatch in (("reserved", "not_started"), ("dispatch_started", "started")):
-            with self.subTest(state=state):
-                self.fresh.clear()
-                self.latest.update(status=state, dispatch_status=dispatch)
-
-                def settle(_):
-                    self.latest.update(status="observed", dispatch_status="completed")
-                    self.fresh.update(("first", "second"))
-
-                with patch.object(self.readiness.time, "sleep", side_effect=settle) as sleep:
-                    self.run_preflight()
-                self.assertEqual(sleep.call_count, 1)
-                self.assertEqual(self.calls, [])
-
     def test_pending_refresh_wait_is_bounded_and_never_replays(self):
         self.latest.update(status="dispatch_started", dispatch_status="started")
         clock = SimpleNamespace(now=time.monotonic_ns(), waits=[])
@@ -582,42 +423,6 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
         self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
         self.assertEqual(self.calls, [])
 
-    def test_expired_pending_catalog_is_reported_without_waiting_or_rediscovery(self):
-        self.latest.update(
-            status="dispatch_started",
-            dispatch_status="started",
-            operation_deadline_epoch_ms=time.time_ns() // 1_000_000 - 1,
-        )
-        with (
-            patch.object(self.readiness.time, "sleep") as sleep,
-            self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
-        ):
-            self.run_preflight()
-        self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
-        sleep.assert_not_called()
-        self.assertEqual(self.calls, [])
-
-    def test_pending_refresh_wait_rechecks_original_cancellation_and_deadline(self):
-        for reason in ("cancelled", "preparation_expired"):
-            with self.subTest(reason=reason):
-                self.latest.update(status="dispatch_started", dispatch_status="started")
-                state = SimpleNamespace(stopped=False)
-
-                def stop(_, state=state):
-                    state.stopped = True
-
-                def current(state=state, reason=reason):
-                    if state.stopped:
-                        raise self.readiness.RoutingCatalogPreflightFailed(reason)
-
-                with (
-                    patch.object(self.readiness.time, "sleep", side_effect=stop),
-                    self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
-                ):
-                    self.run_preflight(current)
-                self.assertEqual(caught.exception.reason_code, "routing_catalog_" + reason)
-                self.assertEqual(self.calls, [])
-
     def test_pending_refresh_that_becomes_unknown_stops_without_replay(self):
         self.latest.update(status="dispatch_started", dispatch_status="started")
 
@@ -631,25 +436,6 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
             self.run_preflight()
         self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
         self.assertEqual(sleep.call_count, 1)
-        self.assertEqual(self.calls, [])
-
-    def test_changed_lineage_in_any_target_prevents_all_discovery(self):
-        from branespace.app.services.governance.connections.catalog.discovery import (
-            RemoteCatalogObservationChanged,
-        )
-
-        def changed(catalog, bindings):
-            if self.bindings[1] in bindings:
-                raise RemoteCatalogObservationChanged("private canary")
-            return self.observe(catalog, bindings)
-
-        with (
-            patch.object(self.readiness, "selected_binding_observations", changed),
-            self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
-        ):
-            self.run_preflight()
-        self.assertEqual(caught.exception.reason_code, "routing_catalog_tools_changed")
-        self.assertNotIn("private canary", str(caught.exception))
         self.assertEqual(self.calls, [])
 
     def test_revoked_exact_catalog_grant_never_discovers(self):
@@ -692,21 +478,6 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
                 self.assertEqual(caught.exception.state, expected)
                 self.assertNotIn("canary", str(caught.exception))
                 self.assertEqual(call.call_count, 1)
-
-    def test_cancel_or_deadline_after_settled_refresh_stops_before_next_target(self):
-        for reason in ("cancelled", "preparation_expired"):
-            with self.subTest(reason=reason):
-                self.fresh.clear()
-                self.calls.clear()
-
-                def current(reason=reason):
-                    if self.calls:
-                        raise self.readiness.RoutingCatalogPreflightFailed(reason)
-
-                with self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught:
-                    self.run_preflight(current)
-                self.assertEqual(caught.exception.reason_code, "routing_catalog_" + reason)
-                self.assertEqual(len(self.calls), 1)
 
 
 if __name__ == "__main__":

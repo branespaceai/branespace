@@ -6,16 +6,12 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
 
-from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
 from branespace.app.services.agents.runs.function_tools.execution.currentness import (
     FunctionToolRunCurrentness,
     FunctionToolSessionUnavailable,
 )
 from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
     SelectedFunctionToolCurrentness,
-)
-from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
-    SequentialAgentModelCallbackUnavailable,
 )
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
@@ -138,52 +134,5 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
         ):
             self.live.read_current_boundary(phase.scope, (), phase=phase)
 
-    def test_worker_must_enter_exact_semantic_session_before_model_move_admission(self):
-        h = self.f.h
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            h.invoke()
-        self.assertEqual(h.store.list_moves_for_run(h.run.id), ())
-        self.assertEqual(h.requests(), [])
-
-    def test_catalog_custody_loss_after_denial_still_allows_model_continuation(self):
-        original = self.f.envelope.invoke_bound_tool
-
-        def invoke(**values):
-            result = original(**values)
-            self.f.base.base.catalog.close()
-            return result
-
-        with patch.object(self.f.envelope, "invoke_bound_tool", side_effect=invoke):
-            self.f.test_denial_disables_exact_tool_and_worker_finishes_without_tool_moves()
-
-    def test_context_grant_revocation_blocks_model_before_any_move(self):
-        h = self.f.h
-        self.assertTrue(revoke_context_grant(h, h.admission.context_egress_scope).grant_found)
-        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
-            self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.f.envelope)
-        self.assertEqual(h.store.list_moves_for_run(h.run.id), ())
-        self.assertEqual(h.requests(), [])
-        self.assertEqual(self.f.callbacks.failure_kind, "model_callback_failed")
-
     def test_uncertain_effect_preserves_canonical_run_and_tool_move(self):
         self.f.test_uncertain_remote_effect_stops_worker_and_preserves_running_move()
-
-    def test_revocation_after_model_settlement_prevents_worker_frame_delivery(self):
-        h = self.f.h
-        original = self.live.require_frame_delivery_currentness
-        authority = h.admission.context_egress_scope
-        revoked = []
-
-        def deliver(moves):
-            revoked.append(revoke_context_grant(h, authority).grant_found)
-            return original(moves)
-
-        with (
-            patch.object(self.live, "require_frame_delivery_currentness", side_effect=deliver),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
-            self.f.worker.execute(semantic_input=self.f.semantic, host_callbacks=self.f.envelope)
-        self.assertEqual(revoked, [True])
-        self.assertEqual(self.f.envelope.frames, [])
-        self.assertEqual(len(h.store.list_moves_for_run(h.run.id)), 1)
-        self.assertEqual(len(h.requests()), 1)

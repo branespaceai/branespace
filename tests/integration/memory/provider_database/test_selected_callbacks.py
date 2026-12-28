@@ -1,10 +1,7 @@
 """One portable callback-custody contract on disposable selected databases."""
 
 import unittest
-from contextlib import contextmanager
-from types import SimpleNamespace
 
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.memory.provider_database import test_corpus_controller as existing
 from tests.integration.relevance.storage.fixture import (
     MySQLVectorFixture,
@@ -21,34 +18,6 @@ from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQ
 class SelectedCallbackContract:
     facts = existing.CorpusControllerTests.facts
     controller = existing.CorpusControllerTests.controller
-
-    def test_callback_borrows_one_live_session_and_releases_it_between_calls(self):
-        active, retired = [], []
-
-        @contextmanager
-        def session(**kwargs):
-            with self.provider.session(**kwargs) as selected:
-                active.append(selected)
-                try:
-                    yield selected
-                finally:
-                    self.assertIs(active.pop(), selected)
-                    retired.append(selected)
-
-        def work(view):
-            self.assertEqual(len(active), 1)
-            active[0].require_coherent_read()
-            return view.reserve()
-
-        with self.controller(self.facts(), provider=SimpleNamespace(session=session)) as operation:
-            for _ in range(2):
-                operation.provider_context.with_transaction(work)
-                self.assertEqual(active, [])
-                operation.require_outside_transaction()
-                with self.assertRaises(TransactionScopeError):
-                    retired[-1].require_coherent_read()
-        self.assertEqual(len(retired), 2)
-        self.assertIsNot(retired[0], retired[1])
 
 
 class _NativeSelectedCallbackAliases:

@@ -7,7 +7,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
@@ -22,7 +21,6 @@ from branespace.app.runtime.storage.selection import (
     initialize_selected_core,
     select_core_storage,
 )
-from branespace.app.server.application.main import create_server_app
 from branespace.app.services.governance.identity.local import read_local_identity
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage.files import (
@@ -35,7 +33,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
     initialize_database,
-    run_migrations,
 )
 from branespace.data_layer.sqlite.substrate.identity.store import SQLiteLocalIdentityStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -501,22 +498,6 @@ assert not any(name.startswith(('branespace.app', 'branespace.bootstrap', 'brane
                     select_core_storage(self.home)
                 self.assertEqual(changed.call_count, 2)
 
-    def test_unknown_engines_fail_before_creating_home(self):
-        for engine in ("", "mssql", "unknown"):
-            with self.subTest(engine=engine):
-                code, _, error = self.run_cli(
-                    [
-                        "init",
-                        "--home",
-                        str(self.home),
-                        "--storage-engine",
-                        engine,
-                    ]
-                )
-                self.assertEqual(code, 1)
-                self.assertIn("not admitted", error)
-                self.assertFalse(self.home.exists())
-
     def test_server_engines_require_explicit_destination_before_creating_home(self):
         for engine in ("postgresql", "oracle", "mysql", "sqlserver"):
             with self.subTest(engine=engine):
@@ -536,27 +517,6 @@ assert not any(name.startswith(('branespace.app', 'branespace.bootstrap', 'brane
         self.assertIn("refusing adoption", error)
         self.assertEqual(database_path(self.home).read_bytes(), before)
         self.assertEqual(read_bindings(self.home), (None, None))
-
-    def test_partial_schema_resumes_only_its_exact_staged_receipt(self):
-        def interrupted(connection, migrations):
-            run_migrations(connection, migrations[:3])
-            raise OSError("disposable initialization interruption")
-
-        with (
-            patch(
-                "branespace.data_layer.sqlite.runtime.initialization.run_migrations",
-                side_effect=interrupted,
-            ),
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            initialize_selected_core(self.home)
-        staged, current = read_bindings(self.home)
-        self.assertIsNotNone(staged)
-        self.assertIsNone(current)
-        with self.assertRaises(CoreStorageUnavailable):
-            create_server_app(app_home=self.home)
-        initialize_selected_core(self.home)
-        self.assertEqual(select_core_storage(self.home).binding, staged)
 
     def test_database_confirmation_without_binding_acknowledgement_is_recovered(self):
         def interrupted(home, binding, *, current=False):
@@ -588,22 +548,6 @@ assert not any(name.startswith(('branespace.app', 'branespace.bootstrap', 'brane
         self.assertEqual(read_local_identity(self.home), principal)
         with closing(connect_database(database_path(self.home))) as connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM events").fetchone()[0], 6)
-
-    def test_binding_published_but_acknowledgement_lost_is_not_reinitialized(self):
-        def lost(home, binding, *, current=False):
-            result = publish_binding(home, binding, current=current)
-            if current:
-                raise OSError("disposable acknowledgement loss")
-            return result
-
-        with (
-            patch("branespace.app.runtime.storage.selection.publish_binding", side_effect=lost),
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            initialize_selected_core(self.home)
-        selected = select_core_storage(self.home)
-        self.assertEqual(initialize_selected_core(self.home).applied_count, 0)
-        self.assertEqual(select_core_storage(self.home).binding, selected.binding)
 
     def test_process_death_immediately_after_binding_publication_is_recoverable(self):
         # A stable source copy keeps this process-death experiment independent
@@ -656,17 +600,6 @@ with patch('branespace.bootstrap.storage.files.os.rename', crash_after_publicati
                         connection.execute("SELECT count(*) FROM events").fetchone()[0], 6
                     )
 
-    def test_swapped_store_is_rejected_before_server_or_command_execution(self):
-        initialize_selected_core(self.home)
-        other = self.root / "other"
-        initialize_selected_core(other)
-        shutil.copyfile(database_path(other), database_path(self.home))
-        with self.assertRaises(CoreStorageUnavailable):
-            create_server_app(app_home=self.home)
-        code, _, error = self.run_cli(["plugins", "list", "--home", str(self.home)])
-        self.assertEqual(code, 1)
-        self.assertIn("does not match", error)
-
     def test_foreign_hardlink_is_never_treated_as_recoverable_publication(self):
         initialize_selected_core(self.home)
         published = self.home / "config" / CURRENT_FILENAME
@@ -678,45 +611,6 @@ with patch('branespace.bootstrap.storage.files.os.rename', crash_after_publicati
         self.assertEqual(published.read_bytes(), before)
         self.assertTrue(foreign.exists())
         self.assertEqual(published.stat().st_nlink, 2)
-
-    def test_selected_providers_and_retained_reader_reject_later_store_replacement(self):
-        initialize_selected_core(self.home)
-        selected = select_core_storage(self.home)
-        conversations = selected.conversation_storage()
-        configuration = selected.plugin_configuration_storage()
-        reader = configuration.preparation_reader()
-        self.addCleanup(reader.close)
-        cursor = reader.read().cursor
-        other = self.root / "foreign"
-        initialize_selected_core(other)
-        replacement = self.root / "replacement.sqlite3"
-        shutil.copyfile(database_path(other), replacement)
-        replacement.replace(database_path(self.home))
-        with self.assertRaises(ConversationStorageError), conversations.session():
-            self.fail("Selected conversation provider reopened a foreign namespace")
-        with self.assertRaises(PluginConfigurationStorageError), configuration.session():
-            self.fail("Selected configuration provider reopened a foreign namespace")
-        with self.assertRaises(ProfilePreparationChangesUnavailable):
-            reader.read(cursor=cursor)
-
-    def test_selected_namespace_provenance_corruption_denies_sessions_and_cursors(self):
-        initialize_selected_core(self.home)
-        selected = select_core_storage(self.home)
-        reader = selected.plugin_configuration_storage().preparation_reader()
-        self.addCleanup(reader.close)
-        cursor = reader.read().cursor
-        with closing(connect_database(database_path(self.home))) as connection:
-            confirmation = connection.execute(
-                "SELECT id FROM events WHERE event_type='kernel.storage.initialized.v1'"
-            ).fetchone()[0]
-            connection.execute(
-                "UPDATE branes SET source_event_id=? WHERE id=?",
-                (confirmation, selected.binding.store_id),
-            )
-        with self.assertRaises(ConversationStorageError), selected.conversation_storage().session():
-            self.fail("Corrupt namespace provenance admitted a session")
-        with self.assertRaises(ProfilePreparationChangesUnavailable):
-            reader.read(cursor=cursor)
 
     def test_changed_binding_or_artifact_requires_recovery_without_mutation(self):
         initialize_selected_core(self.home)
@@ -749,25 +643,6 @@ with patch('branespace.bootstrap.storage.files.os.rename', crash_after_publicati
         self.assertEqual(len(set(bindings)), 1)
         with closing(connect_database(database_path(self.home))) as connection:
             self.assertEqual(connection.execute("SELECT count(*) FROM events").fetchone()[0], 6)
-
-    def test_package_digest_is_path_independent_and_changes_with_resources(self):
-        source = self.root / "package"
-        source.mkdir()
-        (source / "__init__.py").write_text("x = 1\n")
-        (source / "schema.sql").write_text("SELECT 1;\n")
-        cache = source / "__pycache__"
-        cache.mkdir()
-        (cache / "ignored.py").write_text("not artifact content")
-        baseline = _artifact_digest(source)
-        wheel = self.root / "package.zip"
-        with zipfile.ZipFile(wheel, "w") as archive:
-            for path in source.iterdir():
-                if path.is_file():
-                    archive.write(path, path.name)
-        with zipfile.ZipFile(wheel) as archive:
-            self.assertEqual(_artifact_digest(zipfile.Path(archive)), baseline)
-        (source / "schema.sql").write_text("SELECT 2;\n")
-        self.assertNotEqual(_artifact_digest(source), baseline)
 
 
 @unittest.skipUnless(

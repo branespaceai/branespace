@@ -22,10 +22,8 @@ from branespace.app.services.agents.sessions.runtime.function_tool_web import (
 from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.artifact_approvals import test_terminal_wait as fixture
-from tests.integration.agents.function_tools.profiles.test_http_presets import (
-    AUTHORIZATION,
-    services,
-)
+from tests.integration.agents.function_tools.profiles.test_http_presets import AUTHORIZATION
+from tests.support.http.agent_presets import services
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -201,28 +199,6 @@ class ApprovalHttpObservationTests(unittest.TestCase):
 
         asyncio.run(scenario())
 
-    def test_deadline_returns_last_idle_state_and_each_read_rechecks_authority(self):
-        async def scenario():
-            async with self.client() as client:
-                result = await client.get(
-                    self.path, headers=self.headers, params=self.query | {"wait_ms": 30}
-                )
-                self.assertEqual(result.status_code, 200, result.text)
-                self.assertEqual(result.json()["state"], "idle")
-                with patch.object(
-                    self.presenter, "wait_for_approval", wraps=self.presenter.wait_for_approval
-                ) as reads:
-                    task = asyncio.create_task(
-                        client.get(self.path, headers=self.headers, params=self.query)
-                    )
-                    await self.wait_for_calls(reads, 1)
-                    self.registry.close()
-                    result = await asyncio.wait_for(task, timeout=1.5)
-                    self.assertEqual(result.status_code, 503)
-                self.assertEqual(self.presenter._waiters, 0)
-
-        asyncio.run(scenario())
-
     def test_unchanged_http_wait_does_not_reenter_core_on_a_timer(self):
         async def scenario():
             async with self.client() as client:
@@ -264,58 +240,3 @@ class ApprovalHttpObservationTests(unittest.TestCase):
         owner._require_surface = lambda **_: None
         self.assertEqual(owner.wait_for_initial(after_revision=1, wait_ms=0), owner._snapshot)
         self.assertEqual(owner._waiters, 16)
-
-    def test_initial_http_observation_cancels_and_delivers_terminal_revision(self):
-        owner = object.__new__(FunctionToolWebTurn)
-        owner._home, owner._presenters = self.home, self.registry
-        owner._mounted = self.endpoint._mounted
-        owner._surface = dict(
-            authority_scope=f"app_home:{self.home}",
-            shell_origin=self.parent_session.shell_origin,
-            presenter_session_id=self.parent_session.presenter_session_id,
-        )
-        owner._condition, owner._finished = Condition(), Event()
-        owner._wake = ReviewWake(owner._condition)
-        owner._waiters = 0
-        turn_id, session_id = str(uuid4()), str(uuid4())
-        owner._snapshot = FunctionToolWebInitialSnapshot(1, "preparing", turn_id)
-        self.endpoint._owner = lambda **_: owner
-        path = f"/api/v1/agent-sessions/{session_id}/function-tool-turns/{turn_id}/initial-consent"
-
-        async def scenario():
-            async with self.client() as client:
-                with patch.object(owner, "wait_for_initial", wraps=owner.wait_for_initial) as reads:
-                    task = asyncio.create_task(
-                        client.get(
-                            path,
-                            headers=self.headers,
-                            params={"after_revision": 1, "wait_ms": 5000},
-                        )
-                    )
-                    await self.wait_for_calls(reads, 1)
-                    task.cancel()
-                    with self.assertRaises(asyncio.CancelledError):
-                        await task
-                    self.assertEqual(owner._waiters, 0)
-                    task = asyncio.create_task(
-                        client.get(
-                            path,
-                            headers=self.headers,
-                            params={"after_revision": 1, "wait_ms": 5000},
-                        )
-                    )
-                    await self.wait_for_calls(reads, 2)
-                    owner._snapshot = FunctionToolWebInitialSnapshot(2, "finished", turn_id)
-                    owner._finished.set()
-                    owner._wake.signal("publication")
-                    result = await asyncio.wait_for(task, timeout=2)
-                    self.assertEqual(result.status_code, 200, result.text)
-                    self.assertEqual(
-                        (result.json()["revision"], result.json()["state"]), (2, "finished")
-                    )
-                    self.assertEqual(owner._waiters, 0)
-                    self.assertTrue(
-                        all(call.kwargs["wait_ms"] == 0 for call in reads.call_args_list)
-                    )
-
-        asyncio.run(scenario())

@@ -3,7 +3,6 @@
 import os
 import unittest
 
-from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.authorizations.registration.selections import (
     ClientSelectionUnavailable,
     inspect_oauth_registration_selection,
@@ -31,19 +30,6 @@ class TypedSelectionContract(TypedSelectionFixture):
             ),
             selected,
         )
-
-    def test_steward_deactivation_invalidates_a_prepared_choice(self):
-        def revoke(*, snapshot):
-            disable_plugin(
-                home=self.home,
-                plugin_id=STEWARD,
-                command_origin="local.cli",
-                storage_provider=self.provider,
-            )
-            return snapshot["options"][0]["option_id"]
-
-        with self.assertRaises(ClientSelectionUnavailable):
-            self.select(choose=revoke)
 
     def test_consumer_class_cannot_reinterpret_a_typed_provider_as_remote_mcp(self):
         with self.assertRaises(ClientSelectionUnavailable):

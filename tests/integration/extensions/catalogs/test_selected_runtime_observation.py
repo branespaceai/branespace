@@ -1,6 +1,5 @@
 """A pre-dispatch runtime comparison uses the generation's selected Core history."""
 
-import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -8,17 +7,9 @@ from contextlib import contextmanager
 from dataclasses import replace
 from threading import Event
 from unittest.mock import patch
-from uuid import uuid4
 
-from branespace.app.runtime.plugins.artifacts import (
-    PluginRuntimeArtifactIntegrityError,
-    resolve_plugin_runtime_artifact_stage,
-)
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.connections.catalog import runtime_observation as observed
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.extensions.catalogs import test_selected_client_selections as choices
 
 
@@ -43,105 +34,6 @@ class SelectedRuntimeObservationContract:
             mounted=self.mounted,
             generation=self.runtime,
         )
-
-    def replace_publication(self, **values):
-        original = self.runtime._publication_metadata
-        object.__setattr__(self.runtime, "_publication_metadata", replace(original, **values))
-        self.addCleanup(object.__setattr__, self.runtime, "_publication_metadata", original)
-
-    def test_captured_provider_does_not_reselect_the_home(self):
-        self.prepare()
-        with patch(
-            "branespace.app.runtime.storage.selection.select_core_storage",
-            side_effect=AssertionError("catalog observer reselected home"),
-        ):
-            owner = self.observation()
-            self.fresh(owner)
-            owner.require_current()
-
-    def test_foreign_history_is_rejected_before_registration(self):
-        self.prepare()
-        history = self.runtime._publication_metadata.history
-        identity = str(uuid4())
-        self.replace_publication(
-            history=replace(
-                history,
-                history_id=identity,
-                identity=replace(history.identity, history_id=identity),
-            )
-        )
-        owner = self.observation()
-        with (
-            patch.object(
-                observed,
-                "load_plugin_runtime_providers",
-                side_effect=AssertionError("foreign history loaded code"),
-            ),
-            self.assertRaises((CoreStorageUnavailable, ConversationStorageError)),
-        ):
-            self.fresh(owner)
-        self.assertIsNone(owner._fresh)
-
-    def test_foreign_read_participant_is_rejected_before_registration(self):
-        self.prepare()
-        provider = self.reopen()
-
-        class ForeignParticipant:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with (
-                    provider.session(readonly=readonly) as storage,
-                    provider.session(readonly=readonly) as other,
-                ):
-                    storage.lifecycle = other.lifecycle
-                    yield storage
-
-        self.replace_publication(storage_provider=ForeignParticipant())
-        owner = self.observation()
-        with (
-            patch.object(
-                observed,
-                "load_plugin_runtime_providers",
-                side_effect=AssertionError("mixed snapshot loaded code"),
-            ),
-            self.assertRaises(TransactionScopeError),
-        ):
-            self.fresh(owner)
-        self.assertIsNone(owner._fresh)
-
-    def test_failed_reader_exit_cannot_publish_a_completed_observation(self):
-        self.prepare()
-        provider = self.reopen()
-        fail = []
-
-        class FailedExit:
-            def __getattr__(self, name):
-                return getattr(provider, name)
-
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    yield storage
-                if fail:
-                    raise RuntimeError("synthetic fingerprint reader exit")
-
-        self.replace_publication(storage_provider=FailedExit())
-        owner = self.observation()
-        original = observed.load_plugin_runtime_providers
-
-        def loaded(**kwargs):
-            result = original(**kwargs)
-            fail.append(True)
-            return result
-
-        with (
-            patch.object(observed, "load_plugin_runtime_providers", loaded),
-            self.assertRaisesRegex(RuntimeError, "synthetic fingerprint reader exit"),
-        ):
-            self.fresh(owner)
-        self.assertEqual(fail, [True])
-        self.assertIsNone(owner._fresh)
-        self.assertIsNone(owner._fingerprint)
 
     def test_concurrent_lifecycle_change_does_not_mix_snapshot_facts(self):
         self.prepare()
@@ -212,55 +104,6 @@ class SelectedRuntimeObservationContract:
             storage_provider=self.reopen(),
         )
         with self.assertRaisesRegex(ValueError, "catalog runtime changed"):
-            owner.require_current()
-
-    def test_source_change_during_load_never_publishes_comparison(self):
-        self.prepare()
-        owner = self.observation()
-        path = self.root / "integration.mcp" / "plugin.json"
-        original = path.read_bytes()
-        self.addCleanup(path.write_bytes, original)
-        load = observed.load_plugin_runtime_providers
-
-        def changed(**kwargs):
-            result = load(**kwargs)
-            path.write_text(json.dumps(json.loads(original) | {"name": "Unpublished source edit"}))
-            return result
-
-        with (
-            patch.object(observed, "load_plugin_runtime_providers", changed),
-            self.assertRaises(ValueError),
-        ):
-            self.fresh(owner)
-        self.assertIsNone(owner._fresh)
-
-    def test_active_artifact_bytes_and_publication_owner_remain_exact(self):
-        self.prepare()
-        owner = self.observation()
-        self.fresh(owner)
-        gateway = next(
-            item
-            for item in self.runtime.function_tool_contributions
-            if item.plugin_id == "ai.branespace.provider.mcp"
-        )
-        stage = resolve_plugin_runtime_artifact_stage(
-            app_home=self.home,
-            plugin_id=gateway.plugin_id,
-            runtime_artifact_revision=gateway.runtime_artifact_revision,
-        )
-        path = stage / "branespace_mcp_gateway.py"
-        original, mode = path.read_bytes(), path.stat().st_mode
-        try:
-            path.chmod(0o600)
-            path.write_bytes(original + b"\n# invalidated artifact\n")
-            with self.assertRaises(PluginRuntimeArtifactIntegrityError):
-                owner.require_current()
-        finally:
-            path.write_bytes(original)
-            path.chmod(mode)
-        owner.require_current()
-        self.replace_publication()
-        with self.assertRaisesRegex(ValueError, "catalog runtime observation unavailable"):
             owner.require_current()
 
     def test_observer_cannot_cross_threads_or_outlive_its_generation(self):

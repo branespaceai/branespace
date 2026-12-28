@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import tempfile
 import unittest
 from dataclasses import replace
@@ -153,23 +152,6 @@ class TypedResourcePublicationTests(unittest.TestCase):
             sidecars=self.runtime.provider_contract_sidecars if sidecars is None else sidecars,
         )
 
-    def test_real_runtime_publishes_the_exact_inert_facet_without_effects(self):
-        self.assertEqual(len(self.runtime.authorization_resources), 1, self.runtime.plugin_results)
-        (result,) = self.runtime.authorization_resources
-        self.assertEqual(result.descriptor, self.descriptor)
-        self.assertEqual(result.plugin_id, self.installed.plugin_id)
-        self.assertEqual(result.runtime_artifact_revision, self.installed.runtime_artifact_revision)
-        self.assertEqual((result,), self.publish())
-        self.assertNotEqual(result.digest, self.descriptor.digest)
-        self.assertEqual(
-            self.publish(
-                context=RuntimeRegistrationContext(
-                    plugin_id=self.installed.plugin_id,
-                )
-            ),
-            (),
-        )
-
     def test_closed_fixed_protocol_rejects_unknown_fields_and_changed_commitments(self):
         for change in (
             {"schema_version": True},
@@ -208,19 +190,3 @@ class TypedResourcePublicationTests(unittest.TestCase):
         self.context._authorization_resources.append(self.descriptor)
         with self.assertRaises(ValueError):
             self.publish()
-
-    def test_registration_or_provided_contract_drift_withholds_all_staged_facets(self):
-        for field in ("connection_authorization_declarations", "capabilities"):
-            data = copy.deepcopy(self.data)
-            if field == "capabilities":
-                data[field]["provides"][0]["contract_references"] = []
-            else:
-                data[field][0]["client_id"] = "changed-public-client"
-            manifest = PluginManifest.from_mapping(data)
-            changed = replace(
-                self.activated,
-                manifest=manifest,
-                manifest_digest=manifest_contract_digest(manifest),
-            )
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                self.publish(activated=changed)

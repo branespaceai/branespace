@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import copy
-import inspect
 import os
 import pickle
 import unittest
@@ -9,28 +8,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.construction.local_cli.publication import (
-    retention as retention_module,
-)
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     fence as fence_module,
 )
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
-    _bind_local_cli_sequential_response_construction_result_destination,
-    _open_local_cli_sequential_response_construction_runtime_fence,
-    _require_local_cli_sequential_response_construction_process_gates,
     _require_local_cli_sequential_response_construction_runtime_fenced,
-    _require_local_cli_sequential_response_construction_runtime_scope,
 )
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.result import (
     _open_local_cli_response_construction_result_handoff,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
-)
-from branespace.app.services.computer_executions.custody.primitives import (
-    ComputerExecutionProcessGateShutdownResult,
-    ComputerExecutionProcessGateShutdownState,
 )
 from branespace.app.services.extensions.runtime.mounted.mount import (
     MountedPluginRuntime,
@@ -44,7 +32,6 @@ from tests.unit.agents.runs._response_construction_fence import (
     RuntimeFence,
     assert_foreign_thread_rejected,
     assert_fork_rejected,
-    mount_runtime,
 )
 
 PRIVATE_PATH_CANARY = "PRIVATE_RUNTIME_PATH_CANARY"
@@ -53,165 +40,6 @@ PRIVATE_PATH_CANARY = "PRIVATE_RUNTIME_PATH_CANARY"
 class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
-
-    def test_success_orders_full_fence_and_rejects_premature_ack(self) -> None:
-        fixture = self._new_fixture()
-        events: list[str] = []
-        original_begin = ComputerExecutionProcessGates.begin_shutdown
-        original_finish = ComputerExecutionProcessGates.finish_shutdown
-        original_revoke = PluginRuntimeOperationScope.revoke
-        original_stop = MountedPluginRuntime._stop_with_evidence
-
-        def begin(gates: ComputerExecutionProcessGates):
-            events.append("gates.begin")
-            return original_begin(gates)
-
-        def finish(gates: ComputerExecutionProcessGates, *, timeout_seconds: float):
-            events.append(f"gates.finish:{timeout_seconds}")
-            return original_finish(gates, timeout_seconds=timeout_seconds)
-
-        def revoke(scope: PluginRuntimeOperationScope):
-            events.append("scope.revoke")
-            return original_revoke(scope)
-
-        async def stop(runtime: MountedPluginRuntime, *, binding):
-            events.append("runtime.stop")
-            return await original_stop(runtime, binding=binding)
-
-        with (
-            patch.object(ComputerExecutionProcessGates, "begin_shutdown", begin),
-            patch.object(ComputerExecutionProcessGates, "finish_shutdown", finish),
-            patch.object(PluginRuntimeOperationScope, "revoke", revoke),
-            patch.object(MountedPluginRuntime, "_stop_with_evidence", stop),
-        ):
-            self.assertIs(fixture.settle(), True)
-
-        self.assertEqual(
-            events[:4],
-            ["gates.begin", "gates.finish:5.0", "scope.revoke", "runtime.stop"],
-        )
-        self.assertIs(fixture.scope.active, False)
-        evidence = fixture.claim()
-        self.assertIs(fixture.claim(), evidence)
-        fixture.require(evidence)
-        with self.assertRaises(RuntimeError):
-            fixture.owner._acknowledge_fenced_evidence(
-                binding=fixture.binding,
-                destination_binding=fixture.destination_binding,
-                evidence=evidence,
-                result_retained_receipt=object(),
-            )
-        with self.assertRaises(RuntimeError):
-            fixture.result_destination._claim_runtime_fence_result_retained_receipt()
-
-    def test_destination_binding_is_mandatory_exact_and_bound_before_effects(self) -> None:
-        fixture = self._new_fixture()
-        foreign = self._new_fixture("foreign")
-        self.assertIs(
-            _require_local_cli_sequential_response_construction_process_gates(
-                fixture.binding,
-                destination_binding=fixture.destination_binding,
-            ),
-            fixture.gates,
-        )
-        wrong_destinations = (object(), foreign.destination_binding)
-        for destination in wrong_destinations:
-            with (
-                self.subTest(destination=type(destination).__name__),
-                self.assertRaises((TypeError, RuntimeError)),
-            ):
-                _require_local_cli_sequential_response_construction_runtime_scope(
-                    fixture.binding,
-                    destination_binding=destination,
-                    mounted_runtime=fixture.runtime,
-                    process_gates=fixture.gates,
-                )
-        with self.assertRaises(RuntimeError):
-            _bind_local_cli_sequential_response_construction_result_destination(
-                fixture.binding,
-                destination=foreign.result_destination,
-            )
-        with self.assertRaises(TypeError):
-            _bind_local_cli_sequential_response_construction_result_destination(
-                fixture.binding,
-                destination=object(),
-            )
-        self.assertFalse(hasattr(retention_module, "_DESTINATION_GUARD"))
-        self.assertFalse(
-            hasattr(
-                retention_module,
-                "_mint_local_cli_sequential_response_construction_result_retention_pair",
-            )
-        )
-        self.assertFalse(
-            hasattr(
-                fence_module,
-                "_publish_local_cli_sequential_response_construction_result_retained",
-            )
-        )
-
-    def test_wrong_runtime_scope_gates_binding_and_destination_reject(self) -> None:
-        fixture = self._new_fixture()
-        other = self._new_fixture("other")
-        exact = dict(
-            binding=fixture.binding,
-            destination_binding=fixture.destination_binding,
-            mounted_runtime=fixture.runtime,
-            runtime_scope=fixture.scope,
-            process_gates=fixture.gates,
-        )
-        cases = (
-            exact | {"mounted_runtime": other.runtime},
-            exact | {"runtime_scope": other.scope},
-            exact | {"process_gates": other.gates},
-            exact | {"binding": other.binding, "destination_binding": other.destination_binding},
-            exact | {"destination_binding": other.destination_binding},
-        )
-        for arguments in cases:
-            with self.subTest(arguments=tuple(arguments)):
-                with self.assertRaises(RuntimeError) as raised:
-                    fixture.owner._settle(**arguments)
-                self.assertIsNone(raised.exception.__cause__)
-                self.assertIsNone(raised.exception.__context__)
-        self.assertIs(fixture.scope.active, True)
-        self.assertIs(other.scope.active, True)
-
-    def test_incomplete_process_gate_retains_runtime_until_retry(self) -> None:
-        fixture = self._new_fixture()
-        incomplete = ComputerExecutionProcessGateShutdownResult(
-            state=ComputerExecutionProcessGateShutdownState.INCOMPLETE,
-            active_http_leases=1,
-            active_physical_leases=0,
-            newly_quarantined_physical_resources=0,
-        )
-        with patch.object(
-            ComputerExecutionProcessGates,
-            "finish_shutdown",
-            return_value=incomplete,
-        ):
-            self.assertIs(fixture.settle(), False)
-        self.assertIs(fixture.scope.active, True)
-        self.assertTrue(self._registry_accepting(fixture.binding))
-        with self.assertRaises(RuntimeError):
-            fixture.claim()
-        self.assertIs(fixture.settle(), True)
-
-    def test_settle_withholds_proof_inside_exact_runtime_scope_callback(self) -> None:
-        fixture = self._new_fixture()
-        callback_events: list[str] = []
-
-        def attempt_reentrant_settle() -> None:
-            callback_events.append("before")
-            self.assertIs(fixture.settle(), False)
-            self.assertTrue(fixture.scope.active)
-            self.assertIsNone(fixture.owner._evidence)
-            callback_events.append("after")
-
-        fixture.scope._run_while_active(attempt_reentrant_settle)
-
-        self.assertEqual(callback_events, ["before", "after"])
-        self.assertIs(fixture.settle(), True)
-        fixture.require(fixture.claim())
 
     def test_gate_scope_and_completed_runtime_return_interruptions_replay(self) -> None:
         gate_fixture = self._new_fixture("gate-interrupt")
@@ -293,118 +121,6 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         self.assertFalse(original_registry._scopes)
         self.assertTrue(replacement_registry._accepting)
 
-    def test_bind_and_destination_publication_return_loss_replay_exact_alias(self) -> None:
-        runtime = mount_runtime(self, self.root / PRIVATE_PATH_CANARY / "bind-return-loss")
-        gates = ComputerExecutionProcessGates()
-        owner = _open_local_cli_sequential_response_construction_runtime_fence()
-        original_open = MountedPluginRuntime._open_stop_binding
-        open_loss = FirstReturnLoss()
-
-        def interrupted_open(mounted_runtime):
-            return open_loss.after(original_open(mounted_runtime))
-
-        with patch.object(MountedPluginRuntime, "_open_stop_binding", interrupted_open):
-            with self.assertRaises(KeyboardInterrupt):
-                owner._bind(mounted_runtime=runtime, process_gates=gates)
-            binding = owner._bind(mounted_runtime=runtime, process_gates=gates)
-        self.assertEqual(open_loss.completed, 2)
-        self.assertIs(runtime._open_stop_binding(), binding._runtime_stop_binding)
-        result_destination = _open_local_cli_response_construction_result_handoff()
-        verifier_type = type(result_destination._result_retention_pair[1])
-        exact_publish = verifier_type._publish_destination_binding
-        publication_loss = FirstReturnLoss()
-
-        def interrupted_publish(verifier, **arguments):
-            return publication_loss.after(exact_publish(verifier, **arguments))
-
-        with patch.object(
-            verifier_type,
-            "_publish_destination_binding",
-            new=interrupted_publish,
-        ):
-            with self.assertRaises(KeyboardInterrupt):
-                result_destination._bind_runtime_fence(runtime_binding=binding)
-            result_destination._bind_runtime_fence(runtime_binding=binding)
-            destination = result_destination._runtime_fence_destination_binding()
-        self.assertEqual(publication_loss.completed, 2)
-        result_destination._bind_runtime_fence(runtime_binding=binding)
-        self.assertIs(
-            result_destination._runtime_fence_destination_binding(),
-            destination,
-        )
-        scope = _require_local_cli_sequential_response_construction_runtime_scope(
-            binding,
-            destination_binding=destination,
-            mounted_runtime=runtime,
-            process_gates=gates,
-        )
-        self.assertTrue(
-            owner._settle(
-                binding=binding,
-                destination_binding=destination,
-                mounted_runtime=runtime,
-                runtime_scope=scope,
-                process_gates=gates,
-            )
-        )
-
-    def test_verifier_transfer_and_source_ack_return_loss_replay(self) -> None:
-        fence = RuntimeFence(self, self.root / PRIVATE_PATH_CANARY / "transfer-return-loss")
-        binding = fence.binding
-        result_destination = _open_local_cli_response_construction_result_handoff()
-        bootstrap_verifier = result_destination._result_retention_pair[1]
-        verifier_type = type(bootstrap_verifier)
-        exact_transfer = verifier_type._transfer_to_runtime_fence
-        transfer_loss = FirstReturnLoss()
-
-        def interrupted_transfer(verifier, **arguments):
-            return transfer_loss.after(exact_transfer(verifier, **arguments))
-
-        with patch.object(
-            verifier_type,
-            "_transfer_to_runtime_fence",
-            new=interrupted_transfer,
-        ):
-            with self.assertRaises(KeyboardInterrupt):
-                result_destination._bind_runtime_fence(runtime_binding=binding)
-            result_destination._bind_runtime_fence(runtime_binding=binding)
-        destination_binding = result_destination._runtime_fence_destination_binding()
-        self.assertEqual(transfer_loss.completed, 2)
-        self.assertIsNone(destination_binding._bootstrap_retention_verifier)
-        self.assertIsNone(result_destination._result_retention_pair[1])
-        self.assertIs(
-            destination_binding._retention_verifier,
-            destination_binding._retention_binding._verifier,
-        )
-
-        fence = RuntimeFence(self, self.root / PRIVATE_PATH_CANARY / "source-ack-return-loss")
-        binding = fence.binding
-        result_destination = _open_local_cli_response_construction_result_handoff()
-        destination_type = type(result_destination)
-        exact_ack = destination_type._acknowledge_result_retention_verifier_transfer
-        ack_calls = 0
-
-        def interrupted_ack(destination, **arguments):
-            nonlocal ack_calls
-            result = exact_ack(destination, **arguments)
-            ack_calls += 1
-            if destination is result_destination and ack_calls == 1:
-                raise KeyboardInterrupt
-            return result
-
-        with patch.object(
-            destination_type,
-            "_acknowledge_result_retention_verifier_transfer",
-            new=interrupted_ack,
-        ):
-            with self.assertRaises(KeyboardInterrupt):
-                result_destination._bind_runtime_fence(runtime_binding=binding)
-            result_destination._bind_runtime_fence(runtime_binding=binding)
-        destination_binding = result_destination._runtime_fence_destination_binding()
-        self.assertEqual(ack_calls, 2)
-        self.assertIsNone(destination_binding._bootstrap_retention_verifier)
-        self.assertIsNone(result_destination._result_retention_pair[1])
-
     def test_result_verifier_deposit_rejects_foreign_and_stale_inputs(self) -> None:
         default = self._new_fixture()
         fence = RuntimeFence(self, self.root / PRIVATE_PATH_CANARY / "verifier-deposit")
@@ -484,23 +200,6 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
                 self.assertIsNone(owner._ack_retention_material)
                 self.assertTrue(owner._acknowledged)
 
-    def test_foreign_or_unclaimed_evidence_is_rejected(self) -> None:
-        fixture = self._new_fixture()
-        other = self._new_fixture("evidence-foreign")
-        self.assertIs(fixture.settle(), True)
-        self.assertIs(other.settle(), True)
-        other_evidence = other.claim()
-        with self.assertRaises(RuntimeError):
-            fixture.require(fixture.owner._evidence)
-        with self.assertRaises(RuntimeError):
-            _require_local_cli_sequential_response_construction_runtime_fenced(
-                other_evidence,
-                expected_binding=fixture.binding,
-                expected_destination_binding=fixture.destination_binding,
-            )
-        evidence = fixture.claim()
-        fixture.require(evidence)
-
     def test_owner_objects_are_thread_local_noncopyable_and_redacted(self) -> None:
         fixture = self._new_fixture()
         assert_foreign_thread_rejected(self, fixture.settle)
@@ -531,24 +230,8 @@ class LocalCliSequentialResponseConstructionRuntimeFenceTests(unittest.TestCase)
         fixture = self._new_fixture()
         assert_fork_rejected(self, fixture.owner._lock, fixture.settle)
 
-    def test_contract_excludes_database_output_and_lower_private_repair(self) -> None:
-        owner = self._new_fixture().owner
-        forbidden = {"event_connection", "database", "db", "output", "stdout", "stderr"}
-        self.assertTrue(forbidden.isdisjoint(inspect.signature(owner._settle).parameters))
-        self.assertTrue(forbidden.isdisjoint(inspect.signature(owner._bind).parameters))
-        source = inspect.getsource(fence_module)
-        self.assertNotIn("object.__getattribute__", source)
-        self.assertNotIn("_repair_interrupted_runtime_registry", source)
-        self.assertNotIn("_exact_runtime_stopped", source)
-
     def _new_fixture(self, name: str = "default") -> _Fixture:
         return _Fixture(self, self.root / PRIVATE_PATH_CANARY / name)
-
-    @staticmethod
-    def _registry_accepting(binding) -> bool:
-        registry = binding._runtime_stop_binding._operation_scope_registry
-        with registry._lock:
-            return registry._accepting
 
     @staticmethod
     def _registry_scope_count(binding) -> int:

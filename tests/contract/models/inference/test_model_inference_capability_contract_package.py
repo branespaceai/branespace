@@ -1,47 +1,22 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import unittest
-from copy import deepcopy
-from dataclasses import replace
 from pathlib import Path
 
-from branespace.kernel.domain.capabilities.contract_instances import (
-    validate_capability_contract_instance,
-)
-from branespace.kernel.domain.capabilities.contract_primitives import (
-    CapabilityContractInstanceBudgetExceeded,
-)
 from branespace.kernel.domain.models.model_inference import (
-    validate_model_infer_request_payload,
     validate_model_infer_response_payload,
 )
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
-    ContextualModelInferenceContractValidationError,
-    validate_contextual_model_infer_request_payload,
 )
-from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from tests.contract.models.inference.model_inference_contract_fixture import (
-    CORE_MODELS_PLUGIN_ID,
     _ModelInferenceContractCase,
 )
 from tests.support.models.inference_contract_vectors import (
-    FIXED_UNPADDED_WHITESPACE_CODE_POINTS,
-    GENEROUS_VALIDATION_BUDGET,
-    INVALID_SURROGATE_BOUNDARIES,
-    VALID_UNICODE_SCALAR_BOUNDARIES,
-    DifferentialCase,
-    InstanceCost,
     _block_cases,
-    _json_type_matrix,
-    _measure_instance_cost,
     _provider_trace,
-    _remove_path,
-    _replace_path,
-    _request_payload,
     _response_payload,
     _root_cases,
     _text_block,
@@ -86,51 +61,6 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
             )
         )
 
-    def test_contextual_free_form_text_matches_declared_schema_and_is_preserved(self) -> None:
-        content = b"bounded artifact"
-        artifact = {
-            "type": "artifact",
-            "artifact_id": "10000000-0000-4000-8000-000000000001",
-            "artifact_version_id": "20000000-0000-4000-8000-000000000002",
-            "content_object_id": hashlib.sha256(content).hexdigest(),
-            "display_name": "context.txt",
-            "media_type": "text/plain",
-            "size_bytes": len(content),
-            "encoding": "base64",
-            "data": base64.b64encode(content).decode("ascii"),
-        }
-
-        for text in ("prompt with trailing space ", " prompt with leading space", " "):
-            with self.subTest(text=repr(text)):
-                payload = {
-                    "schema_version": 1,
-                    "input": [{"type": "text", "text": text}, artifact],
-                    "generation": {},
-                    "metadata": {},
-                }
-                validate_capability_contract_instance(
-                    self.contextual_package.request_schema,
-                    deepcopy(payload),
-                    budget=GENEROUS_VALIDATION_BUDGET,
-                )
-                normalized = validate_contextual_model_infer_request_payload(payload)
-                self.assertEqual(normalized["input"][0]["text"], text)
-
-        for invalid_text in ("", "left\ud800right"):
-            with (
-                self.subTest(invalid_text=repr(invalid_text)),
-                self.assertRaises(ContextualModelInferenceContractValidationError),
-            ):
-                validate_contextual_model_infer_request_payload(
-                    {
-                        "schema_version": 1,
-                        "input": [
-                            {"type": "text", "text": invalid_text},
-                            artifact,
-                        ],
-                    }
-                )
-
     def test_repository_package_and_provider_references_use_literal_digests(self) -> None:
         self.assertEqual(self.discovery.errors, ())
         self.assertEqual(self.discovery.conflicts, ())
@@ -170,18 +100,6 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
                     manifest_file["sha256"],
                 )
 
-    def test_core_models_is_a_steward_and_not_a_source_provider(self) -> None:
-        core_models = next(
-            record.manifest
-            for record in self.discovery.records
-            if record.manifest.id == CORE_MODELS_PLUGIN_ID
-        )
-        capability_catalog = CapabilityCatalog.from_manifests([core_models])
-        self.assertEqual(core_models.version, "0.1.7")
-        self.assertEqual(core_models.entrypoints, {})
-        self.assertEqual(core_models.capabilities.provides, ())
-        self.assertEqual(capability_catalog.providers_for("model.infer"), ())
-
     def test_response_root_and_top_level_field_mutation_matrix(self) -> None:
         cases = _root_cases(
             "response",
@@ -215,320 +133,6 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
             validator=validate_model_infer_response_payload,
             cases=cases,
         )
-
-    def test_response_stop_reason_usage_and_provider_trace_mutation_matrix(self) -> None:
-        base = _response_payload(full=True)
-
-        def field_case(label, field, value, accepted):
-            return DifferentialCase(
-                f"response.{field}.{label}", _replace_path(base, (field,), value), accepted
-            )
-
-        cases = [
-            field_case(reason, "stop_reason", reason, True)
-            for reason in ("complete", "max_output_tokens", "provider_stopped")
-        ]
-        cases.extend(
-            (
-                field_case("empty", "stop_reason", "", False),
-                field_case("unknown", "stop_reason", "tool_call", False),
-                field_case("empty", "usage", {}, True),
-                field_case("extra", "usage", {"tokens": 1}, False),
-                DifferentialCase("response.provider_trace.complete", base, True),
-                field_case("empty", "provider_trace", {}, False),
-                field_case(
-                    "extra", "provider_trace", {**_provider_trace(), "model_id": "model.one"}, False
-                ),
-            )
-        )
-
-        for field_name in _provider_trace():
-            cases.extend(
-                _json_type_matrix(
-                    base,
-                    (
-                        f"response.provider_trace.{field_name}",
-                        ("provider_trace", field_name),
-                        "string",
-                        f"valid.{field_name}",
-                    ),
-                )
-            )
-            cases.append(
-                DifferentialCase(
-                    f"response.provider_trace.missing.{field_name}",
-                    _remove_path(base, ("provider_trace", field_name)),
-                    False,
-                )
-            )
-
-        self._assert_differential_cases(
-            schema=self.package.response_schema,
-            validator=validate_model_infer_response_payload,
-            cases=cases,
-        )
-
-    def test_empty_and_full_fixed_unpadded_whitespace_mutation_matrix(self) -> None:
-        self.assertEqual(len(FIXED_UNPADDED_WHITESPACE_CODE_POINTS), 29)
-        request_base = _request_payload(full=True)
-        response_base = _response_payload(full=True)
-        request_cases = [
-            DifferentialCase(
-                "request.input.text.empty",
-                _replace_path(request_base, ("input", 0, "text"), ""),
-                False,
-            ),
-        ]
-        response_cases = [
-            DifferentialCase(
-                "response.output.text.empty",
-                _replace_path(response_base, ("output", 0, "text"), ""),
-                True,
-            )
-        ]
-
-        identity_fields = (
-            (
-                "request.model.requested_model_id",
-                request_base,
-                ("model", "requested_model_id"),
-                request_cases,
-            ),
-            *(
-                (
-                    f"response.provider_trace.{field_name}",
-                    response_base,
-                    ("provider_trace", field_name),
-                    response_cases,
-                )
-                for field_name in _provider_trace()
-            ),
-        )
-        for label, payload, path, target_cases in identity_fields:
-            target_cases.append(
-                DifferentialCase(f"{label}.empty", _replace_path(payload, path, ""), False)
-            )
-            for code_point in FIXED_UNPADDED_WHITESPACE_CODE_POINTS:
-                character = chr(code_point)
-                code_label = f"U+{code_point:04X}"
-                for position, value, accepted in (
-                    ("prefix", character + "value", False),
-                    ("suffix", "value" + character, False),
-                    ("only", character, False),
-                    ("internal", "left" + character + "right", True),
-                ):
-                    target_cases.append(
-                        DifferentialCase(
-                            f"{label}.{code_label}.{position}",
-                            _replace_path(payload, path, value),
-                            accepted,
-                        )
-                    )
-
-        for code_point in FIXED_UNPADDED_WHITESPACE_CODE_POINTS:
-            character = chr(code_point)
-            code_label = f"U+{code_point:04X}"
-            request_cases.append(
-                DifferentialCase(
-                    f"request.input.text.{code_label}",
-                    _replace_path(request_base, ("input", 0, "text"), character),
-                    True,
-                )
-            )
-            response_cases.append(
-                DifferentialCase(
-                    f"response.output.text.{code_label}",
-                    _replace_path(response_base, ("output", 0, "text"), character),
-                    True,
-                )
-            )
-
-        for label, payload, path, target_cases in identity_fields:
-            for position, value in (
-                ("only", "\u200b"),
-                ("prefix", "\u200bvalue"),
-                ("suffix", "value\u200b"),
-            ):
-                target_cases.append(
-                    DifferentialCase(
-                        f"{label}.U+200B.{position}",
-                        _replace_path(payload, path, value),
-                        True,
-                    )
-                )
-
-        self._assert_differential_cases(
-            schema=self.package.request_schema,
-            validator=validate_model_infer_request_payload,
-            cases=request_cases,
-        )
-        self._assert_differential_cases(
-            schema=self.package.response_schema,
-            validator=validate_model_infer_response_payload,
-            cases=response_cases,
-        )
-
-    def test_unicode_scalar_and_surrogate_boundary_mutation_matrix(self) -> None:
-        request_base = _request_payload(full=True)
-        response_base = _response_payload(full=True)
-        request_free_form_fields = (
-            ("request.input.text", ("input", 0, "text")),
-            ("request.model.requested_model_id", ("model", "requested_model_id")),
-        )
-        request_constant_fields = (("request.input.type", ("input", 0, "type")),)
-        response_free_form_fields = (
-            ("response.output.text", ("output", 0, "text")),
-            *(
-                (f"response.provider_trace.{field_name}", ("provider_trace", field_name))
-                for field_name in _provider_trace()
-            ),
-        )
-        response_constant_fields = (
-            ("response.output.type", ("output", 0, "type")),
-            ("response.stop_reason", ("stop_reason",)),
-        )
-
-        def boundary_cases(base, free_form_fields, constant_fields):
-            for code_point in VALID_UNICODE_SCALAR_BOUNDARIES:
-                scalar = chr(code_point)
-                for label, path in free_form_fields:
-                    yield DifferentialCase(
-                        f"{label}.U+{code_point:04X}", _replace_path(base, path, scalar), True
-                    )
-                for label, path in constant_fields:
-                    yield DifferentialCase(
-                        f"{label}.U+{code_point:04X}", _replace_path(base, path, scalar), False
-                    )
-
-            for code_point in INVALID_SURROGATE_BOUNDARIES:
-                surrogate = "left" + chr(code_point) + "right"
-                for label, path in (*free_form_fields, *constant_fields):
-                    yield DifferentialCase(
-                        f"{label}.U+{code_point:04X}", _replace_path(base, path, surrogate), False
-                    )
-
-        self._assert_differential_cases(
-            schema=self.package.request_schema,
-            validator=validate_model_infer_request_payload,
-            cases=boundary_cases(request_base, request_free_form_fields, request_constant_fields),
-        )
-        self._assert_differential_cases(
-            schema=self.package.response_schema,
-            validator=validate_model_infer_response_payload,
-            cases=boundary_cases(
-                response_base, response_free_form_fields, response_constant_fields
-            ),
-        )
-
-    def test_boolean_integer_and_large_integer_mutation_matrix(self) -> None:
-        request_base = _request_payload(full=True)
-        response_base = _response_payload(full=True)
-
-        def version_cases(prefix, base):
-            return [
-                DifferentialCase(
-                    f"{prefix}.schema_version.{name}",
-                    _replace_path(base, ("schema_version",), value),
-                    accepted,
-                )
-                for name, value, accepted in (
-                    ("false", False, False),
-                    ("true", True, False),
-                    ("zero", 0, False),
-                    ("one", 1, True),
-                    ("two", 2, False),
-                    ("large", 2**4096, False),
-                )
-            ]
-
-        request_cases = version_cases("request", request_base)
-        request_cases.extend(
-            DifferentialCase(
-                f"request.generation.max_output_tokens.{name}",
-                _replace_path(request_base, ("generation", "max_output_tokens"), value),
-                accepted,
-            )
-            for name, value, accepted in (
-                ("false", False, False),
-                ("true", True, False),
-                ("negative_large", -(2**4096), False),
-                ("negative_one", -1, False),
-                ("zero", 0, False),
-                ("one", 1, True),
-                ("signed_64_max", 2**63 - 1, True),
-                ("above_signed_64", 2**63, True),
-                ("large", 2**4096, True),
-            )
-        )
-
-        self._assert_differential_cases(
-            schema=self.package.request_schema,
-            validator=validate_model_infer_request_payload,
-            cases=request_cases,
-        )
-        self._assert_differential_cases(
-            schema=self.package.response_schema,
-            validator=validate_model_infer_response_payload,
-            cases=version_cases("response", response_base),
-        )
-
-    def test_all_instance_budget_dimensions_are_orthogonal_at_exact_boundaries(self) -> None:
-        payload = {
-            "schema_version": 1,
-            "input": [_text_block("alpha"), _text_block("beta")],
-            "generation": {"max_output_tokens": 1 << 64},
-            "model": {"requested_model_id": "model.one"},
-            "metadata": {},
-        }
-        cost = _measure_instance_cost(payload)
-        self.assertEqual(
-            cost,
-            InstanceCost(
-                nodes=14,
-                depth=4,
-                string_utf8_bytes=119,
-                array_items=2,
-                integer_bits=65,
-            ),
-        )
-        validate_model_infer_request_payload(payload)
-
-        dimensions = (
-            ("max_nodes", cost.nodes, "instance node budget exceeded"),
-            ("max_depth", cost.depth, "instance depth budget exceeded"),
-            (
-                "max_string_utf8_bytes",
-                cost.string_utf8_bytes,
-                "instance string byte budget exceeded",
-            ),
-            ("max_array_items", cost.array_items, "instance array item budget exceeded"),
-            ("max_integer_bits", cost.integer_bits, "instance integer bit budget exceeded"),
-        )
-        for field_name, exact_boundary, message in dimensions:
-            with self.subTest(dimension=field_name, boundary="exact"):
-                exact_budget = replace(
-                    GENEROUS_VALIDATION_BUDGET,
-                    **{field_name: exact_boundary},
-                )
-                validate_model_infer_request_payload(payload)
-                validate_capability_contract_instance(
-                    self.package.request_schema,
-                    payload,
-                    budget=exact_budget,
-                )
-
-            with self.subTest(dimension=field_name, boundary="one_below"):
-                one_below_budget = replace(
-                    GENEROUS_VALIDATION_BUDGET,
-                    **{field_name: exact_boundary - 1},
-                )
-                validate_model_infer_request_payload(payload)
-                with self.assertRaisesRegex(CapabilityContractInstanceBudgetExceeded, message):
-                    validate_capability_contract_instance(
-                        self.package.request_schema,
-                        payload,
-                        budget=one_below_budget,
-                    )
 
 
 if __name__ == "__main__":

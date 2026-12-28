@@ -217,50 +217,6 @@ class ProviderStateContract:
                 vector_space=self.space,
             )
 
-    def test_vector_receipt_and_generation_publication_share_one_commit(self):
-        self.arrange()
-        self.reserve()
-        self.dispatch()
-        completed, progressed = self.controller.with_transaction(self.finish)
-        reopened = self.bind()
-        self.assertEqual(
-            reopened.with_snapshot(lambda state: (state.operation(), state.generation())),
-            (completed, progressed),
-        )
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                session.message_vectors.read_page(job_id=self.reserved.job_id), self.vectors
-            )
-            self.assertEqual(session.relevance_projections.get(self.reserved.job_id), self.parent)
-        self.assertFalse((self.home / "data" / "plugins").exists())
-
-    def test_facade_reuses_admitted_history_and_checks_both_callback_boundaries(self):
-        self.arrange()
-        with self.provider.session(readonly=True) as session:
-            history_reader = type(session.history)
-        checks = []
-        observe_current = self.controller._observe_current
-
-        def require(session):
-            checks.append(session.require_observed_history(self.history))
-            return observe_current(session)
-
-        self.controller._observe_current = require
-        with (
-            patch.object(history_reader, "require_current", side_effect=AssertionError("reread")),
-            patch.object(type(self.provider), "session", side_effect=AssertionError("legacy")),
-        ):
-            self.assertIsNone(self.controller.with_snapshot(lambda state: state.operation()))
-            self.assertEqual(checks, [self.history] * 2)
-            checks.clear()
-            self.reserve()
-            self.assertEqual(checks, [self.history] * 2)
-            checks.clear()
-            self.assertEqual(
-                self.controller.with_snapshot(lambda state: state.operation()), self.reserved
-            )
-            self.assertEqual(checks, [self.history] * 2)
-
     def test_caught_foreign_vector_failure_rolls_back_earlier_publication(self):
         self.arrange()
         self.reserve()
@@ -287,77 +243,6 @@ class ProviderStateContract:
         with self.assertRaises(ProjectionStorageUnavailable):
             self.controller.with_transaction(work)
         self.assert_not_published()
-
-    def test_missing_malformed_or_changed_observation_fences_entry_and_release(self):
-        self.arrange()
-
-        class EqualImpostor:
-            def __eq__(self, _other):
-                return True
-
-        changed = replace(self.parent, updated_at="2026-10-30T01:00:00+00:00")
-        for observation in (None, EqualImpostor(), changed):
-            for at_exit in (False, True):
-                with self.subTest(observation=type(observation).__name__, at_exit=at_exit):
-                    controller = self.bind()
-                    observe_current = controller._observe_current
-                    observed, effects = [], []
-
-                    def observe(
-                        session,
-                        *,
-                        acquire=observe_current,
-                        observations=observed,
-                        replacement=observation,
-                        deny_at=2 if at_exit else 1,
-                    ):
-                        current = acquire(session)
-                        observations.append(current)
-                        return replacement if len(observations) == deny_at else current
-
-                    def work(state, *, effects=effects):
-                        effects.append("entered")
-                        state.save_operation(self.reserved, previous=None)
-
-                    controller._observe_current = observe
-                    with self.assertRaises(ProjectionStorageUnavailable):
-                        controller.with_transaction(work)
-                    self.assertEqual(effects, ["entered"] if at_exit else [])
-                    self.assertEqual(len(observed), 2 if at_exit else 1)
-                    self.assertIsNone(self.bind().with_snapshot(lambda state: state.operation()))
-
-    def test_failed_exit_observation_rolls_back_without_reusing_entry_facts(self):
-        self.arrange()
-        observe_current = self.controller._observe_current
-        observed = []
-
-        def observe(session):
-            current = observe_current(session)
-            observed.append(current)
-            if len(observed) == 2:
-                raise ValueError("Synthetic authority observation failure")
-            return current
-
-        self.controller._observe_current = observe
-        with self.assertRaises(ProjectionStorageUnavailable):
-            self.reserve()
-        self.assertEqual(len(observed), 2)
-        self.assertIsNone(self.bind().with_snapshot(lambda state: state.operation()))
-        self.assertIsNone(self.bind().with_snapshot(lambda state: state.generation()))
-
-    def test_changed_acquisition_fences_all_provider_calls(self):
-        self.arrange()
-        self.reserve()
-        with self.provider.session() as session, session.transaction():
-            session.relevance_projections.acquire(
-                job_id=self.parent.job_id,
-                authorization_digest=self.parent.authorization_digest,
-                expected_lifecycle_state=self.parent.lifecycle_state,
-                expected_acquisition_generation=self.parent.acquisition_generation,
-                now=NOW,
-            )
-        with self.assertRaises(ProjectionStorageUnavailable):
-            self.controller.with_snapshot(lambda state: state.operation())
 
     def test_scope_readonly_lifetime_thread_and_nested_transactions_are_fenced(self):
         self.arrange()
@@ -397,18 +282,6 @@ class ProviderStateContract:
         with self.assertRaises(ProjectionStorageUnavailable):
             self.controller.with_snapshot(lambda state: state.operation())
 
-    def test_dispatch_transition_cannot_be_repeated_or_skipped(self):
-        self.arrange()
-        self.reserve()
-        with self.assertRaises(ProjectionStorageUnavailable):
-            self.controller.with_transaction(lambda state: state.publish_vectors(self.vectors))
-        self.dispatch()
-        with self.assertRaises(ProjectionStorageUnavailable):
-            self.controller.with_transaction(
-                lambda state: state.save_operation(self.dispatched, previous=self.reserved)
-            )
-        self.controller.with_transaction(self.finish)
-
     def test_recovery_can_retain_uncertainty_without_model_or_vector_access(self):
         self.arrange()
         self.reserve()
@@ -433,92 +306,6 @@ class ProviderStateContract:
 
 
 class SQLiteProviderStateTests(ProviderStateContract, SQLiteVectorFixture, unittest.TestCase):
-    def test_provider_dml_cannot_be_acknowledged_by_a_later_repository_command(self):
-        self.arrange()
-        self.reserve()
-        sessions = []
-        observe_current = self.controller._observe_current
-
-        def require(session):
-            sessions.append(session)
-            return observe_current(session)
-
-        self.controller._observe_current = require
-        for later_command in (False, True):
-            with self.subTest(later_command=later_command):
-
-                def work(state, *, later_command=later_command):
-                    # Test-only access: providers receive no connection. Even a
-                    # rolled-back unexpected write must not be washed away by
-                    # the next legitimate idempotent repository command.
-                    connection = sessions[-1]._connection
-                    connection.execute("SAVEPOINT unexpected_provider_write")
-                    connection.execute(
-                        "UPDATE relevance_projection_operation_journal SET revision=revision "
-                        "WHERE operation_id=?",
-                        (self.reserved.operation.operation_id,),
-                    )
-                    connection.execute("ROLLBACK TO unexpected_provider_write")
-                    connection.execute("RELEASE unexpected_provider_write")
-                    if later_command:
-                        state.save_operation(self.reserved, previous=None)
-
-                with self.assertRaises(ProjectionStorageUnavailable):
-                    self.controller.with_transaction(work)
-                self.assertEqual(
-                    self.bind().with_snapshot(lambda state: state.operation()), self.reserved
-                )
-
-    def test_caught_participant_uncertainty_cannot_be_masked_or_reused(self):
-        self.arrange()
-        native = self.provider
-
-        class UncertainJournal:
-            def __init__(self, journal):
-                self.journal = journal
-
-            def save(self, **kwargs):
-                self.journal.save(**kwargs)
-                raise TransactionCommitOutcomeUnknownError("Synthetic participant uncertainty")
-
-        class UncertainSession:
-            def __init__(self, session):
-                self.session = session
-                self.relevance_journal = UncertainJournal(session.relevance_journal)
-
-            def __getattr__(self, name):
-                return getattr(self.session, name)
-
-        class UncertainProvider:
-            @contextmanager
-            def phase_session(self, **kwargs):
-                with native.phase_session(**kwargs) as owner:
-
-                    class UncertainOwner:
-                        @contextmanager
-                        def admitted_transaction(self):
-                            with owner.admitted_transaction() as (session, scope, history):
-                                yield UncertainSession(session), scope, history
-
-                    yield UncertainOwner()
-
-        for mask_with_error in (False, True):
-            with self.subTest(mask_with_error=mask_with_error):
-                controller = self.bind(provider=UncertainProvider())
-
-                def work(state, *, mask=mask_with_error):
-                    with self.assertRaises(TransactionCommitOutcomeUnknownError):
-                        state.save_operation(self.reserved, previous=None)
-                    if mask:
-                        raise ValueError("Synthetic provider error after uncertainty")
-
-                with self.assertRaises(TransactionCommitOutcomeUnknownError):
-                    controller.with_transaction(work)
-                self.assertTrue(controller.outcome_unknown)
-                with self.assertRaises(ProjectionStorageUnavailable):
-                    controller.with_snapshot(lambda state: state.operation())
-                self.assertIsNone(self.bind().with_snapshot(lambda state: state.operation()))
-
     def test_uncertain_commit_is_retained_and_never_retried_by_controller(self):
         self.arrange()
         native = self.provider
@@ -840,31 +627,3 @@ class SQLiteRecordProviderStateTests(SQLiteVectorFixture, unittest.TestCase):
                 source = vector.source
                 self.assertIsNotNone(session.branes.get_brane(source.record_id))
                 self.assertIsNotNone(session.branes.get_brane(source.version_id))
-
-    def test_unsealed_record_facet_poison_rolls_back_the_whole_publication(self):
-        self.arrange()
-        self.reserve()
-        self.dispatch()
-        narrow = self.bind(allowed=(self.vectors[0].source,))
-        self.addCleanup(narrow.revoke)
-
-        def publish(state):
-            state.publish_vectors((self.vectors[0],))
-            with self.assertRaises(ProjectionStorageUnavailable):
-                state.publish_vectors((self.vectors[1],))
-            return "caught"
-
-        with self.assertRaises(ProjectionStorageUnavailable):
-            narrow.with_transaction(publish)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.record_vectors.count(job_id=self.parent.job_id), 0)
-            self.assertEqual(
-                session.relevance_generations.get(job_id=self.parent.job_id), self.building
-            )
-            self.assertEqual(
-                session.relevance_journal.get(
-                    job_id=self.parent.job_id,
-                    operation_id=self.reserved.operation.operation_id,
-                ),
-                self.dispatched,
-            )

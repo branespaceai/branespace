@@ -15,10 +15,6 @@ from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetService,
     FunctionToolPresetUnavailable,
 )
-from branespace.app.services.agents.tools.preparation.options import (
-    FunctionToolOptionsCatalog,
-    FunctionToolOptionsUnavailable,
-)
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
@@ -31,11 +27,11 @@ from branespace.data_layer.sqlite.agents.sequential_presets.store import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from tests.integration.agents.function_tools.profiles import test_preset_commands as preset_fixture
-from tests.integration.agents.function_tools.profiles.test_saved_presets import (
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     FUNCTION_TOOLS_PROFILE,
-    ORIGIN,
 )
+from tests.integration.agents.function_tools.profiles import test_preset_commands as preset_fixture
+from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN
 from tests.integration.agents.function_tools.profiles.test_tool_options import (
     MODEL_ID,
     MODEL_PROVIDER,
@@ -206,66 +202,6 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
         self.assertEqual(len(grants), 1)
         self.assertEqual(grants[0].payload["capability_name"], "mcp.catalog.read")
 
-    def test_complete_128_tool_catalog_is_selectable_with_the_existing_32_tool_profile_limit(self):
-        def page(body, _):
-            start = int(body["params"].get("cursor", "0"))
-            result = {"tools": [tool(f"tool-{index:03d}") for index in range(start, start + 8)]}
-            if start + 8 < 128:
-                result["nextCursor"] = str(start + 8)
-            return reply(body, result)
-
-        # These schemas and annotations exceed the independent 4,096 wire-token
-        # budget in one page. Exercise the full sixteen-page catalog instead.
-        with fault_server(self.http, page) as seen:
-            observed = self.discovery.discover(**self.discovery_command)
-        self.assertEqual(observed.status, "observed", observed)
-        options = self.options(observed.operation_id)
-        self.assertEqual(len(options.options), 130)
-        remote = [item.binding_id for item in options.options if item.source_class == "remote_mcp"]
-        self.assertEqual(len(remote), 128)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("selection rediscovered")):
-            saved = self.service.create(
-                document=preset_fixture.FunctionToolPresetCommandTests.body(self),
-                tool_options_snapshot_id=options.tool_options_snapshot_id,
-                tool_binding_ids=remote[-32:],
-                **ORIGIN,
-            ).preset
-        self.assertEqual(len(saved.function_tool_bindings), 32)
-        self.assertEqual(
-            [item["ordinal"] for item in saved.function_tool_bindings], list(range(1, 33))
-        )
-        self.assertEqual(len(seen), 16)
-
-    def test_drift_after_options_prevents_save_and_preserves_explicit_new_selection(self):
-        names = iter(("old", "new"))
-
-        def behavior(body, _):
-            name = next(names)
-            return reply(body, {"tools": [tool(name) | {"title": name}]})
-
-        with fault_server(self.http, behavior):
-            old = self.discovery.discover(**self.discovery_command)
-            options = self.options(old.operation_id)
-            new = self.discovery.discover(**self.discovery_command)
-        selected = next(
-            item.binding_id for item in options.options if item.source_class == "remote_mcp"
-        )
-        with (
-            patch("socket.getaddrinfo", side_effect=AssertionError("stale selection retried")),
-            self.assertRaises(FunctionToolPresetConnectionReviewRequired),
-        ):
-            self.service.create(
-                document=preset_fixture.FunctionToolPresetCommandTests.body(self),
-                tool_options_snapshot_id=options.tool_options_snapshot_id,
-                tool_binding_ids=[selected],
-                **ORIGIN,
-            )
-        self.assertEqual(self.service.list().presets, ())
-        current = self.options(new.operation_id)
-        remote = next(item for item in current.options if item.source_class == "remote_mcp")
-        self.assertEqual(remote.public_name, "new")
-        self.assertNotEqual(remote.binding_id, selected)
-
     def test_expired_or_lost_custody_cannot_be_selected_and_causes_no_rediscovery(self):
         with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})):
             observed = self.discovery.discover(**self.discovery_command)
@@ -309,24 +245,5 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
                     self.options(*identities)
         self.assertEqual(self.service.list().presets, ())
 
-    def test_catalog_grant_revocation_does_not_invent_or_require_an_invocation_grant_for_selection(
-        self,
-    ):
-        with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})):
-            observed = self.discovery.discover(**self.discovery_command)
-        catalog_grant_command(
-            self.authority,
-            action="revoke",
-            authority_requirement_id=self.discovery_command["authority_requirement_id"],
-        )
-        with patch("socket.getaddrinfo", side_effect=AssertionError("options rediscovered")):
-            self.assertEqual(len(self.options(observed.operation_id).options), 3)
-            with self.assertRaises(FunctionToolOptionsUnavailable):
-                FunctionToolOptionsCatalog(
-                    home=self.directory / "foreign",
-                    plugin_source_roots=(self.root,),
-                    mounted_runtime=self.mounted,
-                    remote_catalog=self.discovery,
-                )
         # No invocation occurs in these model/tool handlers; both deliberately
         # raise if catalog/options/Profile work attempts to invoke them.

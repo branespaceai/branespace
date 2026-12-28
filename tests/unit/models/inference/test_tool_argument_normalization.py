@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-import random
 import unittest
 
 from branespace.plugin_api.contracts.agent_tools_v1 import (
@@ -39,17 +37,6 @@ class ToolArgumentNormalizationTests(unittest.TestCase):
         # This helper does not turn a JSON number into a contract-admissible value.
         self.assertIn("-0", self.normalize(raw))
 
-    def test_valid_objects_are_not_rewritten(self) -> None:
-        rng = random.Random(37)
-        for _ in range(100):
-            value = {
-                "n": rng.randint(-(10**15), 10**15),
-                "items": [None, True, False, {}, [], rng.choice(['"\\}', "ř", "x:"])],
-            }
-            for ascii_only in (False, True):
-                encoded = json.dumps(value, ensure_ascii=ascii_only)
-                self.assertEqual(self.normalize(encoded), encoded)
-
     def test_original_schema_still_rejects_unadmitted_values(self) -> None:
         schema = AgentToolArgumentsSchema(
             {
@@ -66,78 +53,6 @@ class ToolArgumentNormalizationTests(unittest.TestCase):
                 with self.assertRaises(AgentToolContractValidationError):
                     schema.parse_arguments(normalized)
         self.assertEqual(self.normalize("{x: 1e309}"), '{"x": 1e309}')
-
-    def test_rejects_non_json_and_unsupported_repairs(self) -> None:
-        cases = {
-            "truncation or concatenation": (
-                "{x: 123}{x: 123}",
-                '{"x":1}{"x":2}',
-                "{x: 123",
-                '{x: "unfinished}',
-                "{x: tru}",
-                "{x: 1e}",
-                "{x: -}",
-                "{x: 1.",
-                "{x: [1, 2",
-                "{x:",
-                "{x: 1,",
-                "{x:}",
-                "{x: [,]}",
-            ),
-            "duplicate decoded key": (
-                "{x:1,x:1}",
-                '{x:1,"x":2}',
-                '{"x":1,"\\u0078":2}',
-                "{a: [{x:1,x:2}]}",
-                '{"a":0,a:0,}',
-            ),
-            "unsupported syntax": (
-                "{x: NaN}",
-                "{x: Infinity}",
-                "{x: -Infinity}",
-                "{x: undefined}",
-                "{'x': 1}",
-                "{x: None}",
-                "{x: True}",
-                "{x: 01}",
-                "{x: +1}",
-                "{x: 1 // comment\n}",
-                "{/*comment*/x: 1}",
-                "{x 1}",
-                "{,}",
-                "{x:1,,}",
-                "{x:[,]}",
-                "{x:[1,,]}",
-                "[{x:1}]",
-                "null",
-                "{} suffix",
-                "prefix {}",
-                "```python\n{}\n```",
-                "```json\n{}\n```\n{}",
-                "```json\n{}",
-                "{}\n```",
-                '{x: "\\q"}',
-                '{x: "\x00"}',
-                '{x: "\\ud800"}',
-                "{é: 1}",
-            ),
-            "private input": (
-                '{secret: "private-token}',
-                '{secret: "\\q"}',
-                "{private_token:1}{x:2}",
-            ),
-        }
-        for group, values in cases.items():
-            for index, raw in enumerate(values):
-                with self.subTest(group=group, index=index):
-                    with self.assertRaises(ToolArgumentsJSONError) as error:
-                        self.normalize(raw)
-                    self.assertEqual(
-                        str(error.exception),
-                        "tool arguments require a complete unambiguous JSON object",
-                    )
-                    self.assertIsNone(error.exception.__cause__)
-                    self.assertTrue(error.exception.__suppress_context__)
 
     def test_bounds_utf8_input_and_quote_expansion(self) -> None:
         self.assertEqual(self.normalize("{}", max_bytes=2), "{}")

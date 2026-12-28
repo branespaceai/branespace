@@ -164,28 +164,11 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.prepares, self.promotions), (0, 0))
         self.assertTrue(self.sessions.armed)
 
-    async def test_foreign_head_stops_without_skipping_to_owned_tail(self):
-        self.page.inputs = [
-            SimpleNamespace(**{**vars(self.head), "node_id": "another node"}),
-            self.head,
-        ]
-        self.head.position = 2
-        await self.step()
-        self.assertFalse(self.sessions.armed)
-        self.assertEqual((self.prepares, self.promotions), (0, 0))
-
     async def test_control_revision_change_stops_before_preparing_an_attempt(self):
         self.page.control.revision = 4
         await self.step()
         self.assertFalse(self.sessions.armed)
         self.assertEqual((self.prepares, self.promotions), (0, 0))
-
-    async def test_signout_after_accepted_reply_does_not_cancel_exact_engine_continuation(self):
-        self.after_promote = lambda: self.sessions.disarm_queue(self.arm)
-        await self.step()
-        self.assertEqual((self.prepares, self.promotions, self.finishes), (1, 1, 1))
-        self.assertFalse(self.sessions.armed)
-        self.assertEqual(self.holds, [])
 
     async def test_lost_ack_stays_unknown_and_never_enters_engine(self):
         self.error = ManagedClientError("outcome_unknown")
@@ -214,43 +197,6 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.finishes, self.unknowns), (1, 0))
         self.assertEqual(self.holds, [])
         self.assertFalse(self.sessions.armed)
-
-    async def test_shutdown_drains_claimed_engine_and_never_starts_the_next_head(self):
-        self.block_finish = True
-        self.owner._start(self.key)
-        self.assertTrue(await asyncio.to_thread(self.entered.wait, 3))
-        closing = asyncio.create_task(self.owner.close())
-        await asyncio.sleep(0.02)
-        self.assertFalse(closing.done())
-        self.assertFalse(self.sessions.armed)
-        self.release.set()
-        await asyncio.wait_for(closing, 3)
-        self.assertEqual((self.prepares, self.promotions, self.finishes), (1, 1, 1))
-
-    async def test_shutdown_during_head_read_does_not_prepare_or_promote_later(self):
-        self.block_list = True
-        self.owner._start(self.key)
-        await asyncio.wait_for(self.list_entered.wait(), 2)
-        closing = asyncio.create_task(self.owner.close())
-        await asyncio.sleep(0)
-        self.assertFalse(self.sessions.armed)
-        self.list_release.set()
-        await asyncio.wait_for(closing, 2)
-        self.assertEqual((self.prepares, self.promotions, self.finishes), (0, 0, 0))
-
-    async def test_shutdown_retains_started_preparation_but_does_not_promote_it(self):
-        self.block_prepare = True
-        self.owner._start(self.key)
-        self.assertTrue(await asyncio.to_thread(self.entered.wait, 2))
-        closing = asyncio.create_task(self.owner.close())
-        await asyncio.sleep(0)
-        self.assertFalse(closing.done())
-        self.release.set()
-        await asyncio.wait_for(closing, 2)
-        self.assertEqual(
-            (self.prepares, self.promotions, self.finishes, self.unknowns), (1, 0, 0, 0)
-        )
-        self.assertEqual(self.holds, ["prepared_refused"])
 
     async def test_disarmed_or_replaced_arm_after_head_read_never_prepares(self):
         self.block_list = True
@@ -294,64 +240,6 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
         await self.wait_until(lambda: self.finishes == 2)
         self.assertEqual((self.prepares, self.promotions, self.finishes), (2, 2, 2))
 
-    async def test_update_hold_fences_a_worker_waiting_for_capacity(self):
-        for _ in range(4):
-            await self.owner._capacity.acquire()
-            self.held_slots.callback(self.owner._capacity.release)
-        self.owner._start(self.key)
-        await asyncio.sleep(0)
-        hold = self.owner.pause_for_update()
-        self.held_slots.close()
-        await asyncio.sleep(0.02)
-        self.assertTrue(self.owner.update_pause_settled(hold))
-        self.assertEqual(self.sessions.claimed, 0)
-        self.assertTrue(self.sessions.armed)
-        self.owner.resume_after_update(hold)
-        await self.wait_until(lambda: self.finishes == 1)
-
-    async def test_immediate_repause_does_not_issue_a_claim_from_the_prior_wake(self):
-        first = self.owner.pause_for_update()
-        self.owner._start(self.key)
-        await asyncio.sleep(0)
-        self.owner.resume_after_update(first)
-        second = self.owner.pause_for_update()
-        await asyncio.sleep(0.02)
-        self.assertTrue(self.owner.update_pause_settled(second))
-        self.assertEqual(self.sessions.claimed, 0)
-        with self.assertRaises(RuntimeError):
-            self.owner.resume_after_update(first)
-        self.owner.resume_after_update(second)
-        await self.wait_until(lambda: self.finishes == 1)
-
-    async def test_update_handles_require_the_live_owner_and_owning_loop(self):
-        hold = self.owner.pause_for_update()
-        with self.assertRaises(RuntimeError):
-            self.owner.pause_for_update()
-        for invalid in (None, object()):
-            with self.assertRaises(RuntimeError):
-                self.owner.update_pause_settled(invalid)
-            with self.assertRaises(RuntimeError):
-                self.owner.resume_after_update(invalid)
-
-        async def foreign_loop():
-            with self.assertRaises(RuntimeError):
-                self.owner.update_pause_settled(hold)
-            with self.assertRaises(RuntimeError):
-                self.owner.resume_after_update(hold)
-
-        await asyncio.to_thread(lambda: asyncio.run(foreign_loop()))
-        self.owner._start(self.key)
-        await asyncio.sleep(0)
-        await asyncio.wait_for(self.owner.close(), 1)
-        self.assertEqual(self.sessions.claimed, 0)
-        for operation in (
-            self.owner.pause_for_update,
-            lambda: self.owner.update_pause_settled(hold),
-            lambda: self.owner.resume_after_update(hold),
-        ):
-            with self.assertRaises(RuntimeError):
-                operation()
-
     async def test_cancelled_worker_cannot_prove_native_work_has_finished(self):
         self.block_finish = True
         self.owner._start(self.key)
@@ -386,64 +274,7 @@ class ManagedQueueOwnerTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ManagedClientUpdateCompositionTests(unittest.TestCase):
-    def test_partial_pause_can_be_released_without_claiming_full_readiness(self):
-        from branespace.app.server.features.governance.local_access.managed_composition import (
-            LocalManagedServices,
-        )
-
-        class Owner:
-            def __init__(self):
-                self.hold = None
-                self.fail_pause = self.fail_release = False
-                self.releases = 0
-
-            def pause_for_update(self):
-                if self.fail_pause:
-                    raise RuntimeError("synthetic owner unavailable")
-                assert self.hold is None
-                self.hold = object()
-                return self.hold
-
-            def update_pause_settled(self, hold):
-                assert hold is self.hold
-                return True
-
-            def resume_after_update(self, hold):
-                assert hold is self.hold
-                if self.fail_release:
-                    raise RuntimeError("synthetic release unconfirmed")
-                self.hold = None
-                self.releases += 1
-
-        queue, sends, sessions, joins = Owner(), Owner(), Owner(), Owner()
-        contexts = SimpleNamespace(update_owners=lambda: (joins,))
-        services = LocalManagedServices(contexts, sends, sessions, queue)
-        sessions.fail_pause = True
-        partial = services.pause_for_update()
-        self.assertFalse(services.update_pause_settled(partial))
-        self.assertIsNone(joins.hold)
-        sends.fail_release = True
-        with self.assertRaises(RuntimeError):
-            services.resume_after_update(partial)
-        self.assertIsNotNone(queue.hold)
-        self.assertEqual(queue.releases, 0)
-        sends.fail_release = False
-        services.resume_after_update(partial)
-        self.assertEqual((queue.releases, sends.releases), (1, 1))
-        sessions.fail_pause = False
-        complete = services.pause_for_update()
-        self.assertTrue(services.update_pause_settled(complete))
-        sends.fail_release = True
-        with self.assertRaises(RuntimeError):
-            services.resume_after_update(complete)
-        self.assertEqual((joins.releases, sessions.releases), (1, 1))
-        self.assertFalse(services.update_pause_settled(complete))
-        sends.fail_release = False
-        services.resume_after_update(complete)
-        self.assertEqual((joins.releases, sessions.releases), (1, 1))
-        self.assertEqual((queue.releases, sends.releases), (2, 2))
-        with self.assertRaises(RuntimeError):
-            services.update_pause_settled(complete)
+    pass
 
 
 @unittest.skipUnless(

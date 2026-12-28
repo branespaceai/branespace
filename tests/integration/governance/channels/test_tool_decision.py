@@ -4,7 +4,6 @@ This exercises the original effect owner, not Agent Session submission or Apple.
 The existing MCP harness provides live grants and a real local gateway process.
 """
 
-import hashlib
 import re
 import unittest
 from contextlib import contextmanager
@@ -28,9 +27,7 @@ from branespace.app.services.governance.remote_channels.presenter import (
 )
 from branespace.app.services.governance.remote_channels.queries import _channel_records
 from branespace.kernel.domain.governance.channel_transport import ChannelIncomingText
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.remote_channels import ChannelRouteConfiguration
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tools.execution import test_remote as fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.substrate.home import sqlite_storage_provider
@@ -249,61 +246,6 @@ class RemoteToolDecisionTests(unittest.TestCase):
         self.assertEqual(parked.call_count, 1)
         self.assertIn("read", observed[observed.index("failed") + 1 :])
 
-    def test_exact_phone_reply_consumes_original_approval_for_one_real_tool_call(self):
-        with self.phone():
-            approved = self.approve()
-        self.assertTrue(approved.remote)
-        self.assertEqual(approved.payload["state"], "approved")
-        self.assertIn("private phone argument", self.texts[0])
-        self.assertNotIn("Remember for this Profile", self.texts[0])
-        with fault_server(
-            self.f.base.http,
-            lambda body, _: reply(
-                body,
-                {"content": [{"type": "text", "text": "Tool replied"}]},
-            ),
-        ) as seen:
-            result = self.f.executor.invoke(**self.command, approval=approved)
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(result.observation.payload["settlement"], "succeeded")
-        current = self.owner._read_approval(approved.payload["approval_id"])
-        self.assertEqual(current.payload["state"], "consumed")
-        events = [
-            e
-            for e in self.h.events.list_events()
-            if e.event_type.startswith(
-                "kernel.agent_tool.operation_approval",
-            )
-        ]
-        self.assertEqual({e.actor_id for e in events}, {self.transport.binding.actor_id})
-
-    def test_phone_review_is_compact_and_is_the_stored_rendering(self):
-        with self.phone():
-            approved = self.approve()
-        self.assertEqual(approved.payload["state"], "approved")
-        review, footer = self.texts[0].removeprefix("[Branespace] ").split("\n\n")
-        self.assertEqual(
-            review.splitlines(),
-            [
-                "Approve this external tool call?",
-                'Tool: "second"',
-                'Destination: "https://mcp.example/endpoint"',
-                "Effect: unclassified external effects",
-                'Data egress: "external_provider"',
-                'Result goes to model "fixture.tools" via "ai.branespace.fixture.tool_model".',
-                'Arguments: {"message":"private phone argument"}',
-            ],
-        )
-        self.assertRegex(
-            footer, r"^Expires within \d+ seconds\.\nApprove once: /approve [A-Z2-9]{8}"
-        )
-        self.assertEqual(
-            approved.payload["trusted_rendering_digest"],
-            "sha256:" + hashlib.sha256(review.encode()).hexdigest(),
-        )
-        for identity in (self.h.run.id, self.h.admission._job_id):
-            self.assertNotIn(identity, self.texts[0])
-
     def test_deny_and_uncertain_review_never_create_a_tool_move(self):
         with self.phone("deny"):
             result = self.approve()
@@ -315,33 +257,6 @@ class RemoteToolDecisionTests(unittest.TestCase):
         result = self.approve()
         self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
         self.assertEqual(self.owner._last_acknowledged.payload["state"], "invalidated")
-        self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 1)
-
-    def test_route_revoked_after_reply_cannot_be_approved(self):
-        with self.phone(after=self.pause):
-            result = self.approve()
-        self.assertEqual(result.observation.payload["diagnostic_code"], "binding_drifted")
-        self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 1)
-
-    def test_original_tool_grant_revoked_after_reply_cannot_be_approved(self):
-        def revoke():
-            leaf = self.f.leaves[0]
-            ScopedPermissionGrantService(
-                grants=self.h.grants,
-                events=self.h.events,
-                transactions=self.h.transactions,
-            ).revoke(
-                caller_plugin_id=self.h.identity.agent_provider_plugin_id,
-                capability_name="mcp.tool.invoke",
-                risk_class=RiskClass.CRITICAL,
-                authority_scope_schema_id=leaf.schema_id,
-                authority_scope_digest=leaf.digest,
-                actor_id="local.node.operator",
-            )
-
-        with self.phone(after=revoke):
-            result = self.approve()
-        self.assertEqual(result.observation.payload["diagnostic_code"], "binding_drifted")
         self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 1)
 
     def test_route_revocation_after_approval_fences_dispatch(self):

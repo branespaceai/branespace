@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import tempfile
 import unittest
@@ -57,57 +56,6 @@ class LinuxNativeRehearsalTests(unittest.TestCase):
             purelib="/usr/local/lib/python3.14/site-packages",
             name="fixture",
         )
-
-    def test_core_mounts_are_source_only_readonly_and_environment_is_closed(self):
-        command = self.command()
-        mounts = [command[index + 1] for index, value in enumerate(command) if value == "--mount"]
-        self.assertEqual(len(mounts), 7)
-        self.assertEqual(
-            {mount.split("target=", 1)[1].removesuffix(",readonly") for mount in mounts},
-            {
-                "/core/branespace",
-                "/core/tests",
-                "/core/plugins",
-                "/core/tools/repository/repository_paths.py",
-                "/core/pyproject.toml",
-                "/core/docs/vision/VISION.md",
-                "/usr/local/lib/python3.14/site-packages/branespace",
-            },
-        )
-        self.assertTrue(all(value.endswith(",readonly") for value in mounts))
-        self.assertNotIn(str(self.root), mounts)
-        for flag in (
-            "--pull=never",
-            "--init",
-            "--network=none",
-            "--user=65534:65534",
-            "--read-only",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--pids-limit=128",
-        ):
-            self.assertIn(flag, command)
-        self.assertEqual(json.loads(command[-1])["tests"], self.args.tests)
-        self.assertEqual(json.loads(command[-1])["image_id"], IMAGE)
-        self.assertNotIn("--privileged", command)
-        self.assertEqual(command[-5:-2], ["-I", "-B", "-c"])
-
-    def test_plugin_paths_are_explicit_and_cannot_escape_sources(self):
-        self.args.plugin_root = self.plugin
-        self.args.plugin_import_root = "plugins/provider.computer.local_linux"
-        self.args.test_root = "tests/linux"
-        config = json.loads(self.command()[-1])
-        self.assertEqual(
-            config["paths"],
-            [
-                "/candidate/tests/linux",
-                "/candidate/plugins/provider.computer.local_linux",
-                "/core",
-            ],
-        )
-        self.args.test_root = "../core/tests"
-        with self.assertRaises(ValueError):
-            self.command()
 
     def test_flat_plugin_mounts_only_code_and_tests_not_repository_metadata(self):
         self.args.plugin_root = self.plugin

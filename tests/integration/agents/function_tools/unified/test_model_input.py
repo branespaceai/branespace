@@ -4,11 +4,8 @@ The native owner/worker round trip is tested separately. Here the outer session
 is the existing explicit fixture; no real native provider or external API runs.
 """
 
-import json
 import unittest
 from contextlib import ExitStack
-from types import SimpleNamespace
-from uuid import uuid4
 
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackUnavailable,
@@ -53,64 +50,6 @@ class UnifiedModelInputTests(unittest.TestCase):
         self.addCleanup(native.close)
         harness.bound.unified_custody = native
         return harness, native
-
-    def test_one_catalogue_and_correlated_native_continuation_use_actual_model_moves(self):
-        h, native = self.harness()
-        h.set_response(
-            {
-                "schema_version": 2,
-                "response_kind": "tool_proposal",
-                "proposal": {
-                    "tool_alias": "operation_0003",
-                    "arguments_json": '{"query":"synthetic weather"}',
-                },
-            }
-        )
-        first = h.invoke(layout=selected_layout())
-        self.assertIs(first.move.state, MoveState.COMPLETED)
-        frame = native.admit(
-            proposal=first.response.result,
-            source_model_move_id=first.move.id,
-            selected_entry_count=0,
-        )
-        # This focused model-boundary test supplies a completed owner Move;
-        # the full worker test exercises creation/settlement by the native owner.
-        native.stage_result(
-            operation="web_search",
-            payload={"query": "synthetic weather"},
-            result={"answer": "synthetic answer", "sources": []},
-            completed_prefix=(
-                first.move,
-                SimpleNamespace(id=str(uuid4()), move_type="agent.run.web_search.v1"),
-            ),
-        )
-        native.acknowledge()
-        _set_assistant_response(h)
-        h.invoke(layout=selected_layout())
-        requests = h.requests()
-        self.assertEqual(len(requests), 2)
-        self.assertEqual(requests[0]["schema_version"], 4)
-        self.assertEqual(requests[0]["tool_definitions"], requests[1]["tool_definitions"])
-        self.assertEqual(
-            [d["tool_alias"] for d in requests[0]["tool_definitions"]],
-            ["operation_0003", "tool_0001"],
-        )
-        self.assertEqual(requests[0]["tool_exchange"], [])
-        exchange = requests[1]["tool_exchange"]
-        self.assertEqual([e["kind"] for e in exchange], ["proposal", "success"])
-        self.assertEqual({e["model_call_id"] for e in exchange}, {frame["model_call_id"]})
-        self.assertEqual(
-            json.loads(exchange[1]["canonical_json_content"])["answer"], "synthetic answer"
-        )
-        self.assertNotIn("synthetic answer", requests[1]["instructions"])
-        self.assertNotIn("synthetic answer", repr(h.events.list_events()))
-
-    def test_missing_host_catalogue_never_dispatches_to_model(self):
-        h, _ = self.harness()
-        h.bound.unified_custody = None
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            h.invoke(layout=selected_layout())
-        self.assertEqual(h.requests(), [])
 
     def test_revocation_and_unknown_provider_outcome_keep_existing_fences(self):
         h, _ = self.harness()

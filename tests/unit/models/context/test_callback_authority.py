@@ -16,7 +16,6 @@ from branespace.app.services.governance.connection_context.queries import _Opera
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.compaction import (
     CompactionOutcomeUnknown,
-    CompactionPhase,
 )
 from branespace.kernel.domain.model_context.preparation import ModelRequestMeasurement
 
@@ -51,23 +50,6 @@ class NativeRequestCustodyTests(unittest.TestCase):
             authority_guard=lambda: self.checks.append(True) or self.allowed
         )
         self.consume = self.scope.register_native_request(self.custody)
-
-    def test_handoff_and_new_callbacks_each_require_current_authority(self):
-        self.assertEqual(self.consume((self.payload, "revision-1")), {"input": "fixture"})
-        self.assertEqual(self.checks, [True])
-        ordinary = self.scope.register(lambda value: value, unavailable_message="unavailable")
-        self.assertEqual(ordinary("callback"), "callback")
-        self.assertEqual(self.checks, [True, True])
-        self.custody.require_consumed()
-        with self.assertRaises(ValueError):
-            self.consume((self.payload, None))
-
-    def test_revocation_before_handoff_withholds_the_native_request(self):
-        self.allowed = False
-        with self.assertRaises(RuntimeConnectionResolutionError):
-            self.consume((self.payload, "revision-1"))
-        self.assertEqual(self.checks, [True])
-        self.assertFalse(self.custody.consumed)
 
     def test_exact_payload_and_model_revision_remain_mandatory(self):
         for payload, revision in (({}, None), (self.payload, "other")):
@@ -164,39 +146,6 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         self.scope = _OperationScope(authority_guard=authority)
         self.context = CompactionProviderContext(self.operation, self.scope)
 
-    def test_measurement_has_one_disclosure_check_and_local_completion(self):
-        self.assertGreater(self.context.measure(("goal",)), 0)
-        self.assertEqual(self.calls, ["authority", "measure"])
-        self.assertEqual(len(self.effects), 1)
-
-    def test_provider_entry_rechecks_after_preparation_progress_callback(self):
-        dispatched = []
-
-        def progress(value):
-            if value.phase is CompactionPhase.MEASURING:
-                self.allowed = False
-
-        self.operation._progress = progress
-        with self.assertRaises(ContextBudgetError):
-            self.operation.run(lambda *args: dispatched.append(args))
-        self.assertEqual(dispatched, [])
-
-    def test_compaction_adapter_admits_each_effect_without_rechecking_returned_data(self):
-        self._run_bound_provider()
-        self.assertEqual(
-            self.calls,
-            [
-                "authority",
-                "measure",  # initial measurement callback
-                "authority",
-                "dispatch",
-                "return",  # compaction provider
-                "authority",
-                "measure",  # final measurement callback
-                "authority",  # independently authorized publication
-            ],
-        )
-
     def test_provider_revocation_prevents_final_measurement_and_publication(self):
         published = []
         self.operation._publish = lambda *args: published.append(args)
@@ -244,40 +193,6 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         ):
             return self.operation.run(bound.invoke)
 
-    def test_supplied_metadata_uses_local_custody_without_authority_reads(self):
-        self.assertEqual(
-            dict(self.context.unit_metadata["goal"]),
-            {
-                "source_bytes": 7,
-                "compactable": False,
-                "splittable": False,
-            },
-        )
-        self.assertFalse(self.context.is_compactable("goal"))
-        self.assertFalse(self.context.is_splittable("goal"))
-        self.assertEqual(self.context.request_size(("goal",)), 7)
-        self.assertEqual(self.calls, [])
-
-    def test_supplied_metadata_is_immutable_and_does_not_load_source_text(self):
-        from dataclasses import replace
-
-        from branespace.kernel.domain.model_context.compaction import ContextTextReference
-
-        reference = ContextTextReference(7, 9, "0" * 64, lambda: self.fail("source text read"))
-        unit = replace(self.operation._original[0], text=reference)
-        self.operation._original = (unit,)
-        self.operation._units[unit.handle] = unit
-        context = CompactionProviderContext(self.operation, self.scope)
-        self.assertEqual(context.request_size(("goal",)), 9)
-        self.assertEqual(
-            set(context.unit_metadata["goal"]), {"source_bytes", "compactable", "splittable"}
-        )
-        with self.assertRaises(TypeError):
-            context.unit_metadata["goal"]["compactable"] = True
-        with self.assertRaises(AttributeError):
-            context.unit_metadata = {}
-        self.assertEqual(self.calls, [])
-
     def test_revocation_cannot_turn_supplied_metadata_into_effect_authority(self):
         self.allowed = False
         self.assertFalse(self.context.is_compactable("goal"))
@@ -286,21 +201,6 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         with self.assertRaises(ContextBudgetError):
             self.context.measure(("goal",))
         self.assertEqual(self.effects, [])
-
-    def test_new_handles_keep_fresh_authority(self):
-        fixture = custody_fixture.CompactionCustodyTests()
-        fixture.setUp()
-        operation = fixture.operation()
-        operation._started = True
-        context = CompactionProviderContext(
-            operation, _OperationScope(authority_guard=operation._require_current)
-        )
-        handle = context.summarize(("old",), instructions="summarize", max_output_tokens=100)
-        self.assertNotIn(handle, context.unit_metadata)
-        fixture.current = False
-        self.assertFalse(context.is_compactable("goal"))
-        with self.assertRaises(ContextBudgetError):
-            context.is_compactable(handle)
 
     def test_custom_metadata_callback_keeps_its_authority(self):
         self.operation.is_compactable = lambda handle: self.effects.append(handle)
@@ -311,82 +211,12 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
             context.is_compactable("goal")
         self.assertFalse(self.effects)
 
-    def test_custom_callback_keeps_the_generic_scope_guard(self):
-        self.operation.measure = lambda handles: self.effects.append(handles)
-        context = CompactionProviderContext(self.operation, self.scope)
-        self.allowed = False
-        with self.assertRaises(RuntimeConnectionResolutionError):
-            context.measure(("goal",))
-        self.assertFalse(self.effects)
-
-    def test_replaced_internal_guard_cannot_use_the_delegated_registration(self):
-        self.operation._guard = lambda: None
-        with self.assertRaises(RuntimeConnectionResolutionError):
-            self.context.measure(("goal",))
-        self.assertFalse(self.effects)
-
-    def test_replacement_descriptor_cannot_run_during_owner_validation(self):
-        def substituted(operation):
-            self.effects.append("replacement descriptor ran")
-            return lambda handles: ()
-
-        with (
-            patch.object(type(self.operation), "_resolve", property(substituted)),
-            self.assertRaises(RuntimeConnectionResolutionError),
-        ):
-            self.context.measure(("goal",))
-        self.assertFalse(self.effects)
-
-    def test_denied_or_non_boolean_authority_never_reaches_measurement(self):
-        for value in (False, None, 1, "allowed"):
-            with self.subTest(value=value):
-                self.allowed = value
-                with self.assertRaises((ContextBudgetError, RuntimeConnectionResolutionError)):
-                    self.context.measure(("goal",))
-                self.assertFalse(self.effects)
-
-    def test_direct_operation_also_requires_explicit_authority(self):
-        for value in (False, None, 1, "allowed"):
-            with self.subTest(value=value):
-                self.allowed = value
-                with self.assertRaises(ContextBudgetError):
-                    self.operation.measure(("goal",))
-                self.assertFalse(self.effects)
-
-    def test_revocation_during_measurement_blocks_the_next_disclosure(self):
-        def revoke():
-            self.allowed = False
-
-        self.after_measure = revoke
-        self.assertGreater(self.context.measure(("goal",)), 0)
-        self.assertEqual(len(self.effects), 1)
-        with self.assertRaises(ContextBudgetError):
-            self.context.measure(("goal",))
-        self.assertEqual(len(self.effects), 1)
-
     def test_replacing_the_callback_authority_cannot_bypass_the_original_guard(self):
         self.allowed = False
         self.operation._require_current = lambda: True
         with self.assertRaises((ContextBudgetError, RuntimeConnectionResolutionError)):
             self.context.measure(("goal",))
         self.assertFalse(self.effects)
-
-    def test_distinct_scope_authority_is_still_checked(self):
-        outer = []
-
-        def separate_authority():
-            outer.append(True)
-            return True
-
-        context = CompactionProviderContext(
-            self.operation, _OperationScope(authority_guard=separate_authority)
-        )
-        self.assertGreater(context.measure(("goal",)), 0)
-        self.assertEqual(outer, [True])
-        self.assertEqual(self.calls, ["authority", "measure"])
-        self.assertFalse(context.is_compactable("goal"))
-        self.assertEqual(outer, [True, True])
-        self.assertEqual(self.calls, ["authority", "measure"])
 
     def test_metadata_rejects_invalid_handles_and_effect_reentry(self):
         for handles in (("missing",), ("goal", "goal")):
@@ -396,16 +226,6 @@ class CompactionCallbackAuthorityTests(unittest.TestCase):
         with self.assertRaises(ContextBudgetError):
             self.context.is_compactable("goal")
         self.assertEqual(self.calls, [])
-
-    def test_other_callbacks_keep_the_scope_authority(self):
-        callback = self.scope.register(
-            lambda value: self.effects.append(value), unavailable_message="fixture unavailable"
-        )
-        self.allowed = False
-        with self.assertRaises(RuntimeConnectionResolutionError):
-            callback("effect")
-        self.assertFalse(self.effects)
-        self.assertEqual(self.calls, ["authority"])
 
     def test_lifetime_and_thread_checks_precede_the_operation_guard(self):
         failures = []

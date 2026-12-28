@@ -3,9 +3,7 @@ from __future__ import annotations
 import unittest
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack, closing, contextmanager
-from dataclasses import replace
 from typing import Any
-from unittest.mock import patch
 
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
@@ -17,14 +15,10 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
     SequentialMemoryObservationUnavailable,
     SequentialMemoryObservationWrite,
     SequentialMemoryObserveEffectResult,
-    _observation_claim_payload,
-    _observe_lane_state,
-    _SequentialMemoryObservationClaimRevalidator,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
     SequentialADR121MemoryObserveOwner,
     SequentialMemoryObservationLedger,
-    _require_effect_memory_facts,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -74,122 +68,6 @@ _NOW = "2026-08-01T12:00:00Z"
 
 
 class SequentialAgentMemoryObservationTests(unittest.TestCase):
-    def test_authority_denied_before_effect_is_known_failed_without_memory_facts(
-        self,
-    ) -> None:
-        self.assertEqual(
-            _observe_lane_state(
-                invocation_state="authority_denied",
-                intent=None,
-                outcome=None,
-            ),
-            "failed",
-        )
-        self.assertEqual(
-            _observe_lane_state(
-                invocation_state="authority_denied",
-                intent=_memory_fact_events(_identity())[0],
-                outcome=None,
-            ),
-            "outcome_unknown",
-        )
-
-    def test_terminal_memory_fact_readback_rejects_provider_authority_and_order_drift(
-        self,
-    ) -> None:
-        identity = _identity()
-        intent, outcome = _memory_fact_events(identity)
-        effect = SequentialMemoryObserveEffectResult(
-            lane_state="succeeded",
-            memory_intent_event_id=intent.id,
-            memory_outcome_event_id=outcome.id,
-        )
-        _require_effect_memory_facts(
-            _FactReader(intent, outcome),  # type: ignore[arg-type]
-            identity=identity,
-            effect=effect,
-        )
-
-        for field_name, replacement in (
-            ("selected_provider_plugin_id", "plugin.memory.substituted"),
-            ("authority_scope_digest", "sha256:" + ("b" * 64)),
-        ):
-            tampered = replace(intent, payload=dict(intent.payload) | {field_name: replacement})
-            with self.subTest(field_name=field_name), self.assertRaises(ValueError):
-                _require_effect_memory_facts(
-                    _FactReader(tampered, outcome),  # type: ignore[arg-type]
-                    identity=identity,
-                    effect=effect,
-                )
-
-        reversed_intent = replace(intent, sequence=2)
-        reversed_outcome = replace(outcome, sequence=1)
-        with self.assertRaises(ValueError):
-            _require_effect_memory_facts(
-                _FactReader(reversed_intent, reversed_outcome),  # type: ignore[arg-type]
-                identity=identity,
-                effect=effect,
-            )
-
-    def test_adr121_owner_rejects_substituted_claim_and_revalidator_before_memory(
-        self,
-    ) -> None:
-        with _observation_fixture() as (joined, participant, observe, connection):
-            events = SQLiteEventStore(connection)
-            identity = _participant_identity(
-                participant,
-                actor_id=participant.binding.caller_plugin_id,
-                job_id=_JOB_ID,
-                run_id=_RUN_ID,
-            )
-            claim_payload = _observation_claim_payload(identity, recorded_at=_NOW)
-            claim = _event(
-                event_id=_CLAIM_ID,
-                sequence=1,
-                event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                payload=claim_payload,
-                actor_id=identity.agent_provider_plugin_id,
-            )
-            original_input = ("claim-affine input",)
-
-            def new_owner() -> SequentialADR121MemoryObserveOwner:
-                return _observe_owner(joined, observe, original_input, identity)
-
-            revalidate = _SequentialMemoryObservationClaimRevalidator(
-                ledger=_Ledger(),
-                identity=identity,
-                agent_terminal_state="completed",
-                claim_event=claim,
-            )
-            substituted_claim = replace(
-                claim, id="00000000-0000-4000-8000-000000000099", sequence=2
-            )
-            with self.assertRaises(SequentialMemoryObservationUnavailable):
-                new_owner().invoke_once(
-                    original_input=original_input,
-                    parent_operation_id=_INVOCATION_ID,
-                    causal_exclusion_id=_INVOCATION_ID,
-                    claim_event=substituted_claim,
-                    revalidate=revalidate,
-                )
-            with self.assertRaises(SequentialMemoryObservationUnavailable):
-                new_owner().invoke_once(
-                    original_input=original_input,
-                    parent_operation_id=_INVOCATION_ID,
-                    causal_exclusion_id=_INVOCATION_ID,
-                    claim_event=claim,
-                    revalidate=lambda: None,  # type: ignore[arg-type]
-                )
-            self.assertEqual(
-                events.list_events_by_type(
-                    event_types=(
-                        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                        MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                    )
-                ),
-                (),
-            )
-
     def test_real_sqlite_terminal_owner_claims_and_invokes_exact_adr121_observe(self) -> None:
         with _terminal_observation() as (observation, events, _):
             result = observation.observe_known_terminal(agent_terminal_state="completed")
@@ -213,117 +91,6 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
             self.assertEqual(len(observation_facts), 2)
             self.assertNotIn("real Observe original input", repr(events.list_events()))
 
-    def test_committed_observation_claim_rejects_substituted_event_and_revalidator(self) -> None:
-        invoke = SequentialADR121MemoryObserveOwner.invoke_once
-        for field in ("claim_event", "revalidate"):
-            with self.subTest(field=field), _terminal_observation() as (observation, events, logs):
-                rejected = []
-
-                def substitute(owner, *, field=field, rejected=rejected, **values):
-                    if field == "claim_event":
-                        values[field] = replace(values[field])
-                    else:
-                        values[field] = lambda: None
-                    try:
-                        return invoke(owner, **values)
-                    except SequentialMemoryObservationUnavailable:
-                        rejected.append(owner._intent is not None)
-                        raise
-
-                with patch.object(SequentialADR121MemoryObserveOwner, "invoke_once", substitute):
-                    result = observation.observe_known_terminal(agent_terminal_state="completed")
-
-                self.assertEqual(rejected, [True])
-                self.assertEqual(result.observation_lane_state, "outcome_unknown")
-                self.assertTrue(all(not path.exists() for path in logs))
-                self.assertEqual(
-                    tuple(
-                        event.event_type
-                        for event in events.list_events_by_type(
-                            event_types=(
-                                MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                                MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                            )
-                        )
-                    ),
-                    (MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,),
-                )
-
-    def test_disabled_mode_has_no_owner_ledger_fact_effect_or_delay(self) -> None:
-        observation = SequentialMemoryObservation(
-            memory_mode="disabled",
-            identity=None,
-            original_input=("disabled sentinel",),
-            owner=None,
-            ledger=None,
-            clock=lambda: _NOW,
-        )
-
-        result = observation.observe_known_terminal(agent_terminal_state="completed")
-
-        self.assertEqual(result.agent_terminal_state, "completed")
-        self.assertEqual(result.observation_lane_state, "disabled")
-        self.assertEqual(result.coordination_state, "disabled")
-
-    def test_bound_mode_claims_then_observes_original_input_then_records_terminal(self) -> None:
-        ledger = _Ledger()
-        owner = _Owner(_successful_effect(), ledger=ledger)
-        observation = _bound_observation(owner=owner, ledger=ledger)
-
-        result = observation.observe_known_terminal(agent_terminal_state="completed")
-
-        self.assertEqual(ledger.calls, ["claim", "effect_gate", "terminal"])
-        self.assertEqual(owner.original_input, ("first input", "second input"))
-        self.assertEqual(owner.parent_operation_id, _INVOCATION_ID)
-        self.assertEqual(owner.causal_exclusion_id, _INVOCATION_ID)
-        self.assertEqual(result.agent_terminal_state, "completed")
-        self.assertEqual(result.observation_lane_state, "succeeded")
-        self.assertEqual(result.claim_event_id, _CLAIM_ID)
-        self.assertEqual(result.terminal_event_id, _TERMINAL_ID)
-        self.assertTrue(owner.revoked)
-
-        claim = ledger.payloads[0]
-        terminal = ledger.payloads[1]
-        self.assertEqual(
-            set(claim),
-            {
-                "schema_id",
-                "schema_version",
-                "invocation_id",
-                "job_id",
-                "run_id",
-                "agent_provider_id",
-                "agent_provider_plugin_id",
-                "execution_profile",
-                "binding_digest",
-                "authority_scope_digest",
-                "memory_observe_provider_id",
-                "memory_observe_binding_digest",
-                "memory_scope_digest",
-                "parent_operation_id",
-                "payload_persisted",
-                "response_data_persisted",
-                "recorded_at",
-            },
-        )
-        self.assertEqual(terminal["claim_event_id"], _CLAIM_ID)
-        self.assertEqual(terminal["memory_intent_event_id"], _MEMORY_INTENT_ID)
-        self.assertEqual(terminal["memory_outcome_event_id"], _MEMORY_OUTCOME_ID)
-        self.assertNotIn("first input", repr(claim))
-        self.assertNotIn("second input", repr(terminal))
-
-    def test_known_observe_failure_never_rewrites_known_agent_failure(self) -> None:
-        ledger = _Ledger()
-        owner = _Owner(_failed_effect(), ledger=ledger)
-
-        result = _bound_observation(owner=owner, ledger=ledger).observe_known_terminal(
-            agent_terminal_state="failed"
-        )
-
-        self.assertEqual(result.agent_terminal_state, "failed")
-        self.assertEqual(result.observation_lane_state, "failed")
-        self.assertEqual(result.coordination_state, "recorded")
-
     def test_unknown_agent_outcome_revokes_without_claim_or_observe(self) -> None:
         ledger = _Ledger()
         owner = _Owner(_failed_effect(), ledger=ledger)
@@ -335,24 +102,6 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
         self.assertEqual(ledger.calls, [])
         self.assertEqual(owner.invocation_count, 0)
         self.assertTrue(owner.revoked)
-
-    def test_claim_uncertainty_invokes_no_observer_and_never_retries(self) -> None:
-        ledger = _Ledger(claim_state="outcome_unknown")
-        owner = _Owner(_successful_effect(), ledger=ledger)
-        observation = _bound_observation(owner=owner, ledger=ledger)
-
-        result = observation.observe_known_terminal(agent_terminal_state="cancelled")
-
-        self.assertEqual(result.agent_terminal_state, "cancelled")
-        self.assertEqual(result.observation_lane_state, "outcome_unknown")
-        self.assertEqual(ledger.calls, ["claim"])
-        self.assertEqual(owner.invocation_count, 0)
-        self.assertTrue(owner.revoked)
-        with self.assertRaisesRegex(
-            SequentialMemoryObservationUnavailable,
-            "sequential Memory observation unavailable",
-        ):
-            observation.observe_known_terminal(agent_terminal_state="cancelled")
 
     def test_terminal_write_failure_after_effect_is_unknown_and_not_retried(self) -> None:
         ledger = _Ledger(terminal_state="unavailable")

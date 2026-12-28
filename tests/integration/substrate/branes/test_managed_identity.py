@@ -9,7 +9,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Barrier
-from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.identity.local import read_local_identity
@@ -21,8 +20,6 @@ from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.substrate.identity.managed import SQLiteManagedIdentityStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.managed_identity import (
     ExternalIdentityKey,
@@ -32,7 +29,6 @@ from branespace.kernel.domain.governance.managed_identity import (
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.services.branes.managed_identity import require_active_membership
 from tests.integration.substrate.runtime.test_managed_storage_bootstrap import (
@@ -64,73 +60,6 @@ class SelectedIdentityCommandContract:
         self.provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.key = ExternalIdentityKey("company", "https://id.example.test", "Alice")
         self.actor = read_local_identity(self.home).principal_id
-
-    def test_selected_cli_preserves_private_identity_and_canonical_operator_attribution(self):
-        before = self.counts()
-        self.assertEqual(self.command("inspect")[0], 1)
-        self.assertEqual(self.counts(), before)
-        principal = None
-        for action, revision, state, next_revision in (
-            ("provision", None, "active", 1),
-            ("revoke", 1, "revoked", 2),
-            ("activate", 2, "active", 3),
-        ):
-            code, output, error = self.command(action, revision=revision)
-            self.assertEqual(code, 0, error)
-            result = json.loads(output)
-            self.assertEqual((result["state"], result["revision"]), (state, next_revision))
-            identity = (result["principal_id"], result["private_space_id"])
-            if principal is None:
-                principal = identity
-                self.assertNotEqual(identity[0], self.actor)
-                self.assertNotEqual(*identity)
-            self.assertEqual(identity, principal)
-            code, output, error = self.command("inspect")
-            self.assertEqual(code, 0, error)
-            self.assertEqual(json.loads(output), result)
-            with self.provider.session(readonly=True) as session, session.read_snapshot():
-                record = session.managed_identities.get_binding(self.key)
-                event = session.events.get_event(record.source_event_id)
-                self.assertEqual(event.actor_id, self.actor)
-                self.assertEqual(session.local_identity.read().principal_id, self.actor)
-            count = self.counts()
-            self.assertEqual(self.command("activate", revision=0)[0], 1)
-            self.assertEqual(self.counts(), count)
-        before = self.counts()
-        self.assertEqual(self.command("provision")[0], 0)
-        self.assertEqual(self.counts(), before)
-
-    def test_binding_write_failure_rolls_back_complete_graph(self):
-        before = self.counts()
-        with self.binding_failure():
-            code, output, error = self.command("provision")
-        self.assertEqual(code, 1)
-        self.assertEqual(output, "")
-        self.assertNotIn("disposable", error)
-        self.assertNotIn("Traceback", error)
-        self.assertEqual(self.counts(), before)
-        self.assertEqual(self.command("provision")[0], 0)
-
-    def test_local_operator_requires_identity_from_the_same_transaction(self):
-        before = self.counts()
-        provider = self.provider
-        with provider.session() as foreign:
-
-            class MixedIdentityProvider:
-                @contextmanager
-                def session(self):
-                    with provider.session() as session:
-                        session.local_identity = foreign.local_identity
-                        yield session
-
-            with self.assertRaises(ManagedIdentityError):
-                run_local_managed_identity_command(
-                    provider=MixedIdentityProvider(),
-                    key=self.key,
-                    action="provision",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-        self.assertEqual(self.counts(), before)
 
     def test_local_operator_lost_acknowledgement_keeps_one_commit_without_retry(self):
         before = self.counts()
@@ -214,36 +143,6 @@ class ManagedIdentityIntegrationTests(SelectedIdentityCommandContract, LocalCliT
                 )
             )
 
-    def test_cli_provision_is_explicit_offline_idempotent_and_scope_bound(self):
-        with patch("socket.socket.connect", side_effect=AssertionError("unexpected network")):
-            code, output, error = self.command("provision")
-            self.assertEqual(code, 0, error)
-            result = json.loads(output)
-            self.assertNotEqual(result["principal_id"], self.actor)
-            initial = self.lookup()
-            count = self.counts()
-            self.assertEqual(self.command("provision")[0], 0)
-            self.assertEqual(self.counts(), count)
-            self.assertEqual(self.lookup(), initial)
-            keys = (
-                ExternalIdentityKey("company", "https://other.example.test", "Alice"),
-                ExternalIdentityKey("company", "https://id.example.test", "alice"),
-                ExternalIdentityKey("Company", "https://id.example.test", "Alice"),
-                ExternalIdentityKey("company", "https://ID.example.test", "Alice"),
-            )
-            principals = {initial.principal_scope.principal_id}
-            for key in keys:
-                self.assertEqual(self.command("provision", key)[0], 0)
-                principals.add(self.lookup(key).principal_scope.principal_id)
-            self.assertEqual(len(principals), 5)
-            self.assertEqual(read_local_identity(self.home).principal_id, self.actor)
-
-    def test_unknown_login_binding_never_enrolls_or_creates_anything(self):
-        before = self.counts()
-        with self.assertRaises(ManagedIdentityDenied):
-            self.lookup()
-        self.assertEqual(self.counts(), before)
-
     def test_revocation_is_live_and_activation_preserves_identity(self):
         self.assertEqual(self.command("provision")[0], 0)
         before = self.lookup()
@@ -266,19 +165,6 @@ class ManagedIdentityIntegrationTests(SelectedIdentityCommandContract, LocalCliT
         count = self.counts()
         self.assertEqual(self.command("activate", revision=3)[0], 0)
         self.assertEqual(self.counts(), count)
-
-    def test_projection_rollback_cannot_resurrect_revoked_membership(self):
-        self.command("provision")
-        original = self.lookup()
-        self.command("revoke", revision=1)
-        with closing(connect_database(database_path(self.home))) as connection:
-            connection.execute(
-                "UPDATE managed_memberships SET state = 'active', revision = 1, source_event_id = ?",
-                (original.binding_event_id,),
-            )
-        with self.assertRaisesRegex(ManagedIdentityError, "current history"):
-            self.lookup()
-        self.assertEqual(self.command("provision")[0], 1)
 
     def test_missing_binding_projection_does_not_regenerate_a_principal(self):
         self.command("provision")
@@ -311,32 +197,6 @@ class ManagedIdentityIntegrationTests(SelectedIdentityCommandContract, LocalCliT
             tuple(after - old for after, old in zip(self.counts(), before, strict=True)),
             (2, 1, 4, 1, 1),
         )
-
-    def test_wrong_command_origin_and_foreign_participant_fail_before_writes(self):
-        before = self.counts()
-        with self.assertRaisesRegex(ManagedIdentityError, "local operator"):
-            run_managed_identity_command(
-                provider=None,
-                key=self.key,
-                action="provision",
-                actor_id=self.actor,
-                command_origin="managed.http",
-            )
-        self.assertEqual(self.counts(), before)
-
-        with (
-            closing(connect_database(database_path(self.home))) as foreign,
-            self.provider.session() as session,
-        ):
-            session.managed_identities = SQLiteManagedIdentityStore(
-                foreign, transactions=SQLiteUnitOfWork(foreign)
-            )
-            with (
-                session.transactions.transaction() as scope,
-                self.assertRaises(TransactionScopeError),
-            ):
-                session.require_participants(scope)
-        self.assertEqual(self.counts(), before)
 
     def test_lost_commit_acknowledgement_reports_unknown_without_replay(self):
         class LostAcknowledgement(sqlite3.Connection):

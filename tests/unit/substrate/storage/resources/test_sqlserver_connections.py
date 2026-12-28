@@ -291,75 +291,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
             session_id=connection._native_identity[3],
         )
 
-    def test_foreign_destination_is_rejected_before_binding_or_transport(self):
-        for destination in (
-            replace(self.destination, database="foreign"),
-            replace(self.destination, user="foreign"),
-            replace(self.destination, password=lambda: "synthetic-other-credential"),
-        ):
-            with (
-                self.subTest(destination=destination.database),
-                self.assertRaises(ConversationStorageError),
-                self.owner.borrow(destination),
-            ):
-                self.fail("A foreign destination borrowed the selected owner.")
-        self.assertEqual(self.binding_reads, 0)
-        self.assertEqual(self.native, [])
-        self.assertEqual(self.owner.state().owned, 0)
-
-    def test_replaced_provider_cannot_retain_an_owner_for_another_destination(self):
-        from branespace.data_layer.sqlserver.agents.composition.provider import (
-            SQLServerConversationProofProvider,
-        )
-
-        provider = SQLServerConversationProofProvider(
-            self.destination, str(uuid4()), connections=self.owner
-        )
-        foreign = replace(provider, destination=replace(self.destination, database="foreign"))
-        with self.assertRaises(ConversationStorageError), foreign.session(readonly=True):
-            self.fail("A replaced provider opened the previous destination.")
-        reader = foreign.preparation_reader()
-        with self.assertRaises(ConversationStorageError), reader._open():
-            self.fail("A foreign confirmation reader opened the previous destination.")
-        reader.close()
-        self.assertEqual(self.binding_reads, 0)
-        self.assertEqual(self.native, [])
-
-    def test_bound_owner_rejects_replaced_or_missing_selection_pins_before_binding(self):
-        revision, history = object(), object()
-        owner = ownership.SQLServerRuntimeConnections(
-            self.destination, expected_revision=revision, expected_history=history
-        )
-        self.addCleanup(owner.close)
-        for requested in (
-            {},
-            {"expected_revision": object(), "expected_history": history},
-            {"expected_revision": revision, "expected_history": object()},
-        ):
-            with (
-                self.assertRaises(ConversationStorageError),
-                owner.borrow(self.destination, **requested),
-            ):
-                self.fail("A different selection used the retained owner.")
-        self.assertEqual(self.binding_reads, 0)
-        self.assertEqual(self.native, [])
-        with owner.borrow(
-            self.destination, expected_revision=revision, expected_history=history, readonly=True
-        ):
-            pass
-        self.assertEqual(len(self.native), 1)
-
-    def test_explicit_unbound_owner_allows_fresh_logical_selection_pins(self):
-        for _ in range(2):
-            with self.owner.borrow(
-                self.destination,
-                expected_revision=object(),
-                expected_history=object(),
-                readonly=True,
-            ):
-                pass
-        self.assertEqual(len(self.native), 1)
-
     def selected_owner(self):
         from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
@@ -371,19 +302,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         )
         self.addCleanup(owner.close)
         return owner, dict(expected_revision=revision, expected_history=history)
-
-    def test_selected_physical_profile_audits_once_and_new_transports_reaudit(self):
-        owner, pins = self.selected_owner()
-        for _ in range(3):
-            with owner.borrow(self.destination, **pins) as connection:
-                self.assertIs(owner.clock_profile(connection), True)
-                self.assertIs(owner.clock_profile(connection), True)
-        self.profile_audit.assert_called_once()
-        self.profile_head.assert_called_once()
-        with owner.borrow(self.destination, readonly=True, **pins) as connection:
-            self.assertIs(owner.clock_profile(connection), True)
-        self.assertEqual(self.profile_audit.call_count, 2)
-        self.assertEqual(len(self.native), 2)
 
     def test_alternate_clock_callers_use_only_exact_selected_physical_profile(self):
         owner, pins = self.selected_owner()
@@ -438,28 +356,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
                 with self.subTest(context=context), self.assertRaises(TransactionScopeError):
                     unit._physical_clock_profile(context)
 
-    def test_selected_profile_is_evicted_and_reaudited_after_own_maintenance(self):
-        owner, pins = self.selected_owner()
-        with owner.borrow(self.destination, **pins):
-            pass
-        first = self.native[-1]
-        owner.changes.invalidate_structure()
-        with owner.borrow(self.destination, **pins) as connection:
-            self.assertTrue(first.closed)
-            self.assertIs(owner.clock_profile(connection), True)
-        self.assertEqual(self.profile_audit.call_count, 2)
-        self.assertEqual(len(self.native), 2)
-
-    def test_selected_active_profile_rejects_generation_change_and_retires_on_return(self):
-        owner, pins = self.selected_owner()
-        with owner.borrow(self.destination, **pins) as connection:
-            self.assertIs(owner.clock_profile(connection), True)
-            owner.changes.invalidate_structure()
-            with self.assertRaises(TransactionScopeError):
-                owner.clock_profile(connection)
-        self.assertTrue(self.native[-1].closed)
-        self.assertEqual(owner._clock_profiles, {})
-
     def test_selected_profile_failure_closes_before_any_borrower_is_exposed(self):
         owner, pins = self.selected_owner()
         for audit, complete in ((False, 1), (True, 0)):
@@ -489,15 +385,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
                 owner.clock_profile(connection)
             native._native_identity = identity
 
-    def test_selected_profile_rejects_changed_history_pin(self):
-        owner, pins = self.selected_owner()
-        with owner.borrow(self.destination, **pins) as connection:
-            history = owner._history
-            owner._history = replace(history, anchor_id=str(uuid4()), anchor_digest="f" * 64)
-            with self.assertRaises(TransactionScopeError):
-                owner.clock_profile(connection)
-            owner._history = history
-
     def test_foreign_core_maintenance_revision_discards_then_reaudits_physical_profile(self):
         owner, pins = self.selected_owner()
         with owner.borrow(self.destination, **pins) as connection:
@@ -512,73 +399,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
             SQLServerUnitOfWork(connection)._require_structure_revision(2)
         self.assertEqual(self.profile_audit.call_count, 2)
 
-    def test_warm_borrows_reuse_physical_transport_with_new_logical_owners(self):
-        with self.owner.borrow(self.destination, readonly=True) as first:
-            unit = SQLServerUnitOfWork(first, readonly=True)
-            native = first.native_for_validation()
-        with self.owner.borrow(self.destination, readonly=True) as second:
-            self.assertIs(second.native_for_validation(), native)
-            self.assertIsNot(second, first)
-            with self.assertRaises(TransactionScopeError):
-                unit._require_idle()
-        self.assertEqual(len(self.native), 1)
-        self.assertEqual(self.binding_reads, 2)
-        self.assertEqual(self.owner.state().idle, 1)
-        self.assertEqual(self.reset.call_count, 2)
-
-    def test_fixed_read_cleanup_returns_without_reobserving_or_resetting(self):
-        from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
-
-        with patch.object(ownership, "row", side_effect=AssertionError("redundant idle query")):
-            for _ in range(2):
-                receipt = SQLServerCleanupReceipt()
-                with self.owner.borrow(
-                    self.destination, readonly=True, cleanup_receipt=receipt
-                ) as connection:
-                    with _snapshot(SQLServerUnitOfWork(connection, readonly=True)):
-                        pass
-                    self.assertFalse(receipt.confirmed)
-                self.assertTrue(receipt.confirmed)
-        self.assertEqual(len(self.native), 1)
-        self.assertEqual(self.owner.state().idle, 1)
-        self.reset.assert_not_called()
-
-    def test_fixed_read_cleanup_cannot_cover_activity_before_or_after_its_program(self):
-        from branespace.data_layer.sqlserver.database.connection import owned_cursor
-        from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
-
-        for before in (True, False):
-            with (
-                self.subTest(before=before),
-                self.owner.borrow(self.destination, readonly=True) as connection,
-            ):
-
-                def activity():
-                    with owned_cursor(connection) as cursor:
-                        cursor.execute("SET ROWCOUNT 1")
-
-                if before:
-                    activity()
-                with _snapshot(SQLServerUnitOfWork(connection, readonly=True)):
-                    pass
-                if not before:
-                    activity()
-        self.assertEqual(self.reset.call_count, 2)
-
-    def test_fixed_read_cleanup_does_not_survive_the_original_borrow(self):
-        from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
-
-        with (
-            self.owner.borrow(self.destination, readonly=True) as connection,
-            _snapshot(SQLServerUnitOfWork(connection, readonly=True)),
-        ):
-            pass
-        self.reset.assert_not_called()
-        with self.owner.borrow(self.destination, readonly=True):
-            pass
-        self.assertEqual(len(self.native), 1)
-        self.reset.assert_called_once()
-
     def test_raw_exposure_after_fixed_read_discards_the_transport(self):
         from branespace.data_layer.sqlserver.transactions.fixed_reads import _snapshot
 
@@ -586,34 +406,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
             with _snapshot(SQLServerUnitOfWork(connection, readonly=True)):
                 pass
             self.assertIs(connection.native_for_validation()._native, self.native[0])
-        self.assertTrue(self.native[0].closed)
-        self.assertEqual(self.owner.state().idle, 0)
-        self.reset.assert_not_called()
-
-    def test_failed_fixed_cleanup_never_releases_or_reuses_the_transport(self):
-        from branespace.data_layer.sqlserver.transactions import fixed_reads
-        from branespace.kernel.ports.substrate.transactions import (
-            TransactionRollbackOutcomeUnknownError,
-        )
-
-        control = fixed_reads._control
-
-        def failed(connection, statement):
-            control(connection, statement)
-            if statement == fixed_reads._END:
-                raise OSError("lost native cleanup reply")
-
-        receipt = SQLServerCleanupReceipt()
-        with (
-            self.owner.borrow(
-                self.destination, readonly=True, cleanup_receipt=receipt
-            ) as connection,
-            patch.object(fixed_reads, "_control", failed),
-            self.assertRaises(TransactionRollbackOutcomeUnknownError),
-            fixed_reads._snapshot(SQLServerUnitOfWork(connection, readonly=True)),
-        ):
-            pass
-        self.assertFalse(receipt.confirmed)
         self.assertTrue(self.native[0].closed)
         self.assertEqual(self.owner.state().idle, 0)
         self.reset.assert_not_called()
@@ -631,33 +423,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
                 current.execute("SELECT 1")
         self.assertEqual(len(self.native), 2)
 
-    def test_captured_connection_method_is_fenced_when_same_transport_is_reassigned(self):
-        with self.owner.borrow(self.destination, readonly=True) as first:
-            new_cursor = first.cursor
-        with (
-            self.owner.borrow(self.destination, readonly=True),
-            self.assertRaises(TransactionScopeError),
-        ):
-            new_cursor()
-        self.assertEqual(len(self.native), 1)
-
-    def test_raw_native_exposure_discards_transport(self):
-        with self.owner.borrow(self.destination, readonly=True) as connection:
-            self.assertIs(connection.native_for_validation()._native, self.native[0])
-        self.assertTrue(self.native[0].closed)
-        self.assertEqual(self.owner.state().owned, 0)
-        self.reset.assert_not_called()
-
-    def test_changed_binding_discards_old_idle_handle_before_opening(self):
-        with self.owner.borrow(self.destination, readonly=True):
-            pass
-        self.secret = "synthetic-second-credential"
-        with self.owner.borrow(self.destination, readonly=True):
-            pass
-        self.assertEqual(self.opened_bindings, ["synthetic-first-credential", self.secret])
-        self.assertTrue(self.native[0].closed)
-        self.assertEqual(self.binding_reads, 2)
-
     def test_unavailable_fresh_credential_cannot_reuse_authenticated_idle_handle(self):
         with self.owner.borrow(self.destination, readonly=True):
             pass
@@ -669,19 +434,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
             self.fail("Unavailable credential admitted reuse")
         self.assertEqual(len(self.native), 1)
         self.assertEqual(self.owner.state().active, 0)
-
-    def test_body_failure_discards_without_reset_and_preserves_original(self):
-        original = ValueError("synthetic body failure")
-        with (
-            self.assertRaises(ValueError) as raised,
-            self.owner.borrow(self.destination) as connection,
-        ):
-            unit = SQLServerUnitOfWork(connection)
-            raise original
-        self.assertIs(raised.exception, original)
-        self.assertTrue(self.native[0].closed)
-        self.assertFalse(unit.retire())
-        self.reset.assert_not_called()
 
     def test_native_failure_keeps_the_existing_content_free_storage_error_boundary(self):
         with (
@@ -700,103 +452,6 @@ class SQLServerConnectionOwnershipTests(unittest.TestCase):
         self.assertTrue(self.native[0].closed)
         self.assertEqual(self.owner.state().owned, 0)
         self.reset.assert_not_called()
-
-    def test_reset_failure_preserves_completed_result_but_fences_admission_and_close(self):
-        self.reset.side_effect = OSError("synthetic reset failure")
-        completed = False
-        with self.owner.borrow(self.destination):
-            completed = True
-        self.assertTrue(completed)
-        self.assertTrue(self.native[0].closed)
-        self.assertEqual(self.owner.state().cleanup_failures, 1)
-        with self.assertRaises(CoreStorageUnavailable), self.owner.borrow(self.destination):
-            self.fail("Reset failure admitted another borrower")
-        with self.assertRaises(CoreStorageUnavailable):
-            self.owner.close()
-
-    def test_changed_native_namespace_is_not_reset_or_reused(self):
-        with (
-            patch.object(ownership, "row", return_value={"db": "foreign"}),
-            self.owner.borrow(self.destination, readonly=True),
-        ):
-            pass
-        self.assertEqual(self.owner.state().cleanup_failures, 1)
-        self.assertTrue(self.native[0].closed)
-        self.reset.assert_not_called()
-        with self.assertRaises(CoreStorageUnavailable):
-            self.owner.close()
-
-    def test_operator_owner_is_distinct_and_does_not_retain_connections(self):
-        operator = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
-        for _ in range(2):
-            with operator.borrow(self.destination, readonly=True):
-                pass
-        self.assertEqual(len(self.native), 2)
-        self.assertEqual(operator.state().owned, 0)
-        operator.close()
-
-    def test_nonretaining_cleanup_waits_for_exact_native_close_without_reset(self):
-        self.owner.close()
-        self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
-        receipt = SQLServerCleanupReceipt()
-        with (
-            patch.object(ownership, "row", wraps=self.native_state) as observed,
-            self.owner.borrow(
-                self.destination, readonly=True, cleanup_receipt=receipt
-            ) as connection,
-        ):
-            SQLServerUnitOfWork(connection)
-            self.assertFalse(receipt.confirmed)
-        self.assertTrue(receipt.confirmed)
-        self.assertTrue(self.native[-1].closed)
-        self.assertEqual(self.owner.state().owned, 0)
-        self.assertIsNone(self.owner._structural_profile)
-        self.assertEqual(observed.call_count, 1)
-        self.reset.assert_not_called()
-
-    def test_nonretaining_close_failure_withholds_receipt_and_fences_owner(self):
-        self.owner.close()
-        self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
-        receipt = SQLServerCleanupReceipt()
-        with self.owner.borrow(
-            self.destination, readonly=True, cleanup_receipt=receipt
-        ) as connection:
-            SQLServerUnitOfWork(connection)
-            self.native[-1].close = Mock(side_effect=OSError("synthetic close failure"))
-        self.assertFalse(receipt.confirmed)
-        self.assertEqual(self.owner.state().failed_closures, 1)
-        with self.assertRaises(CoreStorageUnavailable):
-            self.owner.close()
-
-    def test_nonretaining_unknown_transaction_is_not_certified_by_native_close(self):
-        self.owner.close()
-        self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
-        receipt = SQLServerCleanupReceipt()
-        with self.owner.borrow(
-            self.destination, readonly=True, cleanup_receipt=receipt
-        ) as connection:
-            SQLServerUnitOfWork(connection)._uncertain = True
-        self.assertFalse(receipt.confirmed)
-        self.assertTrue(self.native[-1].closed)
-        self.reset.assert_not_called()
-
-    def test_nonretaining_active_native_transaction_withholds_receipt(self):
-        self.owner.close()
-        self.owner = ownership.SQLServerRuntimeConnections(self.destination, retain=False)
-        receipt = SQLServerCleanupReceipt()
-        with (
-            patch.object(ownership, "row", return_value={"depth": 1}),
-            self.owner.borrow(
-                self.destination, readonly=True, cleanup_receipt=receipt
-            ) as connection,
-        ):
-            SQLServerUnitOfWork(connection)
-        self.assertFalse(receipt.confirmed)
-        self.assertEqual(self.owner.state().cleanup_failures, 1)
-        self.assertTrue(self.native[-1].closed)
-        self.reset.assert_not_called()
-        with self.assertRaises(CoreStorageUnavailable):
-            self.owner.close()
 
 
 class SQLServerSelectedOwnerCompositionTests(unittest.TestCase):

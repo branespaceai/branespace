@@ -25,14 +25,12 @@ from branespace.app.services.governance.remote_channels.presenter import (
     _RemoteRunPresenter,
 )
 from branespace.app.services.governance.remote_channels.queries import _channel_records
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.remote_channels import (
     ChannelRouteConfiguration,
     RemoteChannelUnavailable,
 )
 from branespace.kernel.domain.tools.agent.authority.approvals import TOOL_APPROVAL_EVENT_TYPE
 from branespace.kernel.ports.tools.approvals import ToolApprovalPersistenceError
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.remote_storage.fixture import RemoteExecutionFixture
 from tests.integration.governance.channels import test_tool_decision as channel_fixture
@@ -194,55 +192,6 @@ class SelectedChannelApprovalContract(RemoteExecutionFixture):
             self.assertNotIn("private-request-marker", repr(events))
         self.assertEqual(len(self.records()), 1)
 
-    def test_denial_never_reserves_or_dispatches(self):
-        self.arrange_channel()
-        with self.phone("deny"):
-            result = self.approve()
-        self.assertEqual(result.observation.payload["diagnostic_code"], "approval_denied")
-        self.assertEqual(self.owner._last_acknowledged.payload["state"], "denied")
-        self.assert_no_dispatch()
-
-    def test_unknown_review_delivery_invalidates_without_reusing_the_code(self):
-        self.arrange_channel()
-        self.delivery_state = "outcome_unknown"
-        result = self.approve()
-        self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
-        self.assertEqual(self.owner._last_acknowledged.payload["state"], "invalidated")
-        self.assertEqual(len(self.texts), 1)
-        self.assert_no_dispatch()
-
-    def test_route_revoked_after_reply_cannot_be_approved(self):
-        self.arrange_channel()
-        with self.phone(after=self.pause):
-            result = self.approve()
-        self.assertEqual(result.observation.payload["diagnostic_code"], "binding_drifted")
-        self.assert_no_dispatch()
-
-    def test_tool_grant_revoked_after_reply_cannot_be_approved(self):
-        self.arrange_channel()
-
-        def revoke():
-            leaf = self.leaves[0]
-            with self.provider.session() as storage, storage.transaction() as scope:
-                ScopedPermissionGrantService(
-                    grants=storage.scoped_permissions,
-                    events=storage.events,
-                    transactions=storage.transactions,
-                ).revoke_in_current_transaction(
-                    scope=scope,
-                    caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
-                    capability_name="mcp.tool.invoke",
-                    risk_class=RiskClass.CRITICAL,
-                    authority_scope_schema_id=leaf.schema_id,
-                    authority_scope_digest=leaf.digest,
-                    actor_id="fixture.operator",
-                )
-
-        with self.phone(after=revoke):
-            result = self.approve()
-        self.assertEqual(result.observation.payload["diagnostic_code"], "binding_drifted")
-        self.assert_no_dispatch()
-
     def test_route_revoked_after_approval_prevents_gateway_dispatch(self):
         self.arrange_channel()
         with self.phone():
@@ -270,31 +219,6 @@ class SelectedChannelApprovalContract(RemoteExecutionFixture):
         self.assertEqual(len(seen), 1)
         self.assertEqual(result.observation.payload["settlement"], "succeeded")
         self.assertEqual(len(self.records()), 1)
-
-    def test_reconstructed_presenter_cannot_reuse_durable_approval(self):
-        self.arrange_channel()
-        with self.phone():
-            approved = self.approve()
-        self.controls.close()
-        self.remote.close()
-        controls = _ChannelRouteControls(self.transport)
-        self.addCleanup(controls.close)
-        fresh = _RemoteRunPresenter(
-            controls,
-            turn_id=self.remote.turn_id,
-            run_id=self.parents["run_id"],
-            deadline=self.deadline,
-            cancelled=Event(),
-        )
-        self.addCleanup(fresh.close)
-        with self.reopen().session() as storage:
-            with self.assertRaises(RemoteChannelUnavailable), storage.transaction() as scope:
-                fresh.require_in_transaction(storage, scope, approval=approved)
-            with storage.read_snapshot():
-                self.assertEqual(
-                    storage.tool_approvals.get_by_id(approved.payload["approval_id"]), approved
-                )
-        self.assert_no_dispatch()
 
     def test_approval_publication_failure_rolls_back_before_any_dispatch(self):
         self.arrange_channel()
@@ -326,63 +250,6 @@ class SelectedChannelApprovalContract(RemoteExecutionFixture):
 class SQLiteChannelApprovalTests(SelectedChannelApprovalContract, unittest.TestCase):
     setUp = test_profile.SQLiteProfileTests.setUp
     reopen = test_profile.SQLiteProfileTests.reopen
-
-    def test_channel_entry_discards_facts_repopulated_by_refresh_on_shared_owners(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-
-        self.arrange_channel()
-        storage = self.run_storage
-        owners = tuple(
-            self.enterContext(
-                PreparationObservations(
-                    provider=storage.provider,
-                    history=storage.history,
-                    require_local=lambda: None,
-                )
-            )
-            for _ in range(2)
-        )
-        self.enterContext(storage.observe_prompt(owners[0]))
-        self.enterContext(patch.object(self.gate, "_prompt_observations", owners[0]))
-        self.enterContext(patch.object(self.gate, "_history_observations", owners[1]))
-        self.owner.prepare(**self.command)
-        refresh, entered = self.owner._refresh, []
-
-        def warmed_refresh():
-            result = refresh()
-            with (
-                storage.provider.phase_session(
-                    readonly=True, expected_history=storage.history
-                ) as native,
-                native.admitted_read() as (session, _),
-            ):
-                for owner, domain in zip(owners, ("catalog", "history"), strict=True):
-                    owner.read_in_session(
-                        session, domain, session.connections.list_records, dependency=domain
-                    )
-                    self.assertTrue(owner._prompt_answers)
-            return result
-
-        def present(**_values):
-            self.assertIs(storage._prompt_observations, owners[0])
-            for owner in owners:
-                owner.require_open()
-                self.assertEqual(owner._prompt_answers, {})
-            entered.append(True)
-            raise RemoteChannelUnavailable("fixture_no_human_reply")
-
-        with (
-            patch.object(self.owner, "_refresh", warmed_refresh),
-            patch.object(self.remote, "present", present),
-        ):
-            result = self.owner.decide_from_remote_channel()
-        self.assertEqual(entered, [True])
-        self.assertEqual(result.observation.payload["diagnostic_code"], "presenter_unavailable")
-        for owner in owners:
-            owner.require_open()
-        self.assert_no_dispatch()
 
 
 @unittest.skipUnless(

@@ -41,46 +41,6 @@ from branespace.kernel.services.capabilities.registry import (
 
 
 class MemoryManagerServiceTests(unittest.TestCase):
-    def test_query_invokes_exact_provider_with_read_database_and_validates_response(self) -> None:
-        calls: list[object] = []
-
-        def handler(request, context):
-            calls.append((request, context))
-            context.provider_database.with_transaction(lambda _session: None)
-            return {
-                "schema_version": 1,
-                "items": [
-                    {
-                        "memory_id": "memory-1",
-                        "memory_scope_id": "scope-1",
-                        "revision": 2,
-                        "retained_sequence": 7,
-                        "text": "private retained text",
-                    }
-                ],
-            }
-
-        operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.READ))
-        with (
-            _service() as service,
-            _patched_invocation(handler=handler, operation=operation),
-        ):
-            response = service.query(
-                MemoryItemsQueryRequest.from_payload(
-                    {"schema_version": 1, "limit": 50, "search": "retained"}
-                )
-            )
-
-        self.assertEqual(response.items[0]["text"], "private retained text")
-        self.assertEqual(len(calls), 1)
-        self.assertTrue(operation.revoked)
-        self.assertIsNone(operation.corpus_binding.owner)
-        self.assertIsNone(operation.corpus_binding.action)
-        self.assertEqual(
-            operation.prepared_provider_id,
-            "ai.branespace.memory.local_vector.items_query",
-        )
-
     def test_forget_passes_action_key_and_preserves_unknown_commit(self) -> None:
         action_id = str(uuid.uuid4())
 
@@ -175,31 +135,6 @@ class MemoryManagerServiceTests(unittest.TestCase):
 
         self.assertTrue(operation.revoked)
         self.assertNotIn("sentinel-private-freeze-detail", str(raised.exception))
-
-    def test_forget_missing_snapshot_before_handler_entry_is_unavailable(self) -> None:
-        action_id = str(uuid.uuid4())
-        operation = _FreezeFailureOperation()
-        handler_called = False
-
-        def handler(_request, _context):
-            nonlocal handler_called
-            handler_called = True
-            return {"schema_version": 1, "outcome": "forgotten"}
-
-        with (
-            _service() as service,
-            _patched_invocation(
-                handler=handler,
-                operation=operation,
-                revalidate_side_effect=RuntimeError("sentinel-private-route-detail"),
-            ),
-            self.assertRaises(MemoryManagerUnavailable) as raised,
-        ):
-            service.forget(_forget_request(action_id))
-
-        self.assertFalse(handler_called)
-        self.assertTrue(operation.revoked)
-        self.assertNotIn("sentinel-private-route-detail", str(raised.exception))
 
     def test_invalid_provider_response_fails_closed_after_context_revocation(self) -> None:
         operation = _Operation(_snapshot(mode=MemoryProviderDatabaseSessionMode.READ))

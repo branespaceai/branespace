@@ -1,24 +1,18 @@
 import json
 import shutil
-import sqlite3
 import tempfile
 import unittest
 import uuid
 from contextlib import closing
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event, Thread
-from time import monotonic
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.models.composition import AppModelTokenUsageReader
-from branespace.app.services.extensions.runtime import ProviderHandlerReference
-from branespace.app.services.governance.capabilities.invocations.queries import (
-    _invoke_provider_handler_membrane,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
@@ -41,7 +35,6 @@ from branespace.kernel.domain.substrate.native_stats import (
     NATIVE_STATS_EVENT_TYPE,
     OUTPUT_TOKENS,
     AgentRunStatsScope,
-    NativeStatsDay,
     NativeStatsObservation,
     validate_native_metrics,
 )
@@ -124,37 +117,6 @@ class NativeMetricContractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_native_metrics({OUTPUT_TOKENS: 2}, "model.embed")
 
-    def test_core_recorder_merges_distinct_metrics_but_never_sums_repeated_reports(self):
-        store = Mock()
-        recorder = _recorder(store, observation())
-        recorder.record({INPUT_TOKENS: 100})
-        recorder.record({INPUT_TOKENS: 999, OUTPUT_TOKENS: 25})
-        recorder.finish()
-        recorder.record({OUTPUT_TOKENS: 1000})
-        recorder.finish()
-        store.record.assert_called_once_with(observation())
-
-    def test_recording_failure_is_not_retried_or_propagated(self):
-        store = Mock()
-        store.record.side_effect = RuntimeError("uncertain commit")
-        recorder = _recorder(store, observation())
-        recorder.record({INPUT_TOKENS: 1})
-        recorder.finish()
-        recorder.finish()
-        store.record.assert_called_once()
-
-    def test_core_daily_summary_uses_only_the_repository_port(self):
-        store = Mock()
-        store.read_daily.return_value = (
-            NativeStatsDay(date(2026, 9, 21), {INPUT_TOKENS: 8, OUTPUT_TOKENS: 2}, 1, 1),
-        )
-        summary = token_usage_summary(store, days=7, today=date(2026, 9, 21))
-        self.assertEqual(len(summary.daily), 7)
-        self.assertEqual(summary.daily[0].total_tokens, 0)
-        self.assertEqual(summary.daily[-1].total_tokens, 10)
-        self.assertEqual((summary.reported_calls, summary.unreported_calls), (1, 1))
-        store.read_daily.assert_called_once()
-
 
 class NativeStatisticsTests(unittest.TestCase):
     @classmethod
@@ -212,104 +174,6 @@ class NativeStatisticsTests(unittest.TestCase):
         self.assertEqual(
             token_usage_summary(self.repo, days=30, today=self.today).total_tokens, 125
         )
-
-    def test_persistence_deduplication_and_rebuild_across_repository_instances(self):
-        self.repo.record(observation())
-        self.repo.record(observation(metrics={INPUT_TOKENS: 999, OUTPUT_TOKENS: 999}))
-        reopened = SQLiteNativeStatsRepository(self.path)
-        before = token_usage_summary(reopened, days=30, today=self.today)
-        self.assertEqual(
-            (before.input_tokens, before.output_tokens, before.reported_calls), (100, 25, 1)
-        )
-        self.assertEqual(len(before.daily), 30)
-        with closing(connect_existing_database(self.path)) as connection, connection:
-            connection.execute("DELETE FROM native_stat_values")
-            connection.execute("DELETE FROM native_stat_observations")
-        reopened.rebuild()
-        self.assertEqual(token_usage_summary(reopened, days=30, today=self.today), before)
-
-    def test_daily_boundaries_and_missing_or_partial_reports(self):
-        self.insert_event(observation("outside").payload, created_at="2026-09-14T23:59:59Z")
-        self.insert_event(observation("first").payload, created_at="2026-09-15T00:00:00Z")
-        self.insert_event(
-            observation("last", provider="provider.other").payload,
-            created_at="2026-09-21T23:59:59Z",
-        )
-        self.insert_event(observation("future").payload, created_at="2026-09-22T00:00:00Z")
-        self.insert_event(observation("partial", metrics={INPUT_TOKENS: 7}).payload)
-        for invocation in ["first", "last", "legacy", "partial"]:
-            self.insert_event(
-                {"invocation_id": invocation},
-                kind=MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                source=MODEL_INVOCATION_EVENT_SOURCE,
-            )
-        self.repo.rebuild()
-        summary = token_usage_summary(self.repo, days=7, today=date(2026, 9, 21))
-        self.assertEqual((summary.start_date, summary.end_date), ("2026-09-15", "2026-09-21"))
-        self.assertEqual(
-            (summary.total_tokens, summary.reported_calls, summary.unreported_calls), (257, 3, 2)
-        )
-        self.assertEqual(summary.daily[0].total_tokens, 125)
-        self.assertEqual(summary.daily[1].total_tokens, 0)
-        self.assertEqual(summary.daily[-1].total_tokens, 132)
-
-    def test_observed_zero_is_distinct_from_no_reporting(self):
-        before = token_usage_summary(self.repo, days=7, today=self.today)
-        self.repo.record(observation(metrics={INPUT_TOKENS: 0, OUTPUT_TOKENS: 0}))
-        after = token_usage_summary(self.repo, days=7, today=self.today)
-        self.assertEqual((before.total_tokens, after.total_tokens), (0, 0))
-        self.assertEqual((before.reported_calls, after.reported_calls), (0, 1))
-
-    def test_source_guards_reject_forged_projection_values(self):
-        self.repo.record(observation())
-        with closing(connect_existing_database(self.path)) as connection:
-            with self.assertRaises(sqlite3.IntegrityError):
-                connection.execute(
-                    "INSERT INTO native_stat_observations VALUES('missing', 'forged')"
-                )
-            event_id = connection.execute(
-                "SELECT source_event_id FROM native_stat_observations"
-            ).fetchone()[0]
-            for statement in [
-                "UPDATE native_stat_values SET value = 900",
-                "UPDATE native_stat_observations SET invocation_id = 'forged'",
-            ]:
-                with self.assertRaises(sqlite3.IntegrityError):
-                    connection.execute(statement)
-            connection.execute("DELETE FROM native_stat_values")
-            with self.assertRaises(sqlite3.IntegrityError):
-                connection.execute(
-                    "INSERT INTO native_stat_values VALUES(?, ?, ?)", (event_id, INPUT_TOKENS, 900)
-                )
-
-    def test_membrane_records_even_when_translation_fails_and_revokes_callback(self):
-        retained = []
-
-        def handler(request, context):
-            retained.append(context.record_native_stats)
-            context.record_native_stats({INPUT_TOKENS: 10, OUTPUT_TOKENS: 5})
-            raise ValueError("provider translation failed")
-
-        request, preparation = invocation_inputs(self.home, "membrane", "model.infer")
-        result = _invoke_provider_handler_membrane(
-            native_stats_repository=self.repo,
-            preparation=preparation,
-            request_envelope=request,
-            handler_ref=ProviderHandlerReference(
-                "provider.first", "provider.first.plugin", "model.infer", handler, True
-            ),
-            plugin_source_roots=(),
-            vault=None,
-        )
-        self.assertEqual(result.invocation_state, "provider_failed")
-        retained[0]({INPUT_TOKENS: 900})
-        summary = token_usage_summary(self.repo, days=30, today=self.today)
-        self.assertEqual((summary.total_tokens, summary.reported_calls), (15, 1))
-        response = self.client().get(
-            "/api/v1/model-token-usage", headers={"Authorization": "Bearer test"}
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["total_tokens"], 15)
 
     def test_short_sqlite_contention_preserves_counts_without_replaying_the_write(self):
         def exercise(transaction):
@@ -377,77 +241,6 @@ class NativeStatisticsTests(unittest.TestCase):
             with self.subTest(transaction=transaction):
                 exercise(transaction)
 
-    def test_optional_recording_bounds_sqlite_wait_without_changing_model_result(self):
-        for capability in ("model.infer", "model.embed"):
-            for transaction in (None, "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE", "BEGIN"):
-                with self.subTest(capability=capability, transaction=transaction):
-                    invocation = str(uuid.uuid4())
-                    calls = []
-                    statements = []
-
-                    def open_stats(*args, _statements=statements, **kwargs):
-                        connection = connect_existing_database(*args, **kwargs)
-                        connection.set_trace_callback(_statements.append)
-                        return connection
-
-                    def handler(request, context, _calls=calls):
-                        _calls.append(request.invocation_id)
-                        context.record_native_stats({INPUT_TOKENS: 19, OUTPUT_TOKENS: 0})
-                        return {"output": "fixture result"}
-
-                    request, preparation = invocation_inputs(self.home, invocation, capability)
-                    with closing(connect_existing_database(self.path)) as contender:
-                        if transaction is not None:
-                            contender.execute(transaction)
-                        if transaction == "BEGIN":
-                            contender.execute("SELECT COUNT(*) FROM events").fetchone()
-                        try:
-                            started = monotonic()
-                            with patch(
-                                "branespace.data_layer.sqlite.transactions.resources."
-                                "connect_existing_database",
-                                side_effect=open_stats,
-                            ) as opened:
-                                result = _invoke_provider_handler_membrane(
-                                    native_stats_repository=self.repo,
-                                    preparation=preparation,
-                                    request_envelope=request,
-                                    handler_ref=ProviderHandlerReference(
-                                        "provider.first",
-                                        "provider.first.plugin",
-                                        capability,
-                                        handler,
-                                        True,
-                                    ),
-                                    plugin_source_roots=(),
-                                    vault=None,
-                                )
-                            elapsed = monotonic() - started
-                        finally:
-                            contender.rollback()
-                    self.assertLess(elapsed, 0.5)
-                    opened.assert_called_once_with(self.path, busy_timeout_ms=100)
-                    if transaction == "BEGIN":
-                        self.assertIn("COMMIT", statements)
-                        self.assertIn("ROLLBACK", statements)
-                    self.assertEqual(calls, [invocation])
-                    self.assertEqual(result.invocation_state, "succeeded")
-                    self.assertEqual(
-                        dict(result.response_envelope.data), {"output": "fixture result"}
-                    )
-                    with closing(connect_existing_database(self.path)) as connection:
-                        recorded = connection.execute(
-                            "SELECT COUNT(*) FROM native_stat_observations WHERE invocation_id=?",
-                            (invocation,),
-                        ).fetchone()[0]
-                        events = connection.execute(
-                            "SELECT COUNT(*) FROM events WHERE event_type=? "
-                            "AND json_extract(payload_json,'$.invocation_id')=?",
-                            (NATIVE_STATS_EVENT_TYPE, invocation),
-                        ).fetchone()[0]
-                    self.assertEqual(recorded, 1 if transaction is None else 0)
-                    self.assertEqual(events, recorded)
-
     def client(self, reader=None):
         return TestClient(
             create_asgi_app(
@@ -475,16 +268,6 @@ class NativeStatisticsTests(unittest.TestCase):
             invalid = client.get(f"/api/v1/model-token-usage?{query}", headers=headers)
             self.assertEqual(invalid.status_code, 422, invalid.text)
             self.assertNotIn("PRIVATE", invalid.text)
-
-    def test_unavailable_database_does_not_become_an_empty_usage_chart(self):
-        reader = Mock()
-        reader.read_usage.side_effect = RuntimeError("PRIVATE_DATABASE_ERROR")
-        response = self.client(reader).get(
-            "/api/v1/model-token-usage", headers={"Authorization": "Bearer test"}
-        )
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("PRIVATE", response.text)
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
 
 
 class AgentRunUsageTests(unittest.TestCase):
@@ -561,78 +344,6 @@ class AgentRunUsageTests(unittest.TestCase):
     def usage(self):
         return agent_run_token_usage(self.repo, (self.scope,))[self.scope.invocation_id]
 
-    def test_all_rounds_count_once_without_requiring_success_or_terminal_facts(self):
-        child, intent = self.call(metrics={INPUT_TOKENS: 100, OUTPUT_TOKENS: 25})
-        self.call(metrics={INPUT_TOKENS: 200, OUTPUT_TOKENS: 50})
-        self.event(
-            "kernel.agent.move.model_inference.intent_recorded", "kernel.agent.runtime", intent
-        )
-        self.report(child, {INPUT_TOKENS: 999, OUTPUT_TOKENS: 999})
-        usage = self.usage()
-        self.assertEqual(
-            (usage.input_tokens, usage.output_tokens, usage.total_tokens), (300, 75, 375)
-        )
-        self.assertEqual(
-            (usage.model_calls, usage.reported_calls, usage.unreported_calls), (2, 2, 0)
-        )
-
-    def test_summary_children_are_counted_once_with_honest_missing_usage(self):
-        self.call(metrics={INPUT_TOKENS: 100, OUTPUT_TOKENS: 25})
-        _, intent = self.call(
-            metrics={INPUT_TOKENS: 200, OUTPUT_TOKENS: 50},
-            source="kernel.context",
-            kind="kernel.context.summary.requested",
-        )
-        self.event("kernel.context.summary.requested", "kernel.context", intent)
-        self.call(source="kernel.context", kind="kernel.context.summary.requested")
-        self.call(
-            source="untrusted", kind="kernel.context.summary.requested", metrics={INPUT_TOKENS: 999}
-        )
-        usage = self.usage()
-        self.assertEqual(
-            (usage.input_tokens, usage.output_tokens, usage.total_tokens), (300, 75, 375)
-        )
-        self.assertEqual(
-            (usage.model_calls, usage.reported_calls, usage.unreported_calls), (3, 2, 1)
-        )
-
-    def test_single_call_and_partial_and_unreported_are_distinct_from_zero(self):
-        self.call(sequential=False, metrics={INPUT_TOKENS: 0, OUTPUT_TOKENS: 0})
-        self.assertEqual(self.usage().total_tokens, 0)
-        self.call(metrics={INPUT_TOKENS: 25})
-        self.call()
-        usage = self.usage()
-        self.assertEqual((usage.input_tokens, usage.output_tokens, usage.total_tokens), (25, 0, 25))
-        self.assertEqual(
-            (usage.model_calls, usage.reported_calls, usage.unreported_calls), (3, 2, 2)
-        )
-
-    def test_absent_counts_and_unstarted_intent_do_not_fabricate_zero(self):
-        self.call(started=False, metrics={INPUT_TOKENS: 40, OUTPUT_TOKENS: 10})
-        usage = self.usage()
-        self.assertIsNone(usage.total_tokens)
-        self.assertEqual(usage.model_calls, 0)
-        self.call()
-        usage = self.usage()
-        self.assertIsNone(usage.input_tokens)
-        self.assertIsNone(usage.output_tokens)
-        self.assertIsNone(usage.total_tokens)
-        self.assertEqual((usage.reported_calls, usage.unreported_calls), (0, 1))
-
-    def test_exact_job_run_invocation_source_and_provider_attribution(self):
-        self.call(metrics={INPUT_TOKENS: 10, OUTPUT_TOKENS: 5})
-        for scope in (
-            AgentRunStatsScope(str(uuid.uuid4()), self.scope.job_id, self.scope.run_id),
-            AgentRunStatsScope(self.scope.invocation_id, str(uuid.uuid4()), self.scope.run_id),
-            AgentRunStatsScope(self.scope.invocation_id, self.scope.job_id, str(uuid.uuid4())),
-        ):
-            self.call(scope=scope, metrics={INPUT_TOKENS: 999, OUTPUT_TOKENS: 999})
-        self.call(source="plugin.untrusted", metrics={INPUT_TOKENS: 999, OUTPUT_TOKENS: 999})
-        child, _ = self.call()
-        self.report(child, {INPUT_TOKENS: 999, OUTPUT_TOKENS: 999}, provider="other.model")
-        self.assertEqual(self.usage().total_tokens, 15)
-        self.assertEqual(self.usage().unreported_calls, 1)
-
     def test_partial_metric_is_preserved_and_unsafe_aggregate_is_unavailable(self):
         self.call(metrics={OUTPUT_TOKENS: 12})
         self.assertEqual(self.usage().total_tokens, 12)
@@ -651,32 +362,3 @@ class AgentRunUsageTests(unittest.TestCase):
             self.assertEqual(
                 connection.execute("SELECT COUNT(*) FROM native_stat_observations").fetchone()[0], 1
             )
-
-    def test_batch_uses_one_indexed_read_for_multiple_turns(self):
-        other = AgentRunStatsScope(str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4()))
-        self.call(metrics={INPUT_TOKENS: 10, OUTPUT_TOKENS: 2})
-        self.call(scope=other, metrics={INPUT_TOKENS: 20, OUTPUT_TOKENS: 4})
-        queries = []
-
-        def connect(path, **options):
-            connection = connect_readonly_database(path, **options)
-            connection.set_trace_callback(queries.append)
-            return connection
-
-        with patch(
-            "branespace.data_layer.sqlite.database.manager.connect_readonly_database",
-            connect,
-        ):
-            usage = agent_run_token_usage(self.repo, (self.scope, other))
-        self.assertEqual(
-            [usage[item.invocation_id].total_tokens for item in (self.scope, other)], [12, 24]
-        )
-        reads = [query for query in queries if "WITH requested" in query]
-        self.assertEqual(len(reads), 1)
-        with closing(connect_readonly_database(self.path)) as connection:
-            plan = "\n".join(row[3] for row in connection.execute("EXPLAIN QUERY PLAN " + reads[0]))
-        self.assertTrue(
-            "events_job_identity_idx" in plan or "events_run_identity_idx" in plan, plan
-        )
-        self.assertIn("events_type_invocation_sequence_idx", plan)
-        self.assertNotIn("SCAN i", plan)

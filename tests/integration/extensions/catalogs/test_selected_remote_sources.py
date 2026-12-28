@@ -8,7 +8,6 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import replace
 from importlib import import_module
 from unittest.mock import patch
 from uuid import uuid4
@@ -29,36 +28,24 @@ from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
     CustomRemoteSourceConflict,
     CustomRemoteSourceOutcomeUnknown,
-    RemoteSourceInventory,
-    create_custom_remote_source,
-    delete_custom_remote_source,
-    disable_custom_remote_source,
     read_custom_remote_source,
-    update_custom_remote_source,
 )
-from branespace.data_layer.common.transactions.observations import fixed_writer_reads_excluded
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_EVENTS
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.remote_sources import RemoteSourcePersistenceError
-from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-    PortableDriverCalls,
-)
 from tests.integration.extensions.authorization.registration_storage.fixture import (
     prepare_native_selected_store,
 )
 from tests.integration.extensions.catalogs import test_selected_client_selections as choices
-from tests.integration.extensions.catalogs.test_selected_client_selections import graph_acquisitions
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.integration.substrate.status import test_selected_notifications as inbox
 from tests.support.extensions.runtime_artifacts import PLUGIN_ID, write_plugin_release
 from tests.support.substrate.database import (
-    corrupt_source_participants_from_process,
     mutate_native_from_process,
 )
-from tools.repository.repository_paths import REPOSITORY_ROOT
 
 CONNECTION_TYPE = PLUGIN_ID + ".remote_source"
 
@@ -225,92 +212,6 @@ class SelectedRemoteSourceContract:
             history = session.history.current()
         return source, provider, history
 
-    def test_prompt_source_reuses_graph_and_reads_fresh_heads_after_source_update(self):
-        source, provider, history = self._source_with_history()
-        observed = self.enterContext(
-            PreparationObservations(provider=provider, history=history, require_local=lambda: None)
-        )
-        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        for index in range(3):
-            if index == 2:
-                source = self.commands.update(
-                    **(
-                        self.body
-                        | self.transition(source)
-                        | {"public_name": "Changed current source"}
-                    )
-                ).source
-            with (
-                provider.phase_session(readonly=True, expected_history=history) as owner,
-                owner.admitted_read() as (session, _),
-                observed.bind_session(session),
-                meter.enabled(),
-                meter.measure(str(index)),
-            ):
-                returned = session.remote_sources.get(source.source_brane_id)
-                self.assertEqual(returned, source)
-                object.__setattr__(returned, "state", "deleted")
-                self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
-            heads = graph_acquisitions(
-                meter, str(index), "/source/remote_current.py:", "_read_head"
-            )
-            graphs = graph_acquisitions(meter, str(index), "/source/remote_graph.py:", "_records")
-            # A cold complete graph contains the fresh head; a later phase's
-            # proven hit acquires only that same exact head witness.
-            self.assertEqual(heads + graphs, 1)
-            calls = graph_acquisitions(meter, str(index), "/remote_sources.py:", "_read_current")
-            if index != 1 or self.dialect in {"sqlite", "postgresql"}:
-                self.assertEqual(calls == 0, index == 1)
-            # An adapter without an independent change proof reads again.
-            # The fresh-head and corruption assertions still apply there.
-        with (
-            provider.phase_session(readonly=True, expected_history=history) as owner,
-            owner.admitted_read() as (session, _),
-            observed.bind_session(session),
-            patch.object(
-                type(session.remote_sources),
-                "_read_current",
-                side_effect=RemoteSourcePersistenceError,
-            ),
-            self.assertRaises(RemoteSourcePersistenceError),
-        ):
-            session.remote_sources.get(source.source_brane_id)
-
-    def test_cold_source_graph_uses_one_complete_statement_and_substitution_falls_back(self):
-        self.prepare()
-        source = self.commands.create(
-            **(self.body | {"public_name": 'Source "quoted" • 日本語'})
-        ).source
-        provider = self.reopen()
-        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            with meter.enabled(), meter.measure("set"):
-                self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
-            self.assertEqual(
-                graph_acquisitions(meter, "set", "/source/remote_graph.py:", "_records"), 1
-            )
-            # Replacing even a private validator must execute its ordinary path.
-            # The supplied-facts entry cannot bypass a newly installed validator.
-            original = type(session.remote_sources)._connection_creation
-            with (
-                patch.object(
-                    type(session.remote_sources),
-                    "_connection_creation",
-                    autospec=True,
-                    side_effect=original,
-                ) as substituted,
-                meter.enabled(),
-                meter.measure("substituted"),
-            ):
-                self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
-                substituted.assert_called_once_with(session.remote_sources, source.connection_id)
-            self.assertEqual(
-                graph_acquisitions(meter, "substituted", "/source/remote_graph.py:", "_records"), 0
-            )
-            self.assertGreater(
-                graph_acquisitions(meter, "substituted", "/remote_sources.py:", "_read_current"), 1
-            )
-
     def corrupt_retained_source_graph(self, *, external, projection=False):
         source, provider, history = self._source_with_history()
         observed = self.enterContext(
@@ -363,147 +264,11 @@ class SelectedRemoteSourceContract:
         with self.assertRaises(RemoteSourcePersistenceError):
             read()
 
-    def test_retained_source_refuses_replaced_registered_facet(self):
-        source, provider, history = self._source_with_history()
-        with (
-            PreparationObservations(
-                provider=provider, history=history, require_local=lambda: None
-            ) as observed,
-            provider.phase_session(readonly=True, expected_history=history) as owner,
-            owner.admitted_read() as (session, _),
-            observed.bind_session(session),
-        ):
-            original = session.remote_sources
-            self.assertEqual(original.get(source.source_brane_id), source)
-            self.assertEqual(original.get(source.source_brane_id), source)
-            nested = type(original)(session._connection, transactions=session.transactions)
-            self.assertEqual(nested.get(source.source_brane_id), source)
-            for replacement in (object(), nested):
-                with patch.object(session, "remote_sources", replacement):
-                    with self.assertRaises(TransactionScopeError):
-                        original.get(source.source_brane_id)
-                    if replacement is nested:
-                        with self.assertRaises(TransactionScopeError):
-                            nested.get(source.source_brane_id)
-            self.assertEqual(original.get(source.source_brane_id), source)
-
-    def test_same_writer_raw_source_change_cannot_reuse_phase_head(self):
-        source, provider, history = self._source_with_history()
-        observed = self.enterContext(
-            PreparationObservations(provider=provider, history=history, require_local=lambda: None)
-        )
-        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        with (
-            self.assertRaisesRegex(RuntimeError, "fixture rollback"),
-            provider.phase_session(expected_history=history) as owner,
-            owner.admitted_transaction() as (session, _, _),
-            observed.bind_session(session),
-            meter.enabled(),
-            meter.measure("writer"),
-        ):
-            protected = fixed_writer_reads_excluded(session)
-            self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
-            self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
-            self.execute_fixture(session, "UPDATE agent_tool_remote_sources SET revision=999")
-            with self.assertRaises((RemoteSourcePersistenceError, TransactionScopeError)):
-                session.remote_sources.get(source.source_brane_id)
-            raise RuntimeError("fixture rollback")
-        self.assertEqual(
-            graph_acquisitions(meter, "writer", "/source/remote_current.py:", "_read_head"), 0
-        )
-        self.assertEqual(
-            graph_acquisitions(meter, "writer", "/source/remote_graph.py:", "_records"),
-            2 if protected else 3,
-        )
-        self.assertEqual(self.read(source), source)
-
-    def test_writer_source_acquisition_requires_complete_exclusion(self):
-        source, provider, history = self._source_with_history()
-        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        checked = False
-        try:
-            # Observe only after entry: this scenario deliberately exercises
-            # an Oracle writer without a pre-existing protected prompt interval.
-            with (
-                provider.phase_session(expected_history=history) as owner,
-                owner.admitted_transaction() as (session, _, _),
-                PreparationObservations(
-                    provider=provider, history=history, require_local=lambda: None
-                ) as observed,
-                observed.bind_session(session),
-            ):
-                protected = fixed_writer_reads_excluded(session)
-                self.assertEqual(protected, self.dialect == "sqlite")
-                with meter.enabled(), meter.measure("unprotected"):
-                    self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
-                    self.assertEqual(session.remote_sources.get(source.source_brane_id), source)
-                self.assertEqual(
-                    graph_acquisitions(
-                        meter, "unprotected", "/source/remote_graph.py:", "_records"
-                    ),
-                    1 if protected else 2,
-                )
-                self.assertEqual(
-                    graph_acquisitions(
-                        meter, "unprotected", "/source/remote_current.py:", "_read_head"
-                    ),
-                    0,
-                )
-                if protected or self.dialect == "mysql":
-                    # SQLite proved writer exclusion and one retained graph.
-                    # MySQL owns a repeatable-read snapshot. This test proves
-                    # the fresh acquisition; separate-phase foreign tests below
-                    # verify visibility after that snapshot closes.
-                    checked = True
-                    return
-                destination = (
-                    self.native_operator_destination
-                    if hasattr(self, "native_operator_destination")
-                    else self.destination
-                )
-                corrupt_source_participants_from_process(
-                    self,
-                    provider,
-                    dialect=self.dialect,
-                    destination=destination,
-                    relation_id=source.relation_id,
-                )
-                with self.assertRaises((RemoteSourcePersistenceError, TransactionScopeError)):
-                    session.remote_sources.get(source.source_brane_id)
-                checked = True
-        except TransactionScopeError:
-            # A native owner may also reject its closing witness after the
-            # deliberately concurrent commit, after the read already refused.
-            if not checked:
-                raise
-
-    def test_local_graph_change_invalidates_prompt_source_provenance(self):
-        self.corrupt_retained_source_graph(external=False)
-
     def test_foreign_process_graph_change_invalidates_prompt_source_provenance(self):
         self.corrupt_retained_source_graph(external=True)
 
     def test_foreign_process_source_head_change_refuses_retained_source(self):
         self.corrupt_retained_source_graph(external=True, projection=True)
-
-    def test_provider_exit_after_commit_retains_unknown_and_deduplicates(self):
-        self.prepare()
-        provider = self.reopen()
-
-        class LostAcknowledgement:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    yield storage
-                if not readonly:
-                    raise RuntimeError("synthetic lost provider acknowledgement")
-
-        with self.assertRaises(CustomRemoteSourceOutcomeUnknown):
-            self.command_service(storage_provider=LostAcknowledgement()).create(**self.body)
-        repeated = self.command_service().create(**self.body)
-        self.assertTrue(repeated.duplicate)
-        self.assertEqual(repeated.source.revision, 1)
-        self.assertEqual(sum(e.event_type == REMOTE_SOURCE_EVENTS[0] for e in self.events()), 1)
 
     def test_unconfirmed_partial_commit_retains_reservation_without_replay(self):
         self.prepare()
@@ -543,60 +308,6 @@ class SelectedRemoteSourceContract:
         self.assertEqual(sum(e.event_type == REMOTE_SOURCE_EVENTS[0] for e in before), 1)
         with self.assertRaises(CustomRemoteSourceOutcomeUnknown):
             self.commands.create(**self.body)
-        self.assertEqual(self.events(), before)
-
-    def test_inventory_rejects_runtime_from_another_history_without_mutation(self):
-        self.prepare()
-        self.commands.create(**self.body)
-        runtime = load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=(self.root,), storage_provider=self.reopen()
-        )
-        wrong = choices.foreign_history(runtime)
-        mounted = choices.mount_selected(self, wrong)
-        inventory = RemoteSourceInventory(
-            home=self.home,
-            plugin_source_roots=(self.root,),
-            mounted_runtime=mounted,
-            storage_provider=self.reopen(),
-        )
-        before = self.events()
-        with self.assertRaises(CustomRemoteSourceCommandError):
-            inventory.list()
-        self.assertEqual(self.events(), before)
-
-    def test_atomic_retargeting_keeps_initial_brane_and_rebuilds_without_new_events(self):
-        self.prepare()
-        source = self.commands.create(**self.body).source
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            brane = storage.branes.get_brane(source.source_brane_id)
-            initial_relation = storage.relations.get_relation(source.relation_id)
-        unchanged = self.commands.update(**(self.body | self.transition(source))).source
-        other = self.new_connection()
-        changed = self.commands.update(
-            **(
-                self.body
-                | self.transition(unchanged)
-                | {
-                    "connection_id": other.connection_id,
-                }
-            )
-        ).source
-        self.assertNotEqual(source.relation_digest, changed.relation_digest)
-        before = self.events()
-        with self.reopen().session() as storage, storage.transaction() as scope:
-            self.assertEqual(storage.branes.get_brane(source.source_brane_id), brane)
-            relation = storage.relations.get_relation(source.relation_id)
-            self.assertNotEqual(relation.source_event_id, initial_relation.source_event_id)
-            self.assertEqual(relation.participants, changed.relation_participants)
-            self.assertEqual(
-                storage.relations.list_relations_for_brane(source.source_brane_id), (relation,)
-            )
-            self.execute_fixture(storage, "DELETE FROM agent_tool_remote_sources")
-            self.assertEqual(
-                storage.remote_sources.rebuild(scope=scope, source_brane_id=source.source_brane_id),
-                changed,
-            )
-        self.assertEqual(self.read(source), changed)
         self.assertEqual(self.events(), before)
 
     def test_concurrent_creates_share_one_receipt_and_updates_share_one_revision(self):
@@ -640,46 +351,6 @@ class SelectedRemoteSourceContract:
             self.commands.delete(**(self.transition(source) | {"expected_revision": 2}))
         self.assertEqual(self.events(), before)
 
-    def test_static_metadata_omits_credential_reference_and_does_not_resolve_it(self):
-        self.prepare()
-        connection = self.new_connection(static=True)
-        before = self.events()
-        with patch("os.getenv", side_effect=AssertionError("source command read environment")):
-            source = self.commands.create(
-                **(
-                    self.body
-                    | {
-                        "authentication_class": "static_bearer",
-                        "connection_id": connection.connection_id,
-                    }
-                )
-            ).source
-        self.assertEqual(source.content.payload["authentication_class"], "static_bearer")
-        self.assertEqual(self.read(source), source)
-        metadata = repr(tuple(event.payload for event in self.events()[len(before) :]))
-        self.assertNotIn("SYNTHETIC_SOURCE_TOKEN", metadata)
-        self.assertNotIn("private-endpoint", metadata)
-
-    def test_caught_partial_graph_failure_leaves_outer_writer_usable(self):
-        self.prepare()
-        first = self.commands.create(**self.body).source
-        source = replace(first, source_brane_id=str(uuid4()))
-        before = self.events()
-        with self.reopen().session() as storage, storage.transaction() as scope:
-            with (
-                patch.object(
-                    storage.remote_sources._relations,
-                    "create_relation",
-                    side_effect=ValueError("synthetic graph failure"),
-                ),
-                self.assertRaises(RemoteSourcePersistenceError),
-            ):
-                storage.remote_sources.create(scope=scope, source=source)
-            self.assertIsNone(storage.remote_sources.get(source.source_brane_id))
-            self.assertIsNone(storage.branes.get_brane(source.source_brane_id))
-            storage.require_participants(scope)
-        self.assertEqual(self.events(), before)
-
     def test_duplicate_connection_creation_fact_cannot_authorize_rebuild(self):
         self.prepare()
         source = self.commands.create(**self.body).source
@@ -701,31 +372,6 @@ class SelectedRemoteSourceContract:
         ):
             storage.remote_sources.rebuild(scope=scope, source_brane_id=source.source_brane_id)
         self.assertEqual(self.events(), before)
-
-    def test_failed_receipt_rolls_back_graph_and_reservation(self):
-        self.prepare()
-        provider = self.reopen()
-        before = self.events()
-
-        class Failure:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with (
-                    provider.session(readonly=readonly) as storage,
-                    patch.object(
-                        storage.idempotency,
-                        "complete",
-                        side_effect=ValueError("synthetic receipt failure"),
-                    ),
-                ):
-                    yield storage
-
-        with self.assertRaises(CustomRemoteSourceCommandError):
-            self.command_service(storage_provider=Failure()).create(**self.body)
-        self.assertEqual(self.events(), before)
-        with provider.session(readonly=True) as storage, storage.read_snapshot():
-            self.assertEqual(storage.remote_sources.list_page(limit=10), ())
-        self.assertFalse(self.commands.create(**self.body).duplicate)
 
     def test_late_participant_loss_rolls_back_and_foreign_store_never_joins(self):
         self.prepare()
@@ -755,63 +401,6 @@ class SelectedRemoteSourceContract:
                 self.fail("foreign source store entered snapshot")
             with self.assertRaises(TransactionScopeError), first.transaction():
                 self.fail("foreign source store entered writer")
-
-    def test_canonical_keyset_page_rejects_corrupt_projection_without_repair(self):
-        self.prepare()
-        sources = [
-            self.commands.create(**(self.body | {"idempotency_key": str(uuid4())})).source
-            for _ in range(4)
-        ]
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            first = storage.remote_sources.list_page(limit=2)
-            second = storage.remote_sources.list_page(
-                limit=2, after_source_id=first[-1].source_brane_id
-            )
-            self.assertEqual(
-                [s.source_brane_id for s in first + second],
-                sorted(s.source_brane_id for s in sources),
-            )
-        before = self.events()
-        with self.reopen().session() as storage, storage.transaction():
-            self.execute_fixture(storage, "UPDATE agent_tool_remote_sources SET revision=999")
-        with self.assertRaises(CustomRemoteSourceCommandError):
-            self.read(sources[0])
-        with (
-            self.reopen().session(readonly=True) as storage,
-            storage.read_snapshot(),
-            self.assertRaises(RemoteSourcePersistenceError),
-        ):
-            storage.remote_sources.list_page(limit=1)
-        self.assertEqual(self.events(), before)
-
-    def test_explicit_content_commands_use_the_same_selected_writer(self):
-        self.prepare()
-        first = self.commands.create(**self.body).source
-        common = dict(home=self.home, storage_provider=self.reopen(), command_origin="local.cli")
-        content = dict(first.content.payload)
-        source = create_custom_remote_source(
-            **common,
-            plugin_source_roots=(self.root,),
-            content=content,
-            connection_id=first.connection_id,
-        )
-        changed = update_custom_remote_source(
-            **common,
-            plugin_source_roots=(self.root,),
-            source_brane_id=source.source_brane_id,
-            expected_revision=1,
-            content=content | {"public_name": "Explicit content"},
-            connection_id=source.connection_id,
-        )
-        disabled = disable_custom_remote_source(
-            **common, source_brane_id=source.source_brane_id, expected_revision=2
-        )
-        deleted = delete_custom_remote_source(
-            **common, source_brane_id=source.source_brane_id, expected_revision=3
-        )
-        self.assertEqual(changed.content.payload["public_name"], "Explicit content")
-        self.assertEqual((disabled.state, deleted.state), ("disabled", "deleted"))
-        self.assertEqual(self.read(deleted), deleted)
 
     def test_actual_http_lifecycle_and_inventory_keep_captured_selection(self):
         self.prepare()

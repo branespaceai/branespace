@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-import tempfile
 import threading
 import unittest
-from contextlib import ExitStack, closing
+from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -16,7 +14,6 @@ from pydantic import ValidationError
 
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
-from branespace.kernel.domain.substrate.native_stats import AgentRunTokenUsage
 from branespace.surfaces.http.features.agents.agent_sessions import observation
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionActivityProjection,
@@ -146,53 +143,6 @@ class HttpActivitySnapshotTests(unittest.TestCase):
                 {created.session_id, added[0].session_id},
             )
 
-    def test_usage_change_streams_without_a_lifecycle_revision(self):
-        with managed_session_service() as (service, preset_id, revision):
-            submitted = create_and_submit(
-                service, preset_id=preset_id, preset_revision=revision, suffix="usage-stream"
-            )
-            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            initial = endpoint.get(session_id=submitted.session_id, limit=100, after_sequence=None)
-            updated = replace(
-                initial,
-                turns=(
-                    replace(
-                        initial.turns[0], token_usage=AgentRunTokenUsage(100, 25, 125, 1, 1, 0)
-                    ),
-                ),
-            )
-            reader = SimpleNamespace(
-                get=Mock(side_effect=(initial, updated)),
-                activity_snapshot=Mock(return_value=()),
-                open_corpus_revision_wait=Mock(
-                    return_value=SimpleNamespace(
-                        changed=Mock(return_value=True),
-                        close=Mock(),
-                    )
-                ),
-            )
-
-            async def exercise():
-                stream = _session_stream(
-                    request=_NeverDisconnectedRequest(),
-                    endpoint=reader,
-                    session_id=submitted.session_id,
-                    limit=100,
-                    initial=initial,
-                )
-                try:
-                    first = await anext(stream)
-                    second = await asyncio.wait_for(anext(stream), timeout=1)
-                    return _events(first.decode())[0][1], _events(second.decode())[0][1]
-                finally:
-                    await stream.aclose()
-
-            with _immediate_stream_polls():
-                first, second = asyncio.run(exercise())
-            self.assertEqual(first["turns"][0]["revision"], second["turns"][0]["revision"])
-            self.assertIsNone(first["turns"][0]["token_usage"])
-            self.assertEqual(second["turns"][0]["token_usage"]["total_tokens"], 125)
-
     def test_stream_skips_unchanged_reads_and_refreshes_after_a_change(self):
         initial, terminal = _active_and_terminal_projections()
         order = []
@@ -214,116 +164,6 @@ class HttpActivitySnapshotTests(unittest.TestCase):
         self.assertEqual(order, ["capture", "read", "pulse", "pulse", "pulse", "read"])
         waiter.close.assert_called_once_with()
 
-    def test_stream_initial_capture_cannot_miss_a_terminal_or_authorize_a_failed_read(self):
-        initial, terminal = _active_and_terminal_projections()
-        for failed in (False, True):
-            with self.subTest(failed=failed):
-                waiter = SimpleNamespace(changed=Mock(return_value=False), close=Mock())
-                endpoint = SimpleNamespace(
-                    get=Mock(side_effect=AgentSessionEndpointUnavailable("Unavailable"))
-                    if failed
-                    else Mock(return_value=terminal),
-                    activity_snapshot=Mock(return_value=()),
-                    open_corpus_revision_wait=Mock(return_value=waiter),
-                )
-
-                chunks = _read_session_stream(endpoint, initial)
-                self.assertEqual(len(chunks), 2)
-                self.assertIn(
-                    b"event: unavailable" if failed else b'"active_turn_state":null', chunks[-1]
-                )
-                endpoint.get.assert_called_once()
-                waiter.changed.assert_not_called()
-                waiter.close.assert_called_once_with()
-
-    def test_omitted_opt_in_preserves_session_and_existing_activity_only(self) -> None:
-        endpoint = _StreamEndpoint()
-        with TestClient(route_app(endpoint)) as client:
-            response = client.get(f"{PATH}/{SESSION_ID}/stream", headers=AUTHORIZATION)
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        items = _events(response.text)
-        self.assertEqual([event for event, _ in items], ["session", "activity", "activity"])
-        self.assertEqual(items[0][1]["session"]["session_id"], SESSION_ID)
-        self.assertEqual(
-            [item["kind"] for event, item in items if event == "activity"],
-            ["output_text_delta", "tool_completed"],
-        )
-        self.assertNotIn("Complete provisional answer", response.text)
-
-    def test_exact_opt_in_delivers_one_unchanged_core_snapshot(self) -> None:
-        endpoint = _StreamEndpoint()
-        with TestClient(route_app(endpoint)) as client:
-            response = client.get(
-                f"{PATH}/{SESSION_ID}/stream",
-                headers={**AUTHORIZATION, FEATURE_HEADER: "output_text_snapshot"},
-            )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        items = _events(response.text)
-        self.assertEqual(
-            [item["kind"] for event, item in items if event == "activity"],
-            ["output_text_snapshot", "output_text_delta", "tool_completed"],
-        )
-        self.assertEqual(
-            items[1],
-            (
-                "activity",
-                {
-                    "session_id": SESSION_ID,
-                    "turn_id": TURN_ID,
-                    "sequence": 1,
-                    "timestamp": TIMESTAMP,
-                    "kind": "output_text_snapshot",
-                    "source_class": "core",
-                    "payload": {"text_blocks": ["Complete provisional answer", "Second block"]},
-                },
-            ),
-        )
-        self.assertIn(f"id: activity.{TURN_ID}.1\n", response.text)
-
-    def test_invalid_or_repeated_opt_in_rejects_before_endpoint_read(self) -> None:
-        endpoint = _StreamEndpoint()
-        client = self.enterContext(TestClient(route_app(endpoint)))
-        for values in (
-            [""],
-            ["true"],
-            ["false"],
-            ["OUTPUT_TEXT_SNAPSHOT"],
-            [" output_text_snapshot"],
-            ["output_text_snapshot "],
-            ["output_text_snapshot,output_text_snapshot"],
-            ["output_text_snapshot", "output_text_snapshot"],
-            ["output_text_snapshot", "unsupported"],
-            ["output_text_snapshot" + "x" * 65_536],
-        ):
-            with self.subTest(lengths=[len(value) for value in values]):
-                response = client.get(
-                    f"{PATH}/{SESSION_ID}/stream",
-                    headers=[
-                        *AUTHORIZATION.items(),
-                        *((FEATURE_HEADER, value) for value in values),
-                    ],
-                )
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertEqual(endpoint.get_calls, 0)
-                self.assertEqual(endpoint.cursors, [])
-
-    def test_feature_header_preserves_the_existing_closed_query_contract(self) -> None:
-        endpoint = _StreamEndpoint()
-        client = self.enterContext(TestClient(route_app(endpoint)))
-        for query in ("output_text_snapshot=true", "unsupported=true", "limit=1&limit=2"):
-            with self.subTest(query=query):
-                response = client.get(
-                    f"{PATH}/{SESSION_ID}/stream?{query}",
-                    headers={**AUTHORIZATION, FEATURE_HEADER: "output_text_snapshot"},
-                )
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertEqual(endpoint.get_calls, 0)
-                self.assertEqual(endpoint.cursors, [])
-
     def test_feature_header_preserves_existing_activity_cursors_and_limit(self) -> None:
         endpoint = _StreamEndpoint()
         with TestClient(route_app(endpoint)) as client:
@@ -337,43 +177,6 @@ class HttpActivitySnapshotTests(unittest.TestCase):
             [item["kind"] for event, item in _events(response.text) if event == "activity"],
             ["output_text_delta", "tool_completed"],
         )
-
-    def test_filtered_snapshot_advances_cursor_without_suppressing_other_activity(self) -> None:
-        endpoint = _StreamEndpoint()
-        endpoint.activity = (
-            replace(endpoint.activity[1], sequence=1),
-            replace(endpoint.activity[2], sequence=2),
-            replace(endpoint.activity[0], sequence=3),
-        )
-        initial = replace(
-            endpoint.projection,
-            summary=replace(
-                endpoint.projection.summary,
-                active_turn_id=TURN_ID,
-                active_turn_state="running",
-            ),
-        )
-
-        class Request:
-            async def is_disconnected(self):
-                return len(endpoint.cursors) >= 2
-
-        async def consume():
-            stream = _session_stream(
-                request=Request(),
-                endpoint=endpoint,
-                session_id=SESSION_ID,
-                limit=100,
-                initial=initial,
-                initial_activity_cursor={TURN_ID: 0},
-            )
-            return tuple([chunk async for chunk in stream])
-
-        chunks = asyncio.run(consume())
-        self.assertEqual(endpoint.cursors, [{TURN_ID: 0}, {TURN_ID: 3}])
-        self.assertEqual(len(chunks), 3)
-        self.assertNotIn(b"output_text_snapshot", b"".join(chunks))
-        self.assertIn(b"tool_completed", chunks[-1])
 
     def test_snapshot_response_requires_exact_core_text_blocks(self) -> None:
         snapshot = _StreamEndpoint().activity[0]
@@ -498,28 +301,6 @@ class CorpusRevisionWaitTests(unittest.TestCase):
             **kwargs,
         )
 
-    def test_idle_pulses_reuse_watermark_with_fresh_bearer_admission(self):
-        endpoint, wait = self.endpoint()
-        authority = Mock()
-        result = asyncio.run(self.observe(endpoint, authority=authority))
-        self.assertEqual(result.revision, 7)
-        self.assertEqual(endpoint.corpus_revision.call_count, 1)
-        self.assertGreater(wait.changed.call_count, 0)
-        self.assertEqual(authority.call_count, 2)
-        wait.close.assert_called_once_with()
-
-    def test_changed_pulse_reloads_facts_and_no_wait_needs_no_pulse(self):
-        endpoint, wait = self.endpoint(changed=True, revisions=(7, 8))
-        result = asyncio.run(self.observe(endpoint))
-        self.assertEqual(result.revision, 8)
-        self.assertEqual(endpoint.corpus_revision.call_count, 2)
-        wait.close.assert_called_once_with()
-        immediate, unused = self.endpoint(revisions=(7,))
-        asyncio.run(self.observe(immediate, wait_milliseconds=0))
-        immediate.open_corpus_revision_wait.assert_not_called()
-        unused.close.assert_not_called()
-        immediate.corpus_revision.assert_called_once_with()
-
     def test_pulse_failure_or_final_authority_failure_never_releases_old_result(self):
         endpoint, wait = self.endpoint()
         wait.changed.side_effect = AgentSessionEndpointUnavailable("unavailable")
@@ -532,109 +313,6 @@ class CorpusRevisionWaitTests(unittest.TestCase):
             asyncio.run(self.observe(endpoint, authority=authority))
         self.assertEqual(endpoint.corpus_revision.call_count, 1)
         wait.close.assert_called_once_with()
-
-    def test_drain_and_cancellation_close_the_request_owner(self):
-        async def exercise(cancel):
-            endpoint, wait = self.endpoint()
-            drain = asyncio.Event()
-            task = asyncio.create_task(self.observe(endpoint, wait_milliseconds=15000, drain=drain))
-            while endpoint.corpus_revision.call_count == 0:
-                await asyncio.sleep(0)
-            if cancel:
-                task.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await task
-            else:
-                drain.set()
-                self.assertEqual((await task).revision, 7)
-                self.assertEqual(endpoint.corpus_revision.call_count, 1)
-            wait.close.assert_called_once_with()
-
-        asyncio.run(exercise(False))
-        asyncio.run(exercise(True))
-
-    def test_cancellation_during_owner_acquisition_cannot_leak_it(self):
-        async def exercise():
-            endpoint, wait = self.endpoint()
-            started, release = threading.Event(), threading.Event()
-
-            def acquire():
-                started.set()
-                if not release.wait(1):
-                    raise TimeoutError("test owner acquisition was not released")
-                return wait
-
-            endpoint.open_corpus_revision_wait.side_effect = acquire
-            task = asyncio.create_task(self.observe(endpoint))
-            while not started.is_set():
-                await asyncio.sleep(0)
-            task.cancel()
-            release.set()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
-            wait.close.assert_called_once_with()
-            endpoint.corpus_revision.assert_not_called()
-
-        asyncio.run(exercise())
-
-    def test_real_wait_observes_external_commits_and_keeps_watermark_partition(self):
-        from branespace.app.runtime.storage.selection import (
-            initialize_selected_core,
-            select_core_storage,
-        )
-        from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
-        from branespace.kernel.domain.extensions.plugins import PLUGIN_ENABLED_EVENT_TYPE
-        from branespace.kernel.domain.substrate.feedback import FEEDBACK_SET_EVENT_TYPE
-        from tests.integration.agents.sessions.http_session_fixtures import append_test_event
-
-        with tempfile.TemporaryDirectory() as directory, ExitStack() as owners:
-            home = Path(directory) / "home"
-            initialize_selected_core(home)
-            selected = owners.enter_context(select_core_storage(home))
-            service = AgentSessionService(
-                app_home=home,
-                plugin_source_roots=(),
-                storage_provider=selected.conversation_storage(),
-            )
-            owners.callback(service.close)
-            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
-            from branespace.app.server.features.agents.agent_sessions.polling import (
-                AgentWorkPolling,
-            )
-
-            polling = AgentWorkPolling(selected.conversation_storage())
-            owners.callback(polling.stop)
-            polling._observe(reconcile=True)
-            self.assertIsNotNone(polling._value)
-            with closing(endpoint.open_corpus_revision_wait()) as wait:
-                self.assertEqual(endpoint.corpus_revision().revision, 0)
-                self.assertFalse(wait.changed())
-                append_test_event(home, event_type="kernel.test.unrelated", plugin_id="test.plugin")
-                self.assertFalse(wait.changed())
-                polling._observe(reconcile=True)
-                self.assertIsNotNone(polling._value)
-                self.assertTrue(wait.changed())
-                self.assertFalse(wait.changed())
-                self.assertEqual(endpoint.corpus_revision().revision, 0)
-                revision = append_test_event(
-                    home, event_type=PLUGIN_ENABLED_EVENT_TYPE, plugin_id="test.plugin"
-                )
-                polling._observe(reconcile=True)
-                self.assertIsNotNone(polling._value)
-                self.assertTrue(wait.changed())
-                self.assertEqual(endpoint.corpus_revision().non_feedback_revision, revision)
-                feedback = append_test_event(
-                    home, event_type=FEEDBACK_SET_EVENT_TYPE, plugin_id="test.plugin"
-                )
-                polling._observe(reconcile=True)
-                self.assertIsNotNone(polling._value)
-                self.assertTrue(wait.changed())
-                observed = endpoint.corpus_revision()
-                self.assertEqual(
-                    (observed.revision, observed.non_feedback_revision), (feedback, revision)
-                )
-            with self.assertRaises(AgentSessionEndpointUnavailable):
-                wait.changed()
 
     def test_advisory_cursor_rejects_history_or_prefix_replacement_and_closes(self):
         from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable

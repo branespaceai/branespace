@@ -43,13 +43,6 @@ IDEMPOTENCY = {"Idempotency-Key": "request-1"}
 DEFAULT_VERIFIER = object()
 
 
-def valid_secret_store_body() -> dict[str, str]:
-    return {
-        "secret_ref": "os:shared.openai",
-        "secret_value": "raw-secret-sentinel",
-    }
-
-
 def valid_connection_onboard_body() -> dict[str, object]:
     return {
         "connection_type_id": OPENAI_CONNECTION_TYPE_ID,

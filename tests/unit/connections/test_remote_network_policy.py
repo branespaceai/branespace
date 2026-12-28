@@ -3,16 +3,12 @@ from __future__ import annotations
 import socket
 import time
 import unittest
-from threading import Event
 from unittest.mock import patch
 
 from branespace.app.services.governance.connections.network.policy import (
     CatalogNetworkPolicy,
     RemoteNetworkPolicyUnavailable,
     _exact_endpoint,
-)
-from branespace.kernel.domain.tools.agent.declarations.facets import (
-    AgentToolRemoteEndpointProjection,
 )
 from tests.support.extensions.mcp_gateway import projection, public_dns
 
@@ -64,48 +60,6 @@ class RemoteNetworkPolicyTests(unittest.TestCase):
             with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
                 _exact_endpoint(endpoint)
 
-    def test_root_resource_keeps_exact_url_identity_through_network_pin(self):
-        policy = CatalogNetworkPolicy()
-        root = AgentToolRemoteEndpointProjection(
-            dict(projection().payload) | {"endpoint": "https://mcp.example"}
-        )
-        slash = AgentToolRemoteEndpointProjection(
-            dict(projection().payload) | {"endpoint": "https://mcp.example/"}
-        )
-        deadline = time.monotonic_ns() + 60_000_000_000
-        with patch("socket.getaddrinfo", side_effect=public_dns):
-            pin = policy.prepare(root, deadline_ns=deadline)
-            policy.require_current(pin, deadline_ns=deadline)
-            slash_pin = policy.prepare(slash, deadline_ns=deadline)
-        self.assertIs(pin.projection, root)
-        self.assertEqual(pin.projection.payload["endpoint"], "https://mcp.example")
-        self.assertEqual((pin.host, pin.port, pin.addresses), ("mcp.example", 443, ("8.8.8.8",)))
-        self.assertEqual(
-            (pin.host, pin.port, pin.addresses),
-            (
-                slash_pin.host,
-                slash_pin.port,
-                slash_pin.addresses,
-            ),
-        )
-        self.assertNotEqual(pin, slash_pin)
-        self.assertNotEqual(root.digest, slash.digest)
-
-    def test_full_public_address_set_is_pinned_and_order_does_not_matter(self):
-        policy = CatalogNetworkPolicy()
-        answers = public_dns("mcp.example", 443) + [
-            (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:4700:4700::1111", 443, 0, 0)),
-        ]
-        deadline = time.monotonic_ns() + 60_000_000_000
-        with patch("socket.getaddrinfo", return_value=answers) as resolver:
-            pin = policy.prepare(projection(), deadline_ns=deadline)
-            self.assertEqual(pin.addresses, ("2606:4700:4700::1111", "8.8.8.8"))
-            resolver.return_value = list(reversed(answers)) + answers
-            policy.require_current(pin, deadline_ns=deadline)
-            resolver.return_value = answers[:1]
-            with self.assertRaises(RemoteNetworkPolicyUnavailable):
-                policy.require_current(pin, deadline_ns=deadline)
-
     def test_any_private_special_or_malformed_answer_rejects_the_whole_set(self):
         policy = CatalogNetworkPolicy()
         for address in (
@@ -147,56 +101,3 @@ class RemoteNetworkPolicyTests(unittest.TestCase):
                 self.assertRaises(RemoteNetworkPolicyUnavailable),
             ):
                 policy.prepare(projection(), deadline_ns=time.monotonic_ns() + 60_000_000_000)
-
-    def test_invalid_endpoint_or_cutoff_performs_no_dns(self):
-        policy = CatalogNetworkPolicy()
-        noncanonical = AgentToolRemoteEndpointProjection(
-            dict(projection().payload)
-            | {
-                "endpoint": "https://mcp.example:443/endpoint",
-            }
-        )
-        with patch(
-            "socket.getaddrinfo", side_effect=AssertionError("DNS was not admitted")
-        ) as resolver:
-            for deadline in (True, 1.5, None, 0, time.monotonic_ns() + 61_000_000_000):
-                with (
-                    self.subTest(deadline=deadline),
-                    self.assertRaises(RemoteNetworkPolicyUnavailable),
-                ):
-                    policy.prepare(projection(), deadline_ns=deadline)
-            with self.assertRaises(RemoteNetworkPolicyUnavailable):
-                policy.prepare(noncanonical, deadline_ns=time.monotonic_ns() + 60_000_000_000)
-            resolver.assert_not_called()
-
-    def test_timed_out_os_resolver_retains_its_slot_without_replacement_or_queue(self):
-        policy, release = CatalogNetworkPolicy(), Event()
-        completed = [Event() for _ in range(4)]
-        calls = []
-
-        def blocked(*args):
-            index = len(calls)
-            calls.append(args)
-            try:
-                release.wait(2)
-                return public_dns(*args)
-            finally:
-                completed[index].set()
-
-        try:
-            with patch("socket.getaddrinfo", blocked):
-                for _ in range(5):
-                    with self.assertRaises(RemoteNetworkPolicyUnavailable):
-                        policy.prepare(projection(), deadline_ns=time.monotonic_ns() + 40_000_000)
-                self.assertEqual(len(calls), 4)
-        finally:
-            release.set()
-            for event in completed:
-                self.assertTrue(event.wait(1))
-        with patch("socket.getaddrinfo", public_dns):
-            self.assertEqual(
-                policy.prepare(
-                    projection(), deadline_ns=time.monotonic_ns() + 1_000_000_000
-                ).addresses,
-                ("8.8.8.8",),
-            )

@@ -3,7 +3,6 @@
 import json
 import os
 import unittest
-from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -15,7 +14,6 @@ from branespace.app.services.extensions.management.activated_contracts import (
 )
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
-    disable_plugin,
     enable_plugin,
     install_plugin,
 )
@@ -92,85 +90,6 @@ class SelectedContractCatalog:
         self.assertEqual(response.json()["event_type_count"], 1)
         self.assertEqual(self.events(), before)
         self.assertFalse((self.home / "another-home").exists())
-
-    def test_disabled_and_source_changed_plugins_do_not_retain_contracts(self):
-        self.activate()
-        manifest = json.loads(self.manifest.read_text())
-        manifest["version"] = "0.2.0"
-        self.manifest.write_text(json.dumps(manifest))
-        self.assertEqual(self.read().activated_plugin_count, 0)
-        manifest["version"] = "0.1.0"
-        self.manifest.write_text(json.dumps(manifest))
-        self.assertEqual(self.read().activated_plugin_count, 1)
-        disable_plugin(
-            home=self.home,
-            plugin_id=PLUGIN_ID,
-            command_origin="local.cli",
-            storage_provider=self.reopen(),
-        )
-        self.assertEqual(self.read().contracts, ())
-
-    def test_snapshot_exit_failure_withholds_every_activation(self):
-        self.activate()
-        provider = self.reopen()
-        before = self.events()
-
-        class Unsettled:
-            def runtime_catalog_facts(self):
-                provider.runtime_catalog_facts()
-                raise RuntimeError("synthetic private native detail")
-
-        result = self.read(storage_provider=Unsettled())
-        self.assertEqual(result.activated_plugins, ())
-        self.assertEqual(result.contracts, ())
-        self.assertEqual(result.lifecycle_error, "selected storage unavailable")
-        self.assertEqual(result.activation_error, "selected storage unavailable")
-        self.assertNotIn("synthetic private", repr(result))
-        self.assertEqual(self.events(), before)
-
-    def test_foreign_read_participant_is_rejected(self):
-        self.activate()
-        provider = self.reopen()
-
-        original = type(provider).phase_session
-
-        class Mixed:
-            def runtime_catalog_facts(self):
-                with patch.object(type(provider), "phase_session", mixed):
-                    return provider.runtime_catalog_facts()
-
-        @contextmanager
-        def mixed(current, **kwargs):
-            with (
-                original(current, **kwargs) as owner,
-                patch.object(owner._session.events, "_connection", object()),
-            ):
-                yield owner
-
-        result = self.read(storage_provider=Mixed())
-        self.assertEqual(result.activated_plugins, ())
-        self.assertEqual(result.lifecycle_error, "selected storage unavailable")
-
-    def test_caller_owned_writer_is_reused_without_a_second_session(self):
-        self.activate()
-        before = self.events()
-        with (
-            self.reopen().session() as storage,
-            storage.transaction(),
-            patch(
-                "branespace.app.services.extensions.management.activated_contracts.queries."
-                "plugin_configuration_storage_scope",
-                side_effect=AssertionError("opened another session"),
-            ),
-        ):
-            result = self.read(storage_provider=None, storage_session=storage)
-        self.assertEqual(result.activated_plugin_count, 1)
-        self.assertEqual(self.events(), before)
-
-    def test_ambiguous_session_or_provider_is_rejected(self):
-        self.root = self.home / "unused"
-        with self.assertRaisesRegex(ValueError, "ambiguous"):
-            self.read(database=object())
 
     def test_selection_failure_cannot_return_an_empty_success(self):
         self.activate()

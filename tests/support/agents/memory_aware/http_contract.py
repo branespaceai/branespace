@@ -96,12 +96,6 @@ class _Verifier:
         )
 
 
-class _MalformedVerifier(_Verifier):
-    def verify(self, *, authorization_header: str | None) -> object:
-        self.calls.append(authorization_header)
-        return object()
-
-
 class _Command:
     def __init__(
         self,

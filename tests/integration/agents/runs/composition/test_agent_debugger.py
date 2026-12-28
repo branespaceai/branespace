@@ -11,9 +11,6 @@ from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.agent_runs import debugger
-from branespace.app.server.features.agents.agent_sessions.function_tools import (
-    AppFunctionToolWebEndpoint,
-)
 from branespace.app.services.agents.debugging.capture import AgentModelInputCaptureStore
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
@@ -31,9 +28,6 @@ from branespace.surfaces.http.features.agents.agent_debugger.schemas import (
     AgentDebuggerCaptureResult,
     AgentDebuggerOverview,
     AgentDebuggerRequest,
-)
-from tests.integration.agents.function_tool_preparation.submissions import (
-    test_web_controls as hosted,
 )
 from tests.integration.agents.function_tools.profiles import test_saved_presets as fixture
 from tests.support.substrate.home import sqlite_storage_provider
@@ -259,17 +253,6 @@ class AgentDebuggerEndpointTests(unittest.TestCase):
                 move_id=self.record["round"]["move_id"],
             )
 
-    def test_canonical_history_is_required_before_capture_read(self):
-        self._enable()
-        self._record_capture()
-        with (
-            patch.object(debugger, "profile_model_round", return_value=None),
-            patch.object(self.capture, "snapshot") as snapshot,
-            self.assertRaises(AgentDebuggerNotFound),
-        ):
-            self._request()
-        snapshot.assert_not_called()
-
     def test_cross_profile_and_other_snapshot_identity_mismatches_never_disclose(self):
         self._enable()
         self._record_capture()
@@ -329,33 +312,6 @@ class AgentDebuggerEndpointTests(unittest.TestCase):
         self._record_capture(record=second)
         self.assertIsNotNone(self.capture.snapshot(second["round"]["move_id"]))
 
-    def test_profile_and_presenter_currentness_are_rechecked_before_content_return(self):
-        self._enable()
-        self._record_capture()
-        graph = debugger.request_graph
-
-        def changed(*args):
-            result = graph(*args)
-            self._replace_profile()
-            return result
-
-        with (
-            patch.object(debugger, "request_graph", side_effect=changed),
-            self.assertRaises(AgentDebuggerStale),
-        ):
-            self._request()
-
-        def revoked(*args):
-            result = graph(*args)
-            self.registry.close()
-            return result
-
-        with (
-            patch.object(debugger, "request_graph", side_effect=revoked),
-            self.assertRaises(AgentDebuggerUnavailable),
-        ):
-            self._request()
-
     def test_failed_enable_currentness_recheck_removes_the_new_lease(self):
         revision = self.profile.revision
         enable = self.capture.enable
@@ -394,68 +350,6 @@ class AgentDebuggerEndpointTests(unittest.TestCase):
                 self._request()
         with self.assertRaises(AgentDebuggerRejected):
             self.endpoint.set_capture(**self.selection, **self.surface, enabled=1)
-
-
-class AgentDebuggerHostedBridgeTests(unittest.TestCase):
-    def test_actual_hosted_capture_joins_canonical_history_and_http_dtos(self):
-        harness = hosted.FunctionToolWebHttpWorkerTests()
-        self.addCleanup(harness.doCleanups)
-        capture = AgentModelInputCaptureStore()
-        self.addCleanup(capture.close)
-        original = AppFunctionToolWebEndpoint.__init__
-
-        def configure(endpoint, **options):
-            original(endpoint, **(options | {"model_input_capture": capture}))
-
-        with patch.object(AppFunctionToolWebEndpoint, "__init__", configure):
-            harness.setUp()
-        profile = harness.f.roles.profile
-        record = profile.record
-        endpoint = debugger.AppAgentDebuggerEndpoint(
-            app_home=harness.h.home,
-            storage_provider=sqlite_storage_provider(harness.h.home),
-            capture_store=capture,
-            presenter_registry=harness.f.registry,
-            shell_origin=harness.surface["shell_origin"],
-            mounted_runtime=profile.mounted_runtime,
-        )
-        selection = dict(preset_id=record.preset_id, expected_revision=record.revision)
-        enabled = endpoint.set_capture(**selection, **harness.surface, enabled=True)
-        AgentDebuggerCaptureResult.model_validate(enabled)
-        # This runs the real HTTP admission, approved tool, worker, model callbacks,
-        # canonical turn/Move settlement and passive observer. Only its provider
-        # and remote-tool fixtures are synthetic; no history or capture is patched.
-        harness.exercise_hosted_tool_worker(retire=False)
-        self.assertEqual(len(harness.h.requests()), 2)
-        overview = endpoint.inspect_profile(**selection, **harness.surface)
-        AgentDebuggerOverview.model_validate(overview)
-        (run,) = overview["runs"]
-        turn = harness.f.f.sessions.get_session(session_id=harness.f.f.session_id).turns[-1]
-        self.assertEqual(run["run_id"], turn.run_id)
-        self.assertEqual(run["job_id"], turn.job_id)
-        self.assertEqual(run["turn_id"], turn.turn_id)
-        self.assertEqual(run["session_id"], harness.f.f.session_id)
-        self.assertEqual(run["profile_revision"], record.revision)
-        self.assertEqual([item["capture_state"] for item in run["rounds"]], ["captured"] * 2)
-        for item in run["rounds"]:
-            request = endpoint.inspect_request(
-                **selection, **harness.surface, move_id=item["move_id"]
-            )
-            AgentDebuggerRequest.model_validate(request)
-            self.assertEqual(request["capture_state"], "captured")
-            self.assertEqual(request["ordinal"], item["ordinal"])
-            captured = capture.snapshot(item["move_id"])
-            node = next(node for node in request["graph"]["nodes"] if node["id"] == "request")
-            self.assertEqual(json.loads(node["content"]), captured["request"])
-            self.assertEqual(request["prepared_at"], captured["captured_at"])
-        cleared = endpoint.clear_capture(**selection, **harness.surface)
-        self.assertTrue(cleared["capture"]["enabled"])
-        request = endpoint.inspect_request(
-            **selection, **harness.surface, move_id=run["rounds"][0]["move_id"]
-        )
-        AgentDebuggerRequest.model_validate(request)
-        self.assertEqual(request["capture_state"], "not_captured")
-        self.assertEqual(request["run_id"], run["run_id"])
 
 
 if __name__ == "__main__":

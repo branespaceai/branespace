@@ -17,7 +17,6 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_and_mount_plugin_runtime,
-    load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
 from branespace.app.services.extensions.runtime.mounted import mounted_currentness as currentness
@@ -111,18 +110,6 @@ class RuntimePublicationFixture:
         self.assertEqual(
             tuple(item.state for item in self.loading.plugin_results),
             (PluginRuntimeLoadState.LOADED,) * 2,
-        )
-
-    def load_generation(self, *, included_plugin_ids=None):
-        publication = self.loading._publication_metadata
-        return load_plugin_runtime_providers(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            included_plugin_ids=included_plugin_ids,
-            storage_provider=publication.storage_provider,
-            native_stats_repository=publication.native_stats_repository,
-            memory_native_vector_layouts=publication.memory_native_vector_layouts,
-            expected_history=publication.history,
         )
 
     def mount(self, loading):

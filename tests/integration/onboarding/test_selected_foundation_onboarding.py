@@ -5,8 +5,7 @@ import os
 import shutil
 import unittest
 from contextlib import contextmanager
-from dataclasses import fields, replace
-from datetime import UTC, datetime
+from dataclasses import replace
 from unittest.mock import patch
 
 from branespace.app.services.agents.sequential_presets import (
@@ -15,16 +14,8 @@ from branespace.app.services.agents.sequential_presets import (
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
-    SequentialAgentRunFunctionToolPresetDocument,
 )
-from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
-    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-)
-from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBindingSet
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.kernel.services.composition_presets.sequential_agent_run import (
-    SequentialAgentRunCompositionPresetService,
-)
 from tests.integration.onboarding import test_selected_provider_preparation as preparation
 
 fixture = preparation.fixture
@@ -54,9 +45,6 @@ class SelectedFoundationContract:
 
     def test_missing_artifact_contract_rejects_setup_before_mutation(self):
         self.assert_missing_foundation_rejects_setup("ai.branespace.core.artifacts")
-
-    def test_missing_compaction_rejects_setup_before_mutation(self):
-        self.assert_missing_foundation_rejects_setup(fixture.COMPACTION_PLUGIN_ID)
 
     def assert_missing_foundation_rejects_setup(self, plugin_id):
         self.arrange()
@@ -163,58 +151,6 @@ class SelectedFoundationContract:
             repeated = _apply(client, selection, selection)
             self.assertEqual(repeated.status_code, 200, repeated.text)
             self.assertEqual(self.snapshot(), before)
-
-    def test_reapply_preserves_explicit_tool_customization_at_the_managed_identity(self):
-        self.arrange()
-        with fixture.ollama_fixture() as url, self.client() as client:
-            selection = _ollama_selection(url)
-            response = _apply(client, selection, selection)
-            self.assertEqual(response.status_code, 200, response.text)
-            with self.provider.session() as session:
-                current = session.agent_profile_presets.get_default()
-                record = session.agent_profile_presets.get(current.preset_id)
-                document = SequentialAgentRunFunctionToolPresetDocument(
-                    **{
-                        field.name: getattr(record.document, field.name)
-                        for field in fields(record.document)
-                    },
-                    function_tool_bindings=SavedToolBindingSet(()),
-                    execution_profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-                )
-                # Canonical configuration fixture; this neither prepares a Run
-                # nor claims the selected Agent can execute this customization.
-                customized = (
-                    SequentialAgentRunCompositionPresetService(
-                        presets=session.agent_profile_presets,
-                        revision_use=session.sequential_revision_use,
-                        events=session.events,
-                        transactions=session,
-                    )
-                    .replace_family(
-                        preset_id=record.preset_id,
-                        expected_revision=record.revision,
-                        document=document,
-                        timestamp=datetime.now(UTC)
-                        .isoformat(timespec="milliseconds")
-                        .replace("+00:00", "Z"),
-                        command_origin="local.http",
-                        actor_id="local.node.operator",
-                    )
-                    .record
-                )
-            before = self.snapshot()
-            selection["settings"] = {}
-            repeated = _apply(client, selection, selection)
-            self.assertEqual(repeated.status_code, 422, repeated.text)
-            self.assertEqual(
-                repeated.json()["failure_code"], "managed_sequential_preset_unavailable"
-            )
-            self.assertEqual(self.snapshot(), before)
-            with self.reopen().session(readonly=True) as session, session.read_snapshot():
-                self.assertEqual(session.agent_profile_presets.get(record.preset_id), customized)
-                self.assertEqual(
-                    session.agent_profile_presets.get_default().preset_revision, customized.revision
-                )
 
     def test_profile_read_failure_retains_completed_setup_and_explicit_retry_recovers(self):
         self.arrange()

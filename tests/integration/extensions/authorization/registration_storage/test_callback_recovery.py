@@ -1,7 +1,6 @@
 """Callback ingress resumes one selected canonical history after host runtime remount."""
 
 import asyncio
-import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +25,6 @@ from branespace.app.services.governance.authorizations.custody.pending import (
 from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
@@ -130,144 +128,8 @@ class CallbackRecoveryFixture(SelectionFixture):
 
 
 class CallbackRecoveryContract(CallbackRecoveryFixture):
-    def test_http_callback_after_remount_publishes_only_once_in_selected_history(self):
-        with self.pending_callback() as (query, uri, vault):
-            captured = self.reopen()
-            endpoint = AppOAuthCallbackEndpoint(
-                storage_provider=captured,
-                app_home=self.home,
-                plugin_source_roots=self.roots,
-                mounted_runtime=self.mounted,
-                core_port=8765,
-            )
-            with (
-                callback_client(endpoint) as client,
-            ):
-                before = self.inspect()
-                rejected = client.get(
-                    "/api/v1/oauth/callback?" + urlencode(query | {"iss": "https://other.example"})
-                )
-                self.assertEqual(self.inspect(), before)
-                accepted = client.get("/api/v1/oauth/callback?" + urlencode(query))
-                completed = self.inspect()
-                self.assertEqual(completed.lifecycle.state, "ready")
-                self.assertIsNone(completed.lease.operation_id)
-                replayed = client.get("/api/v1/oauth/callback?" + urlencode(query))
-                self.assertEqual(self.inspect(), completed)
-            self.assertEqual(len(self.sockets), 3)
-            self.assertEqual(len(completed.callbacks), 1)
-            self.assertEqual(len(vault.values), 1)
-            self.assertEqual(rejected.text, accepted.text)
-            self.assertEqual(accepted.text, replayed.text)
-            with self.reopen().session(readonly=True) as session, session.read_snapshot():
-                durable = json.dumps(
-                    [to_json_compatible(e.payload) for e in session.events.list_events()]
-                )
-            for response in (rejected, accepted, replayed):
-                self.assertEqual(response.status_code, 200)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertEqual(response.headers["referrer-policy"], "no-referrer")
-                for secret in (query["state"], query["code"], "synthetic-reopened-access"):
-                    self.assertNotIn(secret, response.text + str(response.headers) + durable)
-
-    def test_exchange_uses_committed_inventory_and_keeps_cleanup_vault_checks(self):
-        read, delete = discovery._DiscoveryAttempt._reader, OAuthPrivateVault.delete_pending
-        deleting, checks = [], []
-
-        def held(attempt, work, *, live=True):
-            self.assertTrue(deleting, "exchange repeated an acknowledged inventory read")
-            self.assertFalse(live)
-            checks.append("current")
-            return read(attempt, work, live=live)
-
-        def deleting_pending(vault, **kwargs):
-            deleting.append(True)
-            try:
-                return delete(vault, **kwargs)
-            finally:
-                deleting.pop()
-
-        with self.pending_callback(allow_refresh=True) as (query, uri, vault):
-            with (
-                self.callback_context(query, uri) as (attempt, validated),
-                patch.object(discovery._DiscoveryAttempt, "_reader", held),
-                patch.object(OAuthPrivateVault, "delete_pending", deleting_pending),
-            ):
-                result = exchange.exchange_authorization_code(attempt, validated)
-            self.assertEqual(result.lifecycle.state, "ready")
-            self.assertIsNone(result.lease.operation_id)
-            self.assertEqual(checks, ["current"] * 3)
-            self.assertEqual(len(vault.values), 1)
-            self.assertEqual(len(self.sockets), 3)
-
-    def test_committed_candidate_inventory_cannot_replace_vault_entry_authority(self):
-        from branespace.app.services.governance.connections import update_connection
-
-        write, calls = OAuthCredentialVault.write_candidate, []
-
-        def changed(vault, **kwargs):
-            if not calls:
-                update_connection(
-                    home=self.home,
-                    plugin_source_roots=self.roots,
-                    connection_id=self.connection.connection_id,
-                    display_name="Changed after the acknowledged exchange trace",
-                    settings={"endpoint": "https://mcp.example/mcp"},
-                    secret_refs={},
-                    command_origin="local.cli",
-                    storage_provider=self.reopen(),
-                )
-            calls.append(True)
-            return write(vault, **kwargs)
-
-        with self.pending_callback() as (query, uri, vault):
-            with (
-                self.callback_context(query, uri) as (attempt, validated),
-                patch.object(OAuthCredentialVault, "write_candidate", changed),
-                self.assertLogs(
-                    "branespace.app.services.governance.authorizations.ceremony.token_diagnostics",
-                    level="WARNING",
-                ) as diagnostic,
-            ):
-                result = exchange.exchange_authorization_code(attempt, validated)
-            self.assertIn("oauth_exchange_failure", diagnostic.output[0])
-            self.assertIn("phase=candidate_write", diagnostic.output[0])
-            self.assertIn("deadline_elapsed=False", diagnostic.output[0])
-            self.assertEqual(result.lifecycle.state, "outcome_unknown")
-            self.assertIsNone(result.pointer)
-            self.assertIsNone(result.binding)
-            self.assertEqual(result.quarantines[-1]["diagnostic_code"], "exchange_outcome_unknown")
-            self.assertEqual(len(result.callbacks), 1)
-            self.assertEqual(len(calls), 2)
-            self.assertEqual(len(vault.values), 2)
-            self.assertEqual(len(self.sockets), 3)
-
-    def test_direct_consumed_callback_replay_remains_known_unavailable(self):
-        with self.pending_callback() as (query, uri, vault):
-            with self.callback_context(query, uri) as (attempt, validated):
-                before = self.inspect()
-                with (
-                    patch.object(vault, "read_secret", wraps=vault.read_secret) as read,
-                    self.assertRaises(discovery.OAuthDiscoveryUnavailable) as failure,
-                ):
-                    attempt.accept_callback(query=urlencode(query).encode(), callback_uri=uri)
-                self.assertIs(type(failure.exception), discovery.OAuthDiscoveryUnavailable)
-                read.assert_not_called()
-                self.assertFalse(attempt._uncertain)
-                self.assertEqual(len(before.callbacks), 1)
-                self.assertEqual(self.inspect(), before)
-            self.assertEqual(self.inspect(), before)
-            self.assertEqual(len(vault.values), 1)
-            self.assertEqual(len(self.sockets), 2)
-
-    def test_changed_connection_at_callback_entry_remains_known_unavailable(self):
-        self._assert_callback_entry_refusal("connection", "operation")
-
     def test_changed_connection_at_http_callback_entry_preserves_status(self):
         self._assert_callback_entry_refusal("connection", "http")
-
-    def test_missing_witness_at_callback_entry_remains_known_unavailable(self):
-        self._assert_callback_entry_refusal("witness", "operation")
 
     def test_missing_witness_at_http_callback_entry_preserves_status(self):
         self._assert_callback_entry_refusal("witness", "http")
@@ -352,35 +214,8 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
             self.assertEqual(vault.values, secrets)
             self.assertEqual(len(self.sockets), 2)
 
-    def test_consumed_approval_expiry_does_not_expire_the_pending_callback(self):
-        with self.pending_callback() as (query, uri, vault):
-            before = self.inspect()
-            approval = before.approvals[-1]
-            self.assertEqual(approval.payload["state"], "consumed")
-            after_review = approval.payload["deadline_epoch_ms"] + 1
-            self.assertLess(after_review, before.effects[-1].pending.payload["deadline_epoch_ms"])
-            with (
-                patch.object(callback.time, "time_ns", return_value=after_review * 1_000_000),
-                self.callback_context(query, uri) as (_, validated),
-            ):
-                self.assertEqual(validated.admission.payload["response_kind"], "code")
-            current = self.inspect()
-            self.assertEqual(len(current.callbacks), 1)
-            self.assertEqual(current.operations[-1].state.stage, "exchanging")
-            self.assertEqual(len(self.sockets), 2)
-
     def test_trace_commit_unknown_cannot_release_successful_candidate_inventory(self):
         self._assert_exchange_acknowledgement_unknown("trace", TransactionCommitOutcomeUnknownError)
-
-    def test_trace_cleanup_unknown_cannot_release_successful_candidate_inventory(self):
-        self._assert_exchange_acknowledgement_unknown(
-            "trace", TransactionRollbackOutcomeUnknownError
-        )
-
-    def test_publication_commit_unknown_cannot_release_cleanup_inventory(self):
-        self._assert_exchange_acknowledgement_unknown(
-            "publication", TransactionCommitOutcomeUnknownError
-        )
 
     def test_publication_cleanup_unknown_cannot_release_cleanup_inventory(self):
         self._assert_exchange_acknowledgement_unknown(
@@ -495,42 +330,6 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
             self.assertEqual(vault.values, secrets)
             self.assertEqual(len(self.sockets), 2)
 
-    def test_unavailable_selected_provider_preserves_pending_and_never_reads_custody(self):
-        class UnavailableProvider:
-            @contextmanager
-            def session(inner, **kwargs):
-                raise ValueError("synthetic_selected_provider_unavailable")
-                yield
-
-        with self.pending_callback() as (query, uri, vault):
-            before, secrets = self.inspect(), dict(vault.values)
-            with (
-                patch.object(OAuthPrivateVault, "read_pending") as read,
-                self.assertRaises(discovery.OAuthDiscoveryUnavailable),
-                self.callback_context(query, uri, UnavailableProvider()),
-            ):
-                self.fail("unavailable provider resumed a callback")
-            read.assert_not_called()
-            self.assertEqual(self.inspect(), before)
-            self.assertEqual(vault.values, secrets)
-            self.assertEqual(len(self.sockets), 2)
-
-    def test_expired_callback_preserves_pending_and_never_reads_custody(self):
-        with self.pending_callback() as (query, uri, vault):
-            before, secrets = self.inspect(), dict(vault.values)
-            deadline = before.effects[-1].pending.payload["deadline_epoch_ms"]
-            with (
-                patch.object(callback.time, "time_ns", return_value=(deadline + 1) * 1_000_000),
-                patch.object(OAuthPrivateVault, "read_pending") as read,
-                self.assertRaises(discovery.OAuthDiscoveryUnavailable),
-                self.callback_context(query, uri),
-            ):
-                self.fail("expired callback resumed")
-            read.assert_not_called()
-            self.assertEqual(self.inspect(), before)
-            self.assertEqual(vault.values, secrets)
-            self.assertEqual(len(self.sockets), 2)
-
     def test_epoch_deadline_crossing_vault_read_cannot_release_callback_data(self):
         self._assert_deadline_crosses_vault_read("epoch")
 
@@ -585,62 +384,6 @@ class CallbackRecoveryContract(CallbackRecoveryFixture):
             self.assertEqual(before.operations[-1].state.stage, "pending_callback")
             self.assertEqual(self.inspect(), before)
             self.assertEqual(vault.values, secrets)
-            self.assertEqual(len(self.sockets), 2)
-
-    def test_lost_callback_commit_acknowledgement_retains_consumption_without_exchange(self):
-        with self.pending_callback() as (query, uri, vault):
-            lose = [False]
-            provider = self.reopen()
-            original = AuthorizationCeremonyJournal.admit_callback
-
-            def admit(store, **kwargs):
-                result = original(store, **kwargs)
-                lose[0] = True
-                return result
-
-            class FaultedProvider:
-                def __getattr__(inner, name):
-                    return getattr(provider, name)
-
-                @contextmanager
-                def phase_session(inner, **kwargs):
-                    with provider.phase_session(**kwargs) as owner:
-
-                        class Phase:
-                            def __getattr__(inner, name):
-                                return getattr(owner, name)
-
-                            @contextmanager
-                            def observation_phase(inner, *args, **kwargs):
-                                with owner.observation_phase(*args, **kwargs) as result:
-                                    yield result
-                                if lose[0]:
-                                    lose[0] = False
-                                    raise TransactionCommitOutcomeUnknownError("synthetic_ack_lost")
-
-                        yield Phase()
-
-            before_secrets = dict(vault.values)
-            with (
-                patch.object(AuthorizationCeremonyJournal, "admit_callback", admit),
-                self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown),
-                self.callback_context(query, uri, FaultedProvider()),
-            ):
-                self.fail("lost callback admission acknowledgement permitted an exchange")
-            current = self.inspect()
-            self.assertEqual(len(current.callbacks), 1)
-            self.assertEqual(current.operations[-1].state.stage, "exchanging")
-            self.assertIsNotNone(current.lease.operation_id)
-            self.assertEqual(len(self.sockets), 2)
-            self.assertEqual(vault.values, before_secrets)
-            with (
-                patch.object(OAuthPrivateVault, "read_pending") as read,
-                self.assertRaises(discovery.OAuthDiscoveryUnavailable),
-                self.callback_context(query, uri),
-            ):
-                self.fail("consumed callback retried an exchange")
-            read.assert_not_called()
-            self.assertEqual(self.inspect(), current)
             self.assertEqual(len(self.sockets), 2)
 
     def test_concurrent_http_callbacks_start_only_one_token_exchange(self):

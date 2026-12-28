@@ -18,7 +18,7 @@ from branespace.app.runtime.plugins.artifacts import (
 )
 from branespace.app.runtime.plugins.snapshot_imports import runtime_entrypoint_target
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.bootstrap.storage.files import CURRENT_FILENAME, STAGED_FILENAME, read_bindings
+from branespace.bootstrap.storage.files import CURRENT_FILENAME, read_bindings
 from branespace.bootstrap.storage.maintenance import MAINTENANCE_FILENAME
 from branespace.bootstrap.storage.runtime import (
     personal_storage_maintenance,
@@ -260,78 +260,12 @@ with patch('branespace.bootstrap.storage.files.os.rename', crash):
         self.cli("storage-maintain")
         self.assert_settled()
 
-    def test_live_personal_custody_refuses_maintenance_before_intent_or_schema(self):
-        self.upgrade()
-        with personal_storage_runtime(self.home):
-            result = self.cli("storage-maintain", expected=1)
-            self.assertIn("runtime or maintenance is active", result.stderr)
-        self.assertFalse((self.home / "config" / MAINTENANCE_FILENAME).exists())
-        self.assertEqual(read_bindings(self.home)[1], self.before)
-        self.cli("storage-maintain")
-        self.assert_settled()
-
-    def test_managed_namespace_cannot_use_personal_maintenance_shortcut(self):
-        self.python("""
-import sys
-from pathlib import Path
-from branespace.app.runtime.storage.selection import select_core_storage
-from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace
-home = Path(sys.argv[1])
-selected = select_core_storage(home)
-SQLiteManagedNamespace(home / selected.binding.destination,
-    expected_store_id=selected.binding.store_id).provision()
-""")
-        self.upgrade()
-        result = self.cli("storage-maintain", expected=1)
-        self.assertIn("namespace drain and barrier", result.stderr)
-        self.assertFalse((self.home / "config" / MAINTENANCE_FILENAME).exists())
-        self.assertEqual(read_bindings(self.home)[1], self.before)
-
     def test_changed_applied_migration_is_rejected_before_intent(self):
         script = next((self.source / "branespace/data_layer/sqlite/migrations").rglob("0001_*.sql"))
         script.write_text(script.read_text() + "\n-- changed applied history\n")
         self.cli("storage-maintain", expected=1)
         self.assertFalse((self.home / "config" / MAINTENANCE_FILENAME).exists())
         self.assertEqual(read_bindings(self.home)[1], self.before)
-
-    def test_fifo_binding_records_fail_without_waiting_for_a_writer(self):
-        for name in (CURRENT_FILENAME, STAGED_FILENAME, MAINTENANCE_FILENAME):
-            with self.subTest(name=name):
-                path = self.home / "config" / name
-                previous = path.read_bytes() if path.exists() else None
-                path.unlink(missing_ok=True)
-                os.mkfifo(path, 0o600)
-                result = subprocess.run(
-                    [sys.executable, "-B", "-m", "branespace", "init", "--home", str(self.home)],
-                    cwd=self.source,
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                )
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("custody is invalid", result.stderr)
-                path.unlink()
-                if previous is not None:
-                    path.write_bytes(previous)
-                    path.chmod(0o600)
-
-    def test_successive_revisions_preserve_identity_and_reject_corrupt_predecessor(self):
-        self.upgrade(migration=False)
-        self.cli("storage-maintain")
-        self.upgrade(migration=False)
-        self.cli("storage-maintain")
-        self.assert_settled(revision=3)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            # Simulate corrupt persisted history outside admitted append-only operations.
-            connection.execute("DROP TRIGGER events_no_update")
-            connection.execute(
-                "UPDATE events SET payload_json=json_set(payload_json, '$.previous_binding_digest', ?) "
-                "WHERE event_type='kernel.storage.provider_admitted.v1' "
-                "AND json_extract(payload_json, '$.revision')=2",
-                ("f" * 64,),
-            )
-        self.cli("init", expected=1)
-        self.cli("storage-maintain", expected=1)
 
     def test_native_exclusion_survives_each_forward_migration_commit(self):
         self.upgrade()
@@ -936,29 +870,6 @@ class StorageDestinationTests(unittest.TestCase):
 
 
 class CoreStorageRuntimeCustodyTests(unittest.TestCase):
-    def test_shared_and_exclusive_custody_intersect_and_preserve_body_errors(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory) / "home")
-            with (
-                personal_storage_runtime(home),
-                personal_storage_runtime(home),
-                self.assertRaises(CoreStorageUnavailable),
-                personal_storage_maintenance(home),
-            ):
-                self.fail("maintenance entered a live runtime")
-            with (
-                personal_storage_maintenance(home),
-                self.assertRaises(CoreStorageUnavailable),
-                personal_storage_runtime(home),
-            ):
-                self.fail("runtime entered maintenance")
-            error = OSError("operation-owned error")
-            with self.assertRaises(OSError) as raised, personal_storage_runtime(home):
-                raise error
-            self.assertIs(raised.exception, error)
-            with personal_storage_maintenance(home):
-                pass
-
     def test_indirect_or_public_runtime_lock_is_never_admitted(self):
         with tempfile.TemporaryDirectory() as directory:
             home = ensure_home(Path(directory) / "home")

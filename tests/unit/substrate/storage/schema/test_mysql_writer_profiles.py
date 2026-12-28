@@ -197,79 +197,6 @@ class MySQLSelectedWriterProfileTests(unittest.TestCase):
         self.head_reads.assert_called_once()
         self.query.assert_not_called()
 
-    def test_alternate_clock_callers_use_only_exact_selected_physical_profile(self):
-        with self.resources.session() as (connection, _unit):
-            from branespace.data_layer.mysql.transactions.observations import (
-                NativeCustodyObservations,
-            )
-
-            observation_key = NativeCustodyObservations._key(connection)
-            self.assertIsNotNone(observation_key)
-            self.assertIs(
-                change_tracking.capture_mutation_profile(connection),
-                self.resources.clock_profile(connection),
-            )
-            self.assertTrue(change_tracking.change_tracking_eligible(connection))
-            self.assertEqual(NativeCustodyObservations._key(connection), observation_key)
-            self.resources.changes.invalidate_structure()
-            with self.assertRaises(TransactionScopeError):
-                change_tracking.change_tracking_eligible(connection)
-        self.audit.assert_called_once()
-        self.query.assert_not_called()
-
-    def test_fixed_currentness_uses_context_and_postrollback_revision_without_full_head(self):
-        from branespace.data_layer.common.transactions import fact_readers
-        from branespace.data_layer.mysql.transactions import fixed_reads
-
-        snapshot_active, statements = False, []
-
-        @contextmanager
-        def snapshot(_unit):
-            nonlocal snapshot_active
-            snapshot_active = True
-            try:
-                yield
-            finally:
-                snapshot_active = False
-
-        def read(_connection, sql):
-            statements.append(sql)
-            result = dict(
-                zip(
-                    ("profile_database", "profile_principal", "profile_roles"),
-                    self.context,
-                    strict=True,
-                )
-            )
-            if "core_schema_current" in sql:
-                self.assertFalse(snapshot_active)
-                result |= {"revision": 1, "complete": 1}
-            else:
-                self.assertTrue(snapshot_active)
-            return (result,)
-
-        with self.resources.session() as (connection, unit):
-            session = SimpleNamespace(_connection=connection, transactions=unit)
-            with (
-                patch.object(fixed_reads, "_snapshot", snapshot),
-                patch.object(fixed_reads, "rows", side_effect=read),
-                patch.object(
-                    fixed_reads,
-                    "_profile_observation",
-                    side_effect=AssertionError("Selected fixed read repeated full schema head"),
-                ),
-                patch.object(
-                    fact_readers, "_current_clock", return_value=("admitted", "clock")
-                ) as clock,
-            ):
-                components = object()
-                with fixed_reads.currentness_snapshot(session, components) as result:
-                    self.assertEqual(result[:2], ("admitted", "clock"))
-                clock.assert_called_once_with(session, components, eligible=True)
-        self.assertEqual(len(statements), 2)
-        self.assertTrue(all("core_schema_current.*" not in sql for sql in statements))
-        self.audit.assert_called_once()
-
     def test_fixed_read_rejects_foreign_maintenance_after_rollback(self):
         from branespace.data_layer.mysql.transactions import fixed_reads
 
@@ -295,74 +222,12 @@ class MySQLSelectedWriterProfileTests(unittest.TestCase):
                 pass
             self.assertTrue(connection.discarded)
 
-    def test_fixed_read_rejects_native_context_change_before_body(self):
-        from branespace.data_layer.mysql.transactions import fixed_reads
-
-        with self.resources.session() as (connection, unit):
-            session = SimpleNamespace(_connection=connection, transactions=unit)
-            with (
-                patch.object(fixed_reads, "_snapshot", side_effect=lambda _: nullcontext()),
-                patch.object(
-                    fixed_reads,
-                    "rows",
-                    return_value=(
-                        {
-                            "profile_database": "other",
-                            "profile_principal": self.context[1],
-                            "profile_roles": self.context[2],
-                        },
-                    ),
-                ),
-                self.assertRaises(TransactionScopeError),
-                fixed_reads.read_boundary(session),
-            ):
-                self.fail("Changed native context reached fixed-read body")
-
-    def test_other_physical_transport_gets_its_own_audit(self):
-        first = self.warm()
-        with self.resources.session(readonly=True) as (connection, _unit):
-            second = self.resources.clock_profile(connection)
-            self.assertEqual(second, first)
-            self.assertIsNot(second, first)
-        self.assertEqual(len(self.opened), 2)
-        self.assertEqual(self.audit.call_count, 2)
-
-    def test_own_maintenance_retires_idle_transport_and_reaudits_new_open(self):
-        first = self.warm()
-        self.resources.changes.invalidate_structure()
-        second = self.warm()
-        self.assertIsNot(second, first)
-        self.assertEqual(len(self.opened), 2)
-        self.assertEqual(self.audit.call_count, 2)
-
-    def test_active_profile_cannot_cross_own_maintenance_generation(self):
-        with self.resources.session() as (connection, unit), self.writer(unit) as scope:
-            self.assertIsNotNone(self.acquire(unit, scope))
-            self.resources.changes.invalidate_structure()
-            with self.assertRaises(TransactionScopeError):
-                self.resources.clock_profile(connection)
-            with self.assertRaises(TransactionScopeError):
-                self.acquire(unit, scope)
-        self.assertEqual(self.resources._clock_profiles, {})
-
     def test_failed_physical_audit_never_yields_a_borrower(self):
         self.audit.side_effect, self.audit.return_value = None, None
         with self.assertRaises(CoreStorageUnavailable), self.resources.session():
             self.fail("An unaudited physical transport was exposed")
         self.assertEqual(self.resources._clock_profiles, {})
         self.assertEqual(self.resources._owner.state().owned, 0)
-
-    def test_foreign_core_maintenance_revision_discards_then_reaudits_physical_profile(self):
-        with self.resources.session() as (connection, unit):
-            unit._require_structure_revision(1)
-            with self.assertRaises(TransactionScopeError):
-                unit._require_structure_revision(2)
-            self.assertTrue(connection.discarded)
-        self.assertEqual(self.resources._clock_profiles, {})
-        self.head["revision"] = 2
-        with self.resources.session() as (_connection, unit):
-            unit._require_structure_revision(2)
-        self.assertEqual(self.audit.call_count, 2)
 
     def test_nonready_profile_permits_recovery_inspection_but_never_clock_reuse(self):
         self.head["complete"] = 0
@@ -380,68 +245,6 @@ class MySQLSelectedWriterProfileTests(unittest.TestCase):
             unit._require_structure_revision(2)
             self.assertIsNotNone(self.resources.clock_profile(connection))
         self.audit.assert_called_once()
-
-    def test_replaced_selection_pin_cannot_reuse_the_physical_profile(self):
-        self.warm()
-        history = self.resources._history
-        self.resources._history = replace(history, anchor_id=str(uuid4()), anchor_digest="f" * 64)
-        with (
-            self.assertRaises(TransactionScopeError),
-            self.resources.session() as (connection, _unit),
-        ):
-            self.resources.clock_profile(connection)
-        self.assertEqual(self.resources._clock_profiles, {})
-
-    def test_fresh_native_context_mismatch_cannot_use_captured_profile(self):
-        self.warm()
-        for current in (("core", "other@localhost", "NONE"), ("core", "runtime@localhost", "role")):
-            with self.subTest(context=current), self.resources.session() as (_, unit):
-                with self.writer(unit) as scope:
-                    changed = replace(scope.native_observation, context=current)
-                    self.assertIsNone(unit._writer_mutation_profile(changed))
-                self.assertIsNone(unit._acquire_writer_profile(current))
-        self.audit.assert_called_once()
-
-    def test_original_scope_and_uncertainty_checks_precede_profile_use(self):
-        self.warm()
-        for changed in ("native_context_changed", "_uncertain", "_observation_retired"):
-            with (
-                self.subTest(changed=changed),
-                self.resources.session() as (_, unit),
-                self.writer(unit) as scope,
-            ):
-                if changed == "native_context_changed":
-                    scope.native_context_changed = True
-                    self.assertIsNone(self.acquire(unit, scope))
-                else:
-                    setattr(unit, changed, True)
-                    with self.assertRaises(TransactionScopeError):
-                        self.acquire(unit, scope)
-                    setattr(unit, changed, False)
-        self.audit.assert_called_once()
-        self.query.assert_not_called()
-
-    def test_foreign_owner_and_raw_handles_cannot_borrow_this_profile(self):
-        self.warm()
-        other = connections.MySQLRuntimeConnections(
-            self.destination,
-            expected_revision=self.resources._revision,
-            expected_history=self.resources._history,
-        )
-        self.addCleanup(other.close)
-        with self.resources.session() as (connection, _unit):
-            with self.assertRaises(TransactionScopeError):
-                other.clock_profile(connection)
-            with self.assertRaises(TransactionScopeError):
-                self.resources.clock_profile(self.native)
-
-    def test_utility_owner_and_custom_uow_keep_full_audit_fallback(self):
-        self.resources._revision = None
-        self.warm()
-        self.warm()
-        self.assertEqual(self.audit.call_count, 2)
-        self.head_reads.assert_not_called()
-        self.assertEqual(self.resources._clock_profiles, {})
 
     def test_native_context_changed_before_profile_use_is_rejected(self):
         with self.resources.session() as (_, unit), self.writer(unit) as scope:

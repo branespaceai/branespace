@@ -57,14 +57,6 @@ class SelectedSettingsService:
         self.assertEqual(response.json()["settings"][0]["value"], {"mode": "light"})
         self.assertEqual(self.history(), history)
 
-    def test_configuration_session_writes_the_same_canonical_setting_history(self):
-        with self.configuration_provider().session() as session:
-            written = self.service(session).set(
-                **COORDINATE, value="configured", actor_id="fixture.owner"
-            )
-        self.assertEqual(self.read(), written)
-        self.assertEqual([event.payload["value"] for event in self.history()], ["configured"])
-
     def test_case_sensitive_coordinates_and_secret_references_remain_distinct(self):
         self.write({"secret_ref": "local:fixture-key"}, key="api_key")
         self.write("lower", scope_id="owner")

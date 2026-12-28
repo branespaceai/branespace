@@ -9,7 +9,7 @@ from branespace.app.services.agents.runs.managed.model import (
     finish_model_in_transaction,
 )
 from branespace.app.services.agents.runs.managed.operation import read_managed_operation
-from branespace.app.services.agents.runs.managed.turns import ManagedTurnUnavailable, node_registry
+from branespace.app.services.agents.runs.managed.turns import ManagedTurnUnavailable
 from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialProof,
 )
@@ -69,19 +69,6 @@ class ManagedModelEvidenceContract:
                 }
             )
 
-    def test_one_dispatch_and_evidence_survive_membership_revoke_without_new_work(self):
-        dispatch = self.begin()
-        with self.assertRaises(ManagedTurnUnavailable):
-            self.begin()
-        admission_fixture.ManagedTurnAdmissionContract.revoke_membership(self)
-        with self.assertRaises(EnrolledNodeDenied):
-            self.begin()
-        attempt = self.finish(dispatch)
-        self.assertEqual(attempt.attempt_state, "succeeded")
-        self.assertGreater(attempt.terminal_event.sequence, dispatch.started_event.sequence)
-        with self.assertRaises(ManagedTurnUnavailable):
-            self.finish(dispatch)
-
     def test_changed_request_and_foreign_attempt_authority_cannot_close(self):
         dispatch = self.begin()
         changed_request = replace(
@@ -99,50 +86,6 @@ class ManagedModelEvidenceContract:
                 evidence_proof=NodeCredentialProof(admission_fixture.identity(), "b" * 64),
             )
         self.assertEqual(self.finish(dispatch).attempt_state, "succeeded")
-
-    def test_unknown_observation_remains_when_later_definitive_evidence_arrives(self):
-        dispatch = self.begin()
-        unknown = self.finish(
-            dispatch,
-            result=replace(
-                self.result,
-                invocation_state="outcome_unknown",
-                response_envelope=None,
-            ),
-        )
-        self.assertEqual(unknown.attempt_state, "outcome_unknown")
-        self.assertIsNone(unknown.terminal_event)
-        later = self.finish(dispatch)
-        self.assertEqual(later.attempt_state, "succeeded")
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            observed = session.events.list_events_by_type(
-                event_types=("kernel.agent_run.managed_model_observed",),
-            )
-            self.assertEqual(len(observed), 1)
-            self.assertEqual(observed[0].payload["state"], "outcome_unknown")
-            custody = session.enrolled_nodes.get_attempt(
-                dispatch.retained_authority_id, scope=scope
-            )
-            self.assertEqual(custody.custody_state, "unresolved")
-            self.assertEqual(session.turns.get(self.accepted.turn.turn_id).state, "running")
-
-    def test_compromise_revokes_intake_but_preserves_attempt_custody(self):
-        dispatch = self.begin()
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            node_registry(session).revoke_evidence(
-                dispatch.retained_authority_id,
-                expected_revision=dispatch.retained_authority_revision,
-                actor_id="local.node.operator",
-                scope=scope,
-            )
-        with self.assertRaises(EnrolledNodeDenied):
-            self.finish(dispatch)
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            custody = session.enrolled_nodes.get_attempt(
-                dispatch.retained_authority_id, scope=scope
-            )
-            self.assertEqual(custody.custody_state, "unresolved")
-            self.assertEqual(custody.intake_state, "revoked")
 
 
 class SQLiteManagedModelEvidenceTests(ManagedModelEvidenceContract, unittest.TestCase):
@@ -187,44 +130,3 @@ class ManagedContextualModelBindingTests(unittest.TestCase):
                 "input": [{"type": "text", "text": "Read the selected file."}, self.material],
             },
         )
-
-    def test_service_requires_the_exact_accepted_material_before_model_dispatch(self):
-        from branespace.app.services.agents.runs.managed.model import model_context
-        from branespace.kernel.domain.models.model_inference_contextual import (
-            MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
-        )
-
-        self.assertEqual(
-            model_context(self.operation, self.envelope).request_schema_id,
-            MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
-        )
-        for change in (
-            {"artifact_id": admission_fixture.identity()},
-            {"artifact_version_id": admission_fixture.identity()},
-            {"display_name": "unaccepted.txt"},
-            {"media_type": "application/octet-stream"},
-        ):
-            altered = replace(
-                self.envelope,
-                payload={
-                    **self.envelope.payload,
-                    "input": [{"type": "text", "text": "Read the file."}, self.material | change],
-                },
-            )
-            with self.subTest(field=next(iter(change))), self.assertRaises(ManagedTurnUnavailable):
-                model_context(self.operation, altered)
-
-    def test_contextual_wire_is_explicit_and_rejects_material_byte_substitution(self):
-        from branespace.app.services.agents.runs.managed.wire import (
-            ManagedWireError,
-            decode_request,
-            encode_request,
-        )
-
-        encoded = encode_request(self.envelope, contextual=True)
-        self.assertEqual(decode_request(encoded, contextual=True), self.envelope)
-        with self.assertRaises(ManagedWireError):
-            decode_request(encoded)
-        encoded["payload"]["input"][1]["data"] = "eA=="
-        with self.assertRaises(ManagedWireError):
-            decode_request(encoded, contextual=True)

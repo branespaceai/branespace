@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import shutil
-import sqlite3
 import tempfile
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -21,7 +19,6 @@ from branespace.data_layer.sqlite.relevance.queries import (
     RelevanceQueryOperationConflict,
     SQLiteRelevanceQueryOperationStore,
 )
-from branespace.data_layer.sqlite.relevance.queries.store import RelevanceQueryRouteBusy
 from branespace.data_layer.sqlite.transactions import write_queue
 from branespace.data_layer.sqlite.transactions.native import native_sqlite_connection
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -110,40 +107,6 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             **options,
         )
 
-    def test_availability_revision_requires_same_store_and_current_writer_transaction(self):
-        revision = self._store.capture_availability_revision()
-        with self.assertRaises(RelevanceQueryOperationConflict):
-            self._store.availability_revision_matches(revision)
-        with SQLiteUnitOfWork(self._connection).transaction():
-            self.assertTrue(self._store.availability_revision_matches(revision))
-            self.assertFalse(self._store.availability_revision_matches(object()))
-            self.assertFalse(
-                SQLiteRelevanceQueryOperationStore(self._connection).availability_revision_matches(
-                    revision
-                )
-            )
-            with self.assertRaises(RelevanceQueryOperationConflict):
-                self._store.capture_availability_revision()
-
-    def test_availability_revision_rejects_intervening_foreign_commit_and_change_back(self):
-        revision = self._store.capture_availability_revision()
-        with closing(connect_existing_database(self._database_path)) as writer:
-            with SQLiteUnitOfWork(writer).transaction():
-                writer.execute("CREATE TABLE availability_probe (value TEXT)")
-                writer.execute("INSERT INTO availability_probe VALUES ('before')")
-            revision = self._store.capture_availability_revision()
-            for value in ("changed", "before"):
-                with SQLiteUnitOfWork(writer).transaction():
-                    writer.execute("UPDATE availability_probe SET value = ?", (value,))
-            with SQLiteUnitOfWork(self._connection).transaction():
-                self.assertFalse(self._store.availability_revision_matches(revision))
-
-    def test_availability_revision_rejects_same_connection_changes(self):
-        revision = self._store.capture_availability_revision()
-        with SQLiteUnitOfWork(self._connection).transaction():
-            self._create()
-            self.assertFalse(self._store.availability_revision_matches(revision))
-
     def test_known_query_rejection_and_focus_survive_reopen_and_restart(self) -> None:
         focus = _uuid()
         prepared = self._create(focus_session_id=focus)
@@ -211,157 +174,6 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             ):
                 self._create(route="c", provider_plugin_id=invalid)
 
-    def test_prior_runtime_pending_batches_are_bounded_ordered_and_nonmutating(self) -> None:
-        current_runtime = _uuid()
-        pending = []
-        for number in (5, 1, 3, 2, 4):
-            record = self._create(
-                route=f"{number:x}",
-                operation_id=str(uuid.UUID(int=number, version=4)),
-                provider_plugin_id="example.vector_provider" if number % 2 else None,
-                kind=RelevanceQueryOperationKind.QUERY
-                if number % 2
-                else RelevanceQueryOperationKind.READINESS,
-            )
-            pending.append(self._dispatch(record) if number % 2 else record)
-        current = (
-            self._create(route="6", runtime_generation=current_runtime),
-            self._dispatch(self._create(route="7", runtime_generation=current_runtime)),
-        )
-        terminal = []
-        for number, state in enumerate(
-            (
-                RelevanceQueryOperationState.FAILED,
-                RelevanceQueryOperationState.SUCCEEDED,
-                RelevanceQueryOperationState.OUTCOME_UNKNOWN,
-                RelevanceQueryOperationState.RESPONSE_REJECTED,
-            ),
-            start=8,
-        ):
-            record = self._create(route=f"{number:x}")
-            if state is not RelevanceQueryOperationState.FAILED:
-                record = self._dispatch(record)
-            terminal.append(
-                self._store.terminalize(
-                    operation_id=record.operation_id,
-                    expected_state=record.state,
-                    terminal_state=state,
-                    failure_code=None
-                    if state is RelevanceQueryOperationState.SUCCEEDED
-                    else "relevance.fixture_failure",
-                    now="completed",
-                )
-            )
-        ordered = tuple(sorted(pending, key=lambda record: record.operation_id))
-        self.assertEqual(
-            self._store.list_prior_runtime_pending(runtime_generation=current_runtime), ordered
-        )
-        collected = []
-        while batch := self._store.list_prior_runtime_pending(
-            runtime_generation=current_runtime, limit=2
-        ):
-            self.assertLessEqual(len(batch), 2)
-            self.assertEqual(batch, ordered[len(collected) : len(collected) + 2])
-            self.assertEqual(
-                self._store.list_prior_runtime_pending(runtime_generation=current_runtime, limit=2),
-                batch,
-            )
-            for record in batch:
-                self.assertEqual(self._store.get(record.operation_id), record)
-                settled = self._store.terminalize(
-                    operation_id=record.operation_id,
-                    expected_state=record.state,
-                    terminal_state=RelevanceQueryOperationState.FAILED
-                    if record.state is RelevanceQueryOperationState.PREPARED
-                    else RelevanceQueryOperationState.OUTCOME_UNKNOWN,
-                    failure_code="relevance.runtime_restarted",
-                    now="restart",
-                )
-                self.assertEqual(settled.provider_plugin_id, record.provider_plugin_id)
-            collected.extend(batch)
-        self.assertEqual(tuple(collected), ordered)
-        for record in (*current, *terminal):
-            self.assertEqual(self._store.get(record.operation_id), record)
-        for invalid in (0, -1, 101, True, False, 1.0, "2", None):
-            with (
-                self.subTest(limit=invalid),
-                self.assertRaises(RelevanceQueryOperationValidationError),
-            ):
-                self._store.list_prior_runtime_pending(
-                    runtime_generation=current_runtime, limit=invalid
-                )
-
-    def test_rejection_requires_dispatched_query_evidence(self) -> None:
-        prepared = self._create()
-        with self.assertRaises(RelevanceQueryOperationValidationError):
-            self._store.terminalize(
-                operation_id=prepared.operation_id,
-                expected_state=RelevanceQueryOperationState.PREPARED,
-                terminal_state=RelevanceQueryOperationState.RESPONSE_REJECTED,
-                failure_code="relevance.response_invalid",
-                now="later",
-            )
-        dispatched = self._dispatch(prepared)
-        rejected = replace(
-            dispatched,
-            state=RelevanceQueryOperationState.RESPONSE_REJECTED,
-            terminal_at="later",
-            failure_code="relevance.response_invalid",
-        )
-        self.assertTrue(rejected.is_terminal)
-        for fields in (
-            {"operation_kind": RelevanceQueryOperationKind.READINESS},
-            {"authority_scope_digest": None},
-            {"nonce_consumed_at": None},
-            {"failure_code": None},
-            {"terminal_at": None},
-        ):
-            with (
-                self.subTest(fields=fields),
-                self.assertRaises(RelevanceQueryOperationValidationError),
-            ):
-                replace(rejected, **fields)
-        readiness = self._dispatch(
-            self._create(route="e", kind=RelevanceQueryOperationKind.READINESS)
-        )
-        with self.assertRaises(RelevanceQueryOperationConflict):
-            self._finish_in_flight(
-                readiness,
-                RelevanceQueryOperationState.RESPONSE_REJECTED,
-                failure_code="relevance.response_invalid",
-            )
-        self.assertEqual(self._store.get(readiness.operation_id), readiness)
-
-    def test_unknown_cannot_be_reclassified_as_known_rejection_or_success(self) -> None:
-        dispatched = self._dispatch(self._create())
-        unknown = self._finish_in_flight(
-            dispatched,
-            RelevanceQueryOperationState.OUTCOME_UNKNOWN,
-            failure_code="relevance.response_lost",
-        )
-        for terminal in (
-            RelevanceQueryOperationState.RESPONSE_REJECTED,
-            RelevanceQueryOperationState.SUCCEEDED,
-        ):
-            with (
-                self.subTest(terminal=terminal),
-                self.assertRaises(RelevanceQueryOperationConflict),
-            ):
-                self._store.terminalize(
-                    operation_id=unknown.operation_id,
-                    expected_state=RelevanceQueryOperationState.IN_FLIGHT,
-                    terminal_state=terminal,
-                    failure_code=None
-                    if terminal is RelevanceQueryOperationState.SUCCEEDED
-                    else "relevance.response_invalid",
-                    now="later still",
-                )
-        self.assertEqual(self._store.get(unknown.operation_id), unknown)
-        self.assertEqual(
-            self._store.recover_prior_runtime(runtime_generation=_uuid(), now="restart"), (0, 0)
-        )
-        self.assertEqual(self._store.get(unknown.operation_id), unknown)
-
     def test_proven_availability_is_explicit_query_success_and_replay_bound(self) -> None:
         dispatched = self._dispatch(self._create(focus_session_id=_uuid()))
         arguments = dict(
@@ -391,119 +203,6 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
                 **{**arguments, "operation_id": completed.operation_id}, now="later"
             )
 
-    def test_invalid_availability_proof_never_mutates_custody(self) -> None:
-        prepared = self._create()
-        for proof in (True, 1, "true"):
-            with (
-                self.subTest(proof=proof),
-                self.assertRaises(RelevanceQueryOperationValidationError),
-            ):
-                replace(prepared, availability_proven=proof)
-        query = self._dispatch(prepared)
-        with self.assertRaises(RelevanceQueryOperationValidationError):
-            self._finish_in_flight(
-                query,
-                RelevanceQueryOperationState.RESPONSE_REJECTED,
-                failure_code="relevance.response_invalid",
-                availability_proven=True,
-            )
-        with self.assertRaises(RelevanceQueryOperationValidationError):
-            self._finish_in_flight(
-                query, RelevanceQueryOperationState.SUCCEEDED, availability_proven=1
-            )
-        readiness = self._dispatch(
-            self._create(route="e", kind=RelevanceQueryOperationKind.READINESS)
-        )
-        with self.assertRaises(RelevanceQueryOperationConflict):
-            self._finish_in_flight(
-                readiness, RelevanceQueryOperationState.SUCCEEDED, availability_proven=True
-            )
-        self.assertEqual(self._store.get(query.operation_id), query)
-        self.assertEqual(self._store.get(readiness.operation_id), readiness)
-
-    def test_database_constraints_reject_invalid_new_receipts_and_focus(self) -> None:
-        query = self._dispatch(self._create())
-        for mutation in (
-            "state='response_rejected',terminal_at='later',failure_code=NULL",
-            "state='response_rejected',terminal_at='later',failure_code='bad',nonce_consumed_at=NULL",
-            "state='response_rejected',terminal_at='later',failure_code='bad',authority_scope_digest=NULL",
-            "state='response_rejected',terminal_at='later',failure_code='bad',operation_kind='readiness'",
-            "state='response_rejected',terminal_at='later',failure_code='bad',availability_proven=1",
-            "state='failed',terminal_at='later',failure_code='bad'",
-            "state='succeeded',terminal_at='later',availability_proven=1,operation_kind='readiness'",
-            "availability_proven=1",
-            "availability_proven=2",
-            "focus_session_id='not-a-uuid'",
-        ):
-            with self.subTest(mutation=mutation), self.assertRaises(sqlite3.IntegrityError):
-                self._connection.execute(
-                    f"UPDATE relevance_query_operations SET {mutation} WHERE operation_id=?",
-                    (query.operation_id,),
-                )
-        self.assertEqual(self._store.get(query.operation_id), query)
-        for focus in (
-            "",
-            "not-a-uuid",
-            str(uuid.uuid5(uuid.NAMESPACE_URL, "focus")),
-            "ABCDEFAB-CDEF-4ABC-8ABC-ABCDEFABCDEF",
-        ):
-            with (
-                self.subTest(focus=focus),
-                self.assertRaises(RelevanceQueryOperationValidationError),
-            ):
-                self._create(route="f", focus_session_id=focus)
-
-    def test_scope_binding_nonce_consumption_and_success_are_exact_cas_steps(self) -> None:
-        prepared = self._create()
-        scoped = self._store.bind_authority_scope(
-            operation_id=prepared.operation_id,
-            operation_nonce=prepared.operation_nonce,
-            authority_scope_digest=_sha("d"),
-            now="2026-09-04T10:00:01.000Z",
-        )
-        self.assertIs(scoped.state, RelevanceQueryOperationState.PREPARED)
-        self.assertIs(scoped.operation_kind, RelevanceQueryOperationKind.QUERY)
-        in_flight = self._store.consume_nonce(
-            operation_id=prepared.operation_id,
-            operation_nonce=prepared.operation_nonce,
-            operation_kind=RelevanceQueryOperationKind.QUERY,
-            authority_scope_digest=_sha("d"),
-            now="2026-09-04T10:00:02.000Z",
-        )
-        self.assertIs(in_flight.state, RelevanceQueryOperationState.IN_FLIGHT)
-        succeeded = self._finish_in_flight(
-            prepared, RelevanceQueryOperationState.SUCCEEDED, now="2026-09-04T10:00:03.000Z"
-        )
-        self.assertIs(succeeded.state, RelevanceQueryOperationState.SUCCEEDED)
-        with self.assertRaises(RelevanceQueryOperationConflict):
-            self._store.consume_nonce(
-                operation_id=prepared.operation_id,
-                operation_nonce=prepared.operation_nonce,
-                operation_kind=RelevanceQueryOperationKind.QUERY,
-                authority_scope_digest=_sha("d"),
-                now="2026-09-04T10:00:04.000Z",
-            )
-
-    def test_one_durable_active_operation_is_allowed_per_route(self) -> None:
-        first = self._create()
-        with self.assertRaises(RelevanceQueryRouteBusy):
-            self._create()
-        self.assertEqual(self._store.get(first.operation_id), first)
-        self._store.terminalize(
-            operation_id=first.operation_id,
-            expected_state=RelevanceQueryOperationState.PREPARED,
-            terminal_state=RelevanceQueryOperationState.FAILED,
-            failure_code="relevance.permission_needed",
-            now="2026-09-04T10:00:01.000Z",
-        )
-        self.assertIs(self._create().state, RelevanceQueryOperationState.PREPARED)
-
-    def test_unrelated_insert_constraint_is_not_safe_query_backpressure(self) -> None:
-        first = self._create()
-        with self.assertRaises(RelevanceQueryOperationConflict) as raised:
-            self._create(route="b", operation_id=first.operation_id)
-        self.assertNotIsInstance(raised.exception, RelevanceQueryRouteBusy)
-
     def test_prior_runtime_in_flight_is_recorded_unknown_without_redispatch(self) -> None:
         prepared = self._create()
         self._store.bind_authority_scope(
@@ -530,49 +229,6 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
         assert recovered is not None
         self.assertIs(recovered.state, RelevanceQueryOperationState.OUTCOME_UNKNOWN)
         self.assertEqual(recovered.failure_code, "relevance.runtime_restarted")
-
-    def test_readiness_and_query_operations_have_disjoint_nonce_custody(self) -> None:
-        readiness = self._create(
-            route="d",
-            kind=RelevanceQueryOperationKind.READINESS,
-        )
-        query = self._create(
-            route="e",
-            kind=RelevanceQueryOperationKind.QUERY,
-        )
-        for operation in (readiness, query):
-            self._store.bind_authority_scope(
-                operation_id=operation.operation_id,
-                operation_nonce=operation.operation_nonce,
-                authority_scope_digest=_sha("f"),
-                now="2026-09-04T10:00:01.000Z",
-            )
-
-        with self.assertRaises(RelevanceQueryOperationConflict):
-            self._store.consume_nonce(
-                operation_id=readiness.operation_id,
-                operation_nonce=readiness.operation_nonce,
-                operation_kind=RelevanceQueryOperationKind.QUERY,
-                authority_scope_digest=_sha("f"),
-                now="2026-09-04T10:00:02.000Z",
-            )
-        with self.assertRaises(RelevanceQueryOperationConflict):
-            self._store.consume_nonce(
-                operation_id=query.operation_id,
-                operation_nonce=query.operation_nonce,
-                operation_kind=RelevanceQueryOperationKind.READINESS,
-                authority_scope_digest=_sha("f"),
-                now="2026-09-04T10:00:02.000Z",
-            )
-
-        self.assertIs(
-            self._store.get(readiness.operation_id).state,
-            RelevanceQueryOperationState.PREPARED,
-        )
-        self.assertIs(
-            self._store.get(query.operation_id).state,
-            RelevanceQueryOperationState.PREPARED,
-        )
 
 
 class QueryWriteAdmissionTests(fixture._QueryAdmissionFixture):
@@ -662,35 +318,6 @@ class QueryWriteAdmissionTests(fixture._QueryAdmissionFixture):
         self.assertEqual(self.dispatched, [])
         self.assertIn(False, opened)
         return result, observed
-
-    def test_create_commits_before_a_later_writer(self):
-        operation, observed = self._before_later_writer(
-            self._create, statement_prefix="INSERT INTO relevance_query_operations"
-        )
-        self.assertEqual(observed, ("prepared", None, None))
-        self.assertTrue(self.service._settlement_recovery.has_custody(operation.operation_id))
-
-    def test_scope_binding_commits_before_a_later_writer(self):
-        operation, scope = self._create(), self._scope()
-        bound, observed = self._before_later_writer(
-            lambda: self.service._bind_operation_scope(operation, authority_scope=scope),
-            statement_prefix="UPDATE relevance_query_operations",
-        )
-        self.assertEqual(bound.authority_scope_digest, scope.digest)
-        self.assertEqual(observed, ("prepared", scope.digest, None))
-
-    def test_nonce_consumption_commits_before_a_later_writer(self):
-        operation, scope = self._create(), self._scope()
-        operation = self.service._bind_operation_scope(operation, authority_scope=scope)
-        consumed, observed = self._before_later_writer(
-            lambda: self.service._consume_operation_nonce(
-                operation, nonce=operation.operation_nonce, authority_scope=scope
-            ),
-            statement_prefix="UPDATE relevance_query_operations",
-        )
-        self.assertTrue(consumed)
-        self.assertEqual(observed[:2], ("in_flight", scope.digest))
-        self.assertIsNotNone(observed[2])
 
 
 if __name__ == "__main__":

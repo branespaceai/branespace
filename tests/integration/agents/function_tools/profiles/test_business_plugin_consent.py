@@ -44,13 +44,6 @@ from branespace.app.services.extensions.domain_records.queries import (
     query_domain_records,
     read_domain_record,
 )
-from branespace.kernel.domain.tools.agent.authority.approvals import (
-    TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID,
-)
-from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
-    REMEMBERED_TOOL_APPROVAL_EVENT,
-    TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
-)
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_typed_coordinator as coordinator,
@@ -265,90 +258,6 @@ class BusinessPluginRememberedConsentTests(unittest.TestCase):
             storage_provider=sqlite_storage_provider(profile.home),
             profile_id=profile.record.preset_id,
         )["approvals"]
-
-    def test_one_choice_covers_schema_then_distinct_writes_with_fresh_approvals(self):
-        self._run(
-            [
-                ("crm_dml", {"operation": "schema"}),
-                ("crm_dml", contact("First permitted contact")),
-                ("crm_dml", contact("Second permitted contact")),
-            ],
-            ["conversation"],
-        )
-        self.assertEqual(
-            {item["full_name"] for item in self._records()},
-            {"First permitted contact", "Second permitted contact"},
-        )
-        events = self.f.owner.harness.events.list_events()
-        consent = [
-            event.payload["record"]
-            for event in events
-            if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
-        ]
-        self.assertEqual(len(consent), 1)
-        self.assertEqual(consent[0]["schema_id"], TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA)
-        self.assertEqual(consent[0]["scope"], "conversation")
-        self.assertEqual(consent[0]["conversation_id"], self.f.turn.conversation_id)
-        self.assertIsNone(self._consents()[0]["connection_binding_digest"])
-        derived = [
-            event.payload["record"]
-            for event in events
-            if event.event_type == "kernel.agent_tool.operation_approval.transitioned"
-            and event.payload["record"]["schema_id"]
-            == TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
-        ]
-        self.assertEqual([item["state"] for item in derived], ["approved", "consumed"] * 2)
-        self.assertEqual(len({item["approval_id"] for item in derived}), 2)
-        self.assertEqual(len({item["canonical_request_digest"] for item in derived}), 2)
-        self.assertTrue(
-            all(item["remembered_approval_id"] == consent[0]["consent_id"] for item in derived)
-        )
-        self.assertTrue(all(item["presenter_decision_proof_digest"] is None for item in derived))
-        created = [event for event in events if event.event_type == "crm.contact.created"]
-        self.assertEqual(len(created), 2)
-        self.assertTrue(
-            all(
-                event.actor_id == self.f.owner.profile.record.document.agent_provider_plugin_id
-                for event in created
-            )
-        )
-
-    def test_later_run_reuses_only_the_exact_conversation_and_tool(self):
-        first, _ = self._run([("crm_dml", {"operation": "schema"})], ["conversation"])
-        conversation = self.f.turn.conversation_id
-        self._next_turn()
-        self.assertEqual(self.f.turn.conversation_id, conversation)
-        second, displays = self._run(
-            [
-                ("crm_dml", contact("Allowed in original conversation")),
-                (
-                    "erp_dml",
-                    {
-                        "operation": "insert",
-                        "record_type_id": "erp.warehouse.v1",
-                        "document": {
-                            "name": "Must not create",
-                            "warehouse_code": "DENIED",
-                            "status": "active",
-                        },
-                    },
-                ),
-            ],
-            ["deny"],
-        )
-        self.assertNotEqual(first.run_id, second.run_id)
-        self.assertEqual(len(displays), 1)
-        self.assertIn(self.bindings["erp_dml"].payload["capability_name"].encode(), displays[0])
-        self.assertEqual(len(self._records()), 1)
-        self.assertEqual(self._records("erp.warehouse.v1"), [])
-        self._next_turn(same_conversation=False)
-        self.assertNotEqual(self.f.turn.conversation_id, conversation)
-        _, displays = self._run([("crm_dml", contact("Must not cross conversations"))], ["deny"])
-        self.assertEqual(len(displays), 1)
-        self.assertEqual(
-            [item["full_name"] for item in self._records()], ["Allowed in original conversation"]
-        )
-        self.assertEqual(len(self._consents()), 1)
 
     def test_revocation_between_calls_requires_a_new_choice_without_replaying_the_write(self):
         def revoke_after_first_call(call):

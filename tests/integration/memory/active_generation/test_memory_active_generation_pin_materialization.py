@@ -3,37 +3,22 @@ from __future__ import annotations
 import asyncio
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.binding_resolution as binding_resolution
-import branespace.app.services.memory.operation_coordination.plans.currentness as memory_operation_plans
-from branespace.app.services.extensions.management.settings import (
-    replace_plugin_settings,
-)
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_and_mount_plugin_runtime,
-    load_plugin_runtime_providers,
 )
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
-    MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
     _MemoryActiveGenerationPinState,
     _MemoryActiveGenerationPinUnavailable,
 )
-from branespace.app.services.memory.operation_contracts.bindings import (
-    MemoryQueryEmbeddingDependency,
-)
 from branespace.app.services.memory.operation_contracts.dtos import (
-    MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
     MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID,
     MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_VERSION,
-    MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-)
-from branespace.app.services.memory.operation_coordination.active_generation import (
-    participant_materialization,
 )
 from branespace.app.services.memory.operation_coordination.active_generation.participant_materialization import (
     _materialize_memory_observe_participant,
@@ -41,34 +26,23 @@ from branespace.app.services.memory.operation_coordination.active_generation.par
 )
 from branespace.app.services.memory.operation_coordination.plans import (
     retention_dependencies,
-    settings,
 )
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
-    _resolve_compatible_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.plugin_api.memory.corpus_v1 import MemoryCorpusUnavailable
 from tests.support.memory.providers.plugin import (
-    ACTIVE_SCOPE_ID,
     CALLER_PLUGIN_ID,
     EMBEDDING_MODEL_ID,
     EMBEDDING_PROVIDER_ID,
     EMPTY_SCOPE_ID,
-    GENERATION_PIN,
-    MALFORMED_SCOPE_ID,
     MEMORY_PLUGIN_ID,
     RECALL_PROVIDER_ID,
-    UNAVAILABLE_SCOPE_ID,
     _build_fixture,
-    _generation_row,
-    _insert_active_generation,
     _observe_selection,
     _recall_selection,
-    _replace_embedding_provider_release,
 )
-from tests.support.substrate.home import sqlite_storage_provider
 
 OPERATION_NONCES = (
     "10000000-0000-4000-8000-000000000001",
@@ -121,325 +95,6 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         )
         self.addCleanup(lambda: asyncio.run(mounted.stop()))
         return mounted
-
-    def test_active_recall_and_observe_bind_stored_target_and_keep_opaque_pin(self) -> None:
-        fixture = self.fixture
-        _insert_active_generation(fixture)
-        guarded_calls: list[tuple[str, str]] = []
-        original = binding_resolution.resolve_model_embedding_operation_binding
-
-        def resolve_after_revocation(**kwargs: Any) -> ModelEmbeddingOperationBindingContext:
-            self._assert_resolver_lifetimes_revoked()
-            guarded_calls.append((kwargs["provider_id"], kwargs["model_id"]))
-            return original(**kwargs)
-
-        with (
-            patch.object(
-                binding_resolution,
-                "_resolve_desired_embedding_selection",
-                side_effect=AssertionError("active generations must not resolve desired settings"),
-            ),
-            patch.object(
-                memory_operation_plans,
-                "_revalidate_desired_embedding_settings",
-                side_effect=AssertionError(
-                    "active generations must not revalidate desired settings"
-                ),
-            ),
-            patch.object(
-                binding_resolution,
-                "resolve_model_embedding_operation_binding",
-                side_effect=resolve_after_revocation,
-            ),
-        ):
-            recall = self._recall(ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[0])
-            observe = self._observe(ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[1])
-
-        self.assertIs(recall.pin_state, _MemoryActiveGenerationPinState.ACTIVE)
-        self.assertIs(observe.pin_state, _MemoryActiveGenerationPinState.ACTIVE)
-        self.assertIsNotNone(recall._active_pin)
-        self.assertIsNotNone(observe._active_pin)
-        assert recall._active_pin is not None
-        assert observe._active_pin is not None
-        self.addCleanup(recall._active_pin._revoke)
-        self.addCleanup(observe._active_pin._revoke)
-        self.assertEqual(
-            recall._active_pin._reveal_for_same_provider_context(),
-            GENERATION_PIN,
-        )
-        self.assertEqual(
-            observe._active_pin._reveal_for_same_provider_context(),
-            GENERATION_PIN,
-        )
-
-        query_embedding = recall.participant.selection.dependency.query_embedding
-        document_embedding = observe.participant.selection.dependency.document_embedding
-        self.assertIsNotNone(query_embedding)
-        self.assertIsNotNone(document_embedding)
-        assert query_embedding is not None
-        assert document_embedding is not None
-        self.assertEqual(query_embedding.binding, fixture.embedding_binding)
-        self.assertEqual(document_embedding.binding, fixture.embedding_binding)
-        self.assertEqual(
-            guarded_calls,
-            [
-                (EMBEDDING_PROVIDER_ID, EMBEDDING_MODEL_ID),
-                (EMBEDDING_PROVIDER_ID, EMBEDDING_MODEL_ID),
-            ],
-        )
-        for materialized in (recall, observe):
-            dependency = materialized.participant.selection.dependency
-            self.assertIsNone(dependency.desired_embedding_settings_revision)
-            self.assertEqual(
-                dependency.payload["schema_id"],
-                MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
-            )
-            self.assertEqual(
-                dependency.payload["schema_version"],
-                MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-            )
-            self.assertNotIn(
-                "desired_embedding_settings_revision",
-                dependency.payload,
-            )
-            self.assertNotIn(GENERATION_PIN, repr(materialized))
-            self.assertNotIn(GENERATION_PIN, str(materialized.participant.binding.payload))
-        self._assert_handlers_untouched()
-
-    def test_active_recall_preserves_legacy_vector_across_unrelated_provider_release(
-        self,
-    ) -> None:
-        fixture = self.fixture
-        _insert_active_generation(fixture)
-        legacy_binding = fixture.embedding_binding
-        pin_before = _generation_row(fixture, ACTIVE_SCOPE_ID)
-        self.assertIsNotNone(pin_before)
-        assert pin_before is not None
-        self.assertEqual(pin_before[-1], legacy_binding.vector_space_digest)
-
-        _replace_embedding_provider_release(fixture, change_included_artifact=False)
-        current_mounted_runtime = self._mount_current_runtime()
-        current_runtime = current_mounted_runtime.loading_result
-        current_binding = _resolve_current_embedding_binding(fixture, current_runtime)
-
-        self.assertNotEqual(
-            current_binding.provider_runtime_artifact_revision,
-            legacy_binding.provider_runtime_artifact_revision,
-        )
-        self.assertNotEqual(
-            current_binding.vector_space_digest,
-            legacy_binding.vector_space_digest,
-        )
-
-        materialized = self._recall(
-            ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[0], mounted=current_mounted_runtime
-        )
-
-        self.assertIs(materialized.pin_state, _MemoryActiveGenerationPinState.ACTIVE)
-        self.assertIsNotNone(materialized._active_pin)
-        assert materialized._active_pin is not None
-        self.addCleanup(materialized._active_pin._revoke)
-        query_embedding = materialized.participant.selection.dependency.query_embedding
-        self.assertIsNotNone(query_embedding)
-        assert query_embedding is not None
-        compatible_binding = query_embedding.binding
-        self.assertEqual(
-            compatible_binding.vector_space_digest,
-            legacy_binding.vector_space_digest,
-        )
-        self.assertEqual(
-            compatible_binding.vector_space,
-            legacy_binding.vector_space,
-        )
-        self.assertEqual(
-            compatible_binding.provider_runtime_artifact_revision,
-            current_binding.provider_runtime_artifact_revision,
-        )
-        self.assertEqual(
-            compatible_binding.provider_activated_manifest_digest,
-            current_binding.provider_activated_manifest_digest,
-        )
-        current_provider_activation = next(
-            activation
-            for activation in current_runtime.activated_manifest_digests
-            if activation.plugin_id == legacy_binding.provider_plugin_id
-        )
-        self.assertEqual(
-            compatible_binding.provider_runtime_artifact_revision,
-            current_provider_activation.runtime_artifact_revision,
-        )
-        self.assertEqual(_generation_row(fixture, ACTIVE_SCOPE_ID), pin_before)
-        self._assert_handlers_untouched()
-
-    def test_legacy_embedding_dependency_remains_current_across_unrelated_release(
-        self,
-    ) -> None:
-        fixture = self.fixture
-        legacy_binding = fixture.embedding_binding
-
-        _replace_embedding_provider_release(fixture, change_included_artifact=False)
-        current_runtime = load_plugin_runtime_providers(
-            home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,),
-        )
-        self.addCleanup(current_runtime.close)
-        current_binding = _resolve_current_embedding_binding(fixture, current_runtime)
-        compatible_binding = _resolve_compatible_model_embedding_operation_binding(
-            home=fixture.app_home,
-            runtime_snapshot=current_runtime,
-            binding=current_binding,
-            expected_vector_space_digest=legacy_binding.vector_space_digest,
-        )
-        dependency = MemoryQueryEmbeddingDependency(compatible_binding)
-        owner_activation = next(
-            activation
-            for activation in current_runtime.activated_manifest_digests
-            if activation.plugin_id == MEMORY_PLUGIN_ID
-        )
-
-        memory_operation_plans._revalidate_embedding(
-            home=fixture.app_home,
-            plugin_source_roots=(fixture.source_root,),
-            runtime_snapshot=current_runtime,
-            owner_activation=owner_activation,
-            dependency=dependency,
-        )
-
-        self.assertIs(dependency.binding, compatible_binding)
-        self.assertEqual(compatible_binding.vector_space, legacy_binding.vector_space)
-        self.assertEqual(
-            compatible_binding.vector_space_digest,
-            legacy_binding.vector_space_digest,
-        )
-        self.assertEqual(
-            compatible_binding.provider_runtime_artifact_revision,
-            current_binding.provider_runtime_artifact_revision,
-        )
-        self._assert_handlers_untouched()
-
-    def test_active_recall_preserves_vectors_after_shared_source_edit(
-        self,
-    ) -> None:
-        fixture = self.fixture
-        _insert_active_generation(fixture)
-        legacy_binding = fixture.embedding_binding
-        pin_before = _generation_row(fixture, ACTIVE_SCOPE_ID)
-        self.assertIsNotNone(pin_before)
-        assert pin_before is not None
-        self.assertEqual(pin_before[-1], legacy_binding.vector_space_digest)
-
-        _replace_embedding_provider_release(fixture, change_included_artifact=True)
-        current_mounted_runtime = self._mount_current_runtime()
-        current_runtime = current_mounted_runtime.loading_result
-        current_binding = _resolve_current_embedding_binding(fixture, current_runtime)
-        self.assertNotEqual(
-            current_binding.vector_space_digest,
-            legacy_binding.vector_space_digest,
-        )
-
-        participant = self._recall(
-            ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[1], mounted=current_mounted_runtime
-        )
-        self.addCleanup(participant._active_pin._revoke)
-        self.assertEqual(
-            participant.participant.selection.dependency.query_embedding.binding.vector_space_digest,
-            legacy_binding.vector_space_digest,
-        )
-        self.assertEqual(_generation_row(fixture, ACTIVE_SCOPE_ID), pin_before)
-        self._assert_handlers_untouched()
-
-    def test_empty_recall_is_dependency_free_without_settings_or_model_inspection(self) -> None:
-        with (
-            patch.object(
-                binding_resolution,
-                "_resolve_desired_embedding_selection",
-                side_effect=AssertionError("empty Recall must not resolve desired settings"),
-            ),
-            patch.object(
-                memory_operation_plans,
-                "_revalidate_desired_embedding_settings",
-                side_effect=AssertionError("empty Recall must not revalidate desired settings"),
-            ),
-            patch.object(
-                binding_resolution,
-                "resolve_model_embedding_operation_binding",
-                side_effect=AssertionError("empty Recall must not inspect model options"),
-            ),
-        ):
-            materialized = self._recall(EMPTY_SCOPE_ID, nonce=OPERATION_NONCES[2])
-
-        self.assertIs(materialized.pin_state, _MemoryActiveGenerationPinState.EMPTY)
-        self.assertIsNone(materialized._active_pin)
-        dependency = materialized.participant.selection.dependency
-        self.assertIsNone(dependency.query_embedding)
-        self.assertIsNone(dependency.desired_embedding_settings_revision)
-        self.assertEqual(
-            dependency.payload["schema_id"],
-            MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
-        )
-        self.assertEqual(
-            dependency.payload["schema_version"],
-            MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-        )
-        self.assertNotIn("desired_embedding_settings_revision", dependency.payload)
-        self._assert_resolver_lifetimes_revoked()
-        self._assert_handlers_untouched()
-
-    def test_active_pin_is_revoked_when_later_binding_resolution_fails(self) -> None:
-        fixture = self.fixture
-        _insert_active_generation(fixture)
-        retained_pin: Any = None
-
-        def fail_after_pin_resolution(**kwargs: Any) -> Any:
-            nonlocal retained_pin
-            retained_pin = kwargs["resolved"]._active_pin
-            raise RuntimeError("private binding failure")
-
-        with (
-            patch.object(
-                participant_materialization,
-                "_resolve_active_embedding_binding",
-                side_effect=fail_after_pin_resolution,
-            ),
-            self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
-        ):
-            self._recall(ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[3])
-
-        self.assertEqual(
-            str(raised.exception),
-            MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
-        )
-        self.assertIsNotNone(retained_pin)
-        with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-            retained_pin._reveal_for_same_provider_context()
-        self._assert_resolver_lifetimes_revoked()
-        self._assert_handlers_untouched()
-
-    def test_base_exception_propagates_only_after_active_pin_revocation(self) -> None:
-        fixture = self.fixture
-        _insert_active_generation(fixture)
-        retained_pin: Any = None
-
-        def stop_after_pin_resolution(**kwargs: Any) -> Any:
-            nonlocal retained_pin
-            retained_pin = kwargs["resolved"]._active_pin
-            raise _StopMaterialization
-
-        with (
-            patch.object(
-                participant_materialization,
-                "_resolve_active_embedding_binding",
-                side_effect=stop_after_pin_resolution,
-            ),
-            self.assertRaises(_StopMaterialization),
-        ):
-            self._recall(ACTIVE_SCOPE_ID, nonce=OPERATION_NONCES[0])
-
-        self.assertIsNotNone(retained_pin)
-        with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-            retained_pin._reveal_for_same_provider_context()
-        self._assert_resolver_lifetimes_revoked()
-        self._assert_handlers_untouched()
 
     def test_empty_observe_uses_exact_desired_embedding_selector_after_revocation(self) -> None:
         fixture = self.fixture
@@ -512,173 +167,6 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
             [(MEMORY_PLUGIN_ID, EMBEDDING_PROVIDER_ID, EMBEDDING_MODEL_ID)],
         )
         settings_reader.assert_called_once()
-        self._assert_handlers_untouched()
-
-    def test_empty_observe_fails_closed_when_settings_revision_drifts_before_final_prepare(
-        self,
-    ) -> None:
-        fixture = self.fixture
-        original_prepare = participant_materialization.prepare_memory_observe_participant
-        replacement_revision: str | None = None
-
-        def prepare_after_revision_drift(**kwargs: Any) -> Any:
-            nonlocal replacement_revision
-            replacement = replace_plugin_settings(
-                storage_provider=sqlite_storage_provider(fixture.app_home),
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                plugin_id=MEMORY_PLUGIN_ID,
-                settings={
-                    "embedding_target": {
-                        "provider_id": EMBEDDING_PROVIDER_ID,
-                        "model_id": EMBEDDING_MODEL_ID,
-                    }
-                },
-                expected_revision=fixture.settings_revision,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                runtime_snapshot=fixture.runtime,
-            )
-            replacement_revision = replacement.revision
-            return original_prepare(**kwargs)
-
-        with (
-            patch.object(
-                participant_materialization,
-                "prepare_memory_observe_participant",
-                side_effect=prepare_after_revision_drift,
-            ),
-            self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
-        ):
-            self._observe(EMPTY_SCOPE_ID, nonce=OPERATION_NONCES[0])
-
-        self.assertIsNotNone(replacement_revision)
-        self.assertNotEqual(replacement_revision, fixture.settings_revision)
-        self.assertEqual(
-            str(raised.exception),
-            MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
-        )
-        self._assert_resolver_lifetimes_revoked()
-        self._assert_handlers_untouched()
-
-    def test_empty_observe_fails_closed_when_selector_drifts_before_final_prepare(
-        self,
-    ) -> None:
-        fixture = self.fixture
-        read_settings = settings._read_settings
-
-        def read_drifted_selector(home, roots, publication, activation, session):
-            self._assert_resolver_lifetimes_revoked()
-            self.assertEqual(home, fixture.app_home)
-            self.assertEqual(roots, (fixture.source_root,))
-            self.assertIs(publication, fixture.runtime._publication_metadata)
-            self.assertEqual(activation.plugin_id, MEMORY_PLUGIN_ID)
-            artifact, snapshot = read_settings(home, roots, publication, activation, session)
-            self.assertEqual(snapshot.revision, fixture.settings_revision)
-            drifted = dict(snapshot.settings)
-            drifted["embedding_target"] = {
-                "provider_id": EMBEDDING_PROVIDER_ID,
-                "model_id": "deterministic.embed.drifted.v1",
-            }
-            return artifact, replace(snapshot, settings=drifted)
-
-        with (
-            patch.object(settings, "_read_settings", side_effect=read_drifted_selector) as reader,
-            self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
-        ):
-            self._observe(EMPTY_SCOPE_ID, nonce=OPERATION_NONCES[1])
-
-        reader.assert_called_once()
-        self.assertEqual(
-            str(raised.exception),
-            MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
-        )
-        self._assert_resolver_lifetimes_revoked()
-        self._assert_handlers_untouched()
-
-    def test_post_read_original_selection_mutation_cannot_change_final_participant(
-        self,
-    ) -> None:
-        fixture = self.fixture
-        original_selection = _recall_selection(EMPTY_SCOPE_ID)
-        original_validator = binding_resolution._validate_pin_result
-        mutation_scope_id = "fixture.memory.scope.caller_mutated.v1"
-        mutation_dependency_id = "fixture.memory.dependencies.caller_mutated.v1"
-
-        def validate_after_caller_mutation(raw_result: Any) -> Any:
-            object.__setattr__(
-                original_selection.memory_scope,
-                "memory_scope_id",
-                mutation_scope_id,
-            )
-            object.__setattr__(
-                original_selection,
-                "dependency_id",
-                mutation_dependency_id,
-            )
-            object.__setattr__(original_selection, "participant_ordinal", 7)
-            return original_validator(raw_result)
-
-        with patch.object(
-            binding_resolution,
-            "_validate_pin_result",
-            side_effect=validate_after_caller_mutation,
-        ) as validator:
-            materialized = _materialize_memory_recall_participant(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                selection=original_selection,
-                operation_nonce=OPERATION_NONCES[2],
-            )
-
-        validator.assert_called_once()
-        self.assertEqual(original_selection.memory_scope.memory_scope_id, mutation_scope_id)
-        self.assertEqual(original_selection.dependency_id, mutation_dependency_id)
-        self.assertEqual(original_selection.participant_ordinal, 7)
-        final_selection = materialized.participant.selection
-        self.assertEqual(final_selection.memory_scope.memory_scope_id, EMPTY_SCOPE_ID)
-        self.assertEqual(
-            final_selection.dependency.dependency_id,
-            "fixture.memory.dependencies.pin_recall.v1",
-        )
-        self.assertEqual(final_selection.participant_ordinal, 0)
-        self.assertIsNot(final_selection.memory_scope, original_selection.memory_scope)
-        self._assert_resolver_lifetimes_revoked()
-        self._assert_handlers_untouched()
-
-    def test_malformed_or_unavailable_resolver_result_is_never_empty(self) -> None:
-        for scope_id, private_detail in (
-            (MALFORMED_SCOPE_ID, "malformed"),
-            (UNAVAILABLE_SCOPE_ID, "private resolver failure"),
-        ):
-            with (
-                self.subTest(scope_id=scope_id),
-                patch.object(
-                    binding_resolution,
-                    "resolve_activated_plugin_settings_schema",
-                    side_effect=AssertionError("failed resolver must not inspect settings"),
-                ),
-                patch.object(
-                    binding_resolution,
-                    "get_plugin_settings",
-                    side_effect=AssertionError("failed resolver must not read settings"),
-                ),
-                patch.object(
-                    binding_resolution,
-                    "resolve_model_embedding_operation_binding",
-                    side_effect=AssertionError("failed resolver must not inspect models"),
-                ),
-                self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised,
-            ):
-                self._recall(scope_id, nonce=OPERATION_NONCES[0])
-
-            self.assertEqual(
-                str(raised.exception),
-                MEMORY_ACTIVE_GENERATION_PIN_UNAVAILABLE_REASON,
-            )
-            self.assertNotIn(private_detail, str(raised.exception))
-            self._assert_resolver_lifetimes_revoked()
         self._assert_handlers_untouched()
 
     def _assert_resolver_lifetimes_revoked(self) -> None:

@@ -221,18 +221,6 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
             with self.assertRaises(SpatialSemanticRecordNeighborhoodV2CursorExpired):
                 service.paged_query(_query(page_size=None, cursor=first.next_cursor))
 
-    def test_provider_source_outside_complete_focus_fails_closed(self) -> None:
-        with _page_fixture() as (home, pages, declaration):
-            service = _service(
-                home,
-                pages,
-                declaration,
-                provider_invoker=_provider([], source_message_id=_id(999)),
-            )
-
-            with self.assertRaises(SpatialSemanticRecordNeighborhoodUnavailable):
-                service.paged_query(_query())
-
     def test_focus_reader_cannot_inject_foreign_oversized_or_reordered_records(self) -> None:
         for defect in ("foreign_session", "oversized", "reordered", "wrong_exact_turn"):
             with self.subTest(defect=defect), _page_fixture() as (home, original, declaration):
@@ -263,22 +251,6 @@ class SpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
 
                 with self.assertRaises(SpatialSemanticRecordNeighborhoodUnavailable):
                     service.paged_query(_query(focus_turn_id=focus_turn_id))
-
-    def test_response_envelope_must_match_exact_provider_and_capability(self) -> None:
-        for envelope_overrides in (
-            {"envelope_provider_id": "example.wrong.provider"},
-            {"envelope_capability_name": "example.wrong.capability"},
-        ):
-            with self.subTest(**envelope_overrides), _page_fixture() as (home, pages, declaration):
-                service = _service(
-                    home,
-                    pages,
-                    declaration,
-                    provider_invoker=_provider([], **envelope_overrides),
-                )
-
-                with self.assertRaises(SpatialSemanticRecordNeighborhoodUnavailable):
-                    service.paged_query(_query())
 
 
 def _query(

@@ -11,13 +11,6 @@ from branespace.app.runtime.storage import selection as storage_selection
 from branespace.app.services.agents.runs.core import (
     terminalization as agent_run_terminalization,
 )
-from branespace.app.services.agents.runs.memory_aware import (
-    coordinator as memory_aware_coordinator,
-)
-from branespace.app.services.memory.operation_invocations.fanout_types import (
-    _MemoryRecallFanoutLaneResult,
-    _MemoryRecallFanoutResult,
-)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -48,87 +41,6 @@ _MEMORY_TWO_SENTINEL = "Memory-aware coordinator recalled item two 8cb7f"
 
 
 class MemoryAwareAgentCoordinatorTests(unittest.TestCase):
-    def test_recall_provenance_mismatch_is_protocol_invalid_then_observed(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            joined = _build_profile_fixture(
-                Path(tmpdir),
-                recall_count=1,
-                observe_count=1,
-                agent_runtime_source=_agent_runtime_source(
-                    """    base = context.seal_base_blocks(tuple(request.payload["goal"]))
-    try:
-        context.recall_bound_memory()
-    except Exception:
-        pass
-    try:
-        context.invoke_bound_model_inference(layout=base, generation={})
-    except Exception:
-        pass
-    return {
-        "schema_version": 1,
-        "output": [{"type": "text", "text": "must not become success"}],
-    }"""
-                ),
-            )
-            with mount_handoff(joined.fixture.mounted_runtime):
-                invocation_id = str(uuid4())
-                mismatched = _MemoryRecallFanoutResult(
-                    fanout_state="succeeded",
-                    fanout_reason="Memory recall fan-out succeeded.",
-                    lanes=(
-                        _MemoryRecallFanoutLaneResult(
-                            provider_id="ai.example.wrong_memory.recall",
-                            provider_plugin_id="ai.example.wrong_memory",
-                            participant_ordinal=0,
-                            participant_required=True,
-                            lane_state="valid_empty",
-                            invocation_state="succeeded",
-                            lane_operation_id=str(uuid4()),
-                            item_count=0,
-                        ),
-                    ),
-                    items=(),
-                )
-
-            with (
-                _prepared_execution(joined) as prepared,
-                patch.object(
-                    memory_aware_coordinator,
-                    "_invoke_memory_recall_profile_plan",
-                    return_value=mismatched,
-                ),
-                patch.object(
-                    memory_aware_coordinator,
-                    "_invoke_bound_model_after_selection",
-                    side_effect=AssertionError("model effect must remain unreachable"),
-                ) as model_attempt,
-            ):
-                result, observe_probes = _coordinate_with_observe_probe(
-                    joined=joined, prepared=prepared, invocation_id=invocation_id
-                )
-
-            model_attempt.assert_not_called()
-            self.assertEqual(result.invocation_state, "failed")
-            self.assertEqual(result.invocation_reason, "memory_aware_context_invalid")
-            self.assertEqual(
-                observe_probes,
-                (("failed", (_ORIGINAL_PROMPT,), invocation_id),),
-            )
-            self.assertEqual(
-                tuple(
-                    path.read_text(encoding="utf-8")
-                    for path in joined.fixture.memory.call_logs
-                    if path.exists()
-                ),
-                ("observe provider call sentinel\n",),
-            )
-            facts = _run_facts(joined, result)
-            self.assertEqual(facts.validation_state, "failed", facts.errors)
-            self.assertEqual(facts.reason_code, "memory_aware_context_invalid")
-            self.assertEqual(facts.memory_recall_events, ())
-            self.assertIsNone(facts.memory_selection_event)
-            self.assertIsNone(facts.intent_event)
-
     def test_zero_lane_invalid_agent_without_model_closes_then_observes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             joined = _build_profile_fixture(

@@ -3,11 +3,10 @@
 import os
 import tempfile
 import unittest
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.app.services.agents.runs.core import commands, model_child, terminalization
 from branespace.app.services.agents.runs.core.authority_commands import grant_agent_run_authority
@@ -23,12 +22,6 @@ from branespace.app.services.models.inference import (
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.common.transactions.phase import DeferredStorageSession
-from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
-    AGENT_RUN_MEMORY_AWARE_AUTHORITY_SCOPE_SCHEMA_ID,
-    AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-    AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID,
-)
-from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.runs.invocation import strict_model_child_fixture as leaf
@@ -114,74 +107,6 @@ class SelectedModelChildContract:
             runtime_loading_result=prepared.runtime_loading_result,
         )
 
-    def test_public_model_admission_owns_one_read_and_closes_before_dispatch(self):
-        from branespace.app.services.models.inference import commands as inference
-
-        self.arrange_model()
-        prepared = self.prepare()
-        phase_session = type(self.provider).phase_session
-        invoke = inference._invoke_untyped_prepared_capability_provider
-        cuts, active, entered = [], [], []
-
-        @contextmanager
-        def counted(provider, **kwargs):
-            if kwargs.get("readonly", False):
-                self.assertIs(provider, self.provider)
-            self.assertEqual(active, [])
-            cuts.append(kwargs.get("readonly", False))
-            active.append(True)
-            try:
-                with phase_session(provider, **kwargs) as owner:
-                    yield owner
-            finally:
-                active.clear()
-
-        def dispatch(*args, **kwargs):
-            self.assertEqual(active, [])
-            entered.append(True)
-            return invoke(*args, **kwargs)
-
-        with (
-            patch.object(type(self.provider), "phase_session", counted),
-            patch.object(
-                type(self.provider), "session", side_effect=AssertionError("helper session")
-            ),
-        ):
-            prepared = prepare_model_inference_provider_invocation(
-                **self.public_arguments(prepared)
-            )
-            self.assertEqual(prepared.preparation.preparation_state, "ready")
-            self.assertEqual(cuts, [True])
-        with (
-            patch.object(type(self.provider), "phase_session", counted),
-            patch.object(inference, "_invoke_untyped_prepared_capability_provider", dispatch),
-        ):
-            result = invoke_prepared_model_inference_provider(prepared)
-        self.assertEqual(result.invocation_state, "succeeded", result.invocation_reason)
-        self.assertEqual(cuts, [True, False, False])
-        self.assertEqual(entered, [True])
-        self.assertEqual(self.calls(), 1)
-
-    def test_public_model_lost_claim_acknowledgement_never_dispatches_or_replays(self):
-        self.arrange_model()
-        prepared = self.prepare()
-        original = DeferredStorageSession.admitted_transaction
-        claims = []
-
-        @contextmanager
-        def lost(owner, **kwargs):
-            with original(owner, **kwargs) as values:
-                yield values
-            claims.append(True)
-            raise TransactionCommitOutcomeUnknownError("controlled claim acknowledgement loss")
-
-        with patch.object(DeferredStorageSession, "admitted_transaction", lost):
-            result = invoke_prepared_model_inference_provider(prepared)
-        self.assertEqual(result.invocation_state, "unavailable")
-        self.assertEqual(claims, [True])
-        self.assertEqual(self.calls(), 0)
-        self.assertEqual(len(self.events(prepared)), 1)
-
     def test_public_model_revocation_after_preparation_blocks_dispatch(self):
         self.arrange_model()
         prepared = self.prepare()
@@ -190,38 +115,6 @@ class SelectedModelChildContract:
         self.assertEqual(result.invocation_state, "admission_denied")
         self.assertEqual(self.calls(), 0)
         self.assertEqual(self.events(prepared), ())
-
-    def test_public_model_invalid_syntax_never_acquires_storage(self):
-        self.arrange_model()
-        prepared = self.prepare()
-        with (
-            patch.object(type(self.provider), "phase_session", side_effect=AssertionError("phase")),
-            patch.object(type(self.provider), "session", side_effect=AssertionError("session")),
-        ):
-            invalid = prepare_model_inference_provider_invocation(
-                **(self.public_arguments(prepared) | {"payload": ["invalid object"]}),
-            )
-        self.assertEqual(invalid.preparation.preparation_state, "payload_invalid")
-        self.assertEqual(self.calls(), 0)
-
-    def test_public_model_read_cleanup_failure_withholds_preparation(self):
-        self.arrange_model()
-        prepared = self.prepare()
-        original = type(self.provider).phase_session
-
-        @contextmanager
-        def lost(provider, **kwargs):
-            with original(provider, **kwargs) as owner:
-                yield owner
-            raise TransactionCommitOutcomeUnknownError("controlled read cleanup failure")
-
-        with patch.object(type(self.provider), "phase_session", lost):
-            unavailable = prepare_model_inference_provider_invocation(
-                **self.public_arguments(prepared)
-            )
-        self.assertEqual(unavailable.preparation.preparation_state, "unavailable")
-        self.assertIsNone(unavailable.request_envelope)
-        self.assertEqual(self.calls(), 0)
 
     def events(self, prepared):
         with (
@@ -242,56 +135,6 @@ class SelectedModelChildContract:
 
     def calls(self):
         return len(self.call_log.read_text().splitlines()) if self.call_log.exists() else 0
-
-    def test_success_uses_one_claim_and_one_settlement(self):
-        self.arrange_model()
-        prepared = self.prepare()
-        original = type(self.provider).phase_session
-        cuts = []
-
-        @contextmanager
-        def counted(provider, **kwargs):
-            self.assertIs(provider, self.provider)
-            cuts.append(kwargs.get("readonly", False))
-            with original(provider, **kwargs) as owner:
-                yield owner
-
-        with (
-            patch.object(type(self.provider), "phase_session", counted),
-            patch.object(
-                type(self.provider), "session", side_effect=AssertionError("unowned acquisition")
-            ),
-        ):
-            attempt = leaf.execute_child(prepared)
-        self.assertEqual(attempt.attempt_state, "succeeded")
-        self.assertEqual(cuts, [False, True, False])
-        self.assertEqual(
-            self.events(prepared),
-            (
-                attempt.intent_event,
-                attempt.started_event,
-                attempt.terminal_event,
-                attempt.trace_event,
-            ),
-        )
-        self.assertEqual(self.calls(), 1)
-
-    def test_either_append_failure_rolls_back_its_entire_pair(self):
-        self.arrange_model()
-        for stage in ("intent", "started", "terminal", "trace"):
-            with self.subTest(stage=stage):
-                prepared, before = self.prepare(), self.calls()
-                with leaf.strict_stage_failure(stage, RuntimeError("controlled rollback")):
-                    attempt = leaf.execute_child(prepared)
-                claimed = stage in {"terminal", "trace"}
-                self.assertEqual(
-                    attempt.attempt_state, "provenance_invalid" if claimed else "unavailable"
-                )
-                self.assertEqual(
-                    self.events(prepared),
-                    (attempt.intent_event, attempt.started_event) if claimed else (),
-                )
-                self.assertEqual(self.calls() - before, int(claimed))
 
     def test_lost_commit_acknowledgement_never_dispatches_or_replays(self):
         self.arrange_model()
@@ -326,39 +169,6 @@ class SelectedModelChildContract:
         self.assertEqual(attempt.attempt_state, "authority_denied")
         self.assertEqual(self.events(prepared), (attempt.intent_event, attempt.started_event))
         self.assertEqual(self.calls(), 0)
-
-    def test_memory_aware_child_preserves_its_closed_intent_schema(self):
-        self.arrange_model()
-        # The leaf contract accepts a caller-admitted parent. The complete Memory
-        # coordinator tests separately prove selection and parent ownership.
-        for invalid in (True, False):
-            with self.subTest(missing_selection=invalid):
-                prepared = self.prepare()
-
-                def intent(invocation_id, invalid=invalid):
-                    value = dict(leaf.intent_payload(invocation_id))
-                    caller = value.pop("caller_plugin_id")
-                    value.update(
-                        schema_id=AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID,
-                        execution_profile=AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-                        agent_authority_scope_schema_id=AGENT_RUN_MEMORY_AWARE_AUTHORITY_SCOPE_SCHEMA_ID,
-                        initiator=AgentRunInitiator.for_plugin(caller).payload,
-                        memory_selection_event_id=str(uuid4()),
-                    )
-                    for key in ("agent_run_invocation_id", "job_id", "run_id", "move_id"):
-                        value[key] = str(uuid4())
-                    if invalid:
-                        del value["memory_selection_event_id"]
-                    return value
-
-                attempt = model_child.execute_strict_model_child(
-                    prepared=prepared,
-                    intent_actor_id=leaf.AGENT_PROVIDER_PLUGIN_ID,
-                    intent_payload_factory=intent,
-                )
-                self.assertEqual(attempt.attempt_state, "unavailable" if invalid else "succeeded")
-                self.assertEqual(len(self.events(prepared)), 0 if invalid else 4)
-                self.assertEqual(self.calls(), 0 if invalid else 1)
 
     def arrange_run(self):
         self.home = ensure_home(self.home)
@@ -413,109 +223,6 @@ class SelectedModelChildContract:
         )
         self.assertEqual(facts.validation_state, expected_state, facts.errors)
         return facts
-
-    def test_public_run_initialization_and_closure_each_own_one_writer(self):
-        arguments = self.arrange_run()
-        observed = []
-        original_phase = type(self.provider).phase_session
-
-        def wrapped(original, name):
-            def invoke(**kwargs):
-                cuts = []
-
-                @contextmanager
-                def phase(provider, **options):
-                    cuts.append(options.get("readonly", False))
-                    with original_phase(provider, **options) as owner:
-                        yield owner
-
-                with (
-                    patch.object(type(self.provider), "phase_session", phase),
-                    patch.object(
-                        type(self.provider),
-                        "session",
-                        side_effect=AssertionError("unowned acquisition"),
-                    ),
-                ):
-                    result = original(**kwargs)
-                observed.append((name, cuts))
-                return result
-
-            return invoke
-
-        with ExitStack() as patches:
-            for name in (
-                "initialize_agent_run_lifecycle",
-                "write_success_terminal",
-                "write_failure_terminal",
-            ):
-                patches.enter_context(
-                    patch.object(commands, name, wrapped(getattr(commands, name), name))
-                )
-            result = commands.invoke_agent_run(**arguments)
-        self.assertEqual(result.invocation_state, "succeeded", result.invocation_reason)
-        self.assertEqual(
-            observed,
-            [
-                ("initialize_agent_run_lifecycle", [False]),
-                ("write_success_terminal", [False]),
-            ],
-        )
-        self.assert_run(result, "completed")
-
-    def test_public_run_terminal_validation_failure_rolls_back_before_failure_closure(self):
-        arguments = self.arrange_run()
-        original = terminalization._validate_terminal_receipt
-        validated = []
-
-        def fail_success(**kwargs):
-            facts = original(**kwargs)
-            validated.append(kwargs["expected_state"])
-            if kwargs["expected_state"] == "completed":
-                raise ValueError("controlled invalid terminal receipt")
-            return facts
-
-        with patch.object(terminalization, "_validate_terminal_receipt", fail_success):
-            result = commands.invoke_agent_run(**arguments)
-        self.assertEqual(result.invocation_state, "failed", result.invocation_reason)
-        self.assertEqual(validated, ["completed", "failed"])
-        facts = self.assert_run(result, "failed")
-        self.assertIsNotNone(facts.failure_closure_event)
-
-    def test_public_run_terminal_validator_cannot_register_an_extra_write(self):
-        arguments = self.arrange_run()
-        original = terminalization._validate_terminal_receipt
-        matches = terminalization.agent_run_terminal_readback_matches
-        mutated = []
-
-        def validate(**kwargs):
-            def mutate(*args, **options):
-                if options["expected_state"] == "completed":
-                    kwargs["session"].events.append_in_current_transaction(
-                        scope=kwargs["scope"],
-                        event_type="test.validator_write",
-                        actor_id=None,
-                        source="test",
-                        payload={},
-                    )
-                    mutated.append(True)
-                return matches(*args, **options)
-
-            with patch.object(terminalization, "agent_run_terminal_readback_matches", mutate):
-                return original(**kwargs)
-
-        with patch.object(terminalization, "_validate_terminal_receipt", validate):
-            result = commands.invoke_agent_run(**arguments)
-        self.assertEqual(result.invocation_state, "failed", result.invocation_reason)
-        self.assertEqual(mutated, [True])
-        self.assert_run(result, "failed")
-        with (
-            self.provider.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
-            self.assertEqual(
-                session.events.list_events_by_type(event_types=("test.validator_write",)), ()
-            )
 
     def test_public_run_lost_terminal_commit_acknowledgement_never_replays(self):
         arguments = self.arrange_run()

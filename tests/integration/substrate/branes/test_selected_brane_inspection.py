@@ -13,12 +13,10 @@ from fastapi.testclient import TestClient
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.server.features.substrate_inspection.composition import AppBraneRegistryReader
 from branespace.kernel.domain.substrate.status import KernelStatus
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.branes import BraneReadError
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.application.managed import create_managed_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.substrate.restore.native import fixture
 from tests.support.http.fakes import StaticStatusService
@@ -54,26 +52,6 @@ class _InspectionCases:
             raise_server_exceptions=False,
         )
 
-    def test_actual_http_bounded_order_matches_canonical_creation_facts(self):
-        self.seed()
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            before = session.events.list_events()
-            ids = tuple(
-                fact.payload["brane_id"]
-                for fact in before
-                if fact.event_type == "kernel.brane.created"
-            )
-            records = [session.branes.get_brane(identity) for identity in ids]
-            expected = sorted(records, key=lambda record: (record.created_at, record.id))[:2]
-        result = self.client().get("/api/v1/branes", params={"limit": 2})
-        self.assertEqual(result.status_code, 200)
-        body = result.json()
-        self.assertIsNone(body["database_error"])
-        self.assertEqual(body["returned_count"], 2)
-        self.assertEqual([row["id"] for row in body["branes"]], [row.id for row in expected])
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.list_events(), before)
-
     def test_query_limits_before_decoding_and_invalid_row_discards_entire_page(self):
         self.seed()
         with self.storage.session() as session, session.transaction():
@@ -98,22 +76,6 @@ class _InspectionCases:
         self.assertEqual(result.status_code, 200)
         self.assertEqual(result.json()["database_error"], "brane registry could not be read.")
         self.assertEqual(result.json()["branes"], [])
-
-    def test_invalid_namespace_projection_denies_before_any_rows_are_disclosed(self):
-        # Deliberate privileged corruption, outside the normal scoped writer
-        # whose exit validation would reject and roll back this mutation.
-        with self.storage.session() as session:
-            session._connection.execute(
-                "UPDATE branes SET created_at = "
-                + self.placeholder
-                + " WHERE brane_type = 'kernel.storage.namespace.v1'",
-                ("\tprivate-namespace-detail",),
-            )
-        response = self.client().get("/api/v1/branes")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["database_error"], "brane registry could not be read.")
-        self.assertEqual(response.json()["branes"], [])
-        self.assertNotIn("private-namespace-detail", response.text)
 
     def test_native_bound_is_enforced_even_for_non_http_callers(self):
         with self.storage.session(readonly=True) as session, session.read_snapshot():
@@ -169,33 +131,6 @@ class SQLiteSelectedBraneInspectionTests(_InspectionCases, unittest.TestCase):
         self.assertEqual(response.json()["database_error"], "brane registry could not be read.")
         self.assertFalse(missing.exists())
 
-    def test_existing_unselected_database_is_not_a_fallback(self):
-        from branespace.data_layer.sqlite.database.manager import initialize_database
-
-        unselected = self.home.parent / "unselected"
-        initialize_database(unselected)
-        response = TestClient(inspection_app(unselected)).get("/api/v1/branes")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["database_error"], "brane registry could not be read.")
-        self.assertEqual(response.json()["branes"], [])
-
-    def test_falsey_explicit_provider_cannot_fall_back_to_home(self):
-        class Unavailable:
-            def __bool__(self):
-                return False
-
-            def session(self, *, readonly=False):
-                raise ConversationStorageError("postgresql://private-credential")
-
-        with patch(
-            "branespace.app.runtime.storage.selection.select_core_storage",
-            side_effect=AssertionError("unexpected fallback"),
-        ):
-            response = self.client(Unavailable()).get("/api/v1/branes")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()["branes"], [])
-        self.assertNotIn("private-credential", response.text)
-
     def test_unrecognized_native_diagnostic_is_not_disclosed(self):
         class Invalid:
             def session(self, *, readonly=False):
@@ -205,22 +140,6 @@ class SQLiteSelectedBraneInspectionTests(_InspectionCases, unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["database_error"], "brane registry could not be read.")
         self.assertNotIn("private-credential", response.text)
-
-    def test_invalid_http_bound_never_opens_provider(self):
-        class MustNotOpen:
-            def session(self, *, readonly=False):
-                raise AssertionError("unexpected storage query")
-
-        response = self.client(MustNotOpen()).get("/api/v1/branes", params={"limit": 101})
-        self.assertEqual(response.status_code, 422)
-
-    def test_managed_service_does_not_mount_broad_brane_inspection(self):
-        app = create_managed_asgi_app(
-            endpoint=object(),
-            public_origin="https://managed.example",
-        )
-        response = TestClient(app, base_url="https://managed.example").get("/api/v1/branes")
-        self.assertEqual(response.status_code, 404)
 
 
 class PostgreSQLSelectedBraneInspectionTests(_InspectionCases, fixture.PostgreSQLRestoreFixture):

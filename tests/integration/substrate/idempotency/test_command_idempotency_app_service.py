@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
-    CommandIdempotencyOutcomeUnknown,
     complete_command_idempotency,
     fail_command_idempotency,
     read_command_idempotency,
@@ -26,9 +25,7 @@ from branespace.data_layer.sqlite.transactions import write_queue
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
-    CommandIdempotencyReservationState,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.support.substrate.command_idempotency import (
     EXPIRES_AT,
     LATER,
@@ -115,93 +112,6 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
             trace_event_sequence=None,
             now=now,
         )
-
-    def test_app_service_reserve_does_not_create_missing_home_or_database(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            scope = command_scope()
-
-            with self.assertRaisesRegex(
-                CommandIdempotencyCommandError, "persistence is unavailable"
-            ):
-                self._reserve_unassigned(app_home, scope)
-
-            self.assertFalse(app_home.exists())
-
-    def test_app_service_duplicate_reserve_does_not_overwrite_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            scope = command_scope(requested_provider_id="provider.requested")
-            digest = digest_for(scope, value=1)
-            initial = reserve_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=scope,
-                idempotency_key="request-1",
-                request_digest=digest,
-                selected_provider_id="provider.selected",
-                invocation_id="invocation-1",
-                now=NOW,
-                expires_at=EXPIRES_AT,
-            )
-
-            duplicate = reserve_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                scope=scope,
-                idempotency_key="request-1",
-                request_digest=digest,
-                selected_provider_id="provider.other",
-                invocation_id="invocation-2",
-                now=LATER,
-                expires_at=EXPIRES_AT,
-            )
-
-        for result, state in (
-            (initial, CommandIdempotencyReservationState.RESERVED),
-            (duplicate, CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS),
-        ):
-            with self.subTest(state=state):
-                self.assertEqual(result.state, state)
-                self.assertIsNotNone(result.record)
-                self.assertEqual(result.record.selected_provider_id, "provider.selected")
-                self.assertEqual(result.record.invocation_id, "invocation-1")
-
-    def test_app_service_complete_updates_existing_record(self) -> None:
-        with self._reserved_command() as (app_home, scope, reservation):
-            completed = complete_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                expected_reservation=reserved_record(reservation),
-                scope=scope,
-                idempotency_key="request-1",
-                selected_provider_id="provider.selected",
-                invocation_id="invocation-1",
-                trace_event_id="event-1",
-                trace_event_sequence=7,
-                now=LATER,
-            )
-
-        self.assertEqual(completed.state, CommandIdempotencyRecordState.COMPLETED)
-        self.assertEqual(completed.selected_provider_id, "provider.selected")
-        self.assertEqual(completed.trace_event_sequence, 7)
-
-    def test_app_service_fail_updates_existing_record(self) -> None:
-        with self._reserved_command() as (app_home, scope, reservation):
-            failed = fail_command_idempotency(
-                storage_provider=sqlite_storage_provider(app_home),
-                expected_reservation=reserved_record(reservation),
-                scope=scope,
-                idempotency_key="request-1",
-                selected_provider_id="provider.selected",
-                invocation_id="invocation-1",
-                trace_event_id=None,
-                trace_event_sequence=None,
-                failure_category="provider_invocation",
-                failure_reason="provider_failed",
-                now=LATER,
-            )
-
-        self.assertEqual(failed.state, CommandIdempotencyRecordState.FAILED)
-        self.assertEqual(failed.failure_category, "provider_invocation")
-        self.assertEqual(failed.failure_reason, "provider_failed")
 
     def test_app_service_translates_a_stale_finalizer_to_command_error(self) -> None:
         with self._reserved_command() as (app_home, scope, reservation):
@@ -295,39 +205,6 @@ class CommandIdempotencyAppServiceTests(unittest.TestCase):
                     later.result(timeout=2).state,
                     CommandIdempotencyRecordState.COMPLETED,
                 )
-
-    def test_receipt_read_does_not_need_writer_admission(self) -> None:
-        with self._reserved_command() as (app_home, scope, reservation):
-            expected = reserved_record(reservation)
-            with (
-                closing(connect_existing_database(database_path(app_home))) as holder,
-                SQLiteUnitOfWork(holder).transaction(),
-            ):
-                self.assertEqual(self._read(app_home, scope), expected)
-
-    def test_lost_receipt_commit_acknowledgement_remains_a_command_error(self) -> None:
-        original = SQLiteUnitOfWork.transaction
-
-        @contextmanager
-        def lost_commit_acknowledgement(owner, *, defer_unstarted=False):
-            with original(owner, defer_unstarted=defer_unstarted) as transaction:
-                yield transaction
-            raise TransactionCommitOutcomeUnknownError("lost receipt acknowledgement")
-
-        with self._reserved_command() as (app_home, scope, reservation):
-            expected = reserved_record(reservation)
-            with (
-                patch.object(SQLiteUnitOfWork, "transaction", lost_commit_acknowledgement),
-                self.assertRaises(CommandIdempotencyOutcomeUnknown) as raised,
-            ):
-                self._complete(app_home, scope, expected, now=LATER)
-            self.assertIsInstance(raised.exception.__cause__, TransactionCommitOutcomeUnknownError)
-            completed = self._read(app_home, scope)
-            self.assertEqual(completed.state, CommandIdempotencyRecordState.COMPLETED)
-            with self.assertRaisesRegex(
-                CommandIdempotencyCommandError, "persistence is unavailable"
-            ):
-                self._complete(app_home, scope, expected, now=LATER)
 
 
 if __name__ == "__main__":

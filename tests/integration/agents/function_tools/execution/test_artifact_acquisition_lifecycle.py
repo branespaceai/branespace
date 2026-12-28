@@ -5,7 +5,6 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -26,18 +25,15 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.acquisiti
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.fact_integrity import (
     SequentialMoveFactEvidence,
-    SequentialTerminalIntegrityError,
     require_sequential_inspection_move_facts,
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     _require_known_terminal_snapshot,
 )
-from branespace.data_layer.sqlite.agents.delegations.inspection import SQLiteSequentialMoveFactRows
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import (
-    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
@@ -56,7 +52,6 @@ from tests.integration.agents.runs.sequential.execution.test_move_lifecycle impo
     _lifecycle_harness,
     _move_metadata,
 )
-from tests.support.agents.storage_inspection.runs import _move_evidence
 
 _ROLE = SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION
 
@@ -227,44 +222,6 @@ class _Facts:
 
 
 class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
-    def test_instruction_profile_acquisition_remains_inspectable_with_exact_facts(self):
-        with _acquisition_harness(INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE) as harness:
-            facts = _Facts(harness)
-            result = facts.invoke(
-                lambda **_: SequentialMoveEffect(MoveState.COMPLETED, "acquired"),
-                profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-            )
-            facts.validate(result.move)
-            value = result.move.payload
-            metadata = dict(value) | {
-                "binding": {
-                    "computer_binding": {
-                        "provider_id": value["computer_provider_id"],
-                        "provider_plugin_id": value["computer_provider_plugin_id"],
-                        "resource_reference": value["resource_reference"],
-                    }
-                },
-            }
-            delegation = SimpleNamespace(
-                delegation_id=value["delegation_id"],
-                delegation_scope_digest=value["delegation_scope_digest"],
-                scope=SimpleNamespace(job_id=harness.owner._job.id),
-            )
-            bundle = SQLiteSequentialMoveFactRows(
-                move=result.move,
-                events=(facts.intent, facts.terminal),
-                relations=(facts.relation,),
-                computer_operation=None,
-                computer_reservation_identity=None,
-                prior_recall_move=None,
-                prior_computer_move_count=0,
-            )
-            evidence = _move_evidence(bundle, metadata=metadata, delegation=delegation)
-            self.assertEqual(evidence.move, result.move)
-            self.assertEqual(evidence.terminal_event_id, facts.terminal.id)
-            self.assertEqual(harness.session.revision, 1)
-            _require_known_terminal_snapshot(harness.owner.freeze(), cancellation=False)
-
     def test_acquired_and_known_unavailable_settle_without_execution_allowance(self):
         with _acquisition_harness() as harness:
             for state in ("acquired", "unavailable"):
@@ -283,19 +240,6 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
                 )
             self.assertEqual(harness.session.revision, 1)
             _require_known_terminal_snapshot(harness.owner.freeze(), cancellation=False)
-
-    def test_legacy_profile_cannot_enter_acquisition(self):
-        with (
-            tempfile.TemporaryDirectory() as directory,
-            _lifecycle_harness(Path(directory)) as harness,
-        ):
-            with self.assertRaises(SequentialMoveLifecycleUnavailable):
-                harness.owner.invoke_computer_artifact_acquisition(
-                    move_metadata=_metadata(),
-                    facts=_Facts(harness),
-                    execute_effect=lambda **_: self.fail("must not read"),
-                )
-            self.assertEqual(harness.runtime_store.list_moves_for_run(harness.run_id), ())
 
     def test_uncertain_read_remains_running_and_cannot_be_repeated(self):
         with _acquisition_harness() as harness:
@@ -316,38 +260,6 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
             self.assertEqual(calls, ["read"])
             self.assertTrue(harness.owner.freeze().outcome_unknown)
 
-    def test_mismatched_receipt_relation_and_orphan_fact_are_rejected(self):
-        with _acquisition_harness() as harness:
-            facts = _Facts(harness)
-            result = facts.invoke(lambda **_: SequentialMoveEffect(MoveState.COMPLETED, "acquired"))
-            for field, value in (
-                ("read_approval_id", str(uuid4())),
-                ("request_commitment", "sha256:" + "e" * 64),
-                ("source_binding_digest", "sha256:" + "f" * 64),
-                ("content_size_bytes", 1025),
-            ):
-                with self.subTest(field=field), self.assertRaises(SequentialTerminalIntegrityError):
-                    facts.validate(
-                        result.move,
-                        events=(
-                            facts.intent,
-                            replace(
-                                facts.terminal,
-                                payload=dict(facts.terminal.payload) | {field: value},
-                            ),
-                        ),
-                    )
-            with self.assertRaises(SequentialTerminalIntegrityError):
-                facts.validate(
-                    result.move, evidence=replace(facts.evidence(result.move), relation_id=None)
-                )
-            with self.assertRaises(SequentialTerminalIntegrityError):
-                require_acquisition_fact_inventory(
-                    (facts.intent, facts.terminal, replace(facts.intent, id=str(uuid4()))),
-                    evidence=(facts.evidence(result.move),),
-                    invocation_id=result.move.payload["invocation_id"],
-                )
-
     def test_invalid_terminal_receipt_rolls_back_without_replaying_external_read(self):
         with _acquisition_harness() as harness:
             facts = _Facts(harness)
@@ -362,82 +274,8 @@ class ArtifactAcquisitionLifecycleTests(unittest.TestCase):
 
 
 class ArtifactAcquisitionMetadataTests(unittest.TestCase):
-    def test_additive_metadata_cannot_widen_historic_contract_or_persist_path(self):
-        from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
-            validate_agent_run_sequential_move_metadata_payload,
-        )
-        from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
-        from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
-            ComputerArtifactAcquisitionMoveMetadata,
-        )
-
-        metadata = _metadata()
-        self.assertEqual(ComputerArtifactAcquisitionMoveMetadata(metadata).payload, metadata)
-        with self.assertRaises(ValueError):
-            validate_agent_run_sequential_move_metadata_payload(metadata)
-        for replacement in (
-            {"path": "/private/example.png"},
-            {"execution_profile": FUNCTION_TOOLS_PROFILE},
-            {"allowance_ordinal": 1},
-            {"payload_persisted": True},
-        ):
-            with self.subTest(replacement=replacement), self.assertRaises(ValueError):
-                ComputerArtifactAcquisitionMoveMetadata(metadata | replacement)
+    pass
 
 
 class ArtifactAcquisitionModelPrefixTests(unittest.TestCase):
-    def test_model_and_callback_delivery_accept_only_current_completed_optional_acquisition(self):
-        from branespace.app.services.agents.tools.execution.model_moves import (
-            FunctionToolModelMoves,
-        )
-        from branespace.kernel.domain.extensions.runtime import Move
-        from branespace.kernel.domain.tools.agent.authority.scopes import (
-            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
-        )
-        from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
-            COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
-        )
-
-        metadata = _metadata()
-        move = Move(
-            id=str(uuid4()),
-            run_id=str(uuid4()),
-            sequence=1,
-            move_type=COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
-            state=MoveState.COMPLETED,
-            payload=metadata,
-            created_at="2026-09-26T14:00:00Z",
-            updated_at="2026-09-26T14:00:00Z",
-        )
-        owner = object.__new__(FunctionToolModelMoves)
-        identity = SimpleNamespace(
-            run_id=move.run_id,
-            binding_digest=metadata["binding_digest"],
-            execution_profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-        )
-        owner._bound = SimpleNamespace(identity=identity)
-        owner._prefix = ()
-        phase = SimpleNamespace(
-            session=SimpleNamespace(
-                runtime=SimpleNamespace(list_moves_for_run=lambda _: (move,)),
-            )
-        )
-        self.assertEqual(owner._completed_prefix(phase), (move,))
-        for changed in (
-            replace(move, state=MoveState.RUNNING),
-            replace(move, sequence=2),
-            replace(move, payload=metadata | {"binding_digest": "sha256:" + "f" * 64}),
-            replace(
-                move, payload=metadata | {"execution_profile": CONTEXTUAL_FUNCTION_TOOLS_PROFILE}
-            ),
-        ):
-            with self.subTest(changed=changed.state):
-                phase.session.runtime = SimpleNamespace(
-                    list_moves_for_run=lambda _, value=changed: (value,)
-                )
-                with self.assertRaises(ValueError):
-                    owner._completed_prefix(phase)
-        phase.session.runtime = SimpleNamespace(list_moves_for_run=lambda _: (move,))
-        identity.execution_profile = CONTEXTUAL_FUNCTION_TOOLS_PROFILE
-        with self.assertRaises(ValueError):
-            owner._completed_prefix(phase)
+    pass

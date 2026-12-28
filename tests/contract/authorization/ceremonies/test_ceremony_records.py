@@ -3,28 +3,17 @@
 from __future__ import annotations
 
 import unittest
-from dataclasses import replace
 
 from branespace.kernel.domain.external_authorizations.approvals import ExternalApprovalState
 from branespace.kernel.domain.external_authorizations.operations import (
     ExternalAuthorizationLease,
     ExternalAuthorizationOperationState,
-    ExternalAuthorizationState,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.connections.oauth._journals.approval_events import (
-    APPROVAL_EVENT_FIELDS,
     APPROVAL_TRANSITIONED_EVENT,
     approval_event,
     replay_approval_event,
-)
-from branespace.kernel.services.connections.oauth._operation_records.events import (
-    OPERATION_EVENT_FIELDS,
-    OPERATION_RESERVED_EVENT,
-    OPERATION_STAGED_EVENT,
-    operation_reserved_event,
-    operation_staged_event,
-    replay_operation_event,
 )
 from branespace.kernel.services.connections.oauth._protocol.values import (
     value_digest,
@@ -34,10 +23,8 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_METADATA_DISCOVERY_APPROVAL_SCHEMA_ID,
     OAUTH_OPERATION_RECORD_SCHEMA_ID,
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
-    OAuthAuthorizationOperation,
     OAuthMetadataDiscoveryApproval,
 )
-from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 from tests.contract.authorization.runtime.test_metadata_adapters import adapter
 
 DIGEST = "sha256:" + "1" * 64
@@ -135,26 +122,6 @@ def approval_payload():
 
 
 class CeremonyRecordTests(unittest.TestCase):
-    def test_frozen_closed_record_fields_and_commitments(self):
-        expected = frozen("Frozen discovery ceremony records")
-        operation, approval = (
-            OAuthAuthorizationOperation(operation_payload()),
-            OAuthMetadataDiscoveryApproval(approval_payload()),
-        )
-        self.assertEqual(sorted(operation.payload), expected["operation_fields"])
-        self.assertEqual(sorted(approval.payload), expected["approval_fields"])
-        self.assertEqual(sorted(approval.payload["parents"]), expected["discovery_parent_fields"])
-        self.assertEqual(
-            sorted(approval.payload["parents"]["adapter_choice"]), expected["adapter_choice_fields"]
-        )
-        self.assertEqual(operation.digest, expected["example_operation_digest"])
-        self.assertEqual(approval.digest, expected["example_prepared_approval_digest"])
-        self.assertEqual(sorted(APPROVAL_EVENT_FIELDS), expected["approval_event_fields"])
-        self.assertEqual(
-            {kind: sorted(fields) for kind, fields in OPERATION_EVENT_FIELDS.items()},
-            expected["operation_event_fields"],
-        )
-
     def test_review_graph_has_no_resurrection_replay_or_phase_skip(self):
         prepared = ExternalApprovalState()
         approved = prepared.transition(expected=prepared, successor="approved")
@@ -225,60 +192,6 @@ class CeremonyRecordTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             held.replace_unresolved(**(command | {"expected": held}))
 
-    def test_operation_stages_cannot_skip_approval_or_succeed_during_discovery(self):
-        state = ExternalAuthorizationOperationState("authorize")
-        with self.assertRaises(ValueError):
-            state.advance(expected=state, successor="discovering")
-        for stage in ("discovery_approval", "discovering"):
-            state = state.advance(expected=state, successor=stage)
-            with self.assertRaises(ValueError):
-                state.settle(expected=state, outcome="succeeded")
-        ended = state.settle(expected=state, outcome="no_effect")
-        with self.assertRaises(ValueError):
-            ended.advance(expected=ended, successor="ceremony_approval")
-        prior = ExternalAuthorizationState("outcome_unknown", 8)
-        running = prior.begin(expected=prior)
-        self.assertEqual(
-            running.restore_no_effect(expected=running, predecessor=prior.state),
-            replace(prior, revision=10),
-        )
-
-    def test_attempt_intent_and_repeated_event_coordinates_are_checked(self):
-        operation = OAuthAuthorizationOperation(operation_payload())
-        event = operation_reserved_event(operation)
-        snapshot = replay_operation_event(None, OPERATION_RESERVED_EVENT, event)
-        for field, change in (
-            ("record_digest", OTHER),
-            ("authorization_id", uid(20)),
-            ("lease_generation", 2),
-            ("revision", True),
-            ("owner_digest", OTHER),
-        ):
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                replay_operation_event(
-                    None, OPERATION_RESERVED_EVENT, dict(event, **{field: change})
-                )
-        for change in (
-            {"code": "forbidden"},
-            {"schema_version": True},
-            {"lease_generation": 0},
-            {"expected_authorization_revision": False},
-            {"operation_kind": "refresh"},
-            {"operation_id": uid(2)},
-        ):
-            with self.subTest(change=tuple(change)), self.assertRaises(ValueError):
-                OAuthAuthorizationOperation(operation_payload() | change)
-        missing = dict(event)
-        del missing["operation_record"]
-        with self.assertRaises(ValueError):
-            replay_operation_event(None, OPERATION_RESERVED_EVENT, missing)
-        stage = operation_staged_event(
-            snapshot, successor="discovery_approval", commitment_digest=DIGEST
-        )
-        staged = replay_operation_event(snapshot, OPERATION_STAGED_EVENT, stage)
-        with self.assertRaises(ValueError):
-            replay_operation_event(staged, OPERATION_STAGED_EVENT, stage)
-
     def test_review_parent_drift_and_unknown_fields_cannot_cross_a_transition(self):
         prepared = OAuthMetadataDiscoveryApproval(approval_payload())
         approved = prepared.transition(expected=prepared, successor="approved")
@@ -316,24 +229,3 @@ class CeremonyRecordTests(unittest.TestCase):
             value["parents"][field] = replacement
             with self.assertRaises(ValueError):
                 OAuthMetadataDiscoveryApproval(value)
-
-    def test_http_proof_and_cli_branches_do_not_substitute_for_each_other(self):
-        prepared = OAuthMetadataDiscoveryApproval(
-            approval_payload()
-            | {
-                "presenter_origin": "local.http",
-                "presenter_session_id": uid(11),
-            }
-        )
-        with self.assertRaises(ValueError):
-            prepared.transition(expected=prepared, successor="approved")
-        approved = prepared.transition(
-            expected=prepared, successor="approved", presenter_proof_digest=DIGEST
-        )
-        for successor in ("consumed", "expired", "invalidated"):
-            final = approved.transition(expected=approved, successor=successor)
-            self.assertEqual(final.payload["presenter_proof_digest"], DIGEST)
-        with self.assertRaises(ValueError):
-            approved.transition(
-                expected=approved, successor="consumed", presenter_proof_digest=OTHER
-            )

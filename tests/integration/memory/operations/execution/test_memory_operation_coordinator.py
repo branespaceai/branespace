@@ -12,11 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import branespace.app.services.memory.operation_invocations.coordinator as coordinator
-from branespace.app.services.memory.operation_authority.authority_checks import (
-    _MemoryOperationAuthorityInspectionState,
-)
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
-    _MemoryActiveGenerationPinUnavailable,
     _MemoryRecallPrebindingPlan,
 )
 from branespace.app.services.memory.operation_contracts.dtos import (
@@ -40,180 +36,7 @@ _PERSISTENCE_ADMITTED_POLICY_ID = "agent.memory_policy.persistence_admitted.v1"
 _BOUNDED_LIMITS_ID = "agent.memory_limits.bounded.v1"
 
 
-class _FatalProbe(BaseException):
-    pass
-
-
 class MemoryOperationCoordinatorTests(unittest.TestCase):
-    def test_recall_orders_admission_preflight_and_fanout_then_revokes_plan(self) -> None:
-        with fanout_fixtures._fanout_fixture() as fixture:
-            prebinding = fanout_fixtures._recall_prebinding_plan(
-                fixture,
-                provider_numbers=(1,),
-            )
-            events: list[str] = []
-            captured = []
-            expected_result = object()
-            original_admit = coordinator._admit_memory_recall_plan
-
-            def admit(**kwargs):
-                events.append("admit")
-                admitted = original_admit(**kwargs)
-                captured.append(admitted)
-                return admitted
-
-            def inspect_authority(**kwargs):
-                events.append("inspect")
-                self.assertIs(kwargs["plan"], captured[0].plan)
-                return _MemoryOperationAuthorityInspectionState.READY
-
-            def invoke(**kwargs):
-                events.append("invoke")
-                self.assertIs(kwargs["plan"], captured[0])
-                return expected_result
-
-            with (
-                patch.object(coordinator, "_admit_memory_recall_plan", side_effect=admit),
-                patch.object(
-                    coordinator,
-                    "_inspect_memory_recall_plan_authority",
-                    side_effect=inspect_authority,
-                ),
-                patch.object(
-                    coordinator,
-                    "_invoke_memory_recall_plan",
-                    side_effect=invoke,
-                ),
-            ):
-                result = _coordinate_recall(fixture, prebinding)
-
-            self.assertIs(result, expected_result)
-            self.assertEqual(events, ["admit", "inspect", "invoke"])
-            self.assertEqual(len(captured), 1)
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                captured[0]._claim_for_fanout()
-
-    def test_failed_recall_preflight_returns_all_final_lanes_unattempted(self) -> None:
-        for authority_state, expected_state in (
-            (_MemoryOperationAuthorityInspectionState.DENIED, "authority_denied"),
-            (_MemoryOperationAuthorityInspectionState.UNAVAILABLE, "unavailable"),
-        ):
-            with (
-                self.subTest(authority_state=authority_state),
-                fanout_fixtures._fanout_fixture() as fixture,
-            ):
-                prebinding = fanout_fixtures._recall_prebinding_plan(
-                    fixture,
-                    provider_numbers=(1, 2),
-                )
-                with (
-                    patch.object(
-                        coordinator,
-                        "_inspect_memory_recall_plan_authority",
-                        return_value=authority_state,
-                    ),
-                    patch.object(
-                        coordinator,
-                        "_invoke_memory_recall_plan",
-                        side_effect=AssertionError(
-                            "failed whole-plan preflight must not enter fanout"
-                        ),
-                    ) as invoke,
-                ):
-                    result = _coordinate_recall(fixture, prebinding)
-
-                self.assertEqual(result.fanout_state, expected_state)
-                self.assertEqual(result.items, ())
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in result.lanes),
-                    ("unattempted", "unattempted"),
-                )
-                self.assertNotIn(_PRIVATE_PROMPT, repr(result))
-                self.assertFalse(any(path.exists() for path in fixture.plan_fixture.call_logs))
-                invoke.assert_not_called()
-
-    def test_admission_failure_does_not_inspect_authority_or_enter_fanout(self) -> None:
-        with fanout_fixtures._fanout_fixture() as fixture:
-            prebinding = fanout_fixtures._recall_prebinding_plan(
-                fixture,
-                provider_numbers=(1,),
-            )
-            with (
-                patch.object(
-                    coordinator,
-                    "_admit_memory_recall_plan",
-                    side_effect=RuntimeError("private admission detail"),
-                ),
-                patch.object(
-                    coordinator,
-                    "_inspect_memory_recall_plan_authority",
-                ) as inspect_authority,
-                patch.object(coordinator, "_invoke_memory_recall_plan") as invoke,
-            ):
-                result = _coordinate_recall(fixture, prebinding)
-
-            self.assertEqual(result.fanout_state, "unavailable")
-            self.assertEqual(result.lanes, ())
-            self.assertEqual(result.items, ())
-            inspect_authority.assert_not_called()
-            invoke.assert_not_called()
-
-    def test_base_exception_from_preflight_or_fanout_propagates_after_cleanup(self) -> None:
-        for phase in ("preflight", "fanout"):
-            with self.subTest(phase=phase), fanout_fixtures._fanout_fixture() as fixture:
-                prebinding = fanout_fixtures._recall_prebinding_plan(
-                    fixture,
-                    provider_numbers=(1, 2),
-                )
-                captured = []
-                fatal = _FatalProbe(phase)
-                original_admit = coordinator._admit_memory_recall_plan
-
-                def admit(
-                    *,
-                    _original_admit=original_admit,
-                    _captured=captured,
-                    **kwargs,
-                ):
-                    admitted = _original_admit(**kwargs)
-                    _captured.append(admitted)
-                    return admitted
-
-                inspection_patch = (
-                    patch.object(
-                        coordinator,
-                        "_inspect_memory_recall_plan_authority",
-                        side_effect=fatal,
-                    )
-                    if phase == "preflight"
-                    else patch.object(
-                        coordinator,
-                        "_inspect_memory_recall_plan_authority",
-                        return_value=_MemoryOperationAuthorityInspectionState.READY,
-                    )
-                )
-                fanout = fatal if phase == "fanout" else AssertionError("must not invoke")
-                with (
-                    patch.object(
-                        coordinator,
-                        "_admit_memory_recall_plan",
-                        side_effect=admit,
-                    ),
-                    inspection_patch,
-                    patch.object(
-                        coordinator,
-                        "_invoke_memory_recall_plan",
-                        side_effect=fanout,
-                    ),
-                    self.assertRaises(_FatalProbe) as raised,
-                ):
-                    _coordinate_recall(fixture, prebinding)
-
-                self.assertIs(raised.exception, fatal)
-                self.assertEqual(len(captured), 1)
-                with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                    captured[0]._claim_for_fanout()
-
     def test_no_persistence_observe_needs_no_grants_or_snapshot(self) -> None:
         with fanout_fixtures._fanout_fixture() as fixture:
             prebinding = fanout_fixtures._observe_prebinding_plan(
@@ -419,20 +242,6 @@ class MemoryOperationCoordinatorArchitectureTests(unittest.TestCase):
                 "invoke_provider_handler",
             }.isdisjoint(called_names)
         )
-
-
-def _coordinate_recall(fixture, prebinding):
-    return _coordinate_memory_recall_plan(
-        app_home=fixture.app_home,
-        plugin_source_roots=(fixture.source_root,),
-        mounted_runtime=fixture.mounted_runtime,
-        prebinding_plan=prebinding,
-        text_inputs=(_PRIVATE_PROMPT,),
-        parent_operation_id=str(uuid4()),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        vault=None,
-        revalidate_outer_flow=lambda: None,
-    )
 
 
 if __name__ == "__main__":

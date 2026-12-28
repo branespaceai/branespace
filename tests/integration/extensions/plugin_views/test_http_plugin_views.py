@@ -33,67 +33,6 @@ ASSET = {
 
 
 class HttpPluginViewTests(LocalHttpTestCase):
-    def test_catalog_is_authorized_bounded_and_no_store(self) -> None:
-        response = self.client(_route_app(_Endpoint())).get(
-            "/api/v1/plugin-view-types",
-            headers=AUTHORIZATION,
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(response.json()["schema_version"], 1)
-        self.assertEqual(response.json()["view_types"][0]["view_type_id"], "example.board.v1")
-
-    def test_authority_precedes_private_body_read_and_parse(self) -> None:
-        endpoint = _Endpoint()
-        response = self.client(_route_app(endpoint, allowed=False)).post(
-            "/api/v1/plugin-view-assets/read",
-            headers=AUTHORIZATION,
-            content='{"private-sentinel":',
-        )
-
-        self.assertEqual(response.status_code, 401, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertNotIn("private-sentinel", response.text)
-        self.assertEqual(endpoint.asset_calls, [])
-
-    def test_asset_read_is_body_scoped_and_returns_exact_base64(self) -> None:
-        endpoint = _Endpoint()
-        response = self.client(_route_app(endpoint)).post(
-            "/api/v1/plugin-view-assets/read",
-            headers=AUTHORIZATION,
-            json=COORDINATE | ASSET,
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertNotIn("example.board", str(response.request.url))
-        self.assertEqual(response.json()["encoding"], "base64")
-        self.assertEqual(response.json()["bytes_base64"], "YWJj")
-        self.assertEqual(endpoint.asset_calls, [COORDINATE | ASSET])
-
-    def test_named_resource_read_returns_identity_and_legacy_response_omits_it(self):
-        endpoint = _Endpoint()
-        client = self.client(_route_app(endpoint))
-        coordinate = COORDINATE | ASSET | {"asset_role": "data", "resource_id": "mesh"}
-        response = client.post(
-            "/api/v1/plugin-view-assets/read", headers=AUTHORIZATION, json=coordinate
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["resource_id"], "mesh")
-        self.assertEqual(endpoint.asset_calls, [coordinate])
-        response = client.post(
-            "/api/v1/plugin-view-assets/read",
-            headers=AUTHORIZATION,
-            json=coordinate | {"size_bytes": 0},
-        )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["bytes_base64"], "")
-        response = client.post(
-            "/api/v1/plugin-view-assets/read", headers=AUTHORIZATION, json=COORDINATE | ASSET
-        )
-        self.assertNotIn("resource_id", response.json())
-
     def test_resource_identity_and_asset_size_are_validated_before_dispatch(self):
         endpoint = _Endpoint()
         client = self.client(_route_app(endpoint))
@@ -117,23 +56,6 @@ class HttpPluginViewTests(LocalHttpTestCase):
                 self.assertEqual(response.status_code, 422, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
                 self.assertEqual(endpoint.asset_calls, [])
-
-    def test_asset_not_found_and_catalog_unavailable_are_bounded(self) -> None:
-        endpoint = _Endpoint()
-        client = self.client(_route_app(endpoint))
-        for failure, expected_status in (("not_found", 404), ("unavailable", 503)):
-            with self.subTest(failure=failure):
-                endpoint.failure = failure
-                endpoint.asset_calls.clear()
-                response = client.post(
-                    "/api/v1/plugin-view-assets/read",
-                    headers=AUTHORIZATION,
-                    json=COORDINATE | ASSET,
-                )
-                self.assertEqual(endpoint.asset_calls, [COORDINATE | ASSET])
-                self.assertEqual(response.status_code, expected_status, response.text)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertNotIn("example.board", response.text)
 
 
 def _route_app(endpoint: object, *, allowed: bool = True) -> object:

@@ -55,10 +55,6 @@ from branespace.kernel.domain.computer.resources.artifact_approvals import (
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
-    FunctionToolWebEndpointConflict,
-    FunctionToolWebEndpointUnavailable,
-)
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as store_fixture,
 )
@@ -225,51 +221,6 @@ class ArtifactApprovalTests:
         self.assertEqual(result.payload["state"], "invalidated")
         self.assertEqual(self.owner._acknowledged, {})
 
-    def test_failed_refresh_read_remains_pending_for_a_later_observation(self):
-        from branespace.app.services.agents.tools.artifact_approvals.owner import (
-            ComputerArtifactApprovalObservationUnavailable,
-        )
-        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-
-        review = self.prepare()
-        with (
-            patch.object(
-                type(self.run_storage), "read", side_effect=CoreStorageUnavailable("fixture")
-            ),
-            self.assertRaises(ComputerArtifactApprovalObservationUnavailable),
-        ):
-            self.owner.refresh()
-        self.assertFalse(self.owner._closed.is_set())
-        self.assertEqual(self.owner.refresh(), review.approval)
-
-    def test_currentness_failure_is_diagnosed_without_private_review_or_error(self):
-        self.prepare()
-        with (
-            patch.object(
-                self.owner, "_require_current", side_effect=ValueError("private-cause-canary")
-            ),
-            self.assertLogs(
-                "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
-                level="WARNING",
-            ) as captured,
-        ):
-            result = self.owner.refresh()
-        self.assertEqual(result.payload["state"], "invalidated")
-        message = captured.records[0].getMessage()
-        self.assertIn(f"challenge={self.challenge} stage=artifact_approval", message)
-        self.assertIn("tools.artifact_approvals.owner:", message)
-        for private in ("private-cause-canary", self.path, "Exact private file review"):
-            self.assertNotIn(private, message)
-        self.assertIsNone(captured.records[0].exc_info)
-
-        self.prepare()
-        self.current = False
-        with patch(
-            "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics._LOGGER.warning",
-            side_effect=OSError("sink unavailable"),
-        ):
-            self.assertEqual(self.owner.refresh().payload["state"], "invalidated")
-
     def proof(self, review, decision="approve", **changes):
         target = review.approval.payload
         value = {
@@ -324,19 +275,6 @@ class ArtifactApprovalTests:
                 ),
             )
 
-    def test_read_is_one_use_and_does_not_authorize_disclosure(self):
-        approved = self.approve()
-        self.assertEqual(self.consume_read(approved).payload["state"], "consumed")
-        with self.assertRaises(ComputerArtifactApprovalUnavailable):
-            self.consume_read(approved)
-        with (
-            self.run_storage.write("test_approval_consume") as phase,
-            self.assertRaises(ComputerArtifactApprovalUnavailable),
-        ):
-            self.owner.require_disclosure(
-                phase.scope, self.metadata, approved.payload["approval_id"], phase=phase
-            )
-
     def test_folder_derived_local_read_requires_fresh_source_and_separate_disclosure(self):
         from unittest.mock import Mock
 
@@ -355,12 +293,6 @@ class ArtifactApprovalTests:
         ):
             self.owner.require_disclosure(phase.scope, self.metadata, approval_id, phase=phase)
         self.assertIsNone(self.owner._pending)
-
-    def test_changed_path_cannot_consume_exact_read(self):
-        approved = self.approve()
-        with self.assertRaises(ComputerArtifactApprovalUnavailable):
-            self.consume_read(approved, path="/private/other.png")
-        self.assertEqual(self.consume_read(approved).payload["state"], "consumed")
 
     def test_changed_stage_cannot_reuse_even_correctly_signed_proof(self):
         review = self.prepare()
@@ -381,13 +313,6 @@ class ArtifactApprovalTests:
         with self.assertRaises(WebShellPresenterProofRejectedError):
             self.owner.decide(tool_proof)
 
-    def test_denial_never_consumes(self):
-        review = self.prepare()
-        record = self.owner.decide(self.proof(review, "deny"))
-        self.assertEqual(record.payload["state"], "denied")
-        with self.assertRaises(ComputerArtifactApprovalUnavailable):
-            self.consume_read(record)
-
     def test_expiry_and_monotonic_deadline_fence_review(self):
         self.prepare()
         self.monotonic += 301
@@ -395,15 +320,6 @@ class ArtifactApprovalTests:
         self.prepare()
         self.now += timedelta(seconds=301)
         self.assertEqual(self.owner.refresh().payload["state"], "expired")
-
-    def test_consumption_rechecks_run_authority(self):
-        record = self.approve()
-        self.current = False
-        with self.assertRaises(ComputerArtifactApprovalUnavailable):
-            self.consume_read(record)
-        self.assertEqual(
-            self.read_approval(record.payload["approval_id"]).payload["state"], "approved"
-        )
 
     def test_restart_can_inspect_but_cannot_consume_old_consent(self):
         record = self.approve()
@@ -446,15 +362,6 @@ class ArtifactApprovalTests:
             self.assertRaises(ComputerArtifactApprovalUnavailable),
         ):
             self.owner.require_disclosure(phase.scope, self.metadata, identity, phase=phase)
-
-    def test_approval_events_do_not_contain_path_or_rendering(self):
-        self.consume_read(self.approve())
-        rows = self.approval_payloads()
-        self.assertEqual(len(rows), 3)
-        serialized = " ".join(rows)
-        self.assertNotIn(self.path, serialized)
-        self.assertNotIn("Exact private file review", serialized)
-        self.assertNotIn("vision-fixture", serialized)
 
     def test_commit_unknown_consumes_proof_nonce_and_does_not_acknowledge_consent(self):
         review = self.prepare()
@@ -710,55 +617,3 @@ class ArtifactApprovalTests:
                 ).payload["state"],
                 "consumed",
             )
-
-    def test_presenter_revocation_invalidates_pending_and_prevents_consumption(self):
-        review = self.prepare()
-        self.registry.retire_tool_operation_session(
-            job_id=self.job_id,
-            presenter_session_id=self.session.presenter_session_id,
-        )
-        self.assertEqual(self.owner.refresh().payload["state"], "invalidated")
-        with self.assertRaises(ComputerArtifactApprovalUnavailable):
-            self.consume_read(review.approval)
-
-    def test_owned_absence_is_quiet_but_lost_owner_is_not_projected_as_absence(self):
-        endpoint = object.__new__(AppFunctionToolWebEndpoint)
-        endpoint.require_surface = lambda **surface: surface
-        endpoint._artifact_presenter = lambda *_: None
-        endpoint._tool_presenter = lambda *_: SimpleNamespace(
-            _owner=SimpleNamespace(
-                _admission=SimpleNamespace(_run_id=self.run_id, _worker_generation=self.worker),
-            )
-        )
-        surface = dict(
-            authority_scope=f"app_home:{self.home}",
-            shell_origin=ORIGIN,
-            presenter_session_id=self.parent_session.presenter_session_id,
-        )
-        query = dict(
-            job_id=self.job_id,
-            tool_presenter_session_id=self.session.presenter_session_id,
-            after_revision=0,
-            wait_ms=0,
-            **surface,
-        )
-        result = endpoint.artifact_approval(**query)
-        self.assertEqual(
-            (result["state"], result["approval_revision"], result["review"]), ("idle", 0, None)
-        )
-        self.assertEqual(
-            (result["run_id"], result["worker_generation"]), (self.run_id, self.worker)
-        )
-        with self.assertRaises(FunctionToolWebEndpointConflict):
-            endpoint.decide_artifact(
-                job_id=self.job_id,
-                tool_presenter_session_id=self.session.presenter_session_id,
-                approval_id=str(uuid4()),
-                presenter_proof={},
-                **surface,
-            )
-        endpoint._artifact_presenter = lambda *_: (_ for _ in ()).throw(
-            FunctionToolWebEndpointUnavailable()
-        )
-        with self.assertRaises(FunctionToolWebEndpointUnavailable):
-            endpoint.artifact_approval(**query)

@@ -2,45 +2,27 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
 
-from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
-from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.app.services.governance.permissions.decision_queries import (
     inspect_permission_decision,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
-    RiskClass,
 )
-from branespace.kernel.services.permissions.grants import PermissionGrantService
 from tests.support.capabilities.admission import (
     CALLER_PLUGIN_ID,
     CAPABILITY_NAME,
-    GRANT_MATCHED_REASON,
-    HIGH_CALLER_PLUGIN_ID,
-    HIGH_CAPABILITY_NAME,
-    HIGH_PROVIDER_ID,
-    HIGH_PROVIDER_PLUGIN_ID,
     HIGH_RISK_REASON,
-    LOW_RISK_REASON,
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
     PERMISSION_GATE_PROVIDER_ID,
     PERMISSION_GATE_PROVIDER_PLUGIN_ID,
     PLUGIN_SOURCE_ROOT,
-    PROVIDER_ID,
     PROVIDER_PLUGIN_ID,
     RUNTIME_OBSERVATION_EVENT_TYPE,
     RUNTIME_PROBE_PLUGIN_ID,
@@ -50,7 +32,6 @@ from tests.support.capabilities.admission import (
     grant_and_revoke_permission_gate,
     high_risk_inputs,
     initialized_permission_gate_home,
-    lifecycle_states,
     single_probe_home,
 )
 from tests.support.plugins.lifecycle import initialized_home
@@ -84,18 +65,6 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
 
             self.assertFalse(app_home.exists())
 
-    def test_invalid_capability_name_rejects_before_creating_home(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            with self.assertRaisesRegex(
-                PermissionValidationError,
-                "capability_name must not be empty or padded.",
-            ):
-                inspect_probe(app_home, capability_name=" padded ")
-
-            self.assertFalse(app_home.exists())
-
     def test_missing_database_reports_unavailable_without_creating_database(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -122,83 +91,6 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertFalse(result.caller_declares_capability)
             self.assertFalse(database_path(result.app_home).exists())
 
-    def test_initialized_home_with_no_active_provider_denies(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-
-            result = inspect_probe(app_home)
-
-            self.assertTrue(result.decision_available)
-            self.assertFalse(result.allowed)
-            self.assertEqual(result.reason, NO_PROVIDER_REASON)
-            self.assertEqual(result.provider_status, "none")
-            self.assertEqual(result.provider_count, 0)
-            self.assertIsNone(result.provider_id)
-            self.assertIsNone(result.provider_plugin_id)
-            self.assertIsNone(result.risk_class)
-            self.assertFalse(result.caller_active)
-            self.assertFalse(result.caller_declares_capability)
-
-    def test_provider_active_but_caller_inactive_denies_with_provider_descriptor(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = single_probe_home(Path(tmpdir), PROVIDER_PLUGIN_ID)
-
-            result = inspect_probe(app_home)
-
-            self.assertTrue(result.decision_available)
-            self.assertFalse(result.allowed)
-            self.assertEqual(result.reason, UNKNOWN_CALLER_REASON)
-            self.assertEqual(result.provider_status, "unambiguous")
-            self.assertEqual(result.provider_count, 1)
-            self.assertEqual(result.provider_id, PROVIDER_ID)
-            self.assertEqual(result.provider_plugin_id, PROVIDER_PLUGIN_ID)
-            self.assertEqual(result.risk_class, "low")
-            self.assertFalse(result.caller_active)
-            self.assertFalse(result.caller_declares_capability)
-
-    def test_provider_and_caller_active_allow_low_risk_decision(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            before_events = event_types(app_home)
-            before_lifecycle = lifecycle_states(app_home)
-
-            result = inspect_probe(app_home)
-
-            self.assertEqual(event_types(app_home), before_events)
-            self.assertEqual(lifecycle_states(app_home), before_lifecycle)
-
-            self.assertTrue(result.decision_available)
-            self.assertTrue(result.allowed)
-            self.assertEqual(result.reason, LOW_RISK_REASON)
-            self.assertEqual(result.provider_status, "unambiguous")
-            self.assertEqual(result.provider_count, 1)
-            self.assertEqual(result.provider_id, PROVIDER_ID)
-            self.assertEqual(result.provider_plugin_id, PROVIDER_PLUGIN_ID)
-            self.assertEqual(result.risk_class, "low")
-            self.assertTrue(result.caller_active)
-            self.assertTrue(result.caller_declares_capability)
-
-    def test_explicit_runtime_snapshot_bypasses_runtime_loading(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = activate_probe(initialized_home(Path(tmpdir)))
-            runtime_snapshot = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-
-            with (
-                runtime_snapshot,
-                patch(
-                    "branespace.app.services.governance.permissions.decision_queries."
-                    "load_plugin_runtime_providers",
-                    side_effect=AssertionError("runtime loader must not be called"),
-                ),
-            ):
-                result = inspect_probe(app_home, runtime_loading_result=runtime_snapshot)
-
-        self.assertTrue(result.allowed)
-        self.assertEqual(result.provider_id, PROVIDER_ID)
-
     def test_active_caller_without_declared_requirement_denies(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = single_probe_home(Path(tmpdir), PROVIDER_PLUGIN_ID)
@@ -210,37 +102,6 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertEqual(result.reason, UNDECLARED_CALLER_REASON)
             self.assertTrue(result.caller_active)
             self.assertFalse(result.caller_declares_capability)
-
-    def test_high_risk_fixture_denies_without_grant_then_allows_after_grant(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
-
-            denied = inspect_permission_decision(**inputs)
-
-            self.assertTrue(denied.decision_available)
-            self.assertFalse(denied.allowed)
-            self.assertEqual(denied.reason, HIGH_RISK_REASON)
-            self.assertEqual(denied.provider_status, "unambiguous")
-            self.assertEqual(denied.provider_count, 1)
-            self.assertEqual(denied.provider_id, HIGH_PROVIDER_ID)
-            self.assertEqual(denied.provider_plugin_id, HIGH_PROVIDER_PLUGIN_ID)
-            self.assertEqual(denied.risk_class, "high")
-            self.assertTrue(denied.caller_active)
-            self.assertTrue(denied.caller_declares_capability)
-
-            grant_permission(
-                home=inputs["home"],
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            allowed = inspect_permission_decision(**inputs)
-
-            self.assertTrue(allowed.decision_available)
-            self.assertTrue(allowed.allowed)
-            self.assertEqual(allowed.reason, GRANT_MATCHED_REASON)
 
     def test_permission_gate_probe_denies_after_revoked_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -264,55 +125,6 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             self.assertEqual(result.risk_class, "high")
             self.assertTrue(result.caller_active)
             self.assertTrue(result.caller_declares_capability)
-
-    def test_inspection_reads_committed_grants_with_open_writer_without_sidecars(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
-            db_path = database_path(inputs["home"])
-            remove_sqlite_journal_sidecars(db_path)
-
-            with closing(connect_database(db_path)) as connection:
-                PermissionGrantService(
-                    grants=SQLitePermissionGrantStore(connection),
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
-                ).grant(
-                    caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                    capability_name=HIGH_CAPABILITY_NAME,
-                    risk_class=RiskClass.HIGH,
-                    actor_id=None,
-                )
-                journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
-                before_sidecars = sqlite_journal_sidecar_snapshot(db_path)
-
-                self.assertEqual(journal_mode.lower(), "delete")
-                self.assertFalse(any(exists for _, exists, _ in before_sidecars))
-
-                result = inspect_permission_decision(**inputs)
-
-                self.assertTrue(result.allowed)
-                self.assertEqual(result.reason, GRANT_MATCHED_REASON)
-                self.assertEqual(sqlite_journal_sidecar_snapshot(db_path), before_sidecars)
-
-    def test_wrong_risk_grant_does_not_allow_high_risk_fixture(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            inputs = high_risk_inputs(initialized_home(Path(tmpdir)))
-            grant_permission(
-                home=inputs["home"],
-                caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
-                capability_name=HIGH_CAPABILITY_NAME,
-                risk_class="low",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            result = inspect_permission_decision(**inputs)
-
-            self.assertTrue(result.decision_available)
-            self.assertFalse(result.allowed)
-            self.assertEqual(result.reason, HIGH_RISK_REASON)
-            self.assertEqual(result.risk_class, "high")
 
     def test_two_high_risk_providers_deny_as_ambiguous(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

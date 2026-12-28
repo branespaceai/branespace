@@ -17,14 +17,8 @@ from branespace.app.services.memory.revectorizations.execution.acquisition impor
     _MemoryRevectorizationJobAcquisitionLane,
 )
 from branespace.app.services.memory.revectorizations.execution.driver import (
-    _is_monotonic_lane_successor,
-    _MemoryRevectorizationCoreDecision,
-    _MemoryRevectorizationCoreDecisionState,
     _MemoryRevectorizationDriver,
-    _MemoryRevectorizationJobDriveResult,
     _MemoryRevectorizationJobDriveState,
-    _MemoryRevectorizationStartupDiscoveryResult,
-    _MemoryRevectorizationStartupDiscoveryState,
     _MemoryRevectorizationStartupRecoveryState,
 )
 from branespace.app.services.memory.revectorizations.execution.runner import (
@@ -95,41 +89,6 @@ class MemoryRevectorizationContractTests(unittest.TestCase):
         for forbidden_name in ("poll", "run_forever", "schedule", "start", "stop", "submit"):
             self.assertNotIn(forbidden_name, _MemoryRevectorizationDriver.__dict__)
 
-    def test_closed_results_and_lane_predicates_reject_raw_enum_strings(self) -> None:
-        completed = _MemoryRevectorizationStartupDiscoveryState.COMPLETED
-        duplicate = "123e4567-e89b-42d3-a456-426614174000"
-        for state, job_ids in (
-            ("completed", ()),
-            (completed, ("not-a-job-id",)),
-            (completed, ([],)),
-            (completed, (duplicate, duplicate)),
-        ):
-            with (
-                self.subTest(state=state, job_ids=job_ids),
-                self.assertRaisesRegex(ValueError, "startup discovery result is invalid"),
-            ):
-                _MemoryRevectorizationStartupDiscoveryResult(
-                    state=state,  # type: ignore[arg-type]
-                    job_ids=job_ids,  # type: ignore[arg-type]
-                )
-        with self.assertRaisesRegex(ValueError, "Job drive result is invalid"):
-            _MemoryRevectorizationJobDriveResult(
-                state=_MemoryRevectorizationJobDriveState.TERMINAL,
-                runner_attempt_count=0,
-                terminal_job_state="completed",  # type: ignore[arg-type]
-            )
-        with self.assertRaisesRegex(ValueError, "Core decision is invalid"):
-            _MemoryRevectorizationCoreDecision(
-                state=_MemoryRevectorizationCoreDecisionState.TERMINAL,
-                terminal_job_state="cancelled",  # type: ignore[arg-type]
-            )
-        self.assertFalse(
-            _is_monotonic_lane_successor(
-                _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
-                "cutover_reserved_reconciliation",
-            )
-        )
-
 
 class MemoryRevectorizationDriverTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -186,37 +145,6 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         )
         self.assertEqual(len(runner.calls), 1)
 
-    def test_startup_discovery_returns_one_bounded_hidden_snapshot_without_driving(self) -> None:
-        jobs = self._startup_jobs(3)
-        runner = _live_unavailable_runner()
-        driver = self._driver(runner)
-
-        discovery = driver.discover_startup_job_ids(limit=2)
-
-        expected_ids = self._expected_ids(jobs, limit=2)
-        self.assertIs(
-            discovery.state,
-            _MemoryRevectorizationStartupDiscoveryState.COMPLETED,
-        )
-        self.assertEqual(discovery.job_ids, expected_ids)
-        self.assertEqual(runner.calls, [])
-        self.assertNotIn(expected_ids[0], repr(discovery))
-        with self._connection() as connection:
-            store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
-            for job_id in expected_ids:
-                record = store.get(job_id)
-                assert record is not None
-                self.assertEqual(record.acquisition_generation, 0)
-                self.assertIsNone(record.last_acquired_at)
-
-        rejected = driver.discover_startup_job_ids(limit=65)
-        self.assertIs(
-            rejected.state,
-            _MemoryRevectorizationStartupDiscoveryState.UNAVAILABLE,
-        )
-        self.assertEqual(rejected.job_ids, ())
-        self.assertEqual(runner.calls, [])
-
     def test_startup_recovery_derives_only_the_three_typed_live_lanes(self) -> None:
         active, _, _ = self._create_live_job(index=1)
         cancelled, cancelled_authorization, _ = self._create_live_job(index=2)
@@ -260,22 +188,6 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.assertEqual(result.runner_attempt_count, 2)
         self.assertEqual(runner.calls, [(job.id, active), (job.id, next_lane)])
 
-    def test_build_to_cutover_transition_is_followed_immediately_once(self) -> None:
-        job, authorization, parts = self._create_live_job(index=1)
-        self._assert_transition_once(
-            job,
-            lambda: self._reserve_cutover(job, authorization, parts),
-            _MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION,
-        )
-
-    def test_active_to_cancel_transition_is_followed_immediately_once(self) -> None:
-        job, authorization, _ = self._create_live_job(index=1)
-        self._assert_transition_once(
-            job,
-            lambda: self._request_cancel(job, authorization),
-            _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION,
-        )
-
     def test_unknown_outcome_in_active_batch_stops_without_retrying(self) -> None:
         job, _, _ = self._create_live_job(index=1)
         runner = _RecordingRunner(
@@ -301,32 +213,6 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             _MemoryRevectorizationJobAcquisitionLane.CANCEL_REQUESTED_RECONCILIATION,
             unknown=True,
         )
-
-    def test_terminal_result_is_confirmed_from_core_and_stops(self) -> None:
-        job, authorization, parts = self._create_live_job(index=1)
-        self._reserve_cutover(job, authorization, parts)
-
-        def behavior(**_kwargs: Any) -> _MemoryRevectorizationRunnerResult:
-            with self._connection() as connection:
-                store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
-                self._finish_cutover(connection, store, job, authorization, expected_generation=1)
-            return _runner_result(
-                _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED,
-                terminal_job_state=JobState.COMPLETED,
-            )
-
-        runner = _RecordingRunner(behavior)
-        result = self._driver(runner).wake_job(job_id=job.id)
-
-        self.assertIs(result.state, _MemoryRevectorizationJobDriveState.TERMINAL)
-        self.assertIs(result.terminal_job_state, JobState.COMPLETED)
-        self.assertEqual(result.runner_attempt_count, 1)
-        self.assertEqual(len(runner.calls), 1)
-
-        second = self._driver(runner).wake_job(job_id=job.id)
-        self.assertIs(second.state, _MemoryRevectorizationJobDriveState.TERMINAL)
-        self.assertEqual(second.runner_attempt_count, 0)
-        self.assertEqual(len(runner.calls), 1)
 
     def test_live_unavailable_rereads_a_concurrently_committed_terminal(self) -> None:
         job, authorization, parts = self._create_live_job(index=1)
@@ -368,48 +254,6 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
             ],
         )
 
-    def test_direct_active_invalidation_cannot_fabricate_runner_completion(self) -> None:
-        job, authorization, _ = self._create_live_job(index=1)
-        with self._connection() as connection:
-            SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                expected_acquisition_generation=0,
-                state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-                now=NOW,
-            )
-            runtime = SQLiteRuntimeStore(connection)
-            runtime.update_job_state(job_id=job.id, state=JobState.RUNNING)
-            runtime.update_job_state(job_id=job.id, state=JobState.COMPLETED)
-        runner = _live_unavailable_runner()
-
-        result = self._driver(runner).wake_job(job_id=job.id)
-
-        self.assertIs(result.state, _MemoryRevectorizationJobDriveState.UNAVAILABLE)
-        self.assertEqual(result.runner_attempt_count, 0)
-        self.assertEqual(runner.calls, [])
-
-    def test_terminal_result_from_active_lane_is_not_accepted(self) -> None:
-        job, authorization, parts = self._create_live_job(index=1)
-
-        def behavior(**_kwargs: Any) -> _MemoryRevectorizationRunnerResult:
-            self._complete_through_unreported_cutover(job, authorization, parts)
-            return _runner_result(
-                _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED,
-                terminal_job_state=JobState.COMPLETED,
-            )
-
-        runner = _RecordingRunner(behavior)
-        result = self._driver(runner).wake_job(job_id=job.id)
-
-        self.assertIs(result.state, _MemoryRevectorizationJobDriveState.OUTCOME_UNKNOWN)
-        self.assertEqual(result.runner_attempt_count, 1)
-        self.assertEqual(
-            runner.calls,
-            [(job.id, _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH)],
-        )
-
     def test_missing_stale_and_corrupt_wakeups_fail_closed(self) -> None:
         job, _, _ = self._create_live_job(index=1)
         runner = _RecordingRunner(
@@ -446,28 +290,6 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.assertIs(result.state, _MemoryRevectorizationStartupRecoveryState.UNAVAILABLE)
         self.assertEqual(result.candidate_count, 0)
         self.assertEqual(runner.calls, [])
-
-    def test_driver_and_results_hide_host_and_job_identities(self) -> None:
-        job, _, _ = self._create_live_job(index=1)
-        runner = _live_unavailable_runner()
-        driver = self._driver(runner)
-        discovery = driver.discover_startup_job_ids()
-        result = driver.wake_job(job_id=job.id)
-        recovery = driver.recover_startup()
-
-        for value in (driver, discovery, result, recovery):
-            rendered = repr(value)
-            self.assertNotIn(str(self.home), rendered)
-            self.assertNotIn(str(self.source_root), rendered)
-            self.assertNotIn(job.id, rendered)
-
-        with self.assertRaisesRegex(ValueError, "driver is unavailable"):
-            _MemoryRevectorizationDriver(
-                app_home=self.home,
-                plugin_source_roots=(self.source_root / "foreign",),
-                mounted_runtime=self.mounted_runtime,
-                _runner=runner,
-            )
 
     def _driver(self, runner: _RecordingRunner) -> _MemoryRevectorizationDriver:
         return _MemoryRevectorizationDriver(

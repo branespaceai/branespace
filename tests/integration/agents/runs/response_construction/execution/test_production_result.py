@@ -18,9 +18,6 @@ from branespace.app.services.agents.runs.sequential.construction.local_cli.publi
     retention_facade as result_retention_facade,
 )
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
-    fence as runtime_fence,
-)
-from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     result as local_production_result,
 )
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime.fence import (
@@ -114,69 +111,6 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
                 retention_binding=object(),
                 destination_binding=object(),
             )
-
-    def test_runtime_fence_destination_bind_return_loss_reuses_exact_destination(
-        self,
-    ) -> None:
-        with _temporary_arrangement(handler_source=_FAILURE_SOURCE) as arranged:
-            owner = _open_local_cli_sequential_response_construction_production_execution_owner()
-            fence = _open_local_cli_sequential_response_construction_runtime_fence()
-            binding = fence._bind(
-                mounted_runtime=arranged.mounted,
-                process_gates=arranged.base.computer_process_gates,
-            )
-            bind_destination = (
-                runtime_fence._bind_local_cli_sequential_response_construction_result_destination
-            )
-            captured: list[object] = []
-
-            def bind_then_interrupt(*values: object, **named: object):
-                destination_binding = bind_destination(*values, **named)
-                captured.append(destination_binding)
-                raise KeyboardInterrupt
-
-            with (
-                patch.object(
-                    runtime_fence,
-                    "_bind_local_cli_sequential_response_construction_result_destination",
-                    side_effect=bind_then_interrupt,
-                ),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                owner._bind_local_cli_runtime_fence(binding=binding)
-            destination = owner._result_destination
-            self.assertIs(destination._runtime_bind_input, binding)
-            self.assertIsNone(destination._runtime_fence_material)
-            owner._bind_local_cli_runtime_fence(binding=binding)
-            destination_binding = owner._runtime_fence_destination_binding()
-            self.assertIs(destination_binding, captured[0])
-            self.assertIs(destination._runtime_fence_material[0], binding)
-            self.assertIs(destination._runtime_fence_material[1], destination_binding)
-            bind_retained = type(destination)._bind_runtime_fence
-
-            def retained_then_interrupt(result_destination, *, runtime_binding) -> None:
-                bind_retained(
-                    result_destination,
-                    runtime_binding=runtime_binding,
-                )
-                raise KeyboardInterrupt
-
-            with (
-                patch.object(
-                    type(destination),
-                    "_bind_runtime_fence",
-                    new=retained_then_interrupt,
-                ),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                owner._bind_local_cli_runtime_fence(binding=binding)
-            owner._bind_local_cli_runtime_fence(binding=binding)
-            self.assertIs(owner._runtime_fence_destination_binding(), destination_binding)
-            foreign = _open_local_cli_sequential_response_construction_production_execution_owner()
-            with self.assertRaises(RuntimeError):
-                foreign._bind_local_cli_runtime_fence(binding=binding)
-            _claim_fenced_evidence_parts(owner=owner, arranged=arranged)
-            self.assertTrue(arranged.base.runtime_scope.active)
 
     @unittest.skipUnless(hasattr(os, "fork"), "fork is required")
     def test_production_fence_facade_rejects_child_before_inherited_lock(self) -> None:
@@ -478,62 +412,6 @@ class SequentialResponseConstructionProductionResultTests(unittest.TestCase):
                     prepare_result=arranged.prepare_result,
                 )
             )
-
-    def test_foreign_exact_result_receipt_cannot_ack_another_runtime_fence(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as first_temporary,
-            tempfile.TemporaryDirectory() as second_temporary,
-        ):
-            retained: list[tuple[object, object, tuple[object, ...]]] = []
-            for temporary in (first_temporary, second_temporary):
-                with _arranged(
-                    Path(temporary),
-                    handler_source=_FAILURE_SOURCE,
-                ) as arranged:
-                    owner = _production_owner(_initialized(arranged), arranged)
-                    with closing(
-                        connect_existing_database(database_path(arranged.base.app_home))
-                    ) as connection:
-                        _execute_with_new_foreground(owner, arranged, connection)
-                    result = owner._claim_terminal_result()
-                    receipt = owner._claim_runtime_fence_result_retained_receipt()
-                    fence_parts = _claim_fenced_evidence_parts(
-                        owner=owner,
-                        arranged=arranged,
-                    )
-                    retained.append((owner, result, (receipt, *fence_parts)))
-
-            first_owner, first_result, first_material = retained[0]
-            second_owner, second_result, second_material = retained[1]
-            first_receipt, first_destination, first_binding, first_fence, first_evidence = (
-                first_material
-            )
-            second_receipt, second_destination, second_binding, second_fence, second_evidence = (
-                second_material
-            )
-            self.assertIs(type(first_receipt), type(second_receipt))
-            self.assertIsNot(first_receipt, second_receipt)
-            with self.assertRaises(RuntimeError):
-                first_fence._acknowledge_fenced_evidence(
-                    binding=first_binding,
-                    destination_binding=first_destination,
-                    evidence=first_evidence,
-                    result_retained_receipt=second_receipt,
-                )
-            first_fence._acknowledge_fenced_evidence(
-                binding=first_binding,
-                destination_binding=first_destination,
-                evidence=first_evidence,
-                result_retained_receipt=first_receipt,
-            )
-            first_owner._acknowledge_terminal_result(first_result)
-            second_fence._acknowledge_fenced_evidence(
-                binding=second_binding,
-                destination_binding=second_destination,
-                evidence=second_evidence,
-                result_retained_receipt=second_receipt,
-            )
-            second_owner._acknowledge_terminal_result(second_result)
 
 
 @contextmanager

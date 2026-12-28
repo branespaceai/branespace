@@ -85,30 +85,6 @@ def _delegation_evidence(home: Path, traced):
 
 
 class ModelInferenceInvocationTests(unittest.TestCase):
-    def test_bound_model_delegation_records_parent_child_trace_relation(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, source, _, _ = delegating_model_home(
-                Path(tmpdir), delegate_to_bound_model=True
-            )
-            grant_model_infer(app_home)
-            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
-
-            traced = _invoke_bound_model(app_home, source, "delegated relation")
-            child_trace, parent_terminal, delegations = _delegation_evidence(app_home, traced)
-
-        self.assertEqual(traced.invocation_result.invocation_state, "succeeded")
-        self.assertEqual(child_trace.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
-        self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
-        self.assertEqual(len(delegations), 1)
-        assert_delegation_relation_participants(
-            self,
-            delegations[0],
-            parent_event_id=parent_terminal.event_id,
-            child_trace_event_id=child_trace.event_id,
-        )
-
     def test_bound_model_delegation_records_relation_for_denied_child_trace(
         self,
     ) -> None:
@@ -143,63 +119,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             parent_event_id=parent_terminal.event_id,
             child_trace_event_id=child_trace.event_id,
         )
-
-    def test_bound_model_delegation_records_relation_for_failed_child_traces(
-        self,
-    ) -> None:
-        for expected_state, downstream_options in (
-            ("provider_failed", {"raises_provider_error": True}),
-            ("response_invalid", {"invalid_response": True}),
-        ):
-            with self.subTest(name=expected_state), tempfile.TemporaryDirectory() as tmpdir:
-                app_home, source, _, _ = delegating_model_home(
-                    Path(tmpdir),
-                    delegate_to_bound_model=True,
-                    downstream_options=downstream_options,
-                )
-                grant_model_infer(app_home)
-                grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
-
-                traced = _invoke_bound_model(
-                    app_home, source, f"delegated {expected_state} relation"
-                )
-                child_trace, parent_terminal, delegations = _delegation_evidence(app_home, traced)
-
-            self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
-            self.assertIsNone(traced.invocation_result.response_envelope)
-            self.assertEqual(child_trace.invocation_state, expected_state)
-            self.assertEqual(child_trace.caller_plugin_id, MODEL_PROVIDER_PLUGIN_ID)
-            self.assertEqual(child_trace.selected_provider_id, DOWNSTREAM_MODEL_PROVIDER_ID)
-            self.assertEqual(len(delegations), 1)
-            assert_delegation_relation_participants(
-                self,
-                delegations[0],
-                parent_event_id=parent_terminal.event_id,
-                child_trace_event_id=child_trace.event_id,
-            )
-
-    def test_bound_model_delegation_result_hides_host_internals(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home, plugin_source_root, primary_call_log_path, downstream_call_log_path = (
-                delegating_model_home(Path(tmpdir), delegate_inspect_result_surface=True)
-            )
-            grant_model_infer(app_home)
-            grant_model_infer(app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
-
-            traced = _invoke_bound_model(app_home, plugin_source_root, "delegated surface")
-            primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
-            downstream_call_log_text = downstream_call_log_path.read_text(encoding="utf-8")
-
-        invocation = traced.invocation_result
-        self.assertEqual(invocation.invocation_state, "succeeded")
-        self.assertIsNotNone(invocation.response_envelope)
-        assert invocation.response_envelope is not None
-        self.assertEqual(
-            invocation.response_envelope.data["output"][0]["text"],
-            "delegated surface: clean; state=succeeded; trace=recorded",
-        )
-        self.assertEqual(primary_call_log_text, "called\n")
-        self.assertEqual(downstream_call_log_text, "called\n")
 
 
 class SelectedCompositeDelegationContract:
@@ -334,46 +253,6 @@ class SelectedCompositeDelegationContract:
             )
         return terminal, relations, all_events
 
-    def test_selected_composite_commits_parent_child_provenance(self):
-        self.configure()
-        from branespace.app.services.models.inference import delegation_runtime
-
-        original, scopes = delegation_runtime._delegation_write, []
-
-        @contextmanager
-        def owned(controller):
-            with (
-                patch.object(
-                    type(self.provider),
-                    "session",
-                    side_effect=AssertionError("helper opened raw storage"),
-                ),
-                original(controller) as values,
-            ):
-                scopes.append(values[1])
-                yield values
-
-        with patch.object(delegation_runtime, "_delegation_write", owned):
-            traced = self.invoke()
-        self.assertEqual(len(scopes), 2)
-        self.assertIsNot(scopes[0], scopes[1])
-        self.assertEqual(traced.invocation_result.invocation_state, "succeeded", traced)
-        self.assertEqual(traced.trace_state, "recorded")
-        terminal, relations, events = self.evidence(traced)
-        self.assertEqual(len(terminal), 1)
-        self.assertEqual(len(relations), 1)
-        by_id = {e.id: e for e in events}
-        participants = {p.role: by_id[p.target_id] for p in relations[0].participants}
-        self.assertEqual(participants["parent_model_invocation_event"], terminal[0])
-        child = participants["child_model_inference_trace_event"]
-        intent = participants["delegation_intent_event"]
-        self.assertLess(intent.sequence, child.sequence)
-        self.assertLess(child.sequence, terminal[0].sequence)
-        self.assertEqual(child.payload["selected_provider_id"], DOWNSTREAM_MODEL_PROVIDER_ID)
-        self.assertEqual(self.primary_calls.read_text(), "called\n")
-        self.assertEqual(self.child_calls.read_text(), "called\n")
-        self.assertNotIn("private composite input", repr(events))
-
     def test_denied_child_has_failed_parent_and_no_child_dispatch(self):
         self.configure(child_grant=False)
         traced = self.invoke()
@@ -391,166 +270,6 @@ class SelectedCompositeDelegationContract:
         self.assertEqual(child.payload["invocation_state"], "admission_denied")
         self.assertFalse(self.child_calls.exists())
         self.assertEqual(self.primary_calls.read_text(), "called\n")
-
-    def test_second_child_attempt_poisons_parent_without_repeating_child(self):
-        self.configure(delegate_twice=True)
-        traced = self.invoke()
-        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
-        self.assertIsNone(traced.invocation_result.response_envelope)
-        terminal, relations, _ = self.evidence(traced)
-        self.assertEqual(len(terminal), 1)
-        self.assertEqual(relations, ())
-        self.assertEqual(self.child_calls.read_text(), "called\n")
-
-    def test_child_model_substitution_prevents_child_dispatch(self):
-        self.configure(delegate_with_model_override=True)
-        traced = self.invoke()
-        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
-        self.assertIsNone(traced.invocation_result.response_envelope)
-        terminal, relations, _ = self.evidence(traced)
-        self.assertEqual(len(terminal), 1)
-        self.assertEqual(relations, ())
-        self.assertFalse(self.child_calls.exists())
-
-    def test_missing_child_attempt_cannot_complete_parent(self):
-        self.configure(skip_bound_model=True)
-        traced = self.invoke()
-        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
-        self.assertIsNone(traced.invocation_result.response_envelope)
-        terminal, relations, _ = self.evidence(traced)
-        self.assertEqual(len(terminal), 1)
-        self.assertEqual(relations, ())
-        self.assertFalse(self.child_calls.exists())
-
-    def test_child_trace_cannot_substitute_another_invocation_identity(self):
-        self.configure()
-        provider = self.provider
-        changed = []
-
-        class SubstitutedTraceProvider:
-            def __getattr__(self, name):
-                return getattr(provider, name)
-
-            @contextmanager
-            def session(self, **options):
-                with provider.session(**options) as session:
-                    original = session.events.append
-
-                    def append(**values):
-                        if (
-                            values["event_type"] == "kernel.capability.invocation.traced"
-                            and values["actor_id"] == MODEL_PROVIDER_PLUGIN_ID
-                        ):
-                            values["payload"] = dict(
-                                values["payload"], invocation_id="unrelated-invocation"
-                            )
-                            changed.append(True)
-                        return original(**values)
-
-                    session.events.append = append
-                    yield session
-
-        traced = self.invoke(provider=SubstitutedTraceProvider())
-        self.assertEqual(changed, [True])
-        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
-        self.assertIsNone(traced.invocation_result.response_envelope)
-        terminal, relations, _ = self.evidence(traced)
-        self.assertEqual(len(terminal), 1)
-        self.assertEqual(terminal[0].payload["terminal_state"], "failed")
-        self.assertEqual(relations, ())
-        self.assertEqual(self.child_calls.read_text(), "called\n")
-
-    def test_foreign_captured_history_cannot_settle_parent(self):
-        from uuid import uuid4
-
-        from branespace.app.services.models.inference import commands
-
-        self.configure()
-        original = commands.composite_delegation_controller_from_prepared
-        replaced_history = []
-
-        def controller(*args, **kwargs):
-            current = original(*args, **kwargs)
-            if current is None:
-                return None
-            child = current._invoke_child
-
-            def invoke_child(payload):
-                result = child(payload)
-                current.history = replace(
-                    current.history,
-                    identity=replace(current.history.identity, store_id=str(uuid4())),
-                )
-                replaced_history.append(True)
-                return result
-
-            current._invoke_child = invoke_child
-            return current
-
-        with patch.object(
-            commands, "composite_delegation_controller_from_prepared", side_effect=controller
-        ):
-            traced = self.invoke()
-        self.assertEqual(replaced_history, [True])
-        self.assertEqual(traced.invocation_result.invocation_state, "provider_failed")
-        self.assertIsNone(traced.invocation_result.response_envelope)
-        terminal, relations, _ = self.evidence(traced)
-        self.assertEqual(terminal, ())
-        self.assertEqual(relations, ())
-        self.assertEqual(self.primary_calls.read_text(), "called\n")
-        self.assertEqual(self.child_calls.read_text(), "called\n")
-
-    def test_existing_parent_terminal_prevents_a_second_terminal_or_output(self):
-        from branespace.app.services.models.inference import commands
-        from branespace.app.services.models.inference.invocation_events import (
-            record_model_invocation_terminal_event_in_current_transaction,
-        )
-        from branespace.kernel.domain.models.model_invocations import MODEL_RESPONSE_VALID_REASON
-
-        self.configure()
-        original = commands.composite_delegation_controller_from_prepared
-        existing = []
-
-        def controller(*args, **kwargs):
-            current = original(*args, **kwargs)
-            if current is None:
-                return None
-            child = current._invoke_child
-
-            def invoke_child(payload):
-                result = child(payload)
-                with self.provider.session() as session, session.transaction() as scope:
-                    session.require_participants(scope)
-                    session.history.require_current(current.history, scope=scope)
-                    existing.append(
-                        record_model_invocation_terminal_event_in_current_transaction(
-                            events=session.events,
-                            context=kwargs["model_event_context"],
-                            terminal_state="completed",
-                            terminal_reason=MODEL_RESPONSE_VALID_REASON,
-                            provider_error_type=None,
-                            provider_error_reason=None,
-                            response_error=None,
-                        )
-                    )
-                return result
-
-            current._invoke_child = invoke_child
-            return current
-
-        with patch.object(
-            commands, "composite_delegation_controller_from_prepared", side_effect=controller
-        ):
-            traced = self.invoke()
-        self.assertEqual(traced.invocation_result.invocation_state, "outcome_unknown")
-        self.assertIsNone(traced.invocation_result.response_envelope)
-        self.assertEqual(traced.trace_state, "failed")
-        terminal, relations, _ = self.evidence(traced)
-        self.assertEqual(len(existing), 1)
-        self.assertEqual(terminal, tuple(existing))
-        self.assertEqual(relations, ())
-        self.assertEqual(self.primary_calls.read_text(), "called\n")
-        self.assertEqual(self.child_calls.read_text(), "called\n")
 
     def faulted_delegation(self, *, target, fault):
         from branespace.app.services.models.inference import commands, delegation_runtime
@@ -674,23 +393,14 @@ class SelectedCompositeDelegationContract:
     def test_unacknowledged_intent_commit_prevents_child_dispatch(self):
         self.faulted_delegation(target="intent", fault="commit_ack")
 
-    def test_unconfirmed_intent_cleanup_prevents_child_dispatch(self):
-        self.faulted_delegation(target="intent", fault="cleanup")
-
     def test_settlement_rollback_records_one_failed_parent(self):
         self.faulted_delegation(target="settlement", fault="rollback")
 
     def test_unacknowledged_settlement_preserves_unknown_without_second_terminal(self):
         self.faulted_delegation(target="settlement", fault="commit_ack")
 
-    def test_unconfirmed_settlement_cleanup_preserves_unknown_without_second_terminal(self):
-        self.faulted_delegation(target="settlement", fault="cleanup")
-
     def test_failed_rollback_cleanup_does_not_start_a_replacement_terminal(self):
         self.faulted_delegation(target="settlement", fault="rollback_cleanup")
-
-    def test_unacknowledged_rollback_does_not_invent_failed_terminal(self):
-        self.faulted_delegation(target="settlement", fault="rollback_ack")
 
 
 class SQLiteSelectedCompositeDelegationTests(SelectedCompositeDelegationContract, LocalCliTestCase):

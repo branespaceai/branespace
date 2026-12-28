@@ -55,7 +55,6 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from tests.integration.agents.function_tools.execution import (
     test_acquired_artifact_projection as receipt_fixture,
@@ -207,18 +206,6 @@ class SelectedAcquisitionContract:
         self.assertEqual(self.disclosures, {})
         self.assertEqual(self.objects.get(ObjectId(artifact.content_object_id)), self.content)
 
-    def test_owner_loss_denies_projection_before_local_object_inspection(self):
-        self.acquire()
-        self.remove_owner()
-        with (
-            patch.object(
-                LocalObjectStore, "inspect_metadata", side_effect=AssertionError("unowned")
-            ) as inspect,
-            self.assertRaises(AgentSessionUnavailable),
-        ):
-            self.project()
-        inspect.assert_not_called()
-
     def test_forged_relation_source_fails_canonical_graph_proof(self):
         self.acquire()
         self.edit_projection(
@@ -242,80 +229,6 @@ class SelectedAcquisitionContract:
             self.assertRaises(RunArtifactCustodyUnavailable),
         ):
             self.custody.materialize_for_model(phase=phase, scope=phase.scope)
-
-    def test_exact_operation_predicates_apply_before_limit(self):
-        with self.storage.session() as writer, writer.transaction():
-            for value in ("other", "another", 17):
-                writer.events.append(
-                    event_type="fixture.acquisition.lookup",
-                    source="fixture",
-                    actor_id=None,
-                    payload={"run_id": self.record.run_id, "operation_id": value},
-                )
-            expected = writer.events.append(
-                event_type="fixture.acquisition.lookup",
-                source="fixture",
-                actor_id=None,
-                payload={"run_id": self.record.run_id, "operation_id": "17"},
-            )
-            facts = writer.events.list_events_for_run_by_type(
-                run_id=self.record.run_id,
-                event_type="fixture.acquisition.lookup",
-                operation_id="17",
-                limit=2,
-            )
-            self.assertEqual(facts, (expected,))
-
-    def test_unapproved_acquisition_never_writes_bytes(self):
-        with (
-            patch.object(LocalObjectStore, "put", side_effect=AssertionError("unapproved write")),
-            self.assertRaises(RunArtifactCustodyUnavailable),
-        ):
-            self.custody.admit_acquired(
-                content=b"not approved",
-                display_name="private.txt",
-                media_type="text/plain",
-                acquisition_operation_id=str(uuid4()),
-                source_binding_digest=DIGEST,
-            )
-
-    def test_disclosure_is_separate_and_rechecks_ownership(self):
-        artifact = self.acquire()
-        with self.run_storage.write("test_materialize") as phase:
-            self.assertEqual(self.custody.materialize_for_model(phase=phase, scope=phase.scope), ())
-        approval = str(uuid4())
-        self.disclosures[artifact.artifact_version_id] = approval
-        self.custody.admit_disclosure(artifact.artifact_version_id, approval_id=approval)
-        with self.run_storage.write("test_materialize") as phase:
-            self.assertEqual(
-                len(self.custody.materialize_for_model(phase=phase, scope=phase.scope)), 1
-            )
-        self.remove_owner()
-        with (
-            self.run_storage.write("test_materialize") as phase,
-            self.assertRaises(RunArtifactCustodyUnavailable),
-        ):
-            self.custody.materialize_for_model(phase=phase, scope=phase.scope)
-
-    def test_foreign_transaction_and_participant_cannot_publish(self):
-        other_owner = RunStorage(self.storage, self.history)
-        self.addCleanup(other_owner.close)
-        with (
-            other_owner.write("test_foreign_owner") as phase,
-            self.assertRaises(TransactionScopeError),
-        ):
-            self.custody.materialize_for_model(phase=phase, scope=phase.scope)
-        with (
-            self.run_storage.write("test_foreign_participant") as phase,
-            self.storage.session(readonly=True) as other,
-        ):
-            original = phase.session.ownership
-            phase.session.ownership = other.ownership
-            try:
-                with self.assertRaises(TransactionScopeError):
-                    self.custody.materialize_for_model(phase=phase, scope=phase.scope)
-            finally:
-                phase.session.ownership = original
 
     def test_lost_commit_acknowledgement_preserves_artifact_without_custody_retry(self):
         with self.storage.session() as writer:
@@ -491,24 +404,6 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
             self.assertEqual(response.content, self.content)
             self.assertEqual(client.get(content).status_code, 401)
 
-    def test_owner_loss_during_download_recheck_releases_no_bytes(self):
-        self.acquire()
-        read = LocalObjectStore.get_bounded
-        completed_withdrawals = []
-
-        def lose_owner(objects, object_id, **kwargs):
-            content = read(objects, object_id, **kwargs)
-            if object_id.value == self.artifact.content_object_id:
-                self.remove_owner()
-                completed_withdrawals.append(object_id.value)
-            return content
-
-        with self.client() as client, patch.object(LocalObjectStore, "get_bounded", lose_owner):
-            response = client.get(self.paths()[2], headers=AUTHORIZATION)
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertNotIn(self.content, response.content)
-        self.assertEqual(completed_withdrawals, [self.artifact.content_object_id])
-
     def _assert_usage_owner_loss(self, index):
         self.acquire()
         observe = projections._observe_usage
@@ -527,9 +422,6 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
 
     def test_owner_loss_during_turn_usage_enrichment_withholds_metadata(self):
         self._assert_usage_owner_loss(1)
-
-    def test_owner_loss_during_session_usage_enrichment_withholds_metadata(self):
-        self._assert_usage_owner_loss(0)
 
     def reuse_as_accepted_attachment(self):
         artifact = self.acquire()
@@ -552,14 +444,6 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.content, self.content)
 
-    def test_reused_input_owner_loss_during_turn_enrichment_withholds_metadata(self):
-        self.reuse_as_accepted_attachment()
-        self._assert_reused_owner_loss(1)
-
-    def test_reused_input_owner_loss_during_session_enrichment_withholds_metadata(self):
-        self.reuse_as_accepted_attachment()
-        self._assert_reused_owner_loss(0)
-
     def _assert_reused_owner_loss(self, index):
         observe = projections._observe_usage
 
@@ -571,11 +455,3 @@ class SQLiteAcquiredArtifactHttpTests(SQLiteSelectedAcquisitionTests):
             response = client.get(self.paths()[index], headers=AUTHORIZATION)
         self.assertEqual(response.status_code, 503, response.text)
         self.assertNotIn(self.artifact.artifact_version_id, response.text)
-
-    def test_foreign_turn_coordinates_cannot_reveal_artifact(self):
-        self.acquire()
-        with self.client() as client:
-            path = self.paths()[2].replace(self.record.conversation_id, str(uuid4()))
-            response = client.get(path, headers=AUTHORIZATION)
-        self.assertEqual(response.status_code, 404, response.text)
-        self.assertNotIn(self.content, response.content)

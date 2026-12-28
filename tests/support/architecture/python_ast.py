@@ -304,15 +304,6 @@ def called_function_name(node: ast.Call) -> str | None:
     return None
 
 
-def call_names(node: ast.AST) -> frozenset[str]:
-    return frozenset(
-        function_name
-        for child in ast.walk(node)
-        if isinstance(child, ast.Call)
-        if (function_name := called_function_name(child)) is not None
-    )
-
-
 def response_class_blocks(source: str) -> tuple[tuple[str, str], ...]:
     blocks = []
     for node in cached_ast_walk(source):

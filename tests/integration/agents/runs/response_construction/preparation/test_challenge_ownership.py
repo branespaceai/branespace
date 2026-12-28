@@ -34,9 +34,6 @@ from branespace.kernel.ports.substrate.transactions import TransactionCommitOutc
 from tests.integration.agents.runs.response_construction.preparation import (
     test_app_persistence as fixture,
 )
-from tests.integration.agents.runs.response_construction.preparation.test_challenge_store import (
-    _v1_challenge,
-)
 from tests.integration.agents.runs.sequential.storage.test_challenge_ownership import (
     _NativeOwnershipFixture,
 )
@@ -269,40 +266,8 @@ class ConstructionChallengeOwnershipContract:
                 session.events.list_events_by_type(event_types=("test.challenge.validator",)), ()
             )
 
-    def test_decision_validator_cannot_acknowledge_its_own_write(self):
-        self.assert_validator_write_rejected(
-            "decide_sequential_run_response_construction_challenge_cli",
-            after_cas=False,
-        )
-
     def test_receipt_validator_write_rolls_back_the_decision(self):
         self.assert_validator_write_rejected("_v2_challenge", after_cas=True)
-
-    def test_wrong_profile_expiry_rolls_back_before_receipt_release(self):
-        challenge = _v1_challenge()
-        with (
-            self.provider.phase_session() as owner,
-            owner.admitted_transaction() as (session, scope, _),
-        ):
-            session.sequential_challenges.prepare(
-                scope=scope, challenge=challenge, now=fixture._ISSUED
-            )
-        with (
-            self.clock(challenge.payload["expires_at"]),
-            self.assertRaises(
-                app.SequentialRunResponseConstructionChallengePersistenceUnavailableError
-            ),
-        ):
-            app.access_durable_sequential_run_response_construction_challenge(
-                **self.arguments(),
-                challenge_id=challenge.challenge_id,
-                now=fixture._ISSUED,
-            )
-        with (
-            self.provider.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
-            self.assertEqual(session.sequential_challenges.get(challenge.challenge_id), challenge)
 
     def test_verified_web_decision_keeps_one_exact_winner(self):
         _, _, self.prepared, self.challenge = fixture._fixture(

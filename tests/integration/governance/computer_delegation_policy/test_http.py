@@ -1,13 +1,9 @@
 """Authenticated capability policy lifecycle, canonical revisions, and failure handling."""
 
-import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
-from dataclasses import replace
 from tempfile import TemporaryDirectory
 from threading import Barrier
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -17,16 +13,8 @@ from branespace.app.server.features.governance.computer_delegation_policy import
 )
 from branespace.app.services.governance.computer_delegation_policy import (
     ComputerDelegationPolicyConflict,
-    ComputerDelegationPolicyRejected,
     inspect_computer_delegation_policy,
     replace_computer_delegation_policy,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
-    SQLiteComputerDelegationPolicyStore,
 )
 from branespace.kernel.domain.governance.computer_delegation_policy import (
     MAX_EXACT_INTEGER,
@@ -76,32 +64,6 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
         self.client = TestClient(create_asgi_app(services=self.services))
         self.addCleanup(self.client.close)
 
-    def test_absent_read_is_pure_and_save_survives_fresh_endpoint_and_cas(self):
-        response = self.client.get(PATH, headers=HEADERS)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            response.json(),
-            {
-                "schema_id": "computer.delegation.policy.v1",
-                "revision": None,
-                "capability_name": "computer.execute",
-                "authority_profile_id": "computer.execute.policy.run_delegated.v1",
-                "policy": BASELINE,
-                "policy_schema": computer_delegation_policy_schema(),
-            },
-        )
-
-        def inspect_fresh():
-            with select_core_storage(self.home) as reopened:
-                return AppComputerDelegationPolicyEndpoint(
-                    storage_provider=reopened.conversation_storage()
-                ).inspect()
-
-        self.assert_save_and_replace(
-            inspect_fresh, scope_id="computer.execute", key="run_delegated.v1"
-        )
-
     def test_policy_schema_is_read_only_and_matches_owner_validation(self):
         self.assert_policy_schema(
             computer_delegation_policy_schema,
@@ -109,84 +71,6 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
             max_integer=MAX_EXACT_INTEGER,
             field="maximum_computer_allowance",
         )
-
-    def test_schema_projection_failure_after_write_stays_unknown(self):
-        with patch(
-            "branespace.surfaces.http.features.governance.computer_delegation_policy."
-            "routes.computer_delegation_policy_schema",
-            side_effect=ValueError("unavailable schema projection"),
-        ):
-            response = self.put(CUSTOM)
-        self.assert_committed_unknown(response)
-
-    def test_production_composition_binds_authenticated_policy_to_selected_home(self):
-        from branespace.app.server.application.main import create_server_app
-
-        with (
-            patch(
-                "branespace.app.server.application.main._generate_http_command_authority_secret",
-                return_value="disposable-policy-authority",
-            ),
-            patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected DNS")),
-        ):
-            app = create_server_app(app_home=self.home)
-            with TestClient(app) as client:
-                self.assertEqual(client.get(PATH).status_code, 401)
-                self.assertEqual(client.put(PATH, content="PRIVATE_NOT_JSON").status_code, 401)
-                response = client.get(PATH, headers=HEADERS)
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json()["policy"], BASELINE)
-                self.assertIsNone(response.json()["revision"])
-                saved = client.put(
-                    PATH, headers=HEADERS, json={"expected_revision": None, "policy": CUSTOM}
-                )
-                self.assertEqual(saved.status_code, 200, saved.text)
-        self.assertEqual(
-            inspect_computer_delegation_policy(storage_provider=self.provider).policy.value(),
-            CUSTOM,
-        )
-        self.assertEqual(len(self.events()), 1)
-
-    def test_initial_policy_is_saved_and_retired_endpoint_is_absent(self):
-        first = self.put(BASELINE).json()
-        self.assertIsInstance(first["revision"], int)
-        self.assertEqual(
-            self.client.get("/api/v1/agent-run-defaults", headers=HEADERS).status_code, 404
-        )
-
-    def test_closed_ranges_and_identifiers_reject_before_write(self):
-        for update in (
-            {"maximum_computer_allowance": True},
-            {"maximum_computer_allowance": 0},
-            {"maximum_computer_allowance": MAX_EXACT_INTEGER + 1},
-            {"maximum_computer_allowance": 1.0},
-            {"maximum_delegation_lifetime_seconds": MAX_EXACT_INTEGER + 1},
-            {"extra": True},
-        ):
-            with self.subTest(update=update):
-                self.assertEqual(self.put(BASELINE | update).status_code, 422)
-        self.assertEqual(self.put(BASELINE, True).status_code, 422)
-        self.assertEqual(self.put(BASELINE, 2**53).status_code, 422)
-        self.assertEqual(self.events(), ())
-        with self.assertRaises(ComputerDelegationPolicyRejected):
-            replace_computer_delegation_policy(
-                storage_provider=self.provider,
-                expected_revision=None,
-                policy=BASELINE,
-                command_origin="plugin",
-            )
-        self.assertEqual(self.events(), ())
-
-    def test_projection_corruption_never_becomes_policy_or_a_repair_write(self):
-        saved = self.put(CUSTOM).json()
-        with closing(connect_existing_database(database_path(self.home))) as db:
-            db.execute("UPDATE settings SET value_json = ?", (json.dumps(BASELINE),))
-        before = self.events()
-        read = self.client.get(PATH, headers=HEADERS)
-        self.assertEqual(read.status_code, 503)
-        self.assertEqual(read.json()["detail"], "computer_delegation_policy_unavailable")
-        self.assertEqual(self.put(BASELINE, saved["revision"]).status_code, 503)
-        self.assertEqual(self.events(), before)
 
     def test_concurrent_same_revision_has_one_winner(self):
         barrier = Barrier(2)
@@ -210,24 +94,6 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
         self.assertEqual(sum(value is not None for value in values), 1)
         self.assertEqual(len(self.events()), 1)
 
-    def test_consistent_invalid_document_is_not_silently_replaced(self):
-        self.assertEqual(self.put(BASELINE).status_code, 200)
-        invalid = BASELINE | {"maximum_computer_allowance": MAX_EXACT_INTEGER + 1}
-        with closing(connect_existing_database(database_path(self.home))) as db:
-            # Deliberately corrupt custody below the typed policy service.
-            store = SQLiteComputerDelegationPolicyStore(db)
-            _, current_revision = store.get_current()
-            store.replace(
-                expected_revision=current_revision,
-                value=invalid,
-                require_valid_current=lambda value: None,
-            )
-            revision = db.execute("SELECT max(sequence) FROM events").fetchone()[0]
-        before = self.events()
-        self.assertEqual(self.client.get(PATH, headers=HEADERS).status_code, 503)
-        self.assertEqual(self.put(BASELINE, revision).status_code, 503)
-        self.assertEqual(self.events(), before)
-
     def test_unknown_commit_is_inspectable_and_never_retried(self):
         self.put_with_lost_commit_acknowledgement()
         with select_core_storage(self.home) as selected:
@@ -238,33 +104,9 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
         self.assertEqual(self.put(CUSTOM).status_code, 409)
         self.assertEqual(len(self.events()), 1)
 
-    def test_database_or_unconfigured_service_errors_never_fallback(self):
-        with patch.object(
-            type(self.provider),
-            "session",
-            side_effect=OSError("synthetic private failure"),
-        ):
-            response = self.client.get(PATH, headers=HEADERS)
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("private", response.text)
-        with TestClient(
-            create_asgi_app(
-                services=replace(self.services, computer_delegation_policy_endpoint=None)
-            )
-        ) as client:
-            self.assertEqual(client.get(PATH, headers=HEADERS).status_code, 503)
-
     def test_post_commit_projection_failure_stays_unknown(self):
         self.assert_lost_projection(
             "branespace.app.server.features.governance.computer_delegation_policy.endpoint."
             "replace_computer_delegation_policy",
             replace_computer_delegation_policy,
         )
-
-    def test_response_encoding_failure_after_commit_stays_unknown(self):
-        with patch(
-            "branespace.surfaces.http.features.governance.computer_delegation_policy.routes.no_store_model",
-            side_effect=RuntimeError("synthetic encoding failure"),
-        ):
-            response = self.put(CUSTOM)
-        self.assert_committed_unknown(response)

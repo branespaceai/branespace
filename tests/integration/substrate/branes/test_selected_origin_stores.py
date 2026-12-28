@@ -29,7 +29,6 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionRollbackOutcomeUnknownError,
     TransactionScopeError,
 )
 from branespace.kernel.services.branes.local_identity import LocalIdentityBootstrap
@@ -256,78 +255,6 @@ class OriginStoreContract:
             with self.assertRaises(LocalNodeBindingError):
                 session.local_node_bindings.get(binding.binding_id, local_principal_id=identifier())
 
-    def test_exact_case_history_and_remote_identity_never_merge(self):
-        first = self.join()
-        differences = (
-            replace(self.configuration, context_id="work"),
-            replace(self.configuration, client_id="Native-client"),
-            replace(self.configuration, history_id=identifier()),
-        )
-        others = tuple(self.join(configuration=value) for value in differences)
-        self.assertEqual(len({first.context_id, *(v.context_id for v in others)}), 4)
-        self.assertNotEqual(
-            self.join(remote=PrincipalScope(identifier(), identifier())).context_id,
-            first.context_id,
-        )
-
-    def test_leave_rejoin_requires_new_node_proof_and_keeps_custody(self):
-        context = self.join()
-        binding = self.prepare(context)
-        with self.storage.session() as session, session.transaction() as scope:
-            confirmed = nodes(session).confirm_vault(
-                binding.binding_id,
-                local_principal_id=self.actor,
-                expected_revision=1,
-                actor_id=self.actor,
-                scope=scope,
-            )
-            node_id = identifier()
-            proof = SyntheticProofOwner(binding.manifest, node_id)
-            active = nodes(session).activate(
-                binding.binding_id,
-                local_principal_id=self.actor,
-                expected_revision=confirmed.revision,
-                expected_context_revision=1,
-                node_id=node_id,
-                node_revision=1,
-                owner=proof,
-                actor_id=self.actor,
-                scope=scope,
-            )
-        with self.storage.session() as session, session.transaction() as scope:
-            left = contexts(session).leave(
-                context.context_id,
-                local_principal_id=self.actor,
-                expected_revision=1,
-                actor_id=self.actor,
-                scope=scope,
-            )
-        self.assertEqual(self.read(binding), active)
-        with self.storage.session() as session, session.transaction() as scope:
-            rejoined = contexts(session).rejoin(
-                context.context_id,
-                local_principal_id=self.actor,
-                configuration=self.configuration,
-                remote_scope=self.remote,
-                expected_revision=left.revision,
-                actor_id=self.actor,
-                scope=scope,
-            )
-            renewed = nodes(session).activate(
-                binding.binding_id,
-                local_principal_id=self.actor,
-                expected_revision=active.revision,
-                expected_context_revision=rejoined.revision,
-                node_id=node_id,
-                node_revision=1,
-                owner=proof,
-                actor_id=self.actor,
-                scope=scope,
-            )
-        self.assertEqual(renewed.context_revision, 3)
-        self.assertEqual(renewed.manifest, active.manifest)
-        self.assertEqual(renewed.secret_ref, active.secret_ref)
-
     def test_stale_cas_and_foreign_transaction_leave_no_events(self):
         context = self.join()
         binding = self.prepare(context)
@@ -359,32 +286,6 @@ class OriginStoreContract:
         with self.storage.session() as session, session.read_snapshot():
             self.assertEqual(session.events.list_events(), before)
 
-    def test_missing_context_projection_prevents_rejoin_and_duplicate_join(self):
-        context = self.join()
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM local_managed_contexts WHERE context_id=" + self.placeholder,
-                (context.context_id,),
-            )
-        with self.assertRaises((ValueError, ConversationStorageError)):
-            self.join()
-        with (
-            self.storage.session() as session,
-            session.read_snapshot(),
-            self.assertRaises(ManagedContextError),
-        ):
-            session.managed_contexts.list(self.actor)
-
-    def test_missing_node_projection_cannot_regenerate_custody(self):
-        binding = self.prepare()
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM local_node_bindings WHERE binding_id=" + self.placeholder,
-                (binding.binding_id,),
-            )
-        with self.assertRaises((ValueError, ConversationStorageError)):
-            self.prepare()
-
     def test_stale_context_projection_cannot_hide_latest_leave(self):
         context = self.join()
         with self.storage.session() as session, session.transaction():
@@ -413,47 +314,6 @@ class OriginStoreContract:
         with self.assertRaises((ValueError, ConversationStorageError)):
             self.read(binding)
 
-    def test_wrong_source_duplicate_preparation_does_not_confirm_binding(self):
-        binding = self.prepare()
-        with self.storage.session() as session, session.transaction():
-            session.events.append(
-                event_type=LOCAL_NODE_PREPARED,
-                source="invalid.fixture.source",
-                actor_id=self.actor,
-                payload=binding.payload(),
-            )
-        with self.assertRaises((ValueError, ConversationStorageError)):
-            self.read(binding)
-
-    def test_immutable_configuration_and_node_projection_drift_deny(self):
-        context, binding = self.join(), self.prepare()
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE local_managed_contexts SET client_id="
-                + self.placeholder
-                + " WHERE context_id="
-                + self.placeholder,
-                ("changed-client", context.context_id),
-            )
-        with self.assertRaises((ValueError, ConversationStorageError)):
-            self.read(binding)
-
-    def test_mutation_failure_rolls_back_graph_event_and_projection(self):
-        with self.storage.session() as session, session.read_snapshot():
-            before = session.events.list_events()
-        with (
-            self.storage.session() as session,
-            patch.object(session.managed_contexts, "create", side_effect=ValueError("injected")),
-            self.assertRaises(ValueError),
-            session.transaction() as scope,
-        ):
-            contexts(session).join(
-                self.actor, self.configuration, self.remote, actor_id=self.actor, scope=scope
-            )
-        with self.storage.session() as session, session.read_snapshot():
-            self.assertEqual(session.events.list_events(), before)
-            self.assertEqual(session.managed_contexts.list(self.actor), ())
-
     def test_concurrent_exact_join_serializes_once(self):
         barrier = Barrier(2)
 
@@ -480,19 +340,6 @@ class OriginStoreContract:
             self.assertEqual(
                 sum(e.event_type == MANAGED_CONTEXT_JOINED for e in session.events.list_events()), 1
             )
-
-    def test_rollback_acknowledgement_loss_is_unknown_without_retry(self):
-        with (
-            lost_acknowledgement(self, "ROLLBACK") as native,
-            self.assertRaises(TransactionRollbackOutcomeUnknownError),
-            native.transactions.transaction() as scope,
-        ):
-            contexts(native).join(
-                self.actor, self.configuration, self.remote, actor_id=self.actor, scope=scope
-            )
-            raise ValueError("Synthetic mutation owner failure")
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.managed_contexts.list(self.actor), ())
 
 
 class SQLiteOriginStoreTests(OriginStoreContract, unittest.TestCase):

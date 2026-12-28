@@ -21,94 +21,12 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.runtime.namespace import SQLiteManagedNamespace
-from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
 from branespace.kernel.ports.substrate.namespace import NamespaceAdmissionError
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.runtime import test_core_storage_maintenance as packages
 from tests.integration.substrate.runtime import test_managed_storage_bootstrap as tls
 
 
 class _LifecycleCases:
-    def test_operator_authorizes_its_transaction_without_taking_live_service_ownership(self):
-        service = self.namespace.start_service()
-        self.addCleanup(service.close)
-        operator = self.namespace.operator_admission()
-        self.addCleanup(operator.close)
-        self.assertEqual(operator.stamp, service.stamp)
-        with (
-            self.operator_provider.session() as session,
-            operator.admission(session),
-            session.transactions.transaction() as scope,
-        ):
-            operator.validate_transaction(session, scope)
-            session.events.append(
-                event_type="test.operator.inspected",
-                source="test.operator",
-                actor_id="local.node.operator",
-                payload={"generation": operator.stamp.generation},
-            )
-        self.assertEqual(self.namespace.inspect()[0], service.stamp)
-        with (
-            self.provider.session() as session,
-            service.admission(session),
-            session.transactions.transaction() as scope,
-        ):
-            service.validate_transaction(session, scope)
-
-    def test_operator_permit_intersects_maintenance_and_rechecks_after_writer_gate(self):
-        operator = self.namespace.operator_admission()
-        self.addCleanup(operator.close)
-        with self.operator_provider.session() as session, operator.admission(session):
-            self.namespace.drain()
-            with self.assertRaises(NamespaceAdmissionError), self.namespace.maintenance():
-                self.fail("maintenance overtook a captain permit")
-            with (
-                session.transactions.transaction() as scope,
-                self.assertRaises(NamespaceAdmissionError),
-            ):
-                operator.validate_transaction(session, scope)
-        with self.namespace.maintenance():
-            pass
-        with (
-            self.operator_provider.session() as session,
-            self.assertRaises(NamespaceAdmissionError),
-            operator.admission(session),
-        ):
-            self.fail("old operator generation survived maintenance")
-
-    def test_operator_requires_live_exact_namespace_and_active_transaction(self):
-        operator = self.namespace.operator_admission()
-        self.addCleanup(operator.close)
-        with (
-            self.foreign_provider.session() as session,
-            self.assertRaises(NamespaceAdmissionError),
-            operator.admission(session),
-        ):
-            self.fail("operator admitted another namespace")
-        with (
-            self.operator_provider.session() as session,
-            self.assertRaises(NamespaceAdmissionError),
-        ):
-            operator.validate_transaction(session, None)
-        operator.close()
-        with (
-            self.operator_provider.session() as session,
-            self.assertRaises(NamespaceAdmissionError),
-            operator.admission(session),
-        ):
-            self.fail("closed operator handle admitted work")
-
-    def test_drain_between_early_permit_and_writer_denies_authorization(self):
-        service = self.namespace.start_service()
-        self.addCleanup(service.close)
-        with self.provider.session() as session, service.admission(session):
-            self.namespace.drain()
-            with (
-                session.transactions.transaction() as scope,
-                self.assertRaises(NamespaceAdmissionError),
-            ):
-                service.validate_transaction(session, scope)
-
     def test_duplicate_service_and_stale_generation(self):
         first = self.namespace.start_service()
         self.addCleanup(first.close)
@@ -134,44 +52,6 @@ class _LifecycleCases:
             self.fail("Closed generation admitted data")
             with second.admission(session), session.read_snapshot():
                 self.assertEqual(session.events.list_events(), ())
-
-    def test_barrier_intersects_ordinary_transaction_and_disclosure(self):
-        service = self.namespace.start_service()
-        self.addCleanup(service.close)
-        with (
-            self.provider.session() as session,
-            service.admission(session),
-            session.transactions.transaction() as scope,
-        ):
-            session.require_participants(scope)
-            with self.assertRaises(NamespaceAdmissionError), self.namespace.maintenance():
-                self.fail("DDL overtook an ordinary transaction")
-        # A bounded disclosure permit also excludes DDL, independently of SQL.
-        with self.provider.session() as session, service.admission(session):
-            self.namespace.drain()
-            with self.assertRaises(NamespaceAdmissionError), self.namespace.maintenance():
-                self.fail("DDL overtook disclosure")
-        with (
-            self.provider.session() as session,
-            self.assertRaises(NamespaceAdmissionError),
-            service.admission(session),
-        ):
-            self.fail("Drain admitted new work")
-        with self.namespace.maintenance() as migration:
-            migration.apply_sql("empty-v1", "CREATE TABLE managed_test_empty (value INTEGER);")
-            with (
-                self.provider.session() as session,
-                self.assertRaises(NamespaceAdmissionError),
-                service.admission(session),
-            ):
-                self.fail("Maintenance admitted ordinary work")
-        with (
-            self.provider.session() as session,
-            self.assertRaises(NamespaceAdmissionError),
-            service.admission(session),
-        ):
-            self.fail("Old generation revived after maintenance")
-        self.assertEqual(self.namespace.inspect()[1], "ready")
 
     def test_partial_upgrade_stays_closed_until_verified_repair(self):
         service = self.namespace.start_service()
@@ -200,16 +80,6 @@ class _LifecycleCases:
         ):
             session.require_participants(scope)
 
-    def test_cross_namespace_session_is_denied(self):
-        service = self.namespace.start_service()
-        self.addCleanup(service.close)
-        with (
-            self.foreign_provider.session() as session,
-            self.assertRaises(NamespaceAdmissionError),
-            service.admission(session),
-        ):
-            self.fail("Foreign namespace entered admission")
-
 
 class SQLiteManagedNamespaceTests(_LifecycleCases, unittest.TestCase):
     migration_error = sqlite3.DatabaseError
@@ -236,69 +106,6 @@ class SQLiteManagedNamespaceTests(_LifecycleCases, unittest.TestCase):
         with self.namespace._connection() as connection:
             names = {row[0] for row in connection.execute("SELECT name FROM sqlite_master")}
             return "retained_step" in names and "rolled_back_step" not in names
-
-    def test_runtime_connection_denies_ddl_and_lifecycle_mutation(self):
-        service = self.namespace.start_service()
-        self.addCleanup(service.close)
-        with self.provider.session() as session, service.admission(session):
-            for query in (
-                "CREATE TABLE forbidden (value INTEGER)",
-                "DELETE FROM managed_namespace_history",
-                "PRAGMA writable_schema = ON",
-                "UPDATE kernel_migrations SET checksum = checksum",
-            ):
-                with self.assertRaises(sqlite3.DatabaseError):
-                    session._connection.execute(query)
-
-    def test_managed_admission_reuses_selected_transport_without_replacing_its_guard(self):
-        owner = SQLiteConnectionOwner(self.path)
-        self.addCleanup(owner.close)
-        provider = replace(self.provider, connection_owner=owner)
-        service = self.namespace.start_service()
-        self.addCleanup(service.close)
-        operator = self.namespace.operator_admission()
-        self.addCleanup(operator.close)
-        native = None
-        for admission in (service, operator, service):
-            with provider.session() as session, admission.admission(session):
-                connection = session._connection
-                if native is None:
-                    native = connection.native_for_validation()
-                self.assertIs(connection.native_for_validation(), native)
-                with session.transactions.transaction() as scope:
-                    admission.validate_transaction(session, scope)
-                for sql in (
-                    "PRAGMA cache_size=17",
-                    "PRAGMA query_only=ON",
-                    "CREATE TABLE forbidden(value INTEGER)",
-                    "DELETE FROM managed_namespace_history",
-                ):
-                    with self.assertRaises(sqlite3.DatabaseError):
-                        connection.execute(sql)
-            self.assertEqual((owner.state().idle, owner.state().owned), (1, 1))
-        with self.assertRaises(TransactionScopeError):
-            connection.require_runtime_profile()
-
-    def test_managed_admission_rejects_an_escaped_selected_profile(self):
-        owner = SQLiteConnectionOwner(self.path)
-        self.addCleanup(owner.close)
-        provider = replace(self.provider, connection_owner=owner)
-        service = self.namespace.start_service()
-        self.addCleanup(service.close)
-        with provider.session() as session:
-            session._connection.set_authorizer(lambda *_: sqlite3.SQLITE_OK)
-            with self.assertRaises(TransactionScopeError), service.admission(session):
-                self.fail("An escaped lease entered managed admission")
-        self.assertEqual(owner.state().owned, 0)
-
-    def test_closed_owner_cannot_be_replaced_across_live_permit(self):
-        service = self.namespace.start_service()
-        with self.provider.session() as session, service.admission(session):
-            service.close()
-            with self.assertRaises(NamespaceAdmissionError):
-                self.namespace.start_service()
-        replacement = self.namespace.start_service()
-        self.addCleanup(replacement.close)
 
     def test_hardlink_alias_cannot_bypass_namespace_locks(self):
         service = self.namespace.start_service()

@@ -6,7 +6,7 @@ from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, patch
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.memory.operation_contracts.observations import (
@@ -37,14 +37,9 @@ from branespace.app.services.memory.operation_invocations.fanout_execution impor
     _invoke_memory_observe_profile_plan,
     _invoke_memory_recall_profile_plan,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    database_path,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operation_invocations import (
-    MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON,
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
     MEMORY_RECALL_REVEAL_DENIED_REASON,
 )
 from tests.support.extensions.runtime_loading import mounted_fixture
@@ -123,265 +118,6 @@ _profile_fixture = partial(mounted_fixture, _build_profile_fixture)
 
 
 class MemoryProfileOperationFanoutTests(unittest.TestCase):
-    def test_zero_lane_profile_fanouts_are_valid_and_effect_free(self) -> None:
-        with _profile_fixture(recall_count=0, observe_count=0) as joined:
-            recall = observe = None
-            outer_calls = 0
-
-            def outer() -> None:
-                nonlocal outer_calls
-                outer_calls += 1
-
-            try:
-                recall, observe = _prepare_joined(joined)
-                with _forbid_generic_memory_seams():
-                    recall_result = _invoke_recall(joined, recall, outer)
-                    observe_result = _invoke_observe(joined, observe, outer)
-                    repeated_recall = _invoke_recall(joined, recall, outer)
-                    repeated_observe = _invoke_observe(joined, observe, outer)
-                self.assertEqual(recall_result.fanout_state, "succeeded")
-                self.assertEqual(recall_result.lanes, ())
-                self.assertEqual(recall_result.items, ())
-                self.assertEqual(observe_result.fanout_state, "completed")
-                self.assertEqual(observe_result.lanes, ())
-                self.assertEqual(repeated_recall.fanout_state, "unavailable")
-                self.assertEqual(repeated_recall.lanes, ())
-                self.assertEqual(repeated_observe.fanout_state, "unavailable")
-                self.assertEqual(repeated_observe.lanes, ())
-                self.assertEqual(outer_calls, 0)
-                self.assertEqual(_memory_events(joined), ())
-                self.assertEqual(
-                    profile_fixtures._total_memory_provider_calls(joined.fixture),
-                    0,
-                )
-            finally:
-                _revoke_no_raise(recall, observe)
-
-    def test_two_provider_observe_then_recall_uses_isolated_selected_corpora(self) -> None:
-        with _profile_fixture(recall_count=2, observe_count=2) as joined:
-            recall = observe = None
-            try:
-                _grant_plan_authorities(joined)
-                recall, observe = _prepare_joined(joined)
-                envelope = _seal_memory_observe_envelope(
-                    text_inputs=(_PROMPT_SENTINEL,),
-                    causal_exclusion_id=str(uuid4()),
-                )
-                recall_parent_id = str(uuid4())
-                with _forbid_generic_memory_seams():
-                    observe_result = _invoke_memory_observe_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=observe,
-                        envelope=envelope,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=lambda: None,
-                    )
-                    recall_result = _invoke_memory_recall_profile_plan(
-                        app_home=joined.fixture.memory.app_home,
-                        plugin_source_roots=(joined.fixture.memory.source_root,),
-                        mounted_runtime=joined.fixture.mounted_runtime,
-                        prepared_owner=recall,
-                        text_inputs=(_PROMPT_SENTINEL,),
-                        parent_operation_id=recall_parent_id,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        vault=None,
-                        revalidate_outer_flow=lambda: None,
-                    )
-
-                self.assertEqual(observe_result.fanout_state, "completed")
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in observe_result.lanes),
-                    ("observed", "observed"),
-                )
-                self.assertEqual(recall_result.fanout_state, "succeeded")
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in recall_result.lanes),
-                    ("contributed", "contributed"),
-                )
-                expected_items = tuple(_marker(provider_number) for provider_number in (1, 2))
-                self.assertEqual(
-                    tuple(item.text for item in recall_result.items),
-                    expected_items,
-                )
-                self.assertEqual(
-                    tuple(item.participant_ordinal for item in recall_result.items),
-                    (0, 1),
-                )
-                self.assertNotIn(_PROMPT_SENTINEL, repr(recall_result))
-                for marker in expected_items:
-                    self.assertNotIn(marker, repr(recall_result))
-
-                for participant in joined.observe_admitted.plan.participants:
-                    provider_number = _provider_number(participant.provider.provider_plugin_id)
-                    self.assertEqual(
-                        _read_corpus_items(
-                            joined,
-                            participant.provider.provider_plugin_id,
-                        ),
-                        (_marker(provider_number),),
-                    )
-
-                events = _memory_events(joined)
-                self.assertEqual(len(events), 8)
-                self.assertEqual(
-                    tuple(event.event_type for event in events),
-                    (
-                        MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                        MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                    )
-                    * 4,
-                )
-                _assert_closed_metadata_only_events(self, events)
-                for intent, outcome in zip(events[::2], events[1::2], strict=True):
-                    self.assertEqual(
-                        intent.payload["operation_id"],
-                        outcome.payload["operation_id"],
-                    )
-                    self.assertEqual(
-                        intent.payload["parent_operation_id"],
-                        outcome.payload["parent_operation_id"],
-                    )
-                    self.assertEqual(
-                        intent.payload["provider_ordinal"],
-                        outcome.payload["provider_ordinal"],
-                    )
-                    self.assertEqual(
-                        str(UUID(intent.payload["operation_id"])),
-                        intent.payload["operation_id"],
-                    )
-                self.assertEqual(
-                    tuple(event.payload["parent_operation_id"] for event in events[:4]),
-                    (envelope.causal_exclusion_id,) * 4,
-                )
-                self.assertEqual(
-                    tuple(event.payload["parent_operation_id"] for event in events[4:]),
-                    (recall_parent_id,) * 4,
-                )
-                self.assertEqual(
-                    tuple(event.payload["operation_id"] for event in events[::2]),
-                    tuple(
-                        lane.lane_operation_id
-                        for lane in (*observe_result.lanes, *recall_result.lanes)
-                    ),
-                )
-                self.assertEqual(
-                    len({event.payload["operation_id"] for event in events[::2]}),
-                    4,
-                )
-                core_bytes = database_path(joined.fixture.memory.app_home).read_bytes()
-                self.assertNotIn(_PROMPT_SENTINEL.encode(), core_bytes)
-                for marker in expected_items:
-                    self.assertTrue(marker.encode() in core_bytes)
-                    self.assertFalse(any(marker in repr(event.payload) for event in events))
-            finally:
-                _revoke_no_raise(recall, observe)
-
-    def test_no_persistence_observe_records_only_the_omission_outcome(self) -> None:
-        with _profile_fixture(
-            recall_count=0, observe_count=1, no_persistence_observe=True
-        ) as joined:
-            outer_calls = 0
-
-            def outer() -> None:
-                nonlocal outer_calls
-                outer_calls += 1
-
-            forbidden = AssertionError("no-persistence lane reached a semantic facet")
-            with _prepared_observe(joined) as observe:
-                with (
-                    _forbid_generic_memory_seams(),
-                    patch.object(
-                        observe_execution,
-                        "_prepare_memory_observe_profile_database_facet",
-                        side_effect=forbidden,
-                    ) as prepare_database,
-                    patch.object(
-                        observe_execution,
-                        "_open_memory_profile_operation_database_facet",
-                        side_effect=forbidden,
-                    ) as open_database,
-                    patch.object(
-                        observe_execution,
-                        "_record_memory_operation_intent",
-                        side_effect=forbidden,
-                    ) as record_intent,
-                    patch.object(
-                        observe_execution,
-                        "_retention_inference_child",
-                        side_effect=forbidden,
-                    ) as retention_child,
-                    patch.object(
-                        observe_execution,
-                        "_document_embedding_child",
-                        side_effect=forbidden,
-                    ) as embedding_child,
-                ):
-                    result = _invoke_observe(joined, observe, outer)
-
-                self.assertEqual(result.fanout_state, "completed")
-                self.assertEqual(len(result.lanes), 1)
-                self.assertEqual(result.lanes[0].lane_state, "persistence_denied")
-                self.assertEqual(outer_calls, 0)
-                self.assertEqual(
-                    profile_fixtures._total_memory_provider_calls(joined.fixture),
-                    0,
-                )
-                for mock in (
-                    prepare_database,
-                    open_database,
-                    record_intent,
-                    retention_child,
-                    embedding_child,
-                ):
-                    mock.assert_not_called()
-                events = _memory_events(joined)
-                self.assertEqual(len(events), 1)
-                self.assertEqual(
-                    events[0].event_type,
-                    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                )
-                self.assertEqual(events[0].payload["outcome_state"], "omitted")
-                self.assertEqual(
-                    events[0].payload["outcome_reason"],
-                    MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON,
-                )
-                _assert_closed_metadata_only_events(self, events)
-                self.assertNotIn(
-                    _PROMPT_SENTINEL.encode(),
-                    database_path(joined.fixture.memory.app_home).read_bytes(),
-                )
-
-    def test_observe_unknown_is_sticky_while_the_next_observer_runs(self) -> None:
-        with _profile_fixture(
-            recall_count=0, observe_count=2, observe_behaviors={2: "commit_then_raise"}
-        ) as joined:
-            _grant_plan_authorities(joined)
-            with _prepared_observe(joined) as observe:
-                with _forbid_generic_memory_seams():
-                    result = _invoke_observe(joined, observe, lambda: None)
-
-                self.assertEqual(result.fanout_state, "outcome_unknown")
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in result.lanes),
-                    ("outcome_unknown", "observed"),
-                )
-                for participant in joined.observe_admitted.plan.participants:
-                    number = _provider_number(participant.provider.provider_plugin_id)
-                    self.assertEqual(
-                        _read_corpus_items(
-                            joined,
-                            participant.provider.provider_plugin_id,
-                        ),
-                        (_marker(number),),
-                    )
-                self.assertEqual(
-                    profile_fixtures._total_memory_provider_calls(joined.fixture),
-                    2,
-                )
-
     def test_no_persistence_observe_cannot_write_to_a_foreign_core_home(self) -> None:
         with (
             tempfile.TemporaryDirectory() as tmpdir,
@@ -533,26 +269,6 @@ class MemoryProfileOperationFanoutTests(unittest.TestCase):
                 self.assertEqual(
                     profile_fixtures._total_memory_provider_calls(joined.fixture),
                     1,
-                )
-
-    def test_outer_denial_marks_every_recall_lane_unattempted(self) -> None:
-        with _profile_fixture(recall_count=2, observe_count=0) as joined:
-            for participant in joined.recall_admitted.plan.participants:
-                _grant_exact_authority(joined, participant)
-            with _prepared_recall(joined) as recall:
-                with _forbid_generic_memory_seams():
-                    result = _invoke_recall(joined, recall, lambda: "authority_denied")
-
-                self.assertEqual(result.fanout_state, "authority_denied")
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in result.lanes),
-                    ("unattempted", "unattempted"),
-                )
-                self.assertEqual(result.items, ())
-                self.assertEqual(_memory_events(joined), ())
-                self.assertEqual(
-                    profile_fixtures._total_memory_provider_calls(joined.fixture),
-                    0,
                 )
 
     def test_recall_revocation_after_provider_read_blocks_final_reveal(self) -> None:

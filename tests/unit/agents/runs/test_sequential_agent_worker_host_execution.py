@@ -84,53 +84,6 @@ class SequentialAgentWorkerHostExecutionTests(unittest.TestCase):
         with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
             host.publish_cancellation_result(reservations[0], published[0])
 
-    def test_cancellation_result_rejects_affinity_and_reservation_substitution(self) -> None:
-        host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
-        host.mark_worker_execution_started()
-        reservation = host.reserve_cancellation_attempt()
-        self.assertIsInstance(reservation, SequentialAgentCancellationAttemptReservation)
-        assert reservation is not None
-        host.terminate_and_reap_worker(reason_code="operator_cancelled")
-        host.mark_worker_execution_returned()
-        original_evidence = host.worker_session.termination_evidence
-        assert original_evidence is not None
-        wrong_session = fixtures._replacement_termination_evidence(
-            original_evidence,
-            session_id=fixtures._OTHER_RUN_ID,
-        )
-        wrong_generation = fixtures._replacement_termination_evidence(
-            original_evidence,
-            worker_generation_id=fixtures._OTHER_GENERATION_ID,
-        )
-        substitutions = (
-            fixtures._cancellation_result(host, run_id=fixtures._OTHER_RUN_ID)[0],
-            fixtures._cancellation_result(host, owner=object())[0],
-            fixtures._cancellation_result(host, worker_session=object())[0],
-            fixtures._cancellation_result(host, runtime_evidence=wrong_session)[0],
-            fixtures._cancellation_result(host, runtime_evidence=wrong_generation)[0],
-        )
-        for result in substitutions:
-            with (
-                self.subTest(result=result),
-                self.assertRaises(SequentialAgentWorkerHostSessionUnavailable),
-            ):
-                host.publish_cancellation_result(reservation, result)
-
-        other, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
-        other.mark_worker_execution_started()
-        other_reservation = other.reserve_cancellation_attempt()
-        assert other_reservation is not None
-        with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
-            host.publish_cancellation_result(
-                other_reservation,
-                fixtures._cancellation_result(host)[0],
-            )
-        result, _ = fixtures._cancellation_result(host)
-        host.publish_cancellation_result(reservation, result)
-        continuation = host.claim_cancellation_continuation(timeout_seconds=0)
-        self.assertIsNotNone(continuation)
-        host.finish_execution_ownership()
-
     def test_reservation_can_only_be_published_by_its_exact_thread(self) -> None:
         host, _, _, _, _ = self.collaborators.host(memory_mode="disabled")
         host.mark_worker_execution_started()

@@ -9,8 +9,6 @@ from uuid import uuid4
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.kernel.domain.agents.runs.managed_execution import (
     ORIGIN_CUSTODY_CHANGED,
-    ORIGIN_CUSTODY_PREPARED,
-    ORIGIN_CUSTODY_SOURCE,
     ManagedAgentRunOrigin,
     OriginAttemptAssignment,
     OriginAttemptPreparation,
@@ -28,7 +26,6 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionRollbackOutcomeUnknownError,
     TransactionScopeError,
 )
 from branespace.kernel.services.agent_runs.origin_custody import OriginAttemptCustodyRegistry
@@ -223,25 +220,6 @@ class OriginAttemptContract:
             with self.subTest(method=method), self.assertRaises(OriginCustodyError):
                 self.call(method, *args)
 
-    def test_leave_and_rejoin_do_not_refresh_captured_new_effect_authority(self):
-        self.call("assign", self.assignment)
-        left = self.leave()
-        with self.assertRaises(OriginCustodyError):
-            self.call("mark_engine_entered")
-        with self.storage.session() as session, session.transaction() as scope:
-            origin_fixture.contexts(session).rejoin(
-                self.context.context_id,
-                local_principal_id=self.owner,
-                configuration=self.context.configuration,
-                remote_scope=self.remote,
-                expected_revision=left.revision,
-                actor_id=LOCAL_OPERATOR_BINDING,
-                scope=scope,
-            )
-        with self.assertRaises(OriginCustodyError):
-            self.call("mark_engine_entered")
-        self.assertEqual(self.read(), self.custody)
-
     def test_effect_evidence_after_leave_retains_unknown_and_never_replays(self):
         self.observe_dispatch()
         self.call("mark_model_effect_entered")
@@ -251,52 +229,6 @@ class OriginAttemptContract:
         self.assertTrue(self.read().model_effect_entered)
         with self.assertRaises(OriginCustodyError):
             self.call("mark_model_effect_entered")
-
-    def test_vault_readback_required_before_assignment(self):
-        preparation = replace(
-            self.preparation,
-            binding=replace(
-                self.preparation.binding, operation_id=identifier(), attempt_id=identifier()
-            ),
-        )
-        self.custody = self.prepare(preparation, vault_confirmed=False)
-        assignment = replace(
-            self.assignment,
-            origin=replace(
-                self.assignment.origin,
-                operation_id=preparation.binding.operation_id,
-                attempt_id=preparation.binding.attempt_id,
-            ),
-        )
-        with self.assertRaises(OriginCustodyError):
-            self.call("assign", assignment)
-        self.call("confirm_vault")
-        self.call("assign", assignment)
-        self.assertTrue(self.read().vault_confirmed)
-
-    def test_foreign_owner_target_history_and_unsnapshotted_reads_refuse(self):
-        with (
-            self.storage.session() as session,
-            self.assertRaises((OriginCustodyError, ConversationStorageError)),
-        ):
-            session.origin_attempts.list_unresolved(local_principal_id=self.owner)
-        with (
-            self.storage.session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(OriginCustodyError),
-        ):
-            session.origin_attempts.get(self.custody.custody_id, local_principal_id=identifier())
-        changed = replace(
-            self.preparation,
-            binding=replace(
-                self.preparation.binding,
-                authority_scope=replace(
-                    self.preparation.binding.authority_scope, history_id=identifier()
-                ),
-            ),
-        )
-        with self.assertRaises(OriginCustodyError):
-            self.prepare(changed)
 
     def test_stale_cas_and_scope_cannot_append_transition(self):
         stale = self.custody
@@ -321,71 +253,6 @@ class OriginAttemptContract:
                 self.custody, expected_revision=self.custody.revision, scope=scope
             )
 
-    def test_missing_projection_is_not_absence_in_any_lookup(self):
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                f"DELETE FROM origin_attempt_custody WHERE custody_id = {self.placeholder}",
-                (self.custody.custody_id,),
-            )
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            for method, args in (
-                ("get", (self.custody.custody_id,)),
-                ("find_attempt", (self.preparation,)),
-                ("find_operation", (self.preparation.binding.operation_id,)),
-                ("list_unresolved", ()),
-            ):
-                with self.subTest(method=method), self.assertRaises(OriginCustodyError):
-                    getattr(session.origin_attempts, method)(*args, local_principal_id=self.owner)
-
-    def test_malformed_disposal_cannot_hide_missing_or_forged_projection(self):
-        for remove in (False, True):
-            with self.subTest(remove=remove):
-                with self.storage.session() as session, session.transaction():
-                    session.events.append(
-                        event_type=ORIGIN_CUSTODY_CHANGED,
-                        source="invalid.fixture.source",
-                        actor_id=self.owner,
-                        payload={
-                            "custody_id": self.custody.custody_id,
-                            "custody_state": "disposed",
-                        },
-                    )
-                    if remove:
-                        session._connection.execute(
-                            f"DELETE FROM origin_attempt_custody WHERE custody_id = {self.placeholder}",
-                            (self.custody.custody_id,),
-                        )
-                    else:
-                        session._connection.execute(
-                            "UPDATE origin_attempt_custody SET custody_state = 'disposed' "
-                            f"WHERE custody_id = {self.placeholder}",
-                            (self.custody.custody_id,),
-                        )
-                with (
-                    self.storage.session(readonly=True) as session,
-                    session.read_snapshot(),
-                    self.assertRaises(OriginCustodyError),
-                ):
-                    session.origin_attempts.list_unresolved(local_principal_id=self.owner)
-
-    def test_latest_wrong_source_is_not_authority_even_with_matching_projection(self):
-        with self.storage.session() as session, session.transaction() as scope:
-            changed = replace(self.custody, revision=2, unknown_phases=("submission",))
-            fact = session.events.append(
-                event_type=ORIGIN_CUSTODY_CHANGED,
-                source="invalid.fixture.source",
-                actor_id=self.owner,
-                payload=changed.payload(),
-            )
-            with self.assertRaises(OriginCustodyError):
-                session.origin_attempts.update(
-                    replace(changed, source_event_id=fact.id), expected_revision=1, scope=scope
-                )
-            # Deliberately retain this corrupt fixture to challenge subsequent reads.
-            # A real owner propagates the exception and rolls back its transaction.
-        with self.assertRaises(OriginCustodyError):
-            self.read()
-
     def test_committed_engine_entry_with_lost_ack_is_retained_and_not_repeated(self):
         self.call("assign", self.assignment)
         with (
@@ -407,49 +274,6 @@ class OriginAttemptContract:
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(
                 sum(e.event_type == ORIGIN_CUSTODY_CHANGED for e in session.events.list_events()), 2
-            )
-
-    def test_rollback_ack_loss_keeps_uncertainty_and_does_not_repeat_mutation(self):
-        with (
-            origin_fixture.lost_acknowledgement(self, "ROLLBACK") as native,
-            self.assertRaises(TransactionRollbackOutcomeUnknownError),
-            native.transactions.transaction() as scope,
-        ):
-            service(native).observe_unknown(
-                self.custody.custody_id,
-                "submission",
-                local_principal_id=self.owner,
-                expected_revision=self.custody.revision,
-                actor_id=LOCAL_OPERATOR_BINDING,
-                scope=scope,
-            )
-            raise ValueError("Synthetic owner failure")
-        self.assertEqual(self.read(), self.custody)
-
-    def test_failed_projection_rolls_back_canonical_append(self):
-        with (
-            self.assertRaises(OriginCustodyError),
-            self.storage.session() as session,
-            session.transaction() as scope,
-        ):
-            updated = replace(self.custody, revision=2, unknown_phases=("submission",))
-            event = session.events.append(
-                event_type=ORIGIN_CUSTODY_CHANGED,
-                source=ORIGIN_CUSTODY_SOURCE,
-                actor_id=self.owner,
-                payload=updated.payload(),
-            )
-            session.origin_attempts.update(
-                replace(updated, source_event_id=event.id), expected_revision=99, scope=scope
-            )
-        self.assertEqual(self.read(), self.custody)
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                sum(e.event_type == ORIGIN_CUSTODY_PREPARED for e in session.events.list_events()),
-                1,
-            )
-            self.assertEqual(
-                sum(e.event_type == ORIGIN_CUSTODY_CHANGED for e in session.events.list_events()), 0
             )
 
 

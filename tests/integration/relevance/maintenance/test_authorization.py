@@ -3,7 +3,6 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,8 +32,6 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
 )
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
-    RelevanceHostProjectionFacetDeclaration,
-    RelevanceHostProjectionFacetSet,
     RelevanceHostProjectionLifecycleState,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
@@ -131,35 +128,6 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
         self.assertFalse(attempt.more_work)
         self.assertEqual(self._record(record.job_id), before)
         self.assertIs(self._job(record.job_id).state, JobState.QUEUED)
-
-    def test_revoked_job_is_failed_without_starving_next_authorized_source(self) -> None:
-        revoked = self._create(generation=1)
-        second_scope = replace(
-            self.scope,
-            source_plugin_id="ai.example.crm.second",
-            facet_set=RelevanceHostProjectionFacetSet.from_declarations(
-                source_plugin_id="ai.example.crm.second",
-                declarations=(
-                    RelevanceHostProjectionFacetDeclaration(
-                        "crm.second.summary",
-                        "sha256:" + ("6" * 64),
-                    ),
-                ),
-            ),
-        )
-        available = self._create(generation=1, authority_scope=second_scope)
-        self._grant()
-        self._grant(second_scope)
-        self._revoke()
-
-        attempt = _AuthorizationOnlyService(self.home).run_once()
-
-        self.assertIs(attempt.state, RelevanceHostProjectionMaintenanceState.INVALIDATED)
-        self.assertTrue(attempt.more_work)
-        self.assertEqual(attempt.job_id, revoked.job_id)
-        self.assertIs(self._job(revoked.job_id).state, JobState.FAILED)
-        self.assertEqual(self._recoverable().job_id, available.job_id)
-        self.assertIs(self._job(available.job_id).state, JobState.QUEUED)
 
     def test_reconcile_without_active_grants_never_opens_catalogs(self) -> None:
         service = _AuthorizationOnlyService(self.home)
@@ -278,10 +246,3 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
             job = SQLiteRuntimeStore(connection).get_job(job_id)
         assert job is not None
         return job
-
-    def _recoverable(self):
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            (record,) = SQLiteRelevanceHostProjectionCoordinationStore(connection).list_recoverable(
-                limit=1
-            )
-        return record

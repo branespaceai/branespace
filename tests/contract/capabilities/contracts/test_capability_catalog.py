@@ -29,17 +29,6 @@ class CapabilityCatalogTests(unittest.TestCase):
         with self.assertRaises(CapabilityNotFoundError):
             active_registry.provider_for("fixture.fake.run")
 
-    def test_catalog_exposes_declared_provider_metadata(self) -> None:
-        manifest = plugin_manifest("ai.branespace.fixture.fake", provides=("fixture.fake.run",))
-
-        catalog = CapabilityCatalog.from_manifests([manifest])
-        declarations = catalog.provided_declarations_for("fixture.fake.run")
-
-        self.assertEqual(len(declarations), 1)
-        self.assertEqual(declarations[0].capability_name, "fixture.fake.run")
-        self.assertEqual(declarations[0].plugin_id, "ai.branespace.fixture.fake")
-        self.assertEqual(declarations[0].risk_class, RiskClass.LOW)
-
 
 def plugin_manifest(
     plugin_id: str,

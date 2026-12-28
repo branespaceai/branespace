@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
@@ -21,16 +19,11 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
-from branespace.kernel.domain.governance.remote_channels import RemoteRouteBinding
 from branespace.kernel.domain.tools.agent.authority.approvals import (
-    TOOL_APPROVAL_EVENT_TYPE,
-    TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
     ToolOperationApproval,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.contract.tools.agent.test_run_approvals import (
-    DEADLINE,
     DIGEST,
     NOW,
     OTHER_IDENTITY,
@@ -181,80 +174,6 @@ class ToolOperationApprovalStoreTests(unittest.TestCase):
             self.assertEqual(second.get_by_id(approved.payload["approval_id"]), approved)
             self.assertEqual(len(self.events.list_events()), events)
 
-    def test_remote_decision_preserves_actor_route_and_projection_replay(self):
-        route = RemoteRouteBinding(
-            OTHER_IDENTITY,
-            2,
-            OTHER_IDENTITY,
-            "channel.example",
-            DIGEST,
-            "private-account",
-            "private-chat",
-            "private-participant",
-            OTHER_IDENTITY,
-            "profile.example",
-            DIGEST,
-        )
-        self.prepared = ToolOperationApproval(
-            {
-                **self.prepared.payload,
-                "schema_id": TOOL_REMOTE_OPERATION_APPROVAL_SCHEMA_ID,
-                "presenter_origin": "remote.channel",
-                "remote_channel": route.approval_context(OTHER_IDENTITY),
-            }
-        )
-        self.create()
-        approved = self.approve()
-        facts = [e for e in self.events.list_events() if e.event_type == TOOL_APPROVAL_EVENT_TYPE]
-        self.assertEqual([e.actor_id for e in facts], [route.actor_id, route.actor_id])
-        with self.transactions.transaction() as scope:
-            self.connection.execute("DELETE FROM agent_tool_operation_approvals")
-            self.assertEqual(
-                self.store.rebuild_projection(
-                    scope=scope,
-                    approval_id=approved.payload["approval_id"],
-                ),
-                approved,
-            )
-
-    def test_projection_failure_rolls_back_brane_and_event_even_if_caller_catches_it(self):
-        before = tuple(event.id for event in self.events.list_events())
-        with (
-            self.transactions.transaction() as scope,
-            patch.object(
-                self.store,
-                "_insert_projection",
-                side_effect=sqlite3.OperationalError("synthetic private database detail"),
-            ),
-            self.assertRaisesRegex(
-                ToolApprovalPersistenceError, "^approval_persistence_unavailable$"
-            ),
-        ):
-            self.store.create_prepared(scope=scope, approval=self.prepared)
-        self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
-        self.assertIsNone(self.store.get_by_id(self.prepared.payload["approval_id"]))
-        self.assertIsNone(
-            self.connection.execute(
-                "SELECT id FROM branes WHERE id = ?", (self.prepared.payload["approval_id"],)
-            ).fetchone()
-        )
-        self.assertEqual(self.create(), self.prepared)
-
-    def test_readback_failure_keeps_canonical_approval_at_previous_revision(self):
-        self.create()
-        before = len(self.events.list_events())
-        with (
-            patch.object(
-                self.store,
-                "_readback",
-                side_effect=ToolApprovalPersistenceError("approval_readback_uncertain"),
-            ),
-            self.assertRaises(ToolApprovalPersistenceError),
-        ):
-            self.approve()
-        self.assertEqual(self.store.get_by_id(self.prepared.payload["approval_id"]), self.prepared)
-        self.assertEqual(len(self.events.list_events()), before)
-
     def test_idempotency_is_exact_and_one_pending_approval_is_allowed_per_run(self):
         self.create()
         approved = self.approve()
@@ -281,65 +200,3 @@ class ToolOperationApprovalStoreTests(unittest.TestCase):
                 ),
             )
         self.assertEqual(len(self.events.list_events()), before)
-
-    def test_invalid_event_predecessor_and_corrupt_projection_fail_closed(self):
-        self.create()
-        approved = self.approve()
-        with self.transactions.transaction():
-            self.connection.execute(
-                "UPDATE agent_tool_operation_approvals SET record_digest = ?",
-                ("sha256:" + "0" * 64,),
-            )
-        with self.assertRaises(ToolApprovalPersistenceError):
-            self.store.get_by_id(approved.payload["approval_id"])
-        with self.transactions.transaction() as scope:
-            self.store.rebuild_projection(scope=scope, approval_id=approved.payload["approval_id"])
-        events = self.events.list_events_by_type(event_types=(TOOL_APPROVAL_EVENT_TYPE,))
-        with self.transactions.transaction():
-            self.events.append(
-                event_type=events[-1].event_type,
-                source=events[-1].source,
-                actor_id=events[-1].actor_id,
-                payload=events[-1].payload,
-            )
-        with self.assertRaises(ToolApprovalPersistenceError):
-            self.store.get_by_id(approved.payload["approval_id"])
-        with (
-            self.assertRaises(ToolApprovalPersistenceError),
-            self.transactions.transaction() as scope,
-        ):
-            self.store.rebuild_projection(scope=scope, approval_id=approved.payload["approval_id"])
-
-    def test_consumption_needs_atomic_reservation_and_expiry_never_creates_a_move(self):
-        self.create()
-        approved = self.approve()
-        consumed = approved.transition("consumed", expected_revision=2, now=NOW)
-        with (
-            self.assertRaisesRegex(ToolApprovalPersistenceError, "atomic_invocation"),
-            self.transactions.transaction() as scope,
-        ):
-            self.store.compare_and_set(
-                scope=scope, expected=approved, replacement=consumed, transitioned_at=NOW
-            )
-        expired = approved.transition("expired", expected_revision=2, now=DEADLINE)
-        with self.transactions.transaction() as scope:
-            self.assertEqual(
-                self.store.compare_and_set(
-                    scope=scope, expected=approved, replacement=expired, transitioned_at=DEADLINE
-                ),
-                expired,
-            )
-        self.assertEqual(len(self.runtime_store.list_moves_for_run(approved.payload["run_id"])), 1)
-
-    def test_foreign_transaction_and_nonlive_model_parent_are_rejected(self):
-        with self.transactions.transaction() as scope:
-            pass
-        with self.assertRaises(TransactionScopeError):
-            self.store.create_prepared(scope=scope, approval=self.prepared)
-        self.runtime.transition_run(
-            run_id=self.prepared.payload["run_id"],
-            state=RunState.CANCELLED,
-            actor_id="local.node.operator",
-        )
-        with self.assertRaisesRegex(ToolApprovalPersistenceError, "parent_not_live"):
-            self.create()

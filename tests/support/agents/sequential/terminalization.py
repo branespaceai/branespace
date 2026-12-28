@@ -11,18 +11,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 )
 
 
-class _ApprovalLookup:
-    def __init__(self, value: object = None, *, error: Exception | None = None) -> None:
-        self._value = value
-        self._error = error
-
-    def get_nonterminal_for_run(self, run_id: str) -> object:
-        del run_id
-        if self._error is not None:
-            raise self._error
-        return self._value
-
-
 class _NoopTerminalFence:
     def require_terminalizable_in_current_transaction(self, **kwargs: Any) -> None:
         self.last_reason_code = kwargs["reason_code"]

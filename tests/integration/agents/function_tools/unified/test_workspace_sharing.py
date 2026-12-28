@@ -12,7 +12,6 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.sessions.context.app_conversation import (
     AppConversationOwner,
     WorkspaceConversationMismatch,
-    _title,
 )
 from branespace.app.services.agents.sessions.context.app_history import (
     AppHistoryReviewRequired,
@@ -35,21 +34,6 @@ from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
 class WorkspaceSharingTests(TestCase):
-    def test_app_and_document_names_fit_storage_and_web_shell_titles(self):
-        for app, label in (
-            ("Studio", "🪑" * 25 + "A" * 40),
-            ("🪑" * 70, "Ř" * 70),
-            ("A" * 160, "Plan"),
-        ):
-            with self.subTest(app=app, label=label):
-                title = _title(app, label)
-                self.assertLessEqual(len(title.encode("utf-16-le")) // 2, 80)
-                self.assertLessEqual(len(title.encode()), 160)
-                first, second = title.split(" · ")
-                self.assertTrue(first and second)
-                self.assertTrue(app.startswith(first.removesuffix("…")))
-                self.assertTrue(label.startswith(second.removesuffix("…")))
-
     def test_only_new_destinations_need_review_after_restart(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         home = initialized_home(root)

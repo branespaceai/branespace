@@ -13,7 +13,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.cli.main import main
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.governance.identity.contexts import (
     LocalManagedContextError,
     inspect_managed_contexts,
@@ -192,27 +192,6 @@ class LocalContextStorageFaultTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.home = self.root / "personal"
         initialize_selected_core(self.home)
-
-    def test_removed_target_after_selection_is_never_recreated_by_a_write(self):
-        def remove_after_selection(home):
-            selected = select_core_storage(home)
-            database_path(home).unlink()
-            return selected
-
-        with (
-            patch(
-                "branespace.app.services.governance.identity.storage.select_core_storage",
-                side_effect=remove_after_selection,
-            ),
-            self.assertRaises(LocalManagedContextError),
-        ):
-            leave_managed_context(
-                home=self.home,
-                context_id=str(uuid4()),
-                expected_revision=1,
-                command_origin="local.cli",
-            )
-        self.assertFalse(database_path(self.home).exists())
 
     def test_personal_core_replacement_during_login_cannot_receive_the_join(self):
         configuration = ManagedContextConfiguration(

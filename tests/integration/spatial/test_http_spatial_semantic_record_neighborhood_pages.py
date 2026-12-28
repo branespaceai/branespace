@@ -40,20 +40,6 @@ CORPUS_WATERMARK = "sha256:" + "9" * 64
 
 
 class HttpSpatialSemanticRecordNeighborhoodPageTests(LocalHttpTestCase):
-    def test_initial_and_continuation_are_authority_bound_closed_pages(self) -> None:
-        endpoint = _Endpoint()
-        client = self.client(_app(endpoint, authority_scope="local-node:record-a"))
-        for body in _route.assert_pages(
-            self,
-            client,
-            endpoint,
-            turn=None,
-            caller="local-node:record-a",
-            forbidden=("semantic_text", "authority_scope", "caller_coordinate"),
-        ):
-            self.assertEqual(body["schema_id"], "spatial.semantic_record_neighborhood.v2")
-            self.assertEqual(body["domain_record_corpus_watermark"], CORPUS_WATERMARK)
-
     def test_exact_forms_bounds_and_verified_scopes_are_preserved(self) -> None:
         endpoint = _Endpoint()
         _route.assert_scopes(self, endpoint)

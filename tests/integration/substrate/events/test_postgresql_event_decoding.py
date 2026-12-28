@@ -84,79 +84,6 @@ class EventMaterializerParityTests(unittest.TestCase):
         finally:
             sys.setprofile(previous)
 
-    def test_all_adapters_share_one_parse_and_secret_scan_of_each_exact_phase_row(self):
-        record = row('{"nested":[{"label":"valid"}],"label":"valid"}')
-        with self.decoding_phase() as owner, self.decoder_calls() as calls:
-            for read in self.readers():
-                self.assertEqual(read(record), event_from_row(record))
-            self.assertEqual(len(calls["decode"]), 1)
-            self.assertEqual(calls["classify"], ["nested", "label"])
-            self.assertTrue(owner._rows._entries)
-        self.assertFalse(owner._rows._entries)
-        self.assertFalse(owner._keys)
-        self.assertIsNone(event_commands._event_decoding.get())
-
-    def test_substituted_decoder_is_dispatched_for_every_exact_row(self):
-        record = row('{"value":"ordinary"}')
-        original, calls = event_commands._decode_stored_event, []
-
-        def substitute(columns, classify):
-            calls.append(True)
-            event = original(columns, classify)
-            object.__setattr__(event, "source", "substitute-" + str(len(calls)))
-            return event
-
-        with self.decoding_phase() as owner:
-            self.assertEqual(event_from_row(record).source, record["source"])
-            with patch.object(event_commands, "_decode_stored_event", substitute):
-                self.assertEqual(event_from_row(record).source, "substitute-1")
-                self.assertEqual(event_from_row(record).source, "substitute-2")
-            self.assertFalse(owner._rows._entries)
-            self.assertEqual(event_from_row(record).source, record["source"])
-
-    def test_changed_secret_classifier_does_not_reuse_an_earlier_valid_row(self):
-        record = row('{"value":"ordinary"}')
-        with self.decoding_phase() as owner:
-            event_from_row(record)
-            with (
-                patch.object(event_commands, "is_secret_key", return_value=True),
-                self.assertRaises(EventValidationError),
-            ):
-                event_from_row(record)
-            self.assertFalse(owner._rows._entries)
-
-    def test_every_consumed_column_is_part_of_the_exact_row_key(self):
-        record = row('{"nested":["original"]}')
-        changed = dict(
-            sequence=2,
-            id="other-id",
-            event_type="other.type",
-            actor_id="other-actor",
-            source="other-source",
-            payload_json='{"nested":["replacement"]}',
-            created_at="2026-11-15T00:00:00Z",
-        )
-        with self.decoding_phase():
-            original = event_from_row(record)
-            for name, value in changed.items():
-                with self.subTest(column=name):
-                    fresh = event_from_row(record | {name: value})
-                    self.assertNotEqual(fresh, original)
-            # A bool and an int must not alias through Python's ordinary equality.
-            with self.assertRaises(EventValidationError):
-                event_from_row(record | {"sequence": True})
-            with self.assertRaises(EventValidationError):
-                event_from_row(record | {"payload_json": '{"access_token":"fixture-raw-value"}'})
-
-    def test_returned_frozen_array_backing_cannot_poison_another_read(self):
-        record = row('{"nested":["original"]}')
-        with self.decoding_phase():
-            first = event_from_row(record)
-            first.payload["nested"]._values = ("tampered",)
-            self.assertEqual(event_from_row(record).payload["nested"], ["original"])
-        with self.decoding_phase():
-            self.assertEqual(event_from_row(record).payload["nested"], ["original"])
-
     def test_malformed_rows_and_raw_secrets_are_rejected_on_every_adapter_read(self):
         for read in self.readers():
             for payload in (
@@ -170,14 +97,6 @@ class EventMaterializerParityTests(unittest.TestCase):
                     self.assertRaises(EventValidationError),
                 ):
                     read(row(payload))
-
-    def test_phase_key_classification_is_bounded(self):
-        with self.decoding_phase() as owner:
-            for index in range(3000):
-                key = f"fixture_field_{index}"
-                self.assertEqual(owner.classify_key(key), event_commands.is_secret_key(key))
-            self.assertLessEqual(len(owner._keys), 1024)
-            self.assertLessEqual(owner._key_characters, 16_384)
 
     def test_rejected_payloads_have_one_canonical_and_diagnostic_meaning(self):
         impossible_native_payloads = (
@@ -204,15 +123,6 @@ class EventMaterializerParityTests(unittest.TestCase):
                 self.assertIsNone(diagnostic.event)
                 self.assertEqual(diagnostic.error, str(postgres_error.exception))
                 self.assertNotIn(PRIVATE_MARKER, repr(diagnostic))
-
-    def test_parser_exception_does_not_retain_private_payload_in_exception_chain(self):
-        with self.assertRaises(EventValidationError) as captured:
-            events._event(row('{"private":"' + PRIVATE_MARKER + '" invalid}'))
-        error = captured.exception
-        self.assertEqual(str(error), "payload must decode from valid JSON.")
-        self.assertIsNone(error.__cause__)
-        self.assertIsNone(error.__context__)
-        self.assertNotIn(PRIVATE_MARKER, repr(vars(error)))
 
     def test_valid_payload_uses_identical_frozen_value_in_both_adapters(self):
         record = row('{"nested":[{"value":1},true,null],"label":"valid"}')

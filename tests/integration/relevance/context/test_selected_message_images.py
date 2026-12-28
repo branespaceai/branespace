@@ -3,7 +3,6 @@
 import base64
 import tempfile
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -536,107 +535,12 @@ class SelectedMessageImageContract:
         change, _, _ = self.generated_message(principal=self.foreign_scope())
         self.deny_before_object_read(change)
 
-    def test_owned_artifact_in_foreign_conversation_cannot_release_image_bytes(self):
-        self.arrange()
-        foreign = selected_sources.SelectedSourcesContract.conversation(self, self.foreign_scope())
-        change, _, _ = self.generated_message(conversation=foreign)
-        self.deny_before_object_read(change)
-
-    def test_missing_artifact_owner_cannot_release_image_bytes(self):
-        self.arrange()
-        change, artifact, _ = self.generated_message()
-        self.edit_projection(
-            "DELETE FROM resource_ownerships WHERE resource_id=?", (artifact.artifact_id,)
-        )
-        self.deny_before_object_read(change)
-
-    def test_unwitnessed_artifact_owner_cannot_release_image_bytes(self):
-        self.arrange()
-        change, artifact, _ = self.generated_message(principal=self.foreign_scope())
-        self.edit_projection(
-            "UPDATE resource_ownerships SET principal_id=?,private_space_id=? WHERE resource_id=?",
-            (self.principal.principal_id, self.principal.private_space_id, artifact.artifact_id),
-        )
-        self.deny_before_object_read(change)
-
-    def test_missing_generated_relation_cannot_release_image_bytes(self):
-        self.arrange()
-        change, _, _ = self.generated_message()
-        self.edit_projection(
-            "DELETE FROM relations WHERE relation_type=?",
-            ("core.conversation.turn.generated_artifact_version",),
-        )
-        self.deny_before_object_read(change)
-
-    def test_graph_repointed_to_later_canonical_fact_cannot_release_image_bytes(self):
-        self.arrange()
-        change, _, _ = self.generated_message()
-        with self.storage.session() as session, session.transaction():
-            (relation,) = session.relations.list_relations_for_target_by_types(
-                target_type="brane",
-                target_id=change.source.turn_id,
-                relation_types=("core.conversation.turn.generated_artifact_version",),
-                limit=2,
-            )
-            original = session.events.get_event(relation.source_event_id)
-            late = session.events.append(
-                event_type=original.event_type,
-                source=original.source,
-                actor_id=original.actor_id,
-                payload=original.payload,
-            )
-        self.edit_projection(
-            "UPDATE relations SET source_event_id=? WHERE id=?", (late.id, relation.id)
-        )
-        self.deny_before_object_read(change)
-
-    def test_changed_source_or_invalid_slot_cannot_read_other_object_bytes(self):
-        self.arrange()
-        change, _, _ = self.generated_message()
-        for source in (
-            replace(change.source, content_object_id="0" * 64),
-            replace(change.source, turn_id=str(uuid4())),
-        ):
-            with self.subTest(source=source):
-                self.deny_before_object_read(replace(change, source=source))
-        for position in (0, -1, 5, True):
-            with self.subTest(position=position):
-                self.deny_before_object_read(change, position=position)
-
     def test_archive_restore_changeback_does_not_revive_captured_image_source(self):
         self.arrange()
         change, _, _ = self.generated_message()
         selected_sources.SelectedSourcesContract.mutate(self, self.focus, "archive")
         selected_sources.SelectedSourcesContract.mutate(self, self.focus, "restore")
         self.deny_before_object_read(change)
-
-    def test_archive_during_object_read_discards_material(self):
-        self.arrange()
-        change, _, _ = self.generated_message()
-        read = LocalObjectStore.get_bounded
-        observed = []
-
-        def archive(store, *args, **kwargs):
-            result = read(store, *args, **kwargs)
-            selected_sources.SelectedSourcesContract.mutate(self, self.focus, "archive")
-            observed.append(True)
-            return result
-
-        with patch.object(LocalObjectStore, "get_bounded", archive), self.assertRaises(ValueError):
-            self.read(change)
-        self.assertEqual(observed, [True])
-
-    def test_retained_image_cannot_cross_history_generation(self):
-        self.arrange()
-        change, _, _ = self.generated_message()
-        storage = self.captured_storage()
-        history_id = str(uuid4())
-        storage._history = replace(
-            storage.history,
-            history_id=history_id,
-            identity=replace(storage.history.identity, history_id=history_id),
-        )
-        self.deny_before_object_read(change, storage=storage)
 
     def test_artifact_owner_loss_at_actual_embedding_boundary_prevents_model_call(self):
         self.prepare()

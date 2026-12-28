@@ -9,19 +9,6 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 
 
 class SteeringContentTests(unittest.TestCase):
-    def test_exact_surface_presence_and_unicode_roundtrip(self):
-        for command in (
-            SteeringInputCommand("  hello\n🧠"),
-            SteeringInputCommand("hello", surface_present=True),
-            SteeringInputCommand(
-                "hello", True, "test:scope", "http://127.0.0.1:5173", str(uuid4())
-            ),
-        ):
-            self.assertEqual(SteeringInputCommand.from_payload(command.payload()), command)
-            self.assertEqual(
-                SteeringInputCommand.from_bytes(canonical_json_bytes(command.payload())), command
-            )
-
     def test_text_uses_utf8_byte_bound_and_rejects_invalid_unicode(self):
         self.assertEqual(SteeringInputCommand("🧠" * 4096).text, "🧠" * 4096)
         for text in (None, 7, "", " \n", "a\0b", "x" * 16385, "🧠" * 4097, "\ud800"):

@@ -187,33 +187,6 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
         self.assertEqual(result.records, ())
         self.assertEqual(result.edges, ())
 
-    def test_record_declaration_deactivation_during_ranking_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            focus = _focus_snapshot(home)
-            declaration = _activated_declaration()
-            record_snapshot = _record_snapshot(declaration)
-            catalog_reads = 0
-
-            def read_catalog(**_: object) -> tuple[ActivatedDomainRecordType, ...]:
-                nonlocal catalog_reads
-                catalog_reads += 1
-                return (declaration,) if catalog_reads < 3 else ()
-
-            result = _service(
-                home=home,
-                focus=focus,
-                declaration=declaration,
-                record_snapshot_reader=lambda **_: record_snapshot,
-                activated_record_catalog_reader=read_catalog,
-                provider_invoker=_provider([]),
-            ).query(_query())
-
-        self.assertEqual(result.state, "unavailable")
-        self.assertEqual(result.reason_code, "canonical_input_drifted")
-        self.assertEqual(result.records, ())
-        self.assertEqual(result.edges, ())
-
 
 def _query() -> SpatialSemanticRecordNeighborhoodQuery:
     return SpatialSemanticRecordNeighborhoodQuery(

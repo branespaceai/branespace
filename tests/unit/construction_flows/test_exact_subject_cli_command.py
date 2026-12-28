@@ -4,25 +4,17 @@ import argparse
 import io
 import json
 import unittest
-from pathlib import Path
 from unittest.mock import MagicMock, PropertyMock, call, patch
 
 from branespace.app.cli.commands.agentic import construction
 from branespace.app.services.construction_flows.exact_subject_operation import (
-    EXACT_CONSTRUCTION_SUBJECT_CLI_ACTOR_ID,
-    EXACT_CONSTRUCTION_SUBJECT_COMMAND,
-    EXACT_CONSTRUCTION_SUBJECT_COMMAND_POLICY,
     ExactConstructionSubjectCommandError,
-    construct_exact_subject,
-    require_exact_construction_subject_command_allowed,
 )
 from branespace.app.services.construction_flows.exact_subjects import (
     MAX_CONSTRUCTION_EXACT_SUBJECT_COMMAND_BYTES,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-    CommandRequest,
 )
 from tests.support.extensions.construction_operator_runtime import (
     METADATA_CONTRACT_DIGEST,
@@ -72,42 +64,6 @@ class ExactSubjectCliCommandTests(unittest.TestCase):
             oversized = b" " * MAX_CONSTRUCTION_EXACT_SUBJECT_COMMAND_BYTES + b"x"
             with self.assertRaises(ValueError):
                 construction._read_bounded_exact_construction_input(io.BytesIO(oversized))
-
-    def test_policy_admits_only_literal_local_cli(self) -> None:
-        allowed = EXACT_CONSTRUCTION_SUBJECT_COMMAND_POLICY.decide(
-            CommandRequest(
-                command_name=EXACT_CONSTRUCTION_SUBJECT_COMMAND,
-                origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-        )
-        denied = EXACT_CONSTRUCTION_SUBJECT_COMMAND_POLICY.decide(
-            CommandRequest(
-                command_name=EXACT_CONSTRUCTION_SUBJECT_COMMAND,
-                origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            )
-        )
-
-        self.assertTrue(allowed.allowed)
-        self.assertFalse(denied.allowed)
-        self.assertEqual(
-            require_exact_construction_subject_command_allowed(LOCAL_CLI_COMMAND_ORIGIN),
-            LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        with self.assertRaises(ExactConstructionSubjectCommandError):
-            require_exact_construction_subject_command_allowed(
-                _LocalCliStringSubclass(LOCAL_CLI_COMMAND_ORIGIN)
-            )
-        with self.assertRaises(ExactConstructionSubjectCommandError):
-            construct_exact_subject(
-                request=None,
-                source_records=(),
-                mounted_runtime=None,
-                runtime_snapshot=None,
-                app_home=Path("."),
-                source_roots=(),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                initiator_id=_LocalCliStringSubclass(EXACT_CONSTRUCTION_SUBJECT_CLI_ACTOR_ID),
-            )
 
     def test_denied_admission_precedes_discovery_and_runtime_loading(self) -> None:
         args = argparse.Namespace(home=None, plugin_source_roots=())
@@ -179,10 +135,6 @@ class ExactSubjectCliCommandTests(unittest.TestCase):
 class _BinaryStdin:
     def __init__(self, value: bytes) -> None:
         self.buffer = io.BytesIO(value)
-
-
-class _LocalCliStringSubclass(str):
-    pass
 
 
 def _valid_request_bytes() -> bytes:

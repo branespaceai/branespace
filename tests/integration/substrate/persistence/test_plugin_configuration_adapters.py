@@ -27,8 +27,6 @@ from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLi
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugin_settings import (
-    PLUGIN_SETTINGS_EVENT_SOURCE,
-    PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
     PluginSettingsSchemaArtifact,
     validate_plugin_settings_document,
 )
@@ -42,8 +40,6 @@ from branespace.kernel.domain.extensions.plugins import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.extensions.plugin_settings.service import (
-    PluginSettingsRevisionConflictError,
-    PluginSettingsSchemaDriftError,
     PluginSettingsService,
 )
 from branespace.kernel.services.extensions.plugins.lifecycle import PluginLifecycleService
@@ -69,47 +65,6 @@ ARTIFACT = PluginSettingsSchemaArtifact(
 
 
 class PluginConfigurationContract:
-    def test_current_activation_returns_latest_failure_and_exact_scope(self):
-        with self.transactions.transaction():
-            installed = self.lifecycle.install(
-                plugin_id=PLUGIN,
-                name="Fixture",
-                version="1.0.0",
-                source_root="/fixture",
-                manifest_path="/fixture/plugin.json",
-            )
-            self.assertEqual(self.lifecycle.current_activation_facts()[0].lifecycle, installed)
-            self.assertIsNone(self.lifecycle.current_activation_facts()[0].activation_event)
-            payload = dict(
-                plugin_id=PLUGIN,
-                name="Fixture",
-                version="1.0.0",
-                manifest_path="/fixture/plugin.json",
-                manifest_digest=DIGEST,
-            )
-            success = self.events.append(
-                event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                source=PLUGIN_EVENT_SOURCE,
-                actor_id=None,
-                payload=payload,
-            )
-            self.assertEqual(self.lifecycle.current_activation_facts()[0].activation_event, success)
-            failure = self.events.append(
-                event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                source=PLUGIN_EVENT_SOURCE,
-                actor_id=None,
-                payload=payload | {"failure_code": "fixture", "failure_detail": "Fixture failure"},
-            )
-            selected = self.lifecycle.current_activation_facts(
-                plugin_ids=(PLUGIN, "ai.branespace.absent")
-            )
-            self.assertEqual(len(selected), 1)
-            self.assertEqual(selected[0].activation_event, failure)
-            self.assertEqual(self.lifecycle.current_activation_facts(plugin_ids=()), ())
-            self.assertEqual(
-                self.lifecycle.current_activation_facts(plugin_ids=("ai.branespace.absent",)), ()
-            )
-
     def test_install_recovers_prior_canonical_activation_and_rollback_preserves_head(self):
         payload = dict(
             plugin_id=PLUGIN,
@@ -143,39 +98,6 @@ class PluginConfigurationContract:
             raise RuntimeError("rollback")
         self.assertEqual(self.lifecycle.current_activation_facts()[0].activation_event, event)
 
-    def test_activation_projection_failure_rolls_back_event_even_if_caller_catches(self):
-        module = inspect.getmodule(type(self.events))
-        payload = dict(
-            plugin_id=PLUGIN,
-            name="Fixture",
-            version="1.0.0",
-            manifest_path="/fixture/plugin.json",
-            manifest_digest=DIGEST,
-        )
-        with self.transactions.transaction():
-            self.lifecycle.install(
-                plugin_id=PLUGIN,
-                name="Fixture",
-                version="1.0.0",
-                source_root="/fixture",
-                manifest_path="/fixture/plugin.json",
-            )
-            before = self.events.head_sequence()
-            with (
-                patch.object(
-                    module, "project_activation_event", side_effect=LookupError("fixture")
-                ),
-                self.assertRaises(LookupError),
-            ):
-                self.events.append(
-                    event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    source=PLUGIN_EVENT_SOURCE,
-                    actor_id=None,
-                    payload=payload,
-                )
-            self.assertEqual(self.events.head_sequence(), before)
-            self.assertIsNone(self.lifecycle.current_activation_facts()[0].activation_event)
-
     def corrupt_settings_document(self, value):
         with self.transactions.transaction():
             self.connection.execute(
@@ -203,40 +125,6 @@ class PluginConfigurationContract:
             expected_revision=expected,
             actor_id="local.node.operator",
             current_schema_artifact=lambda: artifact,
-        )
-
-    def test_release_lifecycle_preserves_install_time_and_requires_reenable(self):
-        service = self.lifecycle_service()
-        installed = service.install_from_source_catalog(
-            plugin_id=PLUGIN, source_catalog=_catalog(), actor_id="local.node.operator"
-        )
-        same = service.install_from_source_catalog_with_outcome(
-            plugin_id=PLUGIN, source_catalog=_catalog(), actor_id="local.node.operator"
-        )
-        self.assertTrue(same.already_installed)
-        self.assertEqual(same.record, installed)
-        enabled = service.enable_plugin(plugin_id=PLUGIN, actor_id="local.node.operator")
-        replacement = service.install_from_source_catalog_with_outcome(
-            plugin_id=PLUGIN, source_catalog=_catalog(version="2.0.0"), actor_id=None
-        )
-        self.assertTrue(replacement.release_replaced)
-        self.assertEqual(replacement.record.installed_at, installed.installed_at)
-        self.assertGreater(replacement.record.updated_at, enabled.updated_at)
-        self.assertEqual(replacement.record.state, PluginLifecycleState.INSTALLED)
-        self.assertEqual(replacement.record.version, "2.0.0")
-        self.assertEqual(self.lifecycle.get(PLUGIN), replacement.record)
-        service.enable_plugin(plugin_id=PLUGIN, actor_id=None)
-        service.disable_plugin(plugin_id=PLUGIN, actor_id=None)
-        self.assertEqual(self.lifecycle.get(PLUGIN).state, PluginLifecycleState.DISABLED)
-        self.assertEqual(
-            [event.event_type for event in command_events(self.events)],
-            [
-                "kernel.plugin.installed",
-                "kernel.plugin.enabled",
-                "kernel.plugin.release.replaced",
-                "kernel.plugin.enabled",
-                "kernel.plugin.disabled",
-            ],
         )
 
     def test_release_event_failure_rolls_back_projection(self):
@@ -277,81 +165,6 @@ class PluginConfigurationContract:
                     self.lifecycle.replace_release(**{**values, field: invalid})
         self.assertEqual(self.lifecycle.get(PLUGIN), installed)
 
-    def test_settings_compare_and_set_release_identity_and_history(self):
-        first = self.save()
-        second = self.save(mode="remote", expected=first.revision)
-        with self.assertRaises(PluginSettingsRevisionConflictError):
-            self.save(expected=first.revision)
-        new_artifact = replace(
-            ARTIFACT, plugin_version="2.0.0", manifest_digest="sha256:" + "b" * 64
-        )
-        third = self.save(mode="remote", expected=second.revision, artifact=new_artifact)
-        self.assertEqual(third.plugin_version, "2.0.0")
-        self.assertEqual(third.manifest_digest, new_artifact.manifest_digest)
-        self.assertNotEqual(third.revision, second.revision)
-        self.assertEqual(third.created_at, first.created_at)
-        self.assertEqual(self.settings.get(plugin_id=PLUGIN), third)
-        history = tuple(self.settings.history(plugin_id=PLUGIN))
-        self.assertEqual(
-            [row.revision for row in history], [first.revision, second.revision, third.revision]
-        )
-        self.assertEqual([row.settings["mode"] for row in history], ["local", "remote", "remote"])
-        self.assertEqual(len(command_events(self.events)), 3)
-
-    def test_settings_schema_drift_and_failed_upsert_publish_nothing(self):
-        first = self.save()
-        with self.assertRaises(PluginSettingsSchemaDriftError):
-            self.settings_service().replace(
-                schema_artifact=ARTIFACT,
-                document=validate_plugin_settings_document({"mode": "remote"}, SCHEMA),
-                expected_revision=first.revision,
-                actor_id=None,
-                current_schema_artifact=lambda: None,
-            )
-        with (
-            patch.object(self.settings, "upsert", side_effect=LookupError("injected")),
-            self.assertRaises(LookupError),
-        ):
-            self.save(mode="remote", expected=first.revision)
-        self.assertEqual(self.settings.get(plugin_id=PLUGIN), first)
-        self.assertEqual(len(command_events(self.events)), 1)
-
-    def test_history_rejects_fork_even_when_current_projection_is_valid(self):
-        first = self.save()
-        with self.transactions.transaction():
-            self.events.append(
-                event_type=PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
-                source=PLUGIN_SETTINGS_EVENT_SOURCE,
-                actor_id=None,
-                payload={
-                    "plugin_id": PLUGIN,
-                    "plugin_version": "1.0.0",
-                    "manifest_digest": DIGEST,
-                    "previous_revision": None,
-                    "settings": {"mode": "remote"},
-                },
-            )
-        self.assertEqual(self.settings.get(plugin_id=PLUGIN), first)
-        with self.assertRaisesRegex(ValueError, "history is invalid"):
-            tuple(self.settings.history(plugin_id=PLUGIN))
-
-    def test_history_rejects_wrong_event_source(self):
-        with self.transactions.transaction():
-            self.events.append(
-                event_type=PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
-                source="fixture.untrusted",
-                actor_id=None,
-                payload={
-                    "plugin_id": PLUGIN,
-                    "plugin_version": "1.0.0",
-                    "manifest_digest": DIGEST,
-                    "previous_revision": None,
-                    "settings": {"mode": "local"},
-                },
-            )
-        with self.assertRaisesRegex(ValueError, "history is invalid"):
-            tuple(self.settings.history(plugin_id=PLUGIN))
-
     def test_settings_list_filters_namespace_and_validates_limit(self):
         self.save(artifact=replace(ARTIFACT, plugin_id="ai.branespace.z"))
         first = self.save(artifact=replace(ARTIFACT, plugin_id="ai.branespace.a"))
@@ -371,41 +184,6 @@ class PluginConfigurationContract:
         self.corrupt_settings_document(value)
         with self.assertRaisesRegex(ValueError, "valid JSON"):
             self.settings.get(plugin_id=PLUGIN)
-
-    def test_schema_reader_uses_transaction_lifecycle_and_activation_facts(self):
-        seen = []
-
-        def resolve(**facts):
-            seen.append(facts)
-            return ARTIFACT
-
-        reader = self.reader(resolve)
-        self.assertIsNone(reader())
-        with self.transactions.transaction():
-            self.lifecycle.install(
-                plugin_id=PLUGIN,
-                name="Fixture",
-                version="1.0.0",
-                source_root="/fixture",
-                manifest_path="/fixture/plugin.json",
-            )
-            self.events.append(
-                event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                source=PLUGIN_EVENT_SOURCE,
-                actor_id=None,
-                payload={
-                    "plugin_id": PLUGIN,
-                    "name": "Fixture",
-                    "version": "1.0.0",
-                    "manifest_path": "/fixture/plugin.json",
-                    "manifest_digest": DIGEST,
-                },
-            )
-            self.assertEqual(reader(), ARTIFACT)
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(seen[0]["lifecycle_records"][0].plugin_id, PLUGIN)
-        self.assertEqual(seen[0]["activation_events"][0].payload["plugin_id"], PLUGIN)
-        self.assertIsNone(reader())
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)

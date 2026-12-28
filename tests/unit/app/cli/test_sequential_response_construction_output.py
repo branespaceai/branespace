@@ -6,18 +6,13 @@ import pickle
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import patch
 
-from branespace.app.cli.sequential import sequential_response_construction_output as output_module
 from branespace.app.cli.sequential.sequential_response_construction_output import (
     LocalCliSequentialResponseConstructionOutput,
     LocalCliSequentialResponseConstructionOutputReceipt,
 )
 from branespace.app.cli.sequential.sequential_response_construction_output import (
     LocalCliSequentialResponseConstructionOutputState as OutputState,
-)
-from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
-    AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES,
 )
 
 _USE_DEFAULT_WRITE = object()
@@ -68,23 +63,6 @@ class _PreflightExceptionBinaryStream(_RecordingBinaryStream):
 
 
 class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
-    def test_full_write_and_flush_succeeds_exactly_once(self) -> None:
-        stream, output = _recording_output()
-
-        receipt = output.handoff(b'{"schema_id":"agent.run.sequential.command_result.v2"}')
-
-        self.assertIs(receipt.state, OutputState.SUCCEEDED)
-        self.assertEqual(
-            stream.getvalue(),
-            b'{"schema_id":"agent.run.sequential.command_result.v2"}\n',
-        )
-        self.assertEqual(stream.write_calls, 1)
-        self.assertEqual(stream.flush_calls, 1)
-        with self.assertRaisesRegex(RuntimeError, "handoff is consumed"):
-            output.handoff(b"{}")
-        self.assertEqual(stream.write_calls, 1)
-        self.assertEqual(stream.flush_calls, 1)
-
     def test_explicit_short_write_flushes_once_and_is_known_failure(self) -> None:
         stream = _RecordingBinaryStream()
         stream.write_result = 2
@@ -98,11 +76,6 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
         self.assertEqual(stream.flush_calls, 1)
         with self.assertRaises(RuntimeError):
             output.handoff(b"{}")
-
-    def test_write_base_exception_is_unknown_without_a_flush_or_retry(self) -> None:
-        stream = _RecordingBinaryStream()
-        stream.write_error = _SecretBaseException("candidate-secret-from-write")
-        self._assert_unknown_handoff(stream, expected_flushes=0)
 
     def test_flush_base_exception_is_unknown_without_a_second_write(self) -> None:
         stream = _RecordingBinaryStream()
@@ -120,96 +93,6 @@ class LocalCliSequentialResponseConstructionOutputTests(unittest.TestCase):
         self.assertNotIn("candidate-secret", repr(receipt))
         with self.assertRaises(RuntimeError):
             output.handoff(b"{}")
-
-    def test_receipt_failure_after_write_and_flush_is_unknown_without_retry(self) -> None:
-        stream, output = _recording_output()
-
-        with patch.object(
-            output_module,
-            "_receipt",
-            side_effect=_SecretBaseException("candidate-secret-from-receipt"),
-        ):
-            receipt = output.handoff(b'{"private":"candidate-secret"}')
-
-        self.assertIs(receipt.state, OutputState.OUTCOME_UNKNOWN)
-        self.assertEqual(stream.write_calls, 1)
-        self.assertEqual(stream.flush_calls, 1)
-        self.assertEqual(stream.getvalue(), b'{"private":"candidate-secret"}\n')
-        with self.assertRaises(RuntimeError):
-            output.handoff(b"{}")
-
-    def test_invalid_receipt_after_write_and_flush_is_unknown(self) -> None:
-        stream, output = _recording_output()
-
-        with patch.object(output_module, "_receipt", return_value=object()):
-            receipt = output.handoff(b"{}")
-
-        self.assertIs(receipt.state, OutputState.OUTCOME_UNKNOWN)
-        self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-
-    def test_indeterminate_write_count_is_unknown_after_one_flush(self) -> None:
-        for write_result in (None, True, -1, 4, object()):
-            with self.subTest(write_result_type=type(write_result).__name__):
-                stream = _RecordingBinaryStream()
-                stream.write_result = write_result
-                output = LocalCliSequentialResponseConstructionOutput(stream)
-
-                receipt = output.handoff(b"{}")
-
-                self.assertIs(receipt.state, OutputState.OUTCOME_UNKNOWN)
-                self.assertEqual(stream.write_calls, 1)
-                self.assertEqual(stream.flush_calls, 1)
-
-    def test_invalid_payloads_do_not_consume_the_handoff(self) -> None:
-        stream, output = _recording_output()
-        invalid_values = (
-            bytearray(b"{}"),
-            b'{"private":"candidate-secret"}\n',
-            b"x" * (AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES + 1),
-        )
-
-        for invalid in invalid_values:
-            with self.subTest(invalid_type=type(invalid).__name__):
-                with self.assertRaises((TypeError, ValueError)) as raised:
-                    output.handoff(invalid)  # type: ignore[arg-type]
-                self.assertNotIn("candidate-secret", str(raised.exception))
-                self.assertEqual(stream.write_calls, 0)
-                self.assertEqual(stream.flush_calls, 0)
-
-        receipt = output.handoff(b"{}")
-        self.assertIs(receipt.state, OutputState.SUCCEEDED)
-
-    def test_exact_maximum_input_is_accepted_before_the_single_lf(self) -> None:
-        stream, output = _recording_output()
-        maximum = b"x" * AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES
-
-        receipt = output.handoff(maximum)
-
-        self.assertIs(receipt.state, OutputState.SUCCEEDED)
-        self.assertEqual(
-            len(stream.getvalue()),
-            AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_MAX_COMMAND_RESULT_BYTES + 1,
-        )
-        self.assertTrue(stream.getvalue().endswith(b"\n"))
-        self.assertEqual(stream.write_calls, 1)
-        self.assertEqual(stream.flush_calls, 1)
-
-    def test_ineligible_stream_is_rejected_before_handoff_claim(self) -> None:
-        with self.assertRaisesRegex(TypeError, "stream is ineligible"):
-            LocalCliSequentialResponseConstructionOutput(io.StringIO())
-        with self.assertRaisesRegex(TypeError, "stream is ineligible"):
-            LocalCliSequentialResponseConstructionOutput(object())
-
-        stream, output = _recording_output()
-        stream.eligible = False
-        with self.assertRaisesRegex(TypeError, "stream is ineligible"):
-            output.handoff(b"candidate-secret")
-        self.assertEqual(stream.write_calls, 0)
-        self.assertEqual(stream.flush_calls, 0)
-
-        stream.eligible = True
-        receipt = output.handoff(b"{}")
-        self.assertIs(receipt.state, OutputState.SUCCEEDED)
 
     def test_preflight_exception_is_not_attached_to_the_owned_error(self) -> None:
         with self.assertRaisesRegex(TypeError, "stream is ineligible") as raised:

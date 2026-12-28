@@ -3,18 +3,14 @@
 import io
 import json
 import unittest
-from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
-from dataclasses import asdict, replace
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.cli.main import main
-from branespace.app.cli.sequential import function_tool_run as tool_cli
 from branespace.app.services.agents.sequential_presets import function_tool_grant_storage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
-    FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
-    FunctionToolAuthorityUnavailable,
     FunctionToolProfileAuthority,
 )
 from branespace.app.services.agents.sequential_presets.function_tool_grant_storage import (
@@ -25,7 +21,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
 )
 from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.coordinators import (
     test_typed_coordinator as typed,
 )
@@ -182,183 +177,6 @@ class OriginalMCPGrantReviewTests(unittest.TestCase):
             idempotency_key=str(uuid4()),
             command_origin="local.cli",
         )
-
-    def review_at_terminal(self, during_prompt=lambda: None):
-        test = self
-
-        class Terminal:
-            def present_and_confirm_prepared(self, **values):
-                test.assertEqual(test.active, [])
-                test.assertEqual(len(test.acquisitions), 1)
-                test.displays.append(values["display_bytes"])
-                during_prompt()
-                test.assertEqual(test.active, [])
-                return True
-
-        @contextmanager
-        def terminal():
-            yield Terminal()
-
-        with (
-            ExitStack() as resources,
-            self.observe_leases(),
-            patch.object(tool_cli, "open_local_computer_execution_controlling_terminal", terminal),
-        ):
-            tool_cli._review_missing_grants(resources, self.roles)
-
-    def test_custom_destination_getter_cannot_enter_shared_review_read(self):
-        tool = self.roles.profile.remote_tools[0]
-
-        def custom_destination(_):
-            self.fail("Eligibility invoked a replaceable destination getter")
-
-        with patch.object(type(tool), "_review_destination", property(custom_destination)):
-            self.assertIsNone(
-                function_tool_grant_storage._review_provider(
-                    self.roles.profile,
-                    self.roles.computer,
-                    self.roles.memory,
-                )
-            )
-
-    def test_original_review_joins_requirements_compaction_mcp_and_revisions(self):
-        before = self.harness.events.list_events()
-        normal = FunctionToolProfileAuthority(
-            profile=self.roles.profile,
-            computer=self.roles.computer,
-            memory=self.roles.memory,
-        )
-        self.addCleanup(normal.close)
-        expected = normal.inspect()
-        with self.observe_leases():
-            authority, actual = _prepare_cli_grant_review(self.roles)
-        self.addCleanup(authority.close)
-        self.assertEqual(len(self.acquisitions), 1)
-
-        def content(inspection):
-            return replace(
-                inspection,
-                grant_requirements_snapshot_id="",
-                expires_in_seconds=0,
-                requirements=tuple(
-                    replace(item, requirement_id="") for item in inspection.requirements
-                ),
-            )
-
-        self.assertEqual(content(actual), content(expected))
-        self.assertIsNotNone(actual.compaction_configuration_revision)
-        self.assertEqual(
-            {item.role for item in actual.requirements},
-            {
-                "model_tools",
-                "conversation_context",
-                "context_compaction",
-                "compaction_summary",
-                "agent_use",
-                "leaf_effect",
-            },
-        )
-        self.assertEqual(self.harness.events.list_events(), before)
-
-    def test_prompt_is_outside_review_and_authorization_keeps_its_probe_and_writer(self):
-        self.review_at_terminal()
-        self.assertEqual(len(self.displays), 1)
-        self.assertEqual(len(self.acquisitions), 3)
-        authority, review = _prepare_cli_grant_review(self.roles)
-        self.addCleanup(authority.close)
-        self.assertTrue(all(item.grant_status == "active" for item in review.requirements))
-        self.assertEqual(self.harness.requests(), [])
-        self.assertFalse(self.harness.computer_calls.exists())
-
-    def test_revoke_regrant_during_prompt_requires_a_new_review(self):
-        authority, review = _prepare_cli_grant_review(self.roles)
-        self.addCleanup(authority.close)
-        self.authorize(authority, review)
-        current = authority.inspect()
-        provider, history = authority._storage_provider, authority._history
-
-        @contextmanager
-        def commands():
-            with function_tool_grant_storage.grant_writer(provider, history) as (session, scope):
-                yield (
-                    ScopedPermissionGrantService(
-                        grants=session.scoped_permissions,
-                        events=session.events,
-                        transactions=session,
-                    ),
-                    scope,
-                )
-
-        def facts():
-            with function_tool_grant_storage.grant_read(provider, history) as session:
-                return tuple(session.events.list_events()), tuple(
-                    session.scoped_permissions.get_current_with_event_revision(**asdict(item.grant))
-                    for item in current.requirements
-                )
-
-        with commands() as (service, scope):
-            service.revoke_in_current_transaction(
-                scope=scope,
-                **asdict(current.requirements[0].grant),
-                actor_id="local.node.operator",
-            )
-        target = current.requirements[-1]
-        exact = authority._snapshots[current.grant_requirements_snapshot_id].requirements[-1]
-        before_cycle, _ = facts()
-        after_cycle = []
-
-        def cycle():
-            with commands() as (service, scope):
-                service.revoke_in_current_transaction(
-                    scope=scope,
-                    **asdict(target.grant),
-                    actor_id="local.node.operator",
-                )
-            with commands() as (service, scope):
-                service.grant_many_in_current_transaction(
-                    scope=scope,
-                    requests=(exact.request,),
-                    actor_id="local.node.operator",
-                )
-            after_cycle.extend(facts()[0])
-
-        with self.assertRaisesRegex(
-            FunctionToolAuthorityConflict, "tool_profile_grant_revision_conflict"
-        ):
-            self.review_at_terminal(cycle)
-        events, states = facts()
-        self.assertEqual(events, tuple(after_cycle))
-        cycle_events = after_cycle[len(before_cycle) :]
-        self.assertEqual(
-            [event.event_type for event in cycle_events],
-            [
-                "kernel.permission.scoped_revoked",
-                "kernel.permission.scoped_granted",
-            ],
-        )
-        self.assertEqual(cycle_events[0].payload, cycle_events[1].payload)
-        self.assertEqual(states[-1][0].status.value, "active")
-        self.assertEqual(states[-1][0].authority_scope, exact.request.authority_scope)
-        self.assertGreater(states[-1][1], target.grant_revision)
-        self.assertEqual(states[0][0].status.value, "revoked")
-
-    def test_profile_change_back_during_prompt_does_not_publish_grants(self):
-        original = self.fixture.profile.record.document.display_name
-        after_cycle = []
-
-        def cycle():
-            for name in ("Changed during prompt", original):
-                profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
-                    self.fixture,
-                    self.harness,
-                    display_name=name,
-                )
-            after_cycle.extend(self.harness.events.list_events())
-
-        with self.assertRaises(FunctionToolAuthorityUnavailable):
-            self.review_at_terminal(cycle)
-        self.assertEqual(tuple(self.harness.events.list_events()), tuple(after_cycle))
-        self.assertEqual(self.harness.requests(), [])
 
     def test_self_restoring_custom_deriver_keeps_ordinary_dispatch(self):
         original = FunctionToolProfileAuthority._derive

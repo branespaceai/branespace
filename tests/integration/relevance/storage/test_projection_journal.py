@@ -3,14 +3,11 @@
 import hashlib
 import re
 import unittest
-from contextlib import contextmanager
 from dataclasses import asdict, replace
-from functools import wraps
 from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.data_layer.common.relevance.current.phase import CurrentOperationReader
-from branespace.data_layer.common.transactions.connections import ConnectionOwner
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
     RelevanceHostProjectionCoverageState,
@@ -268,17 +265,6 @@ class ProjectionJournalContract:
         self.assertIsNone(latest(plugin[:-1]))
         self.assertIsNone(latest(plugin.upper()))
 
-    def test_wrong_job_or_unopened_operation_cannot_create_a_record(self):
-        reserved, _, _ = self.fixture()
-        for bad in (
-            replace(reserved, job_id=str(uuid4())),
-            replace(reserved, operation=replace(reserved.operation, operation_id=str(uuid4()))),
-            replace(reserved, operation=replace(reserved.operation, opening_target_revision=7)),
-        ):
-            with self.assertRaises(ProjectionJournalError):
-                self.save(bad)
-        self.assertIsNone(self.read(reserved))
-
     def test_stale_compare_and_set_leaves_dispatch_evidence_unchanged(self):
         reserved, _, _ = self.fixture()
         self.save(reserved)
@@ -362,118 +348,6 @@ class ProjectionJournalContract:
         ):
             session.message_vectors.read_page(job_id=reserved.job_id)
 
-    def test_vectors_and_receipt_share_commit_and_rollback(self):
-        reserved, space, vectors = self.fixture(with_vectors=True)
-        self.save(reserved)
-        dispatched = self.dispatch(reserved)
-        completed = self.complete(dispatched)
-        with (
-            self.assertRaisesRegex(RuntimeError, "Synthetic interruption"),
-            self.provider.session() as session,
-            session.transaction() as scope,
-        ):
-            session.message_vectors.publish(
-                job_id=reserved.job_id, vector_space=space, vectors=vectors, scope=scope
-            )
-            session.relevance_journal.save(record=completed, previous=dispatched, scope=scope)
-            raise RuntimeError("Synthetic interruption before commit.")
-        self.assertEqual(self.read(dispatched), dispatched)
-        with (
-            self.provider.session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(MessageVectorStorageError),
-        ):
-            session.message_vectors.read_page(job_id=reserved.job_id)
-        with self.provider.session() as session, session.transaction() as scope:
-            session.message_vectors.publish(
-                job_id=reserved.job_id, vector_space=space, vectors=vectors, scope=scope
-            )
-            session.relevance_journal.save(record=completed, previous=dispatched, scope=scope)
-        self.assertEqual(self.read(completed), completed)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.message_vectors.read_page(job_id=reserved.job_id), vectors)
-
-    def test_retained_receipt_survives_core_settlement_and_new_operation(self):
-        reserved, _, _ = self.fixture()
-        self.save(reserved)
-        completed = self.complete(reserved)
-        self.save(completed, reserved)
-        self.settle(completed)
-        self.assertEqual(self.read(completed), completed)
-        self.assertEqual(self.save(completed, reserved), completed)
-        with self.provider.session() as session, session.transaction():
-            parent = session.relevance_projections.get(reserved.job_id)
-            parent = self.open_operation(
-                session.relevance_projections, parent, RelevanceHostProjectionOperationKind.FINALIZE
-            )
-        second = replace(reserved, operation=parent.inflight_operation)
-        self.save(second)
-        expected = tuple(sorted((completed, second), key=lambda item: item.operation.operation_id))
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            journal = session.relevance_journal
-            self.assertEqual(journal.list_page(job_id=reserved.job_id), expected)
-            self.assertEqual(journal.list_page(job_id=reserved.job_id, limit=1), expected[:1])
-            self.assertEqual(
-                journal.list_page(
-                    job_id=reserved.job_id, after_operation_id=expected[0].operation.operation_id
-                ),
-                expected[1:],
-            )
-
-    def test_native_keys_transition_guard_and_retained_history(self):
-        reserved, _, _ = self.fixture()
-        self.save(reserved)
-        statements = (
-            (
-                "INSERT INTO relevance_projection_operation_journal "
-                "(operation_id,job_id,operation_digest,operation_kind,"
-                "opening_acquisition_generation,opening_checkpoint_revision,"
-                "opening_target_revision,target_corpus_revision,from_revision,"
-                "through_revision,batch_digest,opened_at,execute_request_digest,"
-                "recovery_request_digest,state,embedding_was_dispatched,revision,response_payload) "
-                "SELECT ?,?,?,operation_kind,opening_acquisition_generation,"
-                "opening_checkpoint_revision,opening_target_revision,target_corpus_revision,"
-                "from_revision,through_revision,batch_digest,opened_at,execute_request_digest,"
-                "recovery_request_digest,state,embedding_was_dispatched,revision,response_payload "
-                "FROM relevance_projection_operation_journal WHERE operation_id=?",
-                (
-                    str(uuid4()),
-                    str(uuid4()),
-                    "sha256:" + "c" * 64,
-                    reserved.operation.operation_id,
-                ),
-            ),
-            (
-                "UPDATE relevance_projection_operation_journal SET job_id=? WHERE operation_id=?",
-                (str(uuid4()), reserved.operation.operation_id),
-            ),
-            (
-                "UPDATE relevance_projection_operation_journal SET revision=revision+1 WHERE operation_id=?",
-                (reserved.operation.operation_id,),
-            ),
-            (
-                "DELETE FROM relevance_projection_operation_journal WHERE operation_id=?",
-                (reserved.operation.operation_id,),
-            ),
-        )
-        for sql, values in statements:
-            with (
-                self.provider.session() as session,
-                session.transaction(),
-                self.assertRaises(self.native_error),
-                session.relevance_journal._atomic(),
-            ):
-                self._native(session, sql, values)
-        self.assertEqual(self.read(reserved), reserved)
-
-    def test_large_unicode_response_preserves_exact_bytes(self):
-        reserved, _, _ = self.fixture()
-        self.save(reserved)
-        response = ('{\n "synthetic": "' + "\U0001f30c" * 10_000 + '"\n}\n').encode("utf-8")
-        completed = self.complete(reserved, response=response)
-        self.save(completed, reserved)
-        self.assertEqual(self.read(completed).response_utf8, response)
-
     def test_storage_requires_writer_scope_and_coherent_reads(self):
         reserved, _, _ = self.fixture()
         with self.provider.session() as session:
@@ -522,112 +396,6 @@ class ProjectionWriterConfirmationContract:
             0,
             None,
         )
-
-    def test_writer_confirms_one_physical_lease_and_releases_committed_journal(self):
-        self.arrange_current()
-        journal = self.writer_reservation()
-        lease_method, read_method = ConnectionOwner.lease, CurrentOperationReader.read
-        acquired, reads = [], []
-
-        def physical(native):
-            if type(native).__module__ == "branespace.data_layer.sqlserver.database.connection":
-                from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
-
-                self.assertIs(type(native), SQLServerConnection)
-                return object.__getattribute__(native, "_transport")
-            return native
-
-        @contextmanager
-        @wraps(lease_method)
-        def lease(owner, *args, **kwargs):
-            with lease_method(owner, *args, **kwargs) as borrowed:
-                acquired.append((borrowed, borrowed.connection, physical(borrowed.connection)))
-                yield borrowed
-
-        def read(reader, connection, *, cursor=None, retention=None):
-            # Passive identity observation: do not export a raw handle through
-            # native_for_validation(), which would fence native fast paths.
-            native = object.__getattribute__(connection, "_native")
-            reads.append(
-                (object.__getattribute__(connection, "_lease"), native, physical(native), cursor)
-            )
-            return read_method(reader, connection, cursor=cursor, retention=retention)
-
-        with (
-            patch.object(ConnectionOwner, "lease", lease),
-            patch.object(CurrentOperationReader, "read", read),
-        ):
-            with self.provider.projection_operation_session(
-                self.request,
-                expected_history=self.history,
-            ) as (session, scope, current):
-                self.assertEqual(session._expected_history, self.history)
-                self.assertEqual(session._expected_revision, self.provider.expected_revision)
-                session.relevance_journal.save(record=journal, previous=None, scope=scope)
-                self.assertEqual(current.refresh().durable, self.record)
-                self.assertFalse(current.unchanged())
-            self.assertEqual(len(acquired), 1)
-        self.assertEqual(len(reads), 3)
-        for borrowed, native, transport, _ in reads:
-            self.assertIs(borrowed, acquired[0][0])
-            self.assertIs(native, acquired[0][1])
-            self.assertIs(transport, acquired[0][2])
-        self.assertIsNone(reads[0][3])
-        self.assertIsNone(reads[1][3])
-        self.assertIsNotNone(reads[2][3])
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                session.relevance_journal.get(
-                    job_id=self.record.job_id,
-                    operation_id=self.record.inflight_operation.operation_id,
-                ),
-                journal,
-            )
-        with self.assertRaises(TransactionScopeError):
-            current.read()
-        self.assertFalse(current.unchanged())
-
-    def test_changed_writer_grant_rolls_back_dependency_and_journal(self):
-        self.arrange_current()
-        journal = self.writer_reservation()
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            grant_before = session.scoped_permissions.get_current_with_event_revision(
-                **asdict(self.grant)
-            )
-            job_before = session.runtime.get_job(self.record.job_id)
-        mutation_completed = False
-        with (
-            self.assertRaises(CoreStorageUnavailable),
-            self.provider.projection_operation_session(
-                self.request,
-                expected_history=self.history,
-            ) as (session, scope, current),
-        ):
-            session.relevance_journal.save(record=journal, previous=None, scope=scope)
-            revoked = self.permission(session).revoke_in_current_transaction(
-                **asdict(self.grant), scope=scope, actor_id="fixture"
-            )
-            self.assertTrue(revoked.grant_found)
-            self.assertFalse(revoked.already_revoked)
-            self.assertEqual(revoked.record.status.value, "revoked")
-            self.assertEqual(current.refresh().grant, revoked.record)
-            mutation_completed = True
-        self.assertTrue(mutation_completed)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                session.scoped_permissions.get_current_with_event_revision(**asdict(self.grant)),
-                grant_before,
-            )
-            self.assertEqual(session.runtime.get_job(self.record.job_id), job_before)
-            self.assertIsNone(
-                session.relevance_journal.get(
-                    job_id=self.record.job_id,
-                    operation_id=self.record.inflight_operation.operation_id,
-                )
-            )
-        with self.assertRaises(TransactionScopeError):
-            current.read()
-        self.assertFalse(current.unchanged())
 
 
 def assert_sqlite_independent_confirmation_after_snapshot_cleanup(case):

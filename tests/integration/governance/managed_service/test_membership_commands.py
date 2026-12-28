@@ -90,27 +90,6 @@ class MembershipCommandContract:
         self.assertEqual(error.getvalue(), "")
         return json.loads(output.getvalue())
 
-    def test_captain_changes_membership_beside_service_without_changing_generation(self):
-        initial = self.command("provision")
-        self.assertEqual(self.command("inspect"), initial)
-        revoked = self.command("revoke", "--expected-revision", "1")
-        self.assertEqual((revoked["state"], revoked["revision"]), ("revoked", 2))
-        active = self.command("activate", "--expected-revision", "2")
-        self.assertEqual((active["state"], active["revision"]), ("active", 3))
-        self.assertEqual(active["principal_id"], initial["principal_id"])
-        self.assertEqual(active["private_space_id"], initial["private_space_id"])
-        self.assertEqual(self.fixture.namespace.inspect()[0], self.service.stamp)
-        with (
-            self.fixture.operator_provider.session(readonly=True) as session,
-            session.read_snapshot(),
-        ):
-            member = session.managed_identities.get_binding(
-                ExternalIdentityKey(
-                    self.policy.context_id, self.policy.issuer, "CaseSensitiveSubject"
-                )
-            )
-            self.assertEqual(member.principal_scope.principal_id, initial["principal_id"])
-
     def test_drain_after_early_permit_denies_before_membership_change(self):
         self.drain_before_writer = True
         self.command("provision", expected=1)

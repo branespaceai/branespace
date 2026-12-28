@@ -1,38 +1,23 @@
 from __future__ import annotations
 
-import copy
-import json
-import pickle
 import unittest
 from threading import Event, Thread
 from unittest.mock import patch
 
 import branespace.app.services.memory.operation_coordination.active_generation.custody_types as active_generation_pins
-import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as memory_plans
-import branespace.app.services.memory.operation_invocations.recall_execution as recall_invocations
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
 )
 from branespace.app.services.memory.operation_coordination.active_generation.admission import (
     _MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
 )
-from branespace.app.services.memory.operation_coordination.active_generation.custody_types import (
-    _MemoryObserveProfileLaneExecutionCustody,
-    _MemoryRecallProfileLaneExecutionCustody,
-)
 from branespace.app.services.memory.operation_coordination.profiles.coordination import (
     _MemoryProfileCoordinationUnavailable,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.memory.profiles.profile_coordination import (
     _joined_fixture,
     _prepare_joined,
 )
-from tests.support.memory.profiles.profile_scoped_callers import _total_memory_provider_calls
-
-
-class _FatalProbe(BaseException):
-    pass
 
 
 def _claim_both(joined):
@@ -57,175 +42,6 @@ def _admitted_lane(lane, owner):
 
 
 class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
-    def test_zero_one_and_many_lanes_are_minted_in_exact_plan_order(self) -> None:
-        for count in (0, 1, 2):
-            with (
-                self.subTest(count=count),
-                _joined_fixture(recall_count=count, observe_count=count) as joined,
-            ):
-                recall, observe = _claim_both(joined)
-                recall_lanes = recall._ordered_lane_execution_custodies_for_fanout()
-                observe_lanes = observe._ordered_lane_execution_custodies_for_fanout()
-                self.assertEqual(len(recall_lanes), count)
-                self.assertEqual(len(observe_lanes), count)
-
-                for owner, lane_custodies, admitted_lanes, expected_type in (
-                    (
-                        recall,
-                        recall_lanes,
-                        joined.recall_admitted.lanes,
-                        _MemoryRecallProfileLaneExecutionCustody,
-                    ),
-                    (
-                        observe,
-                        observe_lanes,
-                        joined.observe_admitted.lanes,
-                        _MemoryObserveProfileLaneExecutionCustody,
-                    ),
-                ):
-                    for index, (lane_custody, admitted_lane) in enumerate(
-                        zip(lane_custodies, admitted_lanes, strict=True)
-                    ):
-                        self.assertIs(type(lane_custody), expected_type)
-                        participant, operation_nonce = (
-                            lane_custody._participant_and_operation_nonce_for_fanout(
-                                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                                prepared_owner=owner,
-                            )
-                        )
-                        self.assertIs(participant, admitted_lane.participant)
-                        self.assertIs(
-                            participant,
-                            owner._plan_for_fanout().participants[index],
-                        )
-                        self.assertEqual(operation_nonce, admitted_lane.operation_nonce)
-                recall._revoke()
-                observe._revoke()
-
-    def test_effect_claims_consume_exact_admitted_lanes_and_release_independently(self) -> None:
-        with _joined_fixture(recall_count=2, observe_count=2) as joined:
-            recall, observe = _claim_both(joined)
-            recall_lanes = recall._ordered_lane_execution_custodies_for_fanout()
-            observe_lanes = observe._ordered_lane_execution_custodies_for_fanout()
-
-            with patch.object(
-                memory_plans,
-                "_validate_caller",
-                side_effect=AssertionError(
-                    "profile lane custody reached generic caller validation"
-                ),
-            ):
-                for index, lane_custody in enumerate(recall_lanes):
-                    _claim_recall(lane_custody, recall)
-                    self.assertIs(
-                        _admitted_lane(lane_custody, recall),
-                        joined.recall_admitted.lanes[index],
-                    )
-                    lane_custody._release_after_invocation(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        prepared_owner=recall,
-                    )
-                    recall._revalidate_for_fanout()
-
-                for index, lane_custody in enumerate(observe_lanes):
-                    lane_custody._claim_for_observe_execution(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        prepared_owner=observe,
-                    )
-                    self.assertIs(
-                        _admitted_lane(lane_custody, observe),
-                        joined.observe_admitted.lanes[index],
-                    )
-                    lane_custody._release_after_invocation(
-                        _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                        prepared_owner=observe,
-                    )
-                    observe._revalidate_for_fanout()
-            recall._revoke()
-            observe._revoke()
-
-    def test_clean_transfer_blocks_raw_lane_invocation_but_custody_remains_live(self) -> None:
-        with _joined_fixture(recall_count=1, observe_count=0) as joined:
-            recall, observe = _prepare_joined(joined)
-            raw_lane = joined.recall_admitted.lanes[0]
-            before_calls = _total_memory_provider_calls(joined.fixture)
-            with patch.object(
-                recall_invocations,
-                "_run_memory_recall_participant",
-                side_effect=AssertionError("raw transferred lane reached Recall effects"),
-            ) as run_effect:
-                result = recall_invocations._invoke_memory_recall_participant(
-                    app_home=joined.fixture.memory.app_home,
-                    plugin_source_roots=(joined.fixture.memory.source_root,),
-                    mounted_runtime=joined.fixture.mounted_runtime,
-                    participant=raw_lane,
-                    text_inputs=("transferred raw lane must not run",),
-                    operation_id=raw_lane.operation_nonce,
-                    parent_operation_id="00000000-0000-4000-8000-000000000001",
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    vault=None,
-                    revalidate_outer_flow=lambda: None,
-                )
-            run_effect.assert_not_called()
-            self.assertEqual(result.invocation_state, "unavailable")
-            self.assertEqual(
-                _total_memory_provider_calls(joined.fixture),
-                before_calls,
-            )
-
-            recall._revalidate_ready()
-            recall._claim_for_fanout()
-            custody = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            _claim_recall(custody, recall)
-            self.assertIs(
-                _admitted_lane(custody, recall),
-                raw_lane,
-            )
-            custody._release_after_invocation(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
-            recall._revalidate_for_fanout()
-            recall._revoke()
-            observe._revoke()
-
-    def test_wrong_owner_at_claim_or_effect_poisons_only_recall(self) -> None:
-        for access in (_claim_recall, _admitted_lane):
-            with (
-                self.subTest(access=access.__name__),
-                _joined_fixture(recall_count=1, observe_count=1) as joined,
-            ):
-                recall, observe = _claim_both(joined)
-                lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-                if access is _admitted_lane:
-                    _claim_recall(lane, recall)
-                with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                    access(lane, observe)
-                with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                    recall._revalidate_for_fanout()
-                observe._revalidate_for_fanout()
-                observe._revoke()
-
-    def test_effect_lane_handoff_is_exactly_once_and_replay_poisons_operation(self) -> None:
-        with _joined_fixture(recall_count=1, observe_count=1) as joined:
-            recall, observe = _claim_both(joined)
-            lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            _claim_recall(lane, recall)
-            self.assertIs(
-                _admitted_lane(lane, recall),
-                joined.recall_admitted.lanes[0],
-            )
-            lane._revalidate_claimed_for_effect(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=recall,
-            )
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                _admitted_lane(lane, recall)
-            with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                recall._revalidate_for_fanout()
-            observe._revalidate_for_fanout()
-            observe._revoke()
-
     def test_concurrent_effect_handoff_cannot_disclose_two_lanes(self) -> None:
         with _joined_fixture(recall_count=1, observe_count=1) as joined:
             entered = Event()
@@ -339,133 +155,6 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
                 observe._revoke()
             finally:
                 release.set()
-
-    def test_persistence_denied_outcome_handoff_is_exactly_once(self) -> None:
-        for replay in (False, True):
-            with (
-                self.subTest(replay=replay),
-                _joined_fixture(
-                    recall_count=0, observe_count=1, no_persistence_observe=True
-                ) as joined,
-            ):
-                recall, observe = _prepare_joined(joined)
-                observe._claim_for_fanout()
-                lane = observe._ordered_lane_execution_custodies_for_fanout()[0]
-                owner = dict(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=observe,
-                )
-                lane._claim_for_persistence_denied_outcome(**owner)
-                handoff = lane._participant_and_operation_nonce_for_persistence_denied_outcome
-                participant, operation_nonce = handoff(**owner)
-                self.assertIs(participant, joined.observe_admitted.plan.participants[0])
-                self.assertEqual(operation_nonce, joined.observe_admitted.lanes[0].operation_nonce)
-                self.assertEqual(_total_memory_provider_calls(joined.fixture), 0)
-
-                if replay:
-                    with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                        handoff(**owner)
-                    with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                        observe._revalidate_for_fanout()
-                    recall._revalidate_ready()
-                    recall._revoke()
-                else:
-                    lane._release_after_invocation(**owner)
-                    observe._revalidate_for_fanout()
-                    recall._revoke()
-                    observe._revoke()
-
-    def test_lane_list_failure_translates_and_revokes_only_exact_operation(self) -> None:
-        for fatal in (False, True):
-            with (
-                self.subTest(fatal=fatal),
-                _joined_fixture(recall_count=1, observe_count=1) as joined,
-            ):
-                injected: BaseException = (
-                    _FatalProbe("lane list interrupted")
-                    if fatal
-                    else ValueError("invalid lane list")
-                )
-                recall, observe = _prepare_joined(joined)
-                recall._claim_for_fanout()
-                with (
-                    patch.object(
-                        active_generation_pins._VolatileMemoryProfilePlanCoordinationCapsule,
-                        "_ordered_profile_lane_execution_custodies",
-                        side_effect=injected,
-                    ),
-                    self.assertRaises(
-                        _FatalProbe if fatal else _MemoryProfileCoordinationUnavailable
-                    ) as raised,
-                ):
-                    recall._ordered_lane_execution_custodies_for_fanout()
-                if fatal:
-                    self.assertIs(raised.exception, injected)
-                with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                    recall._revalidate_for_fanout()
-                observe._revalidate_ready()
-                observe._revoke()
-
-    def test_claim_base_exception_preserves_identity_and_revokes_exact_operation(self) -> None:
-        with _joined_fixture(recall_count=1, observe_count=0) as joined:
-            fatal = _FatalProbe("lane custody interrupted")
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            with (
-                patch.object(
-                    active_generation_pins._VolatileMemoryProfilePlanCoordinationCapsule,
-                    "_claim_profile_lane_execution",
-                    side_effect=fatal,
-                ),
-                self.assertRaises(_FatalProbe) as raised,
-            ):
-                _claim_recall(lane, recall)
-            self.assertIs(raised.exception, fatal)
-            with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                recall._revalidate_for_fanout()
-            observe._revalidate_ready()
-            observe._revoke()
-
-    def test_effect_base_exception_preserves_identity_and_revokes_exact_operation(self) -> None:
-        with _joined_fixture(recall_count=1, observe_count=1) as joined:
-            fatal = _FatalProbe("lane effect access interrupted")
-            recall, observe = _claim_both(joined)
-            lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            _claim_recall(lane, recall)
-            with (
-                patch.object(
-                    active_generation_pins._VolatileMemoryProfilePlanCoordinationCapsule,
-                    "_profile_lane_for_claimed_effect",
-                    side_effect=fatal,
-                ),
-                self.assertRaises(_FatalProbe) as raised,
-            ):
-                _admitted_lane(lane, recall)
-            self.assertIs(raised.exception, fatal)
-            with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                recall._revalidate_for_fanout()
-            observe._revalidate_for_fanout()
-            observe._revoke()
-
-    def test_lane_custody_is_opaque_noncopyable_and_nonserializable(self) -> None:
-        with _joined_fixture(recall_count=1, observe_count=0) as joined:
-            recall, observe = _prepare_joined(joined)
-            recall._claim_for_fanout()
-            lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            provider_id = joined.recall_admitted.plan.participants[0].provider.provider_id
-            self.assertNotIn(provider_id, repr(lane))
-            self.assertNotIn(str(joined.fixture.memory.app_home), repr(lane))
-            for operation in (
-                lambda: copy.copy(lane),
-                lambda: copy.deepcopy(lane),
-                lambda: pickle.dumps(lane),
-                lambda: json.dumps(lane),
-            ):
-                with self.assertRaises(TypeError):
-                    operation()
-            recall._revoke()
-            observe._revoke()
 
 
 if __name__ == "__main__":

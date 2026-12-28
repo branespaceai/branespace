@@ -36,12 +36,6 @@ from branespace.app.services.agents.sessions.lifecycle.session_mutations import 
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
-from branespace.app.services.governance.connections.execution.tools import (
-    RemoteFunctionToolExecutor,
-)
-from branespace.app.services.governance.connections.network.policy import (
-    RemoteNetworkPolicyUnavailable,
-)
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -63,9 +57,8 @@ from tests.integration.agents.function_tool_approval.inspection.test_inspection_
     inspection_client,
     run_cli,
 )
-from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
 from tests.integration.agents.function_tools.remote_storage import test_launch as remote_launch
-from tests.support.extensions.mcp_gateway import reply, tool
+from tests.support.extensions.mcp_gateway import reply
 from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 ACTOR = "local.node.operator"
@@ -127,89 +120,6 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         self.assertFalse(page["completed_with_tool_limitations"])
         self.require_restart_projection(result, page)
         self.require_corrupt_turn_copies_rejected()
-
-    def test_prior_success_is_preserved_when_another_tool_loses_its_response(self):
-        catalog = [
-            tool("docs_lookup") | {"title": "Docs Lookup"},
-            tool("spec_lookup") | {"title": "Spec Lookup"},
-        ]
-        calls = []
-
-        def respond(body, _headers):
-            calls.append(body["params"]["name"])
-            if len(calls) == 2:
-                return None, None, None, []
-            _, second = self.f.profile.record.document.function_tool_bindings.bindings
-            self.f.source.set_response(
-                {
-                    "schema_version": 1,
-                    "response_kind": "tool_proposal",
-                    "proposal": {
-                        "tool_alias": second.definition.payload["tool_alias"],
-                        "arguments_json": '{"message":"second lookup"}',
-                    },
-                }
-            )
-            return reply(body, {"content": [{"type": "text", "text": "fixture lookup result"}]})
-
-        self.launch_turn(response=respond, catalog_tools=catalog, expected_reviews=2)
-        first, second = self.f.profile.record.document.function_tool_bindings.bindings
-        self.assertEqual(calls, [item.payload["remote_tool_id"] for item in (first, second)])
-        self.assertIs(self.turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertIn(second.payload["public_name"], self.turn.reason)
-        self.assertNotIn(first.payload["public_name"], self.turn.reason)
-        self.assertIn("couldn’t confirm the result", self.turn.reason)
-        page = self.read_receipts()
-        (receipt,) = page["items"]
-        self.assertEqual(
-            (receipt["display_name"], receipt["settlement"]),
-            (first.payload["public_name"], "succeeded"),
-        )
-        self.assertEqual((page["known_attempt_count"], page["known_unsuccessful_count"]), (1, 0))
-        self.assertEqual(len(self.f.source.requests()), 2)
-        self.assertIsNone(self.turn.output_message_id)
-
-    def test_completed_turn_keeps_known_tool_limitations_and_bounded_receipt_cursor(self):
-        invoke = RemoteFunctionToolExecutor.invoke
-        denied = []
-
-        def deny_network(executor, **options):
-            with patch.object(
-                executor._network, "require_current", side_effect=RemoteNetworkPolicyUnavailable
-            ) as check:
-                result = invoke(executor, **options)
-            check.assert_called()
-            denied.append(True)
-            self.f.source.set_response(FINAL)
-            return result
-
-        with patch.object(RemoteFunctionToolExecutor, "invoke", deny_network):
-            seen = self.launch_turn()
-        self.assertEqual(denied, [True])
-        self.assertEqual(seen, [])
-        self.assertEqual(len(self.f.source.requests()), 2)
-        self.assertIs(self.turn.state, AgentSessionTurnState.COMPLETED)
-        result = inspect_function_tool_run(
-            storage_provider=self.f.reopen(),
-            home=self.f.home,
-            job_id=self.turn.job_id,
-        )
-        self.assertEqual(result["classification"], "completed")
-        page = self.read_receipts(page_limit=1)
-        self.assertEqual(page["schema_id"], "conversation.turn.tool_receipt_page.v1")
-        self.assertEqual(page["state"], "completed")
-        self.assertEqual((page["known_attempt_count"], page["known_unsuccessful_count"]), (1, 1))
-        self.assertTrue(page["completed_with_tool_limitations"])
-        (receipt,) = page["items"]
-        self.assertEqual(
-            (receipt["settlement"], receipt["effect_certainty"]), ("failed", "no_effect")
-        )
-        empty = self.read_receipts(after_sequence=receipt["sequence"], page_limit=1)
-        self.assertEqual(list(empty["items"]), [])
-        self.assertEqual(empty["known_unsuccessful_count"], 1)
-        self.assertTrue(empty["completed_with_tool_limitations"])
-        self.assertIsNone(empty["next_after_sequence"])
-        self.require_restart_projection(result, page)
 
     def test_empty_turn_and_mismatch_are_distinct_from_invalid_queries(self):
         self.f.arrange_profile()

@@ -67,19 +67,19 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from tests.support.capabilities.admission import activate_capability_fixtures
 from tests.support.extensions.runtime_loading import mount_handoff, mounted_fixture
 from tests.support.memory.operations.operation_plans import (
-    _base_manifest,
-    _observe_selection,
-    _prepare_observe_plan,
-    _prepare_recall_plan,
-    _recall_selection,
-    _write_json,
-)
-from tests.support.memory.operations.operation_plans import (
     _build_fixture as _build_memory_plan_fixture,
 )
 from tests.support.memory.operations.operation_plans import (
     _Fixture as _MemoryPlanFixture,
 )
+from tests.support.memory.operations.operation_plans import (
+    _observe_selection,
+    _prepare_observe_plan,
+    _prepare_recall_plan,
+    _recall_selection,
+)
+from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
+from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 _AGENT_PLUGIN_ID = "ai.branespace.fixture.memory_profile_agent"

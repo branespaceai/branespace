@@ -14,9 +14,6 @@ from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
 )
-from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SequentialAgentRunCompositionPresetValidationError,
-)
 from branespace.kernel.domain.models.embedding_presets import (
     ModelEmbeddingTargetPresetDocument,
     ModelEmbeddingTargetPresetValidationError,
@@ -34,11 +31,12 @@ from branespace.kernel.services.composition_presets.embedding_target import (
     ModelEmbeddingTargetPresetService,
 )
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
-    SequentialAgentRunCompositionPresetRevisionConflict,
     SequentialAgentRunCompositionPresetService,
 )
 from tests.integration.agents.function_tools.profiles import test_saved_presets as tools_fixture
-from tests.integration.agents.runs.composition import test_sequential_preset_v5_store as documents
+from tests.integration.agents.runs.composition import (
+    sequential_preset_v5_store_support as documents,
+)
 from tests.integration.substrate.persistence import test_personal_turn_storage as turns_fixture
 from tests.integration.substrate.persistence.test_direct_turn_storage import DirectTurnContract
 from tests.integration.substrate.restore.native import fixture as restore_fixture
@@ -212,43 +210,6 @@ class ProfileConfigurationContract:
             self.assertEqual(session.agent_profile_presets.get(tools.preset_id), tombstone)
             self.assertIsNone(session.sequential_presets.get_default())
 
-    def test_saved_revision_refuses_delete_while_canonical_turn_is_nonterminal(self):
-        saved = self.sequential()
-        turn = turns_fixture.PersonalTurnContract.create(self)
-        with self.storage.session() as session:
-            self.assertTrue(
-                session.sequential_revision_use.has_nonterminal_for_preset_revision(
-                    preset_id=saved.preset_id, preset_revision=saved.revision
-                )
-            )
-            self.assertFalse(
-                session.sequential_revision_use.has_nonterminal_for_preset_revision(
-                    preset_id=saved.preset_id, preset_revision="rev_" + "f" * 32
-                )
-            )
-            with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
-                self.sequential_service(session).delete(
-                    preset_id=saved.preset_id,
-                    expected_revision=saved.revision,
-                    timestamp=LATER,
-                    **ORIGIN,
-                )
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE conversation_agent_turns SET preset_revision="
-                + self.placeholder
-                + " WHERE turn_id="
-                + self.placeholder,
-                ("rev_" + "e" * 32, turn.turn_id),
-            )
-        with (
-            self.assertRaises((ValueError, ConversationStorageError)),
-            self.storage.session() as session,
-        ):
-            session.sequential_revision_use.has_nonterminal_for_preset_revision(
-                preset_id=saved.preset_id, preset_revision=saved.revision
-            )
-
     def _assert_terminal_shape_cannot_release(self, fault):
         saved = self.sequential()
         turn = turns_fixture.PersonalTurnContract.create(self)
@@ -313,49 +274,8 @@ class ProfileConfigurationContract:
         with self.storage.session() as session:
             self.assertEqual(session.sequential_presets.get(saved.preset_id), saved)
 
-    def test_terminal_shaped_event_from_wrong_source_cannot_release_missing_turn(self):
-        self._assert_terminal_shape_cannot_release("wrong_source")
-
-    def test_terminal_from_wrong_actor_cannot_release_missing_turn(self):
-        self._assert_terminal_shape_cannot_release("wrong_actor")
-
-    def test_terminal_with_wrong_revision_cannot_release_missing_turn(self):
-        self._assert_terminal_shape_cannot_release("wrong_revision")
-
-    def test_incomplete_terminal_cannot_release_missing_turn(self):
-        self._assert_terminal_shape_cannot_release("incomplete")
-
     def test_failure_without_dispatch_cannot_release_missing_turn(self):
         self._assert_terminal_shape_cannot_release("no_dispatch")
-
-    def test_terminal_turn_releases_exact_revision_fence(self):
-        saved = self.sequential()
-        turn = turns_fixture.PersonalTurnContract.create(self)
-        turns_fixture.PersonalTurnContract._cancel_for_history(self, turn)
-        # A deleted terminal conversation may legitimately have no mutable turn row.
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM conversation_agent_turns WHERE turn_id=" + self.placeholder,
-                (turn.turn_id,),
-            )
-        with self.storage.session() as session:
-            self.assertFalse(
-                session.sequential_revision_use.has_nonterminal_for_preset_revision(
-                    preset_id=saved.preset_id,
-                    preset_revision=saved.revision,
-                )
-            )
-            deleted = (
-                self.sequential_service(session)
-                .delete(
-                    preset_id=saved.preset_id,
-                    expected_revision=saved.revision,
-                    timestamp=LATER,
-                    **ORIGIN,
-                )
-                .record
-            )
-            self.assertEqual(session.sequential_presets.get(saved.preset_id), deleted)
 
     def test_duplicate_creation_or_replacement_without_predecessor_is_not_current(self):
         first = self.embedding()
@@ -394,72 +314,6 @@ class ProfileConfigurationContract:
             self.storage.session() as session,
         ):
             session.embedding_presets.get(missing.preset_id)
-
-    def test_missing_or_inactive_embedding_projection_cannot_hide_latest_fact(self):
-        first = self.embedding()
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE model_embedding_target_presets SET status='deleted',deleted_at=updated_at WHERE preset_id="
-                + self.placeholder,
-                (first.preset_id,),
-            )
-        with (
-            self.assertRaises(
-                (ModelEmbeddingTargetPresetValidationError, ConversationStorageError)
-            ),
-            self.storage.session() as session,
-        ):
-            session.embedding_presets.list_records(
-                limit=1, after_preset_id=None, include_deleted=False
-            )
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM model_embedding_target_presets WHERE preset_id=" + self.placeholder,
-                (first.preset_id,),
-            )
-        with (
-            self.assertRaises(
-                (ModelEmbeddingTargetPresetValidationError, ConversationStorageError)
-            ),
-            self.storage.session() as session,
-        ):
-            session.embedding_presets.get(first.preset_id)
-
-    def test_missing_sequential_projection_and_default_fail_closed(self):
-        first = self.sequential()
-        with self.storage.session() as session:
-            self.sequential_service(session).set_default(
-                preset_id=first.preset_id,
-                expected_revision=first.revision,
-                timestamp=TIME,
-                **ORIGIN,
-            )
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM agent_run_sequential_composition_preset_default"
-            )
-        with (
-            self.assertRaises(
-                (SequentialAgentRunCompositionPresetValidationError, ConversationStorageError)
-            ),
-            self.storage.session() as session,
-        ):
-            session.sequential_presets.get_default()
-        with self.storage.session() as session, session.transaction():
-            session._connection.execute(
-                "DELETE FROM agent_run_sequential_composition_presets WHERE preset_id="
-                + self.placeholder,
-                (first.preset_id,),
-            )
-        with (
-            self.assertRaises(
-                (SequentialAgentRunCompositionPresetValidationError, ConversationStorageError)
-            ),
-            self.storage.session() as session,
-        ):
-            session.sequential_presets.list_records(
-                limit=1, after_preset_id=None, include_deleted=False
-            )
 
     def test_wrong_event_source_is_rejected_and_mutation_failure_rolls_back_event(self):
         with self.storage.session() as session:

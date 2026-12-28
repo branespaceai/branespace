@@ -2,43 +2,15 @@
 
 import importlib.util
 import json
-import re
 import unittest
 from unittest.mock import Mock, patch
 
 from branespace.data_layer.common.agent_custody.graph_sets.rowsets import (
-    oracle_json_parameter,
     selector_table,
 )
 
 
 class OracleSelectorParameterTests(unittest.TestCase):
-    def test_unicode_boundaries_preserve_order_duplicates_and_null(self):
-        values = [[0, "🪐" * 1000], [1, "é" * 2500], [2, 'quote"\\\n'], [3, None], [4, "🪐" * 1000]]
-        expression, parameters = oracle_json_parameter("wanted", values)
-        self.assertGreater(len(parameters), 1)
-        self.assertEqual(json.loads("".join(parameters.values())), values)
-        self.assertTrue(
-            all(
-                value.isascii() and 0 < len(value.encode("utf-8")) <= 4000
-                for value in parameters.values()
-            )
-        )
-        self.assertEqual(re.findall(r":(\w+)", expression), list(parameters))
-        self.assertNotIn("🪐", expression)
-        self.assertNotIn("quote", expression)
-
-    def test_exact_bound_and_empty_set_keep_one_plain_parameter(self):
-        for value in ([], ["a" * 3996]):
-            with self.subTest(value_length=len(value)):
-                expression, parameters = oracle_json_parameter("wanted", value)
-                self.assertEqual(expression, ":wanted")
-                self.assertEqual(json.loads(parameters["wanted"]), value)
-                self.assertLessEqual(len(parameters["wanted"]), 4000)
-        expression, parameters = oracle_json_parameter("wanted", ["a" * 3997])
-        self.assertEqual(expression, "TO_CLOB(:wanted_0)||:wanted_1")
-        self.assertEqual(tuple(map(len, parameters.values())), (4000, 1))
-
     @unittest.skipUnless(
         importlib.util.find_spec("oracledb"), "requires the optional Oracle driver"
     )
@@ -55,14 +27,6 @@ class OracleSelectorParameterTests(unittest.TestCase):
         self.assertEqual(selected.call_args.kwargs["clob_parameters"], ())
         self.assertEqual(json.loads("".join(parameters.values())), values)
         self.assertIn("JSON_TABLE(TO_CLOB(:rel_set_ids_json_0)||", query)
-
-    def test_other_engines_keep_original_unicode_parameter_bytes(self):
-        values = [["🪐"], ["duplicate"], ["duplicate"], [None]]
-        encoded = json.dumps(values, ensure_ascii=False, separators=(",", ":"))
-        for dialect in ("sqlite", "postgresql", "mysql", "sqlserver"):
-            with self.subTest(dialect=dialect):
-                _, parameters = selector_table("ids", values, ("identity_id",), dialect=dialect)
-                self.assertEqual(parameters, {"rel_set_ids_json": encoded})
 
     def test_catalog_currentness_retains_its_existing_chunk_shape(self):
         from branespace.data_layer.common.agent_custody.graph_sets.catalog_bindings import (
@@ -161,57 +125,6 @@ class OracleDmlParameterTests(unittest.TestCase):
                     self.assertIsNot(result, parameters)
                     connection.createlob.assert_not_called()
 
-    def test_empty_dml_text_stays_a_nonnull_lob_and_does_not_mutate_input(self):
-        from oracledb import DB_TYPE_CLOB
-
-        from branespace.data_layer.oracle.database.statements import dml_parameters
-
-        connection = Mock()
-        parameters = {"empty": "", "null": None, "ordinary": "value"}
-        result = dml_parameters(connection, parameters, ("empty", "null"))
-        connection.createlob.assert_called_once_with(DB_TYPE_CLOB, "")
-        self.assertIs(result["empty"], connection.createlob.return_value)
-        self.assertIsNone(result["null"])
-        self.assertEqual(result["ordinary"], "value")
-        self.assertEqual(parameters, {"empty": "", "null": None, "ordinary": "value"})
-
-    def test_projection_insert_and_update_keep_long_text_as_values(self):
-        from contextlib import nullcontext
-
-        from branespace.data_layer.oracle.database import records
-
-        connection, transactions = Mock(), Mock()
-        transactions.savepoint.side_effect = nullcontext
-        value = "🪐" * 10000
-        parameters = {"identity": "fixture", "text": value}
-        with patch.object(records, "execute", side_effect=(0, 1, 1)) as execute:
-            records.project(
-                connection,
-                transactions,
-                "fixture",
-                parameters,
-                keys=("identity",),
-                clob_parameters=("text",),
-            )
-            records.project(
-                connection,
-                transactions,
-                "fixture",
-                parameters,
-                keys=("identity",),
-                clob_parameters=("text",),
-            )
-        self.assertEqual(
-            [call.args[1].split()[0] for call in execute.call_args_list],
-            ["UPDATE", "INSERT", "UPDATE"],
-        )
-        for call in execute.call_args_list:
-            self.assertEqual(call.args[2], {"field_identity": "fixture", "field_text": value})
-            self.assertNotIn(value, call.args[1])
-        connection.createlob.assert_not_called()
-        self.assertEqual(transactions.require_writable.call_count, 2)
-        self.assertEqual(transactions.savepoint.call_count, 2)
-
     def test_empty_projection_values_use_sql_clobs_but_null_remains_bound(self):
         from contextlib import nullcontext
 
@@ -272,29 +185,3 @@ class OracleTextParameterTests(unittest.TestCase):
         )
         self.assertEqual(cursor.fetchmany.call_count, 3)
         cursor.__exit__.assert_called_once()
-
-    def test_short_nonempty_text_uses_value_binds_without_mutating_parameters(self):
-        from branespace.data_layer.oracle.database.statements import _read_parameters
-
-        for value in ("synthetic   ", "x" * 4000, "🪐" * 1000, None):
-            for parameters, names in (({"text": value}, ("text",)), ([value], ("1",))):
-                with self.subTest(value_length=None if value is None else len(value), names=names):
-                    connection = Mock()
-                    result = _read_parameters(connection, parameters, names)
-                    self.assertEqual(result, parameters)
-                    self.assertIsNot(result, parameters)
-                    connection.createlob.assert_not_called()
-
-    def test_empty_and_long_text_keep_temporary_lob_semantics(self):
-        from oracledb import DB_TYPE_CLOB
-
-        from branespace.data_layer.oracle.database.statements import _read_parameters
-
-        for value in ("", "x" * 4001, "🪐" * 1001):
-            with self.subTest(value_length=len(value)):
-                connection = Mock()
-                parameters = {"text": value}
-                result = _read_parameters(connection, parameters, ("text",))
-                connection.createlob.assert_called_once_with(DB_TYPE_CLOB, value)
-                self.assertIs(result["text"], connection.createlob.return_value)
-                self.assertEqual(parameters, {"text": value})

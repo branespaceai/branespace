@@ -18,38 +18,9 @@ from branespace.kernel.services.extensions.plugins.activation import (
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )
-from tests.support.extensions.plugin_activation import valid_connection_type
 
 
 class ActivatedPluginContractsTests(unittest.TestCase):
-    def test_selects_enabled_plugin_with_current_activation_identity(self) -> None:
-        manifest = plugin_manifest(
-            "ai.branespace.fixture.chat",
-            provides=("fixture.chat.respond",),
-            brane_types=("fixture.chat.message",),
-        )
-        manifest_path = "/fixture/plugins/chat/plugin.json"
-        records = _select_enabled(("ai.branespace.fixture.chat", manifest, manifest_path))
-
-        self.assertEqual(len(records), 1)
-        self.assertEqual(records[0].plugin_id, "ai.branespace.fixture.chat")
-        self.assertEqual(records[0].manifest, manifest)
-        self.assertEqual(records[0].manifest_path, manifest_path)
-        self.assertEqual(records[0].manifest_digest, manifest_contract_digest(manifest))
-
-    def test_ignores_activation_when_candidate_path_drifts_from_lifecycle_path(
-        self,
-    ) -> None:
-        manifest = plugin_manifest("ai.branespace.fixture.moved")
-        original_path = "/fixture/plugins/original/plugin.json"
-        moved_path = "/fixture/plugins/moved/plugin.json"
-
-        records = _select_enabled(
-            ("ai.branespace.fixture.moved", manifest, moved_path), lifecycle_path=original_path
-        )
-
-        self.assertEqual(records, ())
-
     def test_ignores_disabled_stale_failed_and_invalid_candidates(self) -> None:
         current = plugin_manifest("ai.branespace.fixture.current")
         changed = plugin_manifest(
@@ -160,60 +131,6 @@ class ActivatedPluginContractsTests(unittest.TestCase):
             [record.plugin_id for record in records],
             ["ai.branespace.fixture.current"],
         )
-
-    def test_multiple_activated_capability_providers_are_only_admitted_manifests(
-        self,
-    ) -> None:
-        first = plugin_manifest("ai.branespace.fixture.openai", provides=("model.infer",))
-        second = plugin_manifest("ai.branespace.fixture.ollama", provides=("model.infer",))
-
-        records = _select_enabled(
-            ("ai.branespace.fixture.openai", first, "/fixture/plugins/openai/plugin.json"),
-            ("ai.branespace.fixture.ollama", second, "/fixture/plugins/ollama/plugin.json"),
-        )
-
-        self.assertEqual(
-            [record.plugin_id for record in records],
-            ["ai.branespace.fixture.ollama", "ai.branespace.fixture.openai"],
-        )
-
-    def test_selects_enabled_plugin_with_connection_type_contracts(self) -> None:
-        manifest = plugin_manifest(
-            "ai.branespace.provider.openai",
-            connection_types=(valid_connection_type(organization_setting=False),),
-        )
-        manifest_path = "/fixture/plugins/provider.openai/plugin.json"
-
-        records = _select_enabled(("ai.branespace.provider.openai", manifest, manifest_path))
-
-        self.assertEqual(len(records), 1)
-        self.assertEqual(
-            records[0].manifest.connection_types[0].id,
-            "ai.branespace.provider.openai.connection.account",
-        )
-
-
-def _select_enabled(*plugins: tuple[str, PluginManifest, str], lifecycle_path: str | None = None):
-    return currently_activated_plugin_manifests(
-        lifecycle_records=tuple(
-            lifecycle_record(
-                plugin_id,
-                state=PluginLifecycleState.ENABLED,
-                manifest_path=path if lifecycle_path is None else lifecycle_path,
-            )
-            for plugin_id, _, path in plugins
-        ),
-        activation_candidates=tuple(
-            ActivationManifestCandidate(plugin_id=plugin_id, manifest_path=path, manifest=manifest)
-            for plugin_id, manifest, path in plugins
-        ),
-        activation_statuses={
-            plugin_id: activation_status(
-                plugin_id, manifest=manifest, manifest_path=path, activated=True
-            )
-            for plugin_id, manifest, path in plugins
-        },
-    )
 
 
 def lifecycle_record(

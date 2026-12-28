@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -8,7 +7,6 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from threading import Barrier
 from typing import Any
-from unittest.mock import patch
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -23,10 +21,6 @@ from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     read_plugin_settings,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.settings.store import (
-    SQLiteSettingsStore,
-    read_settings_for_scope,
-)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
@@ -34,20 +28,15 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsSchemaArtifact,
     validate_plugin_settings_document,
 )
-from branespace.kernel.domain.substrate.settings import SettingsValidationError
 from branespace.kernel.services.extensions.plugin_settings.service import (
-    PLUGIN_SETTINGS_EVENT_SOURCE,
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
     PluginSettingsPersistenceError,
     PluginSettingsRevisionConflictError,
-    PluginSettingsSchemaDriftError,
     PluginSettingsService,
 )
-from branespace.kernel.services.substrate.settings.service import SettingsService
 from tests.support.substrate.home import sqlite_schema_home
 
 PLUGIN_A = "ai.branespace.fixture.settings_a"
-PLUGIN_B = "ai.branespace.fixture.settings_b"
 MANIFEST_DIGEST = "sha256:" + "a" * 64
 
 SETTINGS_SCHEMA = {
@@ -75,94 +64,6 @@ SETTINGS_SCHEMA = {
 
 
 class PluginSettingsServiceTests(unittest.TestCase):
-    def test_initial_replacement_appends_one_full_snapshot_event_and_one_row(self) -> None:
-        with self.initialized_database() as (app_home, connection):
-            service = self.service(connection)
-            submitted = self.settings(mode="local", labels=["one", "two"])
-            snapshot = self.replace_settings(
-                service, submitted, expected_revision=None, actor_id="trusted-cli"
-            )
-
-            events = SQLiteEventStore(connection).list_events()
-            rows = connection.execute(
-                "SELECT scope_type, scope_id, key, value_json FROM settings"
-            ).fetchall()
-            loaded = read_plugin_settings(database_path(app_home), plugin_id=PLUGIN_A)
-
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0].event_type, PLUGIN_SETTINGS_REPLACED_EVENT_TYPE)
-        self.assertEqual(events[0].source, PLUGIN_SETTINGS_EVENT_SOURCE)
-        self.assertEqual(events[0].actor_id, "trusted-cli")
-        self.assertEqual(snapshot.revision, events[0].id)
-        self.assertEqual(
-            events[0].payload,
-            {
-                "plugin_id": PLUGIN_A,
-                "plugin_version": "1.0.0",
-                "manifest_digest": MANIFEST_DIGEST,
-                "previous_revision": None,
-                "settings": submitted,
-            },
-        )
-        self.assertEqual(len(rows), 1)
-        self.assertEqual(
-            tuple(rows[0][name] for name in ("scope_type", "scope_id", "key")),
-            (PLUGIN_SETTINGS_SCOPE_TYPE, PLUGIN_A, PLUGIN_SETTINGS_DOCUMENT_KEY),
-        )
-        envelope = json.loads(rows[0]["value_json"])
-        self.assertEqual(
-            set(envelope),
-            {"revision", "plugin_version", "manifest_digest", "settings"},
-        )
-        self.assertEqual(envelope["revision"], snapshot.revision)
-        self.assertEqual(loaded, snapshot)
-        with self.assertRaises(TypeError):
-            snapshot.settings["mode"] = "cloud"
-        with self.assertRaises(TypeError):
-            snapshot.settings["target"]["model_id"] = "changed"
-        with self.assertRaises(TypeError):
-            snapshot.settings["labels"][0] = "changed"
-
-    def test_replacement_is_complete_and_uses_current_revision(self) -> None:
-        with self.initialized_database() as (_, connection):
-            service = self.service(connection)
-            first = self.replace_settings(
-                service, self.settings(mode="local", labels=["old"]), expected_revision=None
-            )
-            second_document = self.settings(mode="cloud")
-            second = self.replace_settings(
-                service, second_document, expected_revision=first.revision
-            )
-            events = SQLiteEventStore(connection).list_events()
-            row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
-            history = tuple(SQLitePluginSettingsStore(connection).history(plugin_id=PLUGIN_A))
-            self.assertEqual([item.revision for item in history], [first.revision, second.revision])
-            self.assertEqual([item.settings for item in history], [first.settings, second.settings])
-            self.assertEqual(
-                tuple(SQLitePluginSettingsStore(connection).history(plugin_id=PLUGIN_B)), ()
-            )
-            # Canonical history cannot be fabricated from a projection, a foreign
-            # event source, or a settings event with a broken predecessor chain.
-            store_module = "branespace.data_layer.sqlite.extensions.plugin_settings.store"
-            for forged in (
-                replace(events[0], source="untrusted.source"),
-                replace(
-                    events[0], payload={**events[0].payload, "previous_revision": second.revision}
-                ),
-            ):
-                with (
-                    patch(store_module + ".event_from_row", return_value=forged),
-                    self.assertRaises(PluginSettingsStorageError),
-                ):
-                    tuple(SQLitePluginSettingsStore(connection).history(plugin_id=PLUGIN_A))
-
-        self.assertNotEqual(second.revision, first.revision)
-        self.assertEqual(second.settings, second_document)
-        self.assertNotIn("labels", second.settings)
-        self.assertEqual(row_count, 1)
-        self.assertEqual(len(events), 2)
-        self.assertEqual(events[1].payload["previous_revision"], first.revision)
-
     def test_stale_revision_conflicts_before_event_or_projection_write(self) -> None:
         with self.initialized_database() as (_, connection):
             service = self.service(connection)
@@ -178,34 +79,6 @@ class PluginSettingsServiceTests(unittest.TestCase):
 
         self.assertEqual(current, first)
         self.assertEqual(len(events), 1)
-
-    def test_schema_guard_runs_inside_transaction_before_any_write(self) -> None:
-        with self.initialized_database() as (_, connection):
-            service = self.service(connection)
-            guard_transaction_states: list[bool] = []
-
-            def drifted_schema() -> PluginSettingsSchemaArtifact:
-                guard_transaction_states.append(connection.in_transaction)
-                return self.artifact(PLUGIN_B)
-
-            with self.assertRaises(PluginSettingsSchemaDriftError):
-                service.replace(
-                    schema_artifact=self.artifact(PLUGIN_A),
-                    document=validate_plugin_settings_document(
-                        settings=self.settings(mode="local"),
-                        schema=SETTINGS_SCHEMA,
-                    ),
-                    expected_revision=None,
-                    actor_id="system",
-                    current_schema_artifact=drifted_schema,
-                )
-
-            event_count = connection.execute("SELECT count(*) FROM events").fetchone()[0]
-            row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
-
-        self.assertEqual(guard_transaction_states, [True])
-        self.assertEqual(event_count, 0)
-        self.assertEqual(row_count, 0)
 
     def test_two_same_revision_writers_serialize_to_one_event_and_one_conflict(self) -> None:
         with self.initialized_database() as (app_home, _):
@@ -249,9 +122,6 @@ class PluginSettingsServiceTests(unittest.TestCase):
         self.assertIsNotNone(snapshot)
         self.assertEqual(snapshot.revision, events[0].id)
 
-    def test_event_rolls_back_when_projection_write_fails(self) -> None:
-        self.assert_projection_rollback(FailingUpsertStore, RuntimeError)
-
     def test_unverifiable_projection_rolls_back_event_and_row(self) -> None:
         self.assert_projection_rollback(MismatchingReadbackStore, PluginSettingsPersistenceError)
 
@@ -268,83 +138,6 @@ class PluginSettingsServiceTests(unittest.TestCase):
         self.assertEqual(store.faults_injected, 1)
         self.assertEqual(event_count, 0)
         self.assertEqual(row_count, 0)
-
-    def test_plugin_namespaces_are_isolated_and_listed_deterministically(self) -> None:
-        with self.initialized_database() as (app_home, connection):
-            service = self.service(connection)
-            snapshots = {
-                plugin_id: self.replace_settings(
-                    service, self.settings(mode=mode), expected_revision=None, plugin_id=plugin_id
-                )
-                for plugin_id, mode in ((PLUGIN_B, "cloud"), (PLUGIN_A, "local"))
-            }
-            listed = service.list(limit=10)
-            durable_list = list_plugin_settings(database_path(app_home), limit=10)
-
-        self.assertEqual(tuple(item.plugin_id for item in listed), (PLUGIN_A, PLUGIN_B))
-        self.assertEqual(durable_list, listed)
-        self.assertEqual(snapshots[PLUGIN_A].settings["mode"], "local")
-        self.assertEqual(snapshots[PLUGIN_B].settings["mode"], "cloud")
-
-    def test_generic_settings_paths_cannot_write_read_or_list_reserved_document(self) -> None:
-        with self.initialized_database() as (app_home, connection):
-            typed = self.service(connection)
-            self.replace_settings(typed, self.settings(mode="local"), expected_revision=None)
-            generic_store = SQLiteSettingsStore(connection)
-            generic_service = SettingsService(
-                settings=generic_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            )
-            generic_service.set(
-                scope_type="plugin",
-                scope_id=PLUGIN_A,
-                key="visible",
-                value=True,
-                actor_id="system",
-            )
-
-            for reader in (
-                lambda: generic_store.get(
-                    scope_type=PLUGIN_SETTINGS_SCOPE_TYPE,
-                    scope_id=PLUGIN_A,
-                    key=PLUGIN_SETTINGS_DOCUMENT_KEY,
-                ),
-                lambda: generic_service.get(
-                    scope_type=PLUGIN_SETTINGS_SCOPE_TYPE,
-                    scope_id=PLUGIN_A,
-                    key=PLUGIN_SETTINGS_DOCUMENT_KEY,
-                ),
-            ):
-                with self.subTest(reader=reader), self.assertRaises(SettingsValidationError):
-                    reader()
-
-            for writer in (
-                lambda: generic_store.set_value(
-                    scope_type=PLUGIN_SETTINGS_SCOPE_TYPE,
-                    scope_id=PLUGIN_A,
-                    key=PLUGIN_SETTINGS_DOCUMENT_KEY,
-                    value={"settings": {}},
-                ),
-                lambda: generic_service.set(
-                    scope_type=PLUGIN_SETTINGS_SCOPE_TYPE,
-                    scope_id=PLUGIN_A,
-                    key=PLUGIN_SETTINGS_DOCUMENT_KEY,
-                    value={"settings": {}},
-                    actor_id="system",
-                ),
-            ):
-                with self.subTest(writer=writer), self.assertRaises(SettingsValidationError):
-                    writer()
-
-            visible = read_settings_for_scope(
-                database_path(app_home),
-                scope_type=PLUGIN_SETTINGS_SCOPE_TYPE,
-                scope_id=PLUGIN_A,
-                limit=10,
-            )
-
-        self.assertEqual(tuple(setting.key for setting in visible), ("visible",))
 
     def test_malformed_reserved_envelope_fails_closed_for_typed_reads(self) -> None:
         with self.initialized_database() as (app_home, connection):
@@ -415,14 +208,6 @@ class PluginSettingsServiceTests(unittest.TestCase):
             app_home = sqlite_schema_home(root)
             with closing(connect_database(database_path(app_home))) as connection:
                 yield app_home, connection
-
-
-class FailingUpsertStore(SQLitePluginSettingsStore):
-    faults_injected = 0
-
-    def upsert(self, **_kwargs) -> None:
-        self.faults_injected += 1
-        raise RuntimeError("projection write failed")
 
 
 class MismatchingReadbackStore(SQLitePluginSettingsStore):

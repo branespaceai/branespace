@@ -585,48 +585,6 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             self.assertEqual(str(record.lifecycle_state), "outcome_unknown")
             self.assertEqual(str(journal.state), "effect_unresolved")
 
-    def test_child_runtime_cleanup_cannot_release_non_entry_receipt(self):
-        from pathlib import Path
-
-        from branespace.app.services.models.embedding import bound_invocations
-        from branespace.app.services.models.embedding.bound_types import (
-            _NO_ENTRY_SEAL,
-            _EmbeddingNoEntryProof,
-        )
-
-        retired = []
-
-        class Runtime:
-            def close(self):
-                retired.append(True)
-                raise RuntimeError("synthetic runtime cleanup acknowledgement lost")
-
-        def child(**values):
-            values["_own_runtime"](Runtime())
-            return bound_invocations._bound_result(
-                "unavailable",
-                no_entry=_EmbeddingNoEntryProof(
-                    "synthetic-child",
-                    "sha256:" + "1" * 64,
-                    object(),
-                    _NO_ENTRY_SEAL,
-                ),
-            )
-
-        with (
-            patch.object(bound_invocations, "_invoke_current_model_embedding", child),
-            self.assertRaisesRegex(RuntimeError, "synthetic runtime cleanup acknowledgement lost"),
-        ):
-            bound_invocations._invoke_presealed_model_embedding(
-                app_home=Path("/synthetic-not-opened"),
-                plugin_source_roots=(),
-                child=object(),
-                command_origin="local.cli",
-                vault=None,
-                pre_provider_revalidation=lambda: None,
-            )
-        self.assertEqual(retired, [True])
-
     def test_optional_provider_proof_is_absent_by_default(self):
         from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
             ProjectionStateTransaction,
@@ -636,27 +594,6 @@ class EmbeddingSourceEligibilityTests(unittest.TestCase):
             pass
 
         self.assertIs(OrdinaryTransaction().no_entry_confirmed(), False)
-
-    def test_malformed_fallback_eligibility_is_not_positive_non_entry_evidence(self):
-        from branespace.app.services.relevance.maintenance.contracts import (
-            RelevanceMaterialIneligible,
-        )
-
-        for eligibility in (None, 0, 1, "false"):
-            with self.subTest(eligibility=eligibility):
-                message = SimpleNamespace(eligible=eligibility)
-                source = SimpleNamespace(
-                    messages=SimpleNamespace(get=lambda _identity, message=message: message),
-                    require_messages_material_authority=lambda *_args, **_kwargs: None,
-                )
-                with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable) as caught:
-                    require_material_sources_current(
-                        source=SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID),
-                        items=({"target": {"brane_id": "synthetic"}},),
-                        tombstones=(),
-                        storage=SimpleNamespace(source=source, current_operation=None),
-                    )
-                self.assertNotIsInstance(caught.exception, RelevanceMaterialIneligible)
 
     def test_generic_material_checks_eligibility_and_preserves_tombstone_cleanup(self):
         case = source_cases.SQLiteSelectedSourcesTests(

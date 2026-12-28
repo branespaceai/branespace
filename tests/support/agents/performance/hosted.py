@@ -40,10 +40,8 @@ from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
 from tests.integration.agents.function_tool_preparation.submissions.test_web_controls import (
     _HttpControls,
 )
-from tests.integration.agents.function_tools.profiles.test_http_presets import (
-    AUTHORIZATION,
-    services,
-)
+from tests.integration.agents.function_tools.profiles.test_http_presets import AUTHORIZATION
+from tests.support.http.agent_presets import services
 from tests.support.http.fakes import FakeAuthorityVerifier
 
 

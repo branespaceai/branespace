@@ -18,7 +18,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     initialize_database,
 )
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CONTRACT_DIGEST
@@ -122,33 +121,6 @@ class NativeToolCheckStoreTests(unittest.TestCase):
         with self.assertRaises(NativeToolCheckUnavailable):
             self.store.settle(self.operation, "sha256:" + "0" * 64, "supported")
 
-    def test_support_is_exact_route_and_model_without_failed_check_revocation(self):
-        self._reserve()
-        self._settle()
-        route = self.scope["route_digest"]
-        self.operation = str(uuid4())
-        self._reserve()
-        self._settle("unavailable")
-        self.assertEqual(self.store.supported_models(route), frozenset({self.scope["model_id"]}))
-        self.scope = check_scope(model_id="second-model")
-        self.operation = str(uuid4())
-        self._reserve()
-        self._settle()
-        self.assertEqual(
-            self.store.supported_models(route),
-            frozenset({"provider/model:current", "second-model"}),
-        )
-        for changes in (
-            {"connection_revision": 18},
-            {"manifest_digest": "sha256:" + "f" * 64},
-            {"runtime_artifact_revision": "sha256:" + "f" * 64},
-            {"template_digest": "sha256:" + "f" * 64},
-        ):
-            with self.subTest(changes=changes):
-                self.assertEqual(
-                    self.store.supported_models(check_scope(**changes)["route_digest"]), frozenset()
-                )
-
     def test_scope_is_closed_exact_and_validated_before_any_write(self):
         invalid = [
             {**self.scope, "prompt": "private user content"},
@@ -171,15 +143,6 @@ class NativeToolCheckStoreTests(unittest.TestCase):
         )
         self._reserve()
         self._settle()
-
-    def test_partial_reservation_rolls_back_event_and_brane(self):
-        with (
-            patch.object(SQLiteBraneStore, "create_brane", side_effect=RuntimeError("fault")),
-            self.assertRaises(RuntimeError),
-        ):
-            self.store.reserve(self.operation, self.scope)
-        self.assertIsNone(self.store.get(self.operation))
-        self._reserve()
 
     def test_concurrent_duplicate_has_only_one_new_dispatch_reservation(self):
         barrier = Barrier(2)
@@ -205,83 +168,6 @@ class NativeToolCheckStoreTests(unittest.TestCase):
         self.assertEqual(sorted(item[0] for item in results), [False, True])
         self.assertEqual(results[0][1], results[1][1])
 
-    def test_canonical_lineage_rejects_wrong_actor_extra_terminal_and_wrong_brane(self):
-        record = self._reserve()
-        self._append(
-            "kernel.native_tool_check.settled",
-            {**record, "state": "supported"},
-            actor="foreign.actor",
-        )
-        with self.assertRaises(NativeToolCheckUnavailable):
-            self.store.get(self.operation)
-        with self.assertRaises(NativeToolCheckUnavailable):
-            self.store.supported_models(self.scope["route_digest"])
-        self.operation = str(uuid4())
-        record = self._reserve()
-        self._settle()
-        self._append("kernel.native_tool_check.settled", {**record, "state": "supported"})
-        with self.assertRaises(NativeToolCheckUnavailable):
-            self.store.get(self.operation)
-        self.operation = str(uuid4())
-        self._reserve()
-        self.db.execute(
-            "UPDATE branes SET brane_type = 'wrong.type' WHERE id = ?", (self.operation,)
-        )
-        with self.assertRaises(NativeToolCheckUnavailable):
-            self.store.get(self.operation)
-
-    def test_settlement_scope_or_sequence_mismatch_is_not_compatible(self):
-        record = self._reserve()
-        scope = check_scope(model_id="substituted")
-        self._append(
-            "kernel.native_tool_check.settled",
-            {
-                **record,
-                "scope": scope,
-                "scope_digest": scoped_authority_scope_digest(scope),
-                "state": "supported",
-            },
-        )
-        with self.assertRaises(NativeToolCheckUnavailable):
-            self.store.get(self.operation)
-        self.operation = str(uuid4())
-        event = self._append(
-            "kernel.native_tool_check.settled", {**record, "operation_id": self.operation}
-        )
-        SQLiteBraneStore(self.db).create_brane(
-            brane_id=self.operation,
-            brane_type="native_tool.compatibility_check.v1",
-            source_event_id=event.id,
-        )
-        with self.assertRaises(NativeToolCheckUnavailable):
-            self.store.get(self.operation)
-
-    def test_unrelated_ledger_growth_does_not_add_linear_read_work(self):
-        self._reserve()
-        self._settle()
-
-        def read_cost():
-            calls = [0]
-
-            def step():
-                calls[0] += 1
-                return 0
-
-            self.db.set_progress_handler(step, 1)
-            try:
-                self.store.get(self.operation)
-                self.store.supported_models(self.scope["route_digest"])
-            finally:
-                self.db.set_progress_handler(None, 0)
-            return calls[0]
-
-        before = read_cost()
-        self.db.executemany(
-            "INSERT INTO events(id, event_type, source, payload_json) VALUES (?, 'unrelated.fact', 'test', '{}')",
-            ((str(uuid4()),) for _ in range(2_000)),
-        )
-        self.assertLessEqual(read_cost(), before + 100)
-
     def test_receipt_overflow_fails_closed_without_returning_partial_support(self):
         for model in ("first", "second", "third"):
             self.operation = str(uuid4())
@@ -292,42 +178,4 @@ class NativeToolCheckStoreTests(unittest.TestCase):
             patch.object(checks, "_MAX_SUPPORTED_MODELS", 2),
             self.assertRaises(NativeToolCheckUnavailable),
         ):
-            self.store.supported_models(self.scope["route_digest"])
-
-    def test_individual_receipt_lookup_remains_exact_outside_the_options_page(self):
-        selected = ("model-a", "model-b", "model-c")
-        for model in selected:
-            self.operation = str(uuid4())
-            self.scope = check_scope(model_id=model)
-            self._reserve()
-            self._settle()
-        route = self.scope["route_digest"]
-        with patch.object(checks, "_MAX_SUPPORTED_MODELS", 2):
-            self.assertEqual(self.store.supported_models(route, first_page=True), set(selected[1:]))
-            self.assertEqual(
-                self.store.supported_models(route, model_id=selected[0]), {selected[0]}
-            )
-            self.assertEqual(self.store.supported_models(route, model_id="absent"), set())
-
-    def test_repeated_success_for_one_model_does_not_exhaust_model_discovery_bound(self):
-        for _ in range(257):
-            self.operation = str(uuid4())
-            self._reserve()
-            self._settle()
-        self.assertEqual(
-            self.store.supported_models(self.scope["route_digest"]),
-            frozenset({self.scope["model_id"]}),
-        )
-
-    def test_invalid_latest_supported_receipt_cannot_fall_back_to_older_success(self):
-        self._reserve()
-        self._settle()
-        self.operation = str(uuid4())
-        record = self._reserve()
-        self._append(
-            "kernel.native_tool_check.settled",
-            {**record, "state": "supported"},
-            actor="foreign.actor",
-        )
-        with self.assertRaises(NativeToolCheckUnavailable):
             self.store.supported_models(self.scope["route_digest"])

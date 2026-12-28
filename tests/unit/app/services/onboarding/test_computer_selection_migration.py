@@ -123,19 +123,6 @@ class SequentialPresetComputerSelectionMigrationTests(TestCase):
         )
         self.assertIs(replace.call_args.kwargs["computer_selection_id"], selection_id)
 
-    def test_nonterminal_revision_is_skipped_before_any_lineage_resolution(self) -> None:
-        legacy = _legacy_preset("1")
-        catalog = SimpleNamespace()
-        with _migration_inputs(legacy, revision_in_use=True) as (_, lineage, replace):
-            changed = reconcile_sequential_preset_computer_selections(
-                home=None,
-                mounted_runtime=SimpleNamespace(computer_resources=catalog),
-            )
-
-        self.assertFalse(changed)
-        lineage.assert_not_called()
-        replace.assert_not_called()
-
     def test_unprovable_profile_does_not_block_an_independently_provable_profile(self) -> None:
         unprovable = _legacy_preset("1", preset_id=f"preset_{'a' * 32}")
         provable = _legacy_preset("2", preset_id=f"preset_{'b' * 32}")

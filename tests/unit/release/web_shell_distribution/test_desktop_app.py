@@ -582,7 +582,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
             "import os,sys,tempfile\nfrom pathlib import Path\n"
             f"sys.path.insert(0,{source_root!r})\n"
             "from branespace.app.runtime.agent_worker.session import launch_agent_run_sequential_worker\n"
-            "from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_bootstrap "
+            "from tests.integration.extensions.runtime_agents.sequential_agent_worker_bootstrap_support "
             "import stage_recipe\n"
             "os.environ['PRIVATE_AMBIENT_CANARY']='not inherited'\n"
             "with tempfile.TemporaryDirectory() as root:\n"

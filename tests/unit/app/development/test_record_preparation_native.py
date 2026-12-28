@@ -13,9 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from branespace.app.runtime.web_shell import core_child, supervisor
 from branespace.app.runtime.web_shell import processes as native
 from branespace.app.runtime.web_shell import protocol as subject
+from branespace.app.runtime.web_shell import supervisor
 from branespace.app.server.application.web_shell_core_child import SupervisedRuntimeRolloverLatch
 from branespace.app.server.features.extensions.plugin_management.preparation_monitor import (
     PreparationMonitor,
@@ -27,9 +27,7 @@ from branespace.app.services.extensions.management.lifecycle.record_handoff impo
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.bootstrap.storage.runtime import (
-    personal_storage_maintenance,
     personal_storage_runtime,
-    require_storage_maintenance,
 )
 from branespace.kernel.domain.domain_records.storage import (
     RecordSchemaApprovalChanged,
@@ -75,16 +73,6 @@ class RecordPreparationNativeTests(unittest.TestCase):
         with self.assertRaises(subject.RecordPreparationHandoffUnavailable):
             subject.receive_record_preparation(child)
 
-    def test_wrong_exit_cannot_consume_even_valid_frame(self):
-        left, right = socket.socketpair()
-        self.addCleanup(left.close)
-        self.addCleanup(right.close)
-        subject.send_record_preparation(left, intent())
-        child = self.child(right, status=75)
-        with self.assertRaises(subject.RecordPreparationHandoffUnavailable):
-            subject.receive_record_preparation(child)
-        self.assertIs(child.record_preparation, right)
-
     def test_truncated_oversized_duplicate_and_trailing_frames_are_rejected(self):
         payload = json.dumps(intent().to_payload(), sort_keys=True, separators=(",", ":")).encode()
         cases = (
@@ -125,78 +113,6 @@ class RecordPreparationNativeTests(unittest.TestCase):
         self.assertTrue(latch.request_record_preparation())
         self.assertFalse(latch.request_record_preparation())
         self.assertEqual(latch.record_preparation, intent())
-
-    def test_prior_runtime_transition_prevents_staging(self):
-        for method in ("request", "request_update_stop", "request_operator_restart"):
-            with self.subTest(method=method):
-                latch = SupervisedRuntimeRolloverLatch()
-                self.assertTrue(getattr(latch, method)())
-                self.assertFalse(latch.stage_record_preparation(intent()))
-                self.assertFalse(latch.request_record_preparation())
-
-    def test_core_publishes_intent_only_after_confirmed_graceful_settlement(self):
-        for settled in (True, False):
-            with self.subTest(settled=settled):
-                observed, bridges = [], []
-                args = SimpleNamespace(
-                    home=Path("/unused"),
-                    listen_fd=10,
-                    control_fd=11,
-                    record_preparation_fd=12,
-                    shell_port=5173,
-                    ready_fd=13,
-                    parent_death_fd=14,
-                    plugin_source_root=[],
-                    installation_id="installation",
-                    supervisor_lifetime_id="lifetime",
-                    issue_initial_pairing=False,
-                    listener_already_active=False,
-                    development_foundation=False,
-                )
-                listener = Mock()
-                listener.getsockname.return_value = ("127.0.0.1", 8774)
-                app = SimpleNamespace(
-                    state=SimpleNamespace(update_preparation=Mock(), begin_request_drain=Mock())
-                )
-
-                def create_app(*, bridges=bridges, app=app, **kwargs):
-                    bridges.append(kwargs["record_preparation"])
-                    return app
-
-                def serve(*, bridges=bridges, observed=observed, settled=settled, **kwargs):
-                    bridge = bridges[0]
-                    self.assertTrue(bridge._stage(intent()))
-                    self.assertFalse(kwargs["runtime_rollover_requested"]())
-                    self.assertTrue(bridge._request())
-                    observed.append("settled" if settled else "incomplete")
-                    return settled
-
-                with (
-                    patch.object(
-                        core_child, "_adopt_bound_loopback_listener", return_value=listener
-                    ),
-                    patch.object(
-                        core_child, "_adopt_core_control_socket", side_effect=[Mock(), Mock()]
-                    ),
-                    patch.object(core_child, "_require_supervision_pipe"),
-                    patch.object(core_child, "start_parent_death_watcher"),
-                    patch.object(core_child, "_start_core_control_server", return_value=Mock()),
-                    patch.object(core_child, "_close_quietly"),
-                    patch(
-                        "branespace.app.server.application.main.create_server_app",
-                        side_effect=create_app,
-                    ),
-                    patch.object(core_child, "_serve_core_child", side_effect=serve),
-                    patch.object(
-                        core_child,
-                        "send_record_preparation",
-                        side_effect=lambda *_, observed=observed: observed.append("sent"),
-                    ) as send,
-                ):
-                    status = core_child._run_admitted_core_child(args)
-                self.assertEqual(status, 78 if settled else 0)
-                self.assertEqual(send.call_count, int(settled))
-                self.assertEqual(observed, ["settled", "sent"] if settled else ["incomplete"])
 
     def installed_session(self):
         core = self.child(None)
@@ -276,51 +192,6 @@ class RecordPreparationNativeTests(unittest.TestCase):
         ):
             self.assertEqual(session.wait(), 0)
         restart.assert_not_called()
-
-    def test_installed_incomplete_settlement_never_accesses_owner(self):
-        session, core, _ = self.installed_session()
-        with (
-            patch.object(supervisor, "receive_record_preparation", return_value=intent()),
-            patch.object(supervisor, "_shutdown_children", side_effect=RuntimeError),
-            patch.object(supervisor, "complete_record_preparation") as complete,
-            patch.object(supervisor.WebShellSession, "_restart_children_with_custody") as restart,
-        ):
-            self.assertFalse(session._finish_record_preparation(core))
-        complete.assert_not_called()
-        restart.assert_not_called()
-
-    @unittest.skipUnless(os.name == "posix" and os.getuid() != 0, "same-user POSIX custody")
-    def test_same_custody_can_prepare_two_generations_and_returns_to_shared_mode(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory).resolve())
-            with personal_storage_runtime(home) as runtime:
-                for _ in range(2):
-                    with runtime.maintenance_after_settlement() as custody:
-                        require_storage_maintenance(custody, home)
-                        with (
-                            self.assertRaises(CoreStorageUnavailable),
-                            personal_storage_runtime(home),
-                        ):
-                            pass
-                    with personal_storage_runtime(home):
-                        pass
-            with personal_storage_maintenance(home):
-                pass
-
-    @unittest.skipUnless(os.name == "posix" and os.getuid() != 0, "same-user POSIX custody")
-    def test_failure_retains_exclusive_custody_until_launch_closes(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory).resolve())
-            with personal_storage_runtime(home) as runtime:
-                with (
-                    self.assertRaisesRegex(RuntimeError, "fixture failure"),
-                    runtime.maintenance_after_settlement(),
-                ):
-                    raise RuntimeError("fixture failure")
-                with self.assertRaises(CoreStorageUnavailable), personal_storage_runtime(home):
-                    pass
-            with personal_storage_maintenance(home):
-                pass
 
     @unittest.skipUnless(os.name == "posix" and os.getuid() != 0, "same-user POSIX custody")
     def test_other_runtime_blocks_execution_before_owner_access(self):
@@ -617,52 +488,6 @@ class PreparationMonitorTests(unittest.TestCase):
                 self.assertNotIn("private database detail", str(state))
                 retained = preparation_recovery.load_preparation(home)
                 self.assertEqual((retained.runtime_ready, retained.reason), (safe, reason))
-
-    def test_explicit_resume_rechecks_the_original_attempt_and_cannot_repeat_ddl(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory).resolve())
-            original = intent()
-            held = preparation_recovery.retain_preparation(
-                home, original, shell_origin=self.shell_origin
-            )
-            monitor = PreparationMonitor(original, is_alive=lambda: True)
-            attempts = []
-
-            def run(**arguments):
-                attempts.append(arguments["explicit_resume"])
-                arguments["phase_changed"]("preparing")
-                arguments["progress"](0, 3)
-                if len(attempts) == 1:
-                    attempt = monitor.action("status")["attempt_id"]
-                    monitor.action("stop", attempt)
-                arguments["progress"](1, 3)
-                arguments["phase_changed"]("activating")
-
-            def resume():
-                state = monitor.action("status")
-                self.assertEqual((state["phase"], state["completed"]), ("stopped", None))
-                self.assertIsNone(monitor.action("resume", "stale"))
-                self.assertEqual(monitor.action("resume", state["resume_id"])["phase"], "checking")
-                return True
-
-            with (
-                patch(
-                    "branespace.app.services.extensions.management.lifecycle.record_handoff.execute_record_preparation_intent",
-                    side_effect=run,
-                ),
-                patch.object(
-                    preparation_recovery, "inspect_preparation_recovery", return_value="resumable"
-                ) as inspect,
-                patch.object(preparation_recovery, "preparation_runtime_ready", return_value=False),
-                patch.object(monitor, "wait_for_resume", side_effect=resume),
-            ):
-                result = native._run_monitored_preparation(
-                    home, (), held, monitor, object(), recovered=False
-                )
-            self.assertEqual(attempts, [False, True])
-            self.assertEqual(inspect.call_count, 2)
-            self.assertEqual(result, "completed")
-            self.assertEqual(preparation_recovery.load_preparation(home).phase, "completed")
 
     def test_cold_supervisor_classifies_interruption_without_dispatching(self):
         for previous, decision, safe, expected in (

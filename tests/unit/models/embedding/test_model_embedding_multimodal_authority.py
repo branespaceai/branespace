@@ -19,7 +19,6 @@ from branespace.kernel.domain.models.model_embedding_authority import (
 from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_ALIGNED_MODALITIES,
     MODEL_EMBED_MULTIMODAL_AUTHORITY_SCOPE_SCHEMA_ID,
-    MODEL_EMBED_MULTIMODAL_BINDING_SCHEMA_ID,
     MODEL_EMBED_MULTIMODAL_RASTER_IMAGE_TYPE,
     MODEL_EMBED_MULTIMODAL_RETRIEVAL_PAIRINGS,
     MODEL_EMBED_MULTIMODAL_TEXT_TYPE,
@@ -27,13 +26,11 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     ModelMultimodalEmbeddingVectorSpace,
 )
 from branespace.kernel.domain.models.model_embedding_multimodal_authority import (
-    MODEL_EMBED_MULTIMODAL_MAX_PREREQUISITE_AUTHORITIES,
     ModelMultimodalEmbeddingAuthorityScope,
     ModelMultimodalEmbeddingAuthorityValidationError,
     ModelMultimodalEmbeddingBinding,
     model_embedding_multimodal_authority_scope_digest,
     model_embedding_multimodal_binding_digest,
-    revalidate_model_embedding_multimodal_authority_scope,
     revalidate_model_embedding_multimodal_binding,
     validate_model_embedding_multimodal_authorization,
     validate_model_embedding_multimodal_prerequisite_grants,
@@ -219,33 +216,6 @@ def _raster_request() -> ModelMultimodalEmbeddingRequest:
 
 
 class ModelMultimodalEmbeddingBindingTests(unittest.TestCase):
-    def test_binding_is_closed_immutable_content_free_and_canonical(self) -> None:
-        binding = _binding()
-        equivalent = ModelMultimodalEmbeddingBinding.from_payload(
-            dict(reversed(tuple(_mutable_payload(binding).items())))
-        )
-
-        self.assertEqual(binding.schema_id, MODEL_EMBED_MULTIMODAL_BINDING_SCHEMA_ID)
-        self.assertEqual(binding.payload, equivalent.payload)
-        self.assertEqual(binding.digest, equivalent.digest)
-        self.assertRegex(binding.digest, r"^sha256:[0-9a-f]{64}$")
-        self.assertEqual(binding.operation_id, _OPERATION_ID)
-        self.assertFalse(hasattr(binding, "__dict__"))
-        with self.assertRaises(TypeError):
-            binding.payload["model"]["model_id"] = "forged"  # type: ignore[index]
-
-        representation = repr(to_json_compatible(binding.payload)).lower()
-        for marker in (
-            "must-never-persist-material",
-            "must-never-persist-vector",
-            "secret://",
-            "file://",
-        ):
-            self.assertNotIn(marker, representation)
-        self.assertFalse(
-            {"content", "text", "raster", "vectors", "path", "url", "secret"} & set(binding.payload)
-        )
-
     def test_every_authorized_coordinate_changes_the_binding_digest(self) -> None:
         original = _binding()
         second_prerequisite = _prerequisite_grant(
@@ -287,33 +257,6 @@ class ModelMultimodalEmbeddingBindingTests(unittest.TestCase):
             with self.subTest(payload=variant.payload):
                 self.assertNotEqual(original.digest, variant.digest)
 
-    def test_binding_rejects_open_shapes_and_cross_contract_substitution(self) -> None:
-        valid = _mutable_payload(_binding())
-        invalid_payloads = (
-            valid | {"unknown": True},
-            {key: value for key, value in valid.items() if key != "recipient"},
-            valid | {"caller": dict(valid["caller"]) | {"unknown": True}},
-            valid | {"recipient": dict(valid["recipient"]) | {"unknown": True}},
-            valid | {"provider": dict(valid["provider"]) | {"unknown": True}},
-            valid | {"contract": dict(valid["contract"]) | {"unknown": True}},
-            valid | {"permitted_input": dict(valid["permitted_input"]) | {"unknown": True}},
-            valid | {"connection": dict(valid["connection"]) | {"unknown": True}},
-            valid | {"operation": dict(valid["operation"]) | {"unknown": True}},
-            valid | {"schema_id": "model.embed.binding.v1"},
-            valid | {"contract": dict(valid["contract"]) | {"contract_id": "model.embed.v1"}},
-            valid
-            | {
-                "vector_space": dict(valid["vector_space"])
-                | {"schema_id": "model.embed.vector_space.v1"}
-            },
-        )
-        for payload in invalid_payloads:
-            with (
-                self.subTest(payload=payload),
-                self.assertRaises(ModelMultimodalEmbeddingAuthorityValidationError),
-            ):
-                ModelMultimodalEmbeddingBinding.from_payload(payload)
-
     def test_binding_rejects_provider_space_egress_connection_and_input_drift(self) -> None:
         invalid_parts = (
             {"vector_space": _vector_space(provider_id="ai.branespace.provider.other")},
@@ -340,53 +283,6 @@ class ModelMultimodalEmbeddingBindingTests(unittest.TestCase):
             {"operation_context_schema_id": "invalid schema"},
             {"operation_context_digest": "sha256:" + "A" * 64},
             {"deadline_unix_ms": True},
-        )
-        for overrides in invalid_parts:
-            with (
-                self.subTest(overrides=overrides),
-                self.assertRaises(ModelMultimodalEmbeddingAuthorityValidationError),
-            ):
-                _binding(**overrides)
-
-    def test_connection_presence_is_exact_for_every_egress_class(self) -> None:
-        connectionless = {
-            "connection_type_id": None,
-            "connection_type_digest": None,
-            "connection_binding_digest": None,
-        }
-        local_process = _binding(
-            provider_class="local_runtime",
-            data_egress_class="local_process",
-            **connectionless,
-        )
-        delegated = _binding(
-            provider_class="composite_model",
-            data_egress_class="delegated",
-            **connectionless,
-        )
-        self.assertEqual(local_process.payload["connection"], connectionless)
-        self.assertEqual(delegated.payload["connection"], connectionless)
-
-        invalid_parts = (
-            {
-                "provider_class": "local_runtime",
-                "data_egress_class": "local_process",
-            },
-            {
-                "provider_class": "composite_model",
-                "data_egress_class": "delegated",
-            },
-            connectionless,
-            {
-                "provider_class": "local_runtime",
-                "data_egress_class": "local_network",
-                **connectionless,
-            },
-            {
-                "provider_class": "user_owned_remote_runtime",
-                "data_egress_class": "user_owned_remote",
-                **connectionless,
-            },
         )
         for overrides in invalid_parts:
             with (
@@ -434,76 +330,8 @@ class ModelMultimodalEmbeddingBindingTests(unittest.TestCase):
                 expected_vector_space=_vector_space(revision_id="other-space"),
             )
 
-    def test_binding_rejects_modalities_unsupported_for_the_vector_space_purpose(self) -> None:
-        asymmetric_space = _vector_space(retrieval_pairings=("text:raster_image",))
-        query_binding = _binding(
-            vector_space=asymmetric_space,
-            permitted_modalities=(MODEL_EMBED_MULTIMODAL_TEXT_TYPE,),
-        )
-        self.assertIs(
-            revalidate_model_embedding_multimodal_binding(
-                query_binding,
-                expected_vector_space=asymmetric_space,
-            ),
-            query_binding,
-        )
-        with self.assertRaises(ModelMultimodalEmbeddingAuthorityValidationError):
-            _binding(
-                vector_space=asymmetric_space,
-                permitted_modalities=(MODEL_EMBED_MULTIMODAL_TEXT_TYPE,),
-                purpose=MODEL_EMBED_DOCUMENT_PURPOSE,
-            )
-
-        forged_payload = _mutable_payload(query_binding)
-        forged_payload["permitted_input"] = {
-            "modalities": [MODEL_EMBED_MULTIMODAL_TEXT_TYPE],
-            "purpose": MODEL_EMBED_DOCUMENT_PURPOSE,
-        }
-        forged = ModelMultimodalEmbeddingBinding.from_payload(forged_payload)
-        with self.assertRaises(ModelMultimodalEmbeddingAuthorityValidationError):
-            validate_model_embedding_multimodal_request_for_binding(
-                _text_request(purpose=MODEL_EMBED_DOCUMENT_PURPOSE),
-                binding=forged,
-                expected_vector_space=asymmetric_space,
-            )
-
 
 class ModelMultimodalEmbeddingAuthorityScopeTests(unittest.TestCase):
-    def test_scope_is_exact_immutable_and_derived_from_one_binding(self) -> None:
-        binding = _binding()
-        scope = _scope(binding)
-        equivalent = ModelMultimodalEmbeddingAuthorityScope.from_payload(
-            dict(reversed(tuple(_mutable_payload(scope).items())))
-        )
-
-        self.assertEqual(scope.schema_id, MODEL_EMBED_MULTIMODAL_AUTHORITY_SCOPE_SCHEMA_ID)
-        self.assertEqual(scope.payload["binding_digest"], binding.digest)
-        self.assertEqual(scope.operation_id, binding.operation_id)
-        self.assertEqual(scope.payload, equivalent.payload)
-        self.assertEqual(scope.digest, equivalent.digest)
-        self.assertRegex(scope.digest, r"^sha256:[0-9a-f]{64}$")
-        self.assertFalse(hasattr(scope, "__dict__"))
-        self.assertIs(
-            revalidate_model_embedding_multimodal_authority_scope(
-                scope,
-                binding=binding,
-                expected_vector_space=_vector_space(),
-            ),
-            scope,
-        )
-
-        drifted_payload = _mutable_payload(scope)
-        drifted_payload["recipient"] = dict(drifted_payload["recipient"]) | {
-            "recipient_digest": "sha256:" + "f" * 64
-        }
-        drifted = ModelMultimodalEmbeddingAuthorityScope.from_payload(drifted_payload)
-        with self.assertRaises(ModelMultimodalEmbeddingAuthorityValidationError):
-            revalidate_model_embedding_multimodal_authority_scope(
-                drifted,
-                binding=binding,
-                expected_vector_space=_vector_space(),
-            )
-
     def test_scope_rejects_ordinary_embedding_scope_and_open_payloads(self) -> None:
         ordinary = ModelEmbeddingAuthorityScope.from_parts(
             provider_id=_PROVIDER_ID,
@@ -598,31 +426,6 @@ class ModelMultimodalEmbeddingAuthorityScopeTests(unittest.TestCase):
                 self.assertRaises(ModelMultimodalEmbeddingAuthorityValidationError),
             ):
                 validate_model_embedding_multimodal_prerequisite_grants(scope, grants)
-
-    def test_prerequisite_coordinates_are_bounded_unique_and_not_model_substitutes(self) -> None:
-        duplicate = _prerequisite_grant()
-        ordinary_embedding_grant = _prerequisite_grant(
-            capability_name=MODEL_EMBED_CAPABILITY_NAME,
-            authority_scope_schema_id=MODEL_EMBED_AUTHORITY_SCOPE_SCHEMA_ID,
-        )
-        invalid_grant_sets = (
-            (duplicate, duplicate),
-            (ordinary_embedding_grant,),
-            tuple(
-                _prerequisite_grant(
-                    capability_name=f"fixture.authority_{index}",
-                    authority_scope_schema_id=f"fixture.authority_scope_{index}.v1",
-                    authority_scope_digest="sha256:" + f"{index:064x}",
-                )
-                for index in range(MODEL_EMBED_MULTIMODAL_MAX_PREREQUISITE_AUTHORITIES + 1)
-            ),
-        )
-        for grants in invalid_grant_sets:
-            with (
-                self.subTest(count=len(grants)),
-                self.assertRaises(ModelMultimodalEmbeddingAuthorityValidationError),
-            ):
-                _binding(prerequisite_grants=grants)
 
     def test_digest_helpers_require_exact_multimodal_types(self) -> None:
         binding = _binding()

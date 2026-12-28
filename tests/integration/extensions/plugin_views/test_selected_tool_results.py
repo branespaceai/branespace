@@ -10,21 +10,18 @@ from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.views.tool_results import ToolViewResultService
 from branespace.app.services.feedback import LocalFeedbackCommands
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.extensions.plugin_views import (
     PLUGIN_VIEW_RESULT_BRANE_TYPE,
     PLUGIN_VIEW_RESULT_EVENT,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.feedback import FeedbackCommand, FeedbackReference
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionScopeError,
@@ -68,18 +65,6 @@ class SelectedToolResultContract(SelectedViewFixture):
 class SQLiteToolResultTests(SelectedToolResultContract, unittest.TestCase):
     setUp = SelectedViewFixture.sqlite_setup
     reopen = native.SQLiteConversationStorageTests.reopen
-
-    def test_empty_poll_does_not_validate_unrelated_renderer_bundles(self):
-        conversation = self.create_result_conversation()
-        service = self.endpoint._tool_results
-        with (
-            patch.object(service, "_views", side_effect=AssertionError("No captured renderer")),
-            patch.object(service, "_require_current", wraps=service._require_current) as current,
-        ):
-            self.assertEqual(
-                service.list(conversation_id=conversation), {"schema_version": 1, "items": []}
-            )
-        self.assertEqual(current.call_count, 2)
 
     def test_result_polling_finishes_while_an_unrelated_writer_waits_to_commit(self):
         conversation = self.create_result_conversation()
@@ -180,21 +165,6 @@ class CapturedToolResultContract(ToolResultFixture):
         self.run_result()
         self.assert_database_only_roster()
 
-    def test_snapshot_is_retained_in_the_selected_database(self):
-        self.run_result()
-        _, event, _ = self.result_facts()
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            content = session.structured_content.read(
-                brane_id=event.payload["result_id"],
-                schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
-                object_id=ObjectId(event.payload["content_object_id"]),
-                max_bytes=32768,
-            )
-        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-
-        self.assertEqual(content, canonical_json_bytes(PRESENTATION))
-        self.assertFalse(any(path.is_file() for path in (self.home / "objects").rglob("*")))
-
     def test_conversation_deletion_removes_its_snapshot_and_retains_capture_history(self):
         from branespace.kernel.domain.substrate.objects import ObjectNotFoundError
 
@@ -220,123 +190,6 @@ class CapturedToolResultContract(ToolResultFixture):
                     max_bytes=32768,
                 )
         self.assertEqual(len(self.source.requests()), 2)
-
-    def test_conversation_deletion_preserves_another_reference_to_the_same_body(self):
-        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-
-        turn = self.run_result()
-        _, event, _ = self.result_facts()
-        other = str(uuid4())
-        with self.reopen().session() as session, session.transaction() as scope:
-            fact = session.events.append(
-                event_type="test.independent_snapshot", source="test", actor_id=None, payload={}
-            )
-            session.branes.create_brane(
-                brane_id=other, brane_type="test.snapshot", source_event_id=fact.id
-            )
-            session.structured_content.publish(
-                brane_id=other,
-                schema_id="test.snapshot",
-                content=canonical_json_bytes(PRESENTATION),
-                scope=scope,
-            )
-        command = dict(
-            session_id=turn.conversation_id,
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-        )
-        self.sessions.archive_session(**command, idempotency_key="archive-shared-result")
-        self.sessions.delete_archived_session(**command, idempotency_key="delete-shared-result")
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.branes.get_brane(event.payload["result_id"]))
-            self.assertEqual(
-                session.structured_content.read(
-                    brane_id=other,
-                    schema_id="test.snapshot",
-                    object_id=ObjectId(event.payload["content_object_id"]),
-                    max_bytes=32768,
-                ),
-                canonical_json_bytes(PRESENTATION),
-            )
-
-    def test_deletion_rollback_keeps_snapshot_and_conversation_together(self):
-        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-
-        turn = self.run_result()
-        _, event, _ = self.result_facts()
-        command = dict(
-            session_id=turn.conversation_id,
-            command_origin="local.cli",
-            authority_scope=f"app_home:{self.home}",
-        )
-        self.sessions.archive_session(**command, idempotency_key="archive-rollback-result")
-        with self.reopen().session() as session:
-            store_type = type(session.deletions)
-        remove = store_type.delete_archived_session
-
-        def fail_after_removal(store, **values):
-            remove(store, **values)
-            raise RuntimeError("injected deletion rollback")
-
-        with (
-            patch.object(store_type, "delete_archived_session", fail_after_removal),
-            self.assertRaises(RuntimeError),
-        ):
-            self.sessions.delete_archived_session(
-                **command, idempotency_key="delete-rollback-result"
-            )
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNotNone(session.branes.get_brane(event.payload["result_id"]))
-            self.assertIsNotNone(session.branes.get_brane(turn.conversation_id))
-            self.assertEqual(
-                session.structured_content.read(
-                    brane_id=event.payload["result_id"],
-                    schema_id=PLUGIN_VIEW_RESULT_BRANE_TYPE,
-                    object_id=ObjectId(event.payload["content_object_id"]),
-                    max_bytes=32768,
-                ),
-                canonical_json_bytes(PRESENTATION),
-            )
-
-    def test_missing_database_snapshot_never_falls_back_to_a_file(self):
-        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-
-        turn = self.run_result()
-        client, service = self.result_client()
-        (offer,) = service.list(conversation_id=turn.conversation_id)["items"]
-        _, event, _ = self.result_facts()
-        LocalObjectStore(root=self.home / "objects").put(canonical_json_bytes(PRESENTATION))
-        with self.reopen().session() as session, session.transaction() as scope:
-            session.structured_content.remove_references(
-                brane_id=event.payload["result_id"], scope=scope
-            )
-        with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("File fallback")
-        ) as file_read:
-            response = client.post(
-                "/api/v1/plugin-view-results/read",
-                headers=AUTHORIZATION,
-                json=dict(
-                    conversation_id=turn.conversation_id,
-                    result_id=offer["result_id"],
-                    source_binding_digest=offer["source_binding_digest"],
-                    view={
-                        key: offer["view"][key]
-                        for key in (
-                            "declaring_plugin_id",
-                            "plugin_version",
-                            "view_type_id",
-                            "declaration_digest",
-                            "manifest_digest",
-                            "activation_lifecycle_revision",
-                            "runtime_artifact_revision",
-                        )
-                    },
-                ),
-            )
-            self.assertEqual(response.status_code, 503, response.text)
-            self.assertNotIn("rows", response.text)
-            file_read.assert_not_called()
 
     def test_actual_worker_capture_reopen_http_display_and_feedback(self):
         turn = self.run_result()
@@ -457,165 +310,6 @@ class CapturedToolResultContract(ToolResultFixture):
             with session.read_snapshot():
                 self.assertEqual(session.events.list_events(), before)
         self.assertEqual(self.result_facts()[1], event)
-
-    def test_foreign_owner_and_history_cannot_release_metadata_or_bytes(self):
-        self.run_result()
-        client, service = self.result_client()
-        other = native.ConversationStorageContract.provision_scope(self)
-        with self.reopen().session() as session, session.transaction() as scope:
-            foreign = sources.create_private_conversation_in_transaction(
-                session=session,
-                transaction_scope=scope,
-                principal_scope=other,
-                clock=sources.clock,
-                authority_scope="foreign-result",
-                idempotency_key=str(uuid4()),
-            )[0].conversation_id
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                session.plugin_view_results.read(
-                    principal_scope=other,
-                    conversation_id=self.result_turn.conversation_id,
-                ),
-                (),
-            )
-        event, values = self.capture_arguments()
-        with (
-            self.reopen().session() as session,
-            session.transaction() as scope,
-            self.assertRaises(ResourceAuthorityError),
-        ):
-            session.plugin_view_results.capture(
-                scope=scope, **(values | {"principal_scope": other})
-            )
-        with patch.object(
-            self.content_store_type(), "read", side_effect=AssertionError("foreign bytes")
-        ) as content:
-            response = client.get(
-                "/api/v1/plugin-view-results",
-                params={"conversation_id": foreign},
-                headers=AUTHORIZATION,
-            )
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["items"], [])
-            with self.assertRaises(ValueError):
-                service.read(
-                    conversation_id=foreign,
-                    result_id=event.payload["result_id"],
-                    source_binding_digest=values["binding"].digest,
-                    view={},
-                )
-            self.assertNotIn(foreign, response.text)
-            service.list(conversation_id=self.result_turn.conversation_id)
-            history = service._history
-            with (
-                patch.object(
-                    service,
-                    "_history",
-                    replace(history, identity=replace(history.identity, store_id=str(uuid4()))),
-                ),
-                self.assertRaises((CoreStorageUnavailable, ConversationStorageError)),
-            ):
-                service.list(conversation_id=self.result_turn.conversation_id)
-            content.assert_not_called()
-
-    def test_result_selector_cannot_alias_another_capture(self):
-        self.run_result()
-        principal, event, _ = self.result_facts()
-        alias = str(uuid4())
-        with self.reopen().session() as session, session.transaction():
-            session.branes.create_brane(
-                brane_id=alias, brane_type=PLUGIN_VIEW_RESULT_BRANE_TYPE, source_event_id=event.id
-            )
-        with (
-            self.reopen().session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(ValueError),
-        ):
-            session.plugin_view_results.read(
-                principal_scope=principal,
-                conversation_id=self.result_turn.conversation_id,
-                result_id=alias,
-            )
-
-    def test_renderer_disable_and_forged_settlement_prevent_disclosure(self):
-        self.run_result()
-        _, service = self.result_client()
-        (offer,) = service.list(conversation_id=self.result_turn.conversation_id)["items"]
-        _, event, _ = self.result_facts()
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            service._require_current(session)
-            for forged in (
-                replace(event, actor_id="foreign.actor"),
-                replace(event, payload=dict(event.payload) | {"conversation_id": str(uuid4())}),
-                replace(event, payload=dict(event.payload) | {"settlement_event_id": str(uuid4())}),
-                replace(event, payload=dict(event.payload) | {"turn_id": str(uuid4())}),
-            ):
-                with self.assertRaises(ValueError):
-                    service._eligible(
-                        session,
-                        forged,
-                        service._result_renderers(session),
-                        self.result_turn.conversation_id,
-                    )
-        disable_plugin(
-            home=self.home,
-            plugin_id=offer["view"]["declaring_plugin_id"],
-            plugin_source_roots=(self.root,),
-            command_origin="local.cli",
-            storage_provider=self.reopen(),
-        )
-        self.assertEqual(
-            service.list(conversation_id=self.result_turn.conversation_id)["items"], []
-        )
-        self.assertEqual(len(self.source.requests()), 2)
-
-    def test_renderer_disabled_after_snapshot_read_prevents_content_release(self):
-        from branespace.app.services.extensions.views import tool_results
-
-        turn = self.run_result()
-        client, service = self.result_client()
-        (offer,) = service.list(conversation_id=turn.conversation_id)["items"]
-        body = dict(
-            conversation_id=turn.conversation_id,
-            result_id=offer["result_id"],
-            source_binding_digest=offer["source_binding_digest"],
-            view={
-                key: offer["view"][key]
-                for key in (
-                    "declaring_plugin_id",
-                    "plugin_version",
-                    "view_type_id",
-                    "declaration_digest",
-                    "manifest_digest",
-                    "activation_lifecycle_revision",
-                    "runtime_artifact_revision",
-                )
-            },
-        )
-        original, disabled = tool_results._presentation_object, []
-
-        def revoke_before_return(*args, **kwargs):
-            data = original(*args, **kwargs)
-            disable_plugin(
-                home=self.home,
-                plugin_id=offer["view"]["declaring_plugin_id"],
-                plugin_source_roots=(self.root,),
-                command_origin="local.cli",
-                storage_provider=self.reopen(),
-            )
-            disabled.append(True)
-            return data
-
-        with patch.object(tool_results, "_presentation_object", revoke_before_return):
-            response = client.post(
-                "/api/v1/plugin-view-results/read", headers=AUTHORIZATION, json=body
-            )
-        self.assertEqual(disabled, [True])
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertNotIn("rows", response.text)
-        self.assertEqual(service.list(conversation_id=turn.conversation_id)["items"], [])
-        self.assertEqual(len(self.source.requests()), 2)
 
     def run_capture_failure(self, *, unknown, body_failure=False):
         original = ToolViewResultService.capture

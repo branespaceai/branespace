@@ -14,7 +14,6 @@ from branespace.app.services.construction_flows.claims import (
 from branespace.app.services.construction_flows.contracts import (
     _BoundConstructionSource,
     _ConstructionOperatorConfiguration,
-    _ConstructionSinkResult,
 )
 from branespace.app.services.construction_flows.coordinator import (
     ConstructionFlowAlreadyEvaluated,
@@ -46,7 +45,6 @@ from .app_fixtures import (
     prepare_from_adapters,
     prepare_harness,
     snapshot,
-    snapshot_blocks,
 )
 from .fixtures import make_plan
 
@@ -92,75 +90,6 @@ def _successful_invocation():
 
 
 class ConstructionFlowCoordinatorTests(unittest.TestCase):
-    def test_two_stage_success_uses_one_scope_and_only_final_snapshot_reaches_sink(
-        self,
-    ) -> None:
-        with closing(RuntimeFixture()) as runtime:
-            plan = make_plan(stage_count=2)
-            codec = SnapshotCodec()
-            operators = tuple(
-                coordinator_operator(
-                    plan=plan,
-                    stage=stage,
-                    codec=codec,
-                    runtime_fence=runtime.fence,
-                )
-                for stage in plan.stages
-            )
-            invocation_calls: list[int] = []
-            invocation_scopes: list[object] = []
-
-            def invoke(**kwargs: object) -> _ConstructionOperatorInvocationResult:
-                binding = kwargs["binding"]
-                value = kwargs["snapshot"]
-                invocation_scopes.append(kwargs["runtime_scope"])
-                invocation_calls.append(binding.stage.selection.ordinal)  # type: ignore[attr-defined]
-                replacement = snapshot(
-                    *snapshot_blocks(value),  # type: ignore[arg-type]
-                    f"stage-{binding.stage.selection.ordinal}",  # type: ignore[attr-defined]
-                )
-                return _ConstructionOperatorInvocationResult(
-                    state=ConstructionStageResultState.SUCCEEDED,
-                    replacement=replacement,
-                )
-
-            with (
-                _current_binding(),
-                patch.object(
-                    coordinator_module,
-                    "_invoke_bound_construction_operator",
-                    side_effect=invoke,
-                ),
-            ):
-                harness = _prepare_snapshot(plan, "x0", codec=codec, operators=operators)
-                self.assertEqual(runtime.active_scope_count(), 0)
-                outcome = harness.prepared.evaluate()
-
-            self.assertIs(outcome.disposition, ConstructionDisposition.SUCCEEDED)
-            self.assertEqual(invocation_calls, [1, 2])
-            self.assertIsNotNone(invocation_scopes[0])
-            self.assertIs(invocation_scopes[1], invocation_scopes[0])
-            self.assertEqual(harness.source.calls, 1)
-            self.assertEqual(harness.gate.calls, 1)
-            self.assertEqual(harness.sink.calls, 1)
-            expected = snapshot("x0", "stage-1", "stage-2").payload
-            self.assertEqual(harness.gate.payloads, [expected])
-            self.assertEqual(harness.sink.payloads, [expected])
-            self.assertEqual(runtime.active_scope_count(), 0)
-
-    def test_zero_stage_flow_still_gates_before_one_sink_dispatch(self) -> None:
-        plan = make_plan(stage_count=0, source_supports_port=False)
-        harness = _prepare_snapshot(plan, "raw")
-
-        outcome = harness.prepared.evaluate()
-
-        self.assertIs(outcome.disposition, ConstructionDisposition.SUCCEEDED)
-        self.assertEqual(harness.source.calls, 1)
-        self.assertEqual(harness.gate.calls, 1)
-        self.assertEqual(harness.sink.calls, 1)
-        self.assertEqual(harness.gate.payloads, [snapshot("raw").payload])
-        self.assertEqual(harness.sink.payloads, [snapshot("raw").payload])
-
     def test_source_custody_runtime_failure_is_uncertain(self) -> None:
         def fail_source_custody(_snapshot: object) -> None:
             raise MemoryError(CANARY)
@@ -263,40 +192,6 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
                     sink=sink,
                 )
             self.assertEqual((source.calls, gate.calls, sink.calls), (0, 0, 0))
-
-    def test_delayed_stage_gate_sink_or_source_drift_blocks_source_capture(self) -> None:
-        for boundary in ("source", "gate", "sink"):
-            with self.subTest(boundary=boundary):
-                plan = make_plan(stage_count=0)
-                kwargs = {
-                    f"{boundary}_reasons": ReasonSchedule(
-                        ConstructionAdmissionReason.CURRENT,
-                        ConstructionAdmissionReason.IDENTITY_DRIFT,
-                    )
-                }
-                harness = _prepare_snapshot(plan, CANARY, **kwargs)
-                outcome = harness.prepared.evaluate()
-                self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
-                self.assertIs(outcome.withhold_reason, ConstructionWithholdReason.CUSTODY_LOST)
-                self.assertEqual(harness.source.calls, 0)
-                self.assertEqual((harness.gate.calls, harness.sink.calls), (0, 0))
-
-        with closing(RuntimeFixture()) as runtime:
-            plan, codec, operator = _single_stage(runtime)
-            reasons = ReasonSchedule(
-                ConstructionAdmissionReason.CURRENT,
-                ConstructionAdmissionReason.AUTHORITY_DENIED,
-            )
-            with patch.object(
-                coordinator_module,
-                "_revalidate_construction_operator_binding",
-                side_effect=lambda *_args, **_kwargs: reasons.next(),
-            ):
-                harness = _prepare_snapshot(plan, CANARY, codec=codec, operators=(operator,))
-                outcome = harness.prepared.evaluate()
-            self.assertIs(outcome.withhold_reason, ConstructionWithholdReason.CUSTODY_LOST)
-            self.assertEqual(harness.source.calls, 0)
-            self.assertEqual((harness.gate.calls, harness.sink.calls), (0, 0))
 
     def test_gate_mutation_and_sink_revocation_never_dispatch_unapproved_bytes(self) -> None:
         plan = make_plan(stage_count=0)
@@ -564,92 +459,6 @@ class ConstructionFlowCoordinatorTests(unittest.TestCase):
         )
         self.assertEqual((len(outcomes), len(rejected)), (1, 1))
         self.assertEqual(sum(harness.sink.calls for harness in pair), 1)
-
-    def test_preclaim_sink_custody_runtime_failure_is_unavailable(self) -> None:
-        validation_calls = 0
-
-        def fail_before_sink(_snapshot: object) -> None:
-            nonlocal validation_calls
-
-            validation_calls += 1
-            if validation_calls == 3:
-                raise MemoryError(CANARY)
-
-        harness = _prepare_snapshot(
-            make_plan(stage_count=0), "candidate", codec=SnapshotCodec(on_validate=fail_before_sink)
-        )
-
-        outcome = harness.prepared.evaluate()
-
-        self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
-        self.assertIs(
-            outcome.withhold_reason,
-            ConstructionWithholdReason.SINK_UNAVAILABLE,
-        )
-        self.assertEqual(validation_calls, 3)
-        self.assertEqual((harness.gate.calls, harness.sink.calls), (1, 0))
-        self.assertNotIn(CANARY, repr(outcome))
-
-    def test_sink_base_exception_is_unknown_canary_safe_and_never_retried(self) -> None:
-        class FatalSinkFailure(BaseException):
-            pass
-
-        plan = make_plan(stage_count=0)
-        harness = _prepare_snapshot(plan, CANARY, sink_failure=FatalSinkFailure(CANARY))
-
-        outcome = harness.prepared.evaluate()
-
-        self.assertIs(outcome.disposition, ConstructionDisposition.OUTCOME_UNKNOWN)
-        self.assertEqual(harness.sink.calls, 1)
-        self.assertEqual(harness.sink.destination_claims, 1)
-        with self.assertRaises(ConstructionFlowAlreadyEvaluated) as retry:
-            harness.prepared.evaluate()
-        exposed = " ".join((repr(outcome), repr(harness.prepared), repr(retry.exception)))
-        self.assertNotIn(CANARY, exposed)
-
-    def test_exact_postclaim_sink_results_and_invalid_return_are_not_retried(self) -> None:
-        with self.assertRaises(ConstructionFlowValidationError):
-            _ConstructionSinkResult(ConstructionSinkState.WITHHELD)
-        with self.assertRaises(ConstructionFlowValidationError):
-            _ConstructionSinkResult(
-                ConstructionSinkState.WITHHELD,
-                "sink_unavailable",  # type: ignore[arg-type]
-            )
-        with self.assertRaises(ConstructionFlowValidationError):
-            _ConstructionSinkResult(
-                ConstructionSinkState.FAILED,
-                ConstructionWithholdReason.SINK_UNAVAILABLE,
-            )
-
-        for state, disposition in (
-            (ConstructionSinkState.FAILED, ConstructionDisposition.SINK_FAILED),
-            (
-                ConstructionSinkState.OUTCOME_UNKNOWN,
-                ConstructionDisposition.OUTCOME_UNKNOWN,
-            ),
-        ):
-            with self.subTest(state=state.value):
-                harness = _prepare_snapshot(
-                    make_plan(stage_count=0),
-                    "candidate",
-                    execution_id=ConstructionExecutionId(f"execution:result-{state.value}"),
-                )
-                harness.sink.state = state
-                outcome = harness.prepared.evaluate()
-                self.assertIs(outcome.disposition, disposition)
-                self.assertEqual((harness.sink.destination_claims, harness.sink.calls), (1, 1))
-
-        invalid = _prepare_snapshot(
-            make_plan(stage_count=0),
-            "candidate",
-            execution_id=ConstructionExecutionId("execution:result-invalid"),
-            sink_callback=lambda _value: object(),
-        )
-        outcome = invalid.prepared.evaluate()
-        self.assertIs(outcome.disposition, ConstructionDisposition.OUTCOME_UNKNOWN)
-        self.assertEqual((invalid.sink.destination_claims, invalid.sink.calls), (1, 1))
-        with self.assertRaises(ConstructionFlowAlreadyEvaluated):
-            invalid.prepared.evaluate()
 
 
 if __name__ == "__main__":

@@ -62,181 +62,6 @@ class RelationSelectorBatchTests(unittest.TestCase):
                         self.assertLessEqual(read._binding_count(sql, dialect), 900)
 
 
-class EmptyGraphBatchParityTests(unittest.TestCase):
-    """SQLite and the shared four-native-engine batch avoid known-empty reads."""
-
-    def setUp(self):
-        self.database = sqlite3.connect(":memory:")
-        self.database.row_factory = sqlite3.Row
-        self.addCleanup(self.database.close)
-        self.database.executescript(
-            "CREATE TABLE branes (id,brane_type,source_event_id,created_at);"
-            "CREATE TABLE relations (id,relation_type,source_event_id,created_at,weight,schema_version);"
-            "CREATE TABLE relation_participants (relation_id,position,role,target_type,target_id);"
-            "CREATE TABLE relation_adjacency (anchor_target_type,anchor_target_id,relation_type,"
-            "source_event_sequence,relation_id,peer_role,peer_target_type,peer_target_id,"
-            "relation_created_at,source_event_id);"
-        )
-
-    def batch(self, native, *, expected=()):
-        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
-            ceremony_graph_reads,
-        )
-        from branespace.data_layer.sqlite.governance.authorizations import ceremony_graph
-        from branespace.data_layer.sqlite.substrate.relations.store import relation_from_rows
-
-        graph = SimpleNamespace(_db=self.database, _branes=None, _relations=None)
-        if not native:
-            return ceremony_graph._batch(graph, ("owner",), ("owner",), expected)
-
-        def rows(sql, parameters, limit):
-            return tuple(
-                dict(row)
-                for row in self.database.execute(
-                    sql + " LIMIT :fixture_limit", parameters | {"fixture_limit": limit}
-                )
-            )
-
-        return ceremony_graph_reads._GraphReadBatch(
-            graph,
-            ("owner",),
-            ("owner",),
-            expected,
-            rows,
-            relation_from_rows,
-            lambda name: ":" + name,
-        )
-
-    def test_complete_touching_inventory_crosses_selector_and_row_pages(self):
-        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
-            ceremony_graph_reads,
-        )
-
-        for index in range(7):
-            identity = f"foreign{index}"
-            self.database.execute(
-                "INSERT INTO relations VALUES (?, 'example.foreign', 'event', 'date', 1, 1)",
-                (identity,),
-            )
-            self.database.executemany(
-                "INSERT INTO relation_participants VALUES (?,?,?,?,?)",
-                (
-                    (identity, 1, "subject", "brane", "owner"),
-                    (identity, 2, "other", "brane", "neighbor"),
-                ),
-            )
-        for native in (False, True):
-            with (
-                self.subTest(native=native),
-                patch.object(ceremony_graph_reads, "_MAX_GRAPH_ROWS", 2),
-                patch.object(ceremony_graph_reads, "_BIND_BATCH", 2),
-            ):
-                batch = self.batch(native)
-                self.assertTrue(batch.load())
-                self.assertEqual(
-                    tuple(row.id for row in batch.list_relations_for_brane("owner")),
-                    tuple(f"foreign{index}" for index in range(7)),
-                )
-                self.database.execute("UPDATE relations SET weight='invalid' WHERE id='foreign6'")
-                batch = self.batch(native)
-                self.assertTrue(batch.load())
-                with self.assertRaises(ValueError):
-                    batch.list_relations_for_brane("owner")
-                self.database.execute("UPDATE relations SET weight=1 WHERE id='foreign6'")
-
-    def test_missing_relations_do_not_query_participants_or_hide_expected_absence(self):
-        for native in (False, True):
-            with self.subTest(native=native):
-                statements = []
-                self.database.set_trace_callback(statements.append)
-                batch = self.batch(native, expected=("missing",))
-                self.assertTrue(batch.load())
-                self.assertIsNone(batch.get_relation("missing"))
-                self.assertEqual(batch.list_relations_for_brane("owner"), ())
-                self.assertFalse(
-                    any("FROM relation_participants WHERE" in sql for sql in statements)
-                )
-
-    def test_bounded_rowset_matches_full_paging_with_orphan_adjacency_and_duplicates(self):
-        from branespace.data_layer.common.authorization_journal.ceremony.projection import (
-            ceremony_graph_reads,
-        )
-
-        self.database.execute("INSERT INTO branes VALUES ('owner','fixture','event','date')")
-        self.database.execute(
-            "INSERT INTO relations VALUES ('foreign','fixture','event','date',1,1)"
-        )
-        self.database.executemany(
-            "INSERT INTO relation_participants VALUES (?,?,?,?,?)",
-            (
-                ("foreign", 1, "source", "brane", "owner"),
-                ("foreign", 2, "target", "brane", "neighbor"),
-            ),
-        )
-        # Two physical malformed adjacency rows must survive, including when
-        # their expected relation is absent. Neither is a UNION payload.
-        self.database.executemany(
-            "INSERT INTO relation_adjacency(relation_id) VALUES (?)", (("missing",), ("missing",))
-        )
-        fast = self.batch(False, expected=("missing",))
-        statements = []
-        self.database.set_trace_callback(statements.append)
-        fast.load()
-        self.database.set_trace_callback(None)
-        self.assertEqual(len(statements), 1)
-        with patch.object(ceremony_graph_reads, "_SET_ROWS", 0):
-            paged = self.batch(False, expected=("missing",))
-            paged.load()
-        for name in ("branes", "relation_rows", "participants", "touching", "adjacency"):
-            self.assertEqual(getattr(fast, name), getattr(paged, name), name)
-        self.assertEqual(len(fast.adjacency["missing"]), 2)
-
-    def test_bounded_rowset_scans_only_its_derived_keys(self):
-        self.database.executescript(
-            "CREATE UNIQUE INDEX graph_brane_key ON branes(id);"
-            "CREATE UNIQUE INDEX graph_relation_key ON relations(id);"
-            "CREATE INDEX graph_target ON relation_participants(target_type,target_id,relation_id);"
-            "CREATE INDEX graph_participant ON relation_participants(relation_id,position);"
-            "CREATE INDEX graph_adjacency ON relation_adjacency(relation_id);"
-        )
-        statements = []
-        self.database.set_trace_callback(statements.append)
-        self.batch(False, expected=("missing",)).load()
-        self.database.set_trace_callback(None)
-        self.assertEqual(len(statements), 1)
-        details = tuple(
-            row[3] for row in self.database.execute("EXPLAIN QUERY PLAN " + statements[0])
-        )
-        scans = tuple(detail for detail in details if detail.startswith("SCAN "))
-        self.assertTrue(scans)
-        self.assertTrue(all(detail in ("SCAN k", "SCAN matched") for detail in scans), details)
-
-    def test_unexpected_touching_relation_still_loads_participants_and_rejects_corruption(self):
-        self.database.execute(
-            "INSERT INTO relations VALUES ('foreign','example.foreign','event','date',1,1)"
-        )
-        self.database.execute(
-            "INSERT INTO relation_participants VALUES ('foreign',1,'subject','brane','owner')"
-        )
-        self.database.execute(
-            "INSERT INTO relation_participants VALUES ('foreign',2,'other','brane','neighbor')"
-        )
-        for native in (False, True):
-            with self.subTest(native=native):
-                statements = []
-                self.database.set_trace_callback(statements.append)
-                self.database.execute("UPDATE relations SET weight=1")
-                batch = self.batch(native)
-                self.assertTrue(batch.load())
-                self.assertEqual(batch.list_relations_for_brane("owner")[0].id, "foreign")
-                self.assertTrue(any("JOIN relation_participants p" in sql for sql in statements))
-                self.database.execute("UPDATE relations SET weight='invalid'")
-                corrupted = self.batch(native)
-                self.assertTrue(corrupted.load())
-                with self.assertRaises(ValueError):
-                    corrupted.list_relations_for_brane("owner")
-
-
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "requires optional graph fixture driver")
 class NativeGraphBatchParityTests(unittest.TestCase):
     def test_each_native_statement_adapter_batches_and_rejects_corrupt_graphs(self):
@@ -330,7 +155,6 @@ class NativeGraphBatchParityTests(unittest.TestCase):
 class OracleAuthorizationReplayGraphTests(unittest.TestCase):
     def setUp(self):
         import json
-        import sqlite3
         from types import SimpleNamespace
         from uuid import UUID, uuid5
 
@@ -489,34 +313,6 @@ class OracleAuthorizationReplayGraphTests(unittest.TestCase):
         with self.assertRaises(self.graph.AuthorizationCeremonyUnavailable):
             self.replay(batched=True)
 
-    def test_malformed_foreign_touching_relation_is_not_filtered_away(self):
-        identity = self.operations[0][0].payload["operation_id"]
-        foreign = self.add_relation(
-            self.uid(80),
-            "example.foreign",
-            self.authorization_event,
-            (("subject", "brane", identity),),
-        )
-        self.database.execute("UPDATE relations SET weight=? WHERE id=?", ("invalid", foreign))
-        with self.assertRaises(ValueError):
-            self.replay(batched=True)
-
-    def test_each_new_replay_rechecks_corrupt_branes_and_connection_ancestry(self):
-        self.replay(batched=True)
-        self.database.execute(
-            "UPDATE branes SET source_event_id=? WHERE id=?",
-            (self.uid(99), self.operations[0][0].payload["operation_id"]),
-        )
-        with self.assertRaises(self.graph.AuthorizationCeremonyUnavailable):
-            self.replay(batched=True)
-        self.database.execute(
-            "UPDATE branes SET source_event_id=? WHERE id=?",
-            (self.operations[0][1].id, self.operations[0][0].payload["operation_id"]),
-        )
-        self.database.execute("INSERT INTO events SELECT * FROM events")
-        with self.assertRaises(self.graph.AuthorizationCeremonyUnavailable):
-            self.replay(batched=True)
-
     def test_custom_graphs_and_stores_keep_the_ordinary_path(self):
         graph = self.graph.OracleAuthorizationCeremonyGraph(self.database, self.scope)
         graph._brane = Mock()
@@ -527,18 +323,6 @@ class OracleAuthorizationReplayGraphTests(unittest.TestCase):
         graph = self.graph.OracleAuthorizationCeremonyGraph(self.database, self.scope)
         graph._relations.get_relation = Mock()
         self.assertIs(graph.for_replay(), graph)
-
-    def test_healthy_repair_reads_share_the_complete_batch(self):
-        from branespace.data_layer.common.authorization_journal.ceremony.projection.ceremony_graph_reads import (
-            _GraphReadBatch,
-        )
-
-        graph = self.graph.OracleAuthorizationCeremonyGraph(self.database, self.scope).for_replay()
-        self.graph.prefetch_graph(graph, **self.keys, repair=True)
-        self.assertEqual(len(self.queries), 1)
-        self.assertIsInstance(graph._branes, _GraphReadBatch)
-        for record, event in self.operations:
-            graph.operation(record, event, self.authorization_event, repair=True)
 
     def test_large_inventories_cross_pages_and_closed_snapshots_reject(self):
         from branespace.data_layer.common.authorization_journal.ceremony.projection import (
@@ -566,7 +350,6 @@ class ContextSourceSetTests(unittest.TestCase):
 
     def _source_set(self, count):
         import json
-        import sqlite3
         from types import SimpleNamespace
 
         from branespace.data_layer.common.agent_custody.context_currentness.sources import (

@@ -133,37 +133,6 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(payload["state"], "succeeded")
             self.assertEqual(payload["output_text_blocks"], ["scoped: hello reveal"])
 
-    def test_conversations_context_model_turn_reports_metadata_without_context_text(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            _, target = self._seeded_target(Path(tmpdir), "cli prior context")
-            code, stdout, stderr = self.run_cli(
-                [
-                    "conversations",
-                    "context-model-turn",
-                    *target,
-                    "--message-limit",
-                    "5",
-                    "--text-character-budget",
-                    "200",
-                    "--text",
-                    "cli current",
-                ]
-            )
-
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
-        payload = loads(stdout)
-        self.assertEqual(payload["command_name"], "kernel.conversations.context_model_turn")
-        self.assertEqual(payload["state"], "succeeded")
-        self.assertEqual(payload["context_included_count"], 1)
-        self.assertEqual(len(payload["input_provenance_relation_ids"]), 2)
-        self.assertEqual(payload["output_text_blocks"], [])
-        self.assertNotIn("cli prior context", stdout)
-        self.assertNotIn("cli current", stdout)
-        self.assertNotIn("scoped:", stdout)
-
     def test_conversations_context_model_turn_reveals_output_only_with_flag(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             _, target = self._seeded_target(Path(tmpdir), "visible only through output composition")

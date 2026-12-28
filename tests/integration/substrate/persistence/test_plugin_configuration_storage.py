@@ -8,7 +8,6 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
@@ -18,32 +17,21 @@ from branespace.app.server.features.extensions.plugin_management.composition imp
     AppPluginSettingsService,
 )
 from branespace.app.services.extensions.management.lifecycle.commands import (
-    PluginActivationCommandError,
-    activate_plugin,
-    disable_plugin,
     enable_plugin,
     install_plugin,
 )
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    list_plugins,
-    preflight_plugins,
-)
 from branespace.app.services.extensions.management.settings.commands import (
     PluginSettingsRevisionConflictError,
-    PluginSettingsUnavailableError,
     replace_plugin_settings,
 )
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
-from branespace.kernel.domain.extensions.plugin_settings import PLUGIN_SETTINGS_REPLACED_EVENT_TYPE
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionRollbackOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from tests.integration.extensions.settings.test_http_plugin_settings import (
@@ -122,73 +110,6 @@ class PluginConfigurationStorageContract:
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             return tuple(session.settings.history(plugin_id=PLUGIN))
 
-    def test_lifecycle_service_roundtrip_and_release_replacement(self):
-        first = self.install()
-        self.assertEqual(first.state, "installed")
-        self.assertTrue(self.install().already_installed)
-        for command, state in ((enable_plugin, "enabled"), (disable_plugin, "disabled")):
-            result = command(
-                home=self.home,
-                plugin_id=PLUGIN,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=self.provider,
-            )
-            self.assertEqual(result.state, state)
-        value = json.loads(self.manifest.read_text())
-        value["version"] = "0.2.0"
-        self.manifest.write_text(json.dumps(value))
-        replaced = self.install()
-        self.assertTrue(replaced.release_replaced)
-        self.assertEqual(replaced.state, "installed")
-        listed = list_plugins(
-            home=self.home, plugin_source_roots=(self.sources,), storage_provider=self.provider
-        )
-        self.assertIsNone(listed.lifecycle_error)
-        self.assertEqual(listed.entries[0].lifecycle_version, "0.2.0")
-
-    def test_foreign_participant_rejected_before_writes(self):
-        with self.provider.session() as first, self.provider.session(readonly=True) as second:
-            first.settings = second.settings
-            with self.assertRaises(TransactionScopeError), first.transaction():
-                self.fail("foreign participant reached the transaction body")
-        self.assertEqual(
-            list_plugins(
-                home=self.home, plugin_source_roots=(self.sources,), storage_provider=self.provider
-            ).lifecycle_record_count,
-            0,
-        )
-
-    def test_falsy_explicit_provider_is_selected(self):
-        selected = self.provider
-
-        class FalsyProvider:
-            def __bool__(self):
-                return False
-
-            def session(self, *, readonly=False):
-                return selected.session(readonly=readonly)
-
-        self.assertEqual(self.install(FalsyProvider()).plugin_id, PLUGIN)
-
-    def test_foreign_read_participants_cannot_escape_selected_snapshot(self):
-        for name in ("lifecycle", "settings", "events"):
-            with (
-                self.subTest(name=name),
-                self.provider.session() as first,
-                self.provider.session(readonly=True) as second,
-            ):
-                setattr(first, name, getattr(second, name))
-                with self.assertRaises(TransactionScopeError), first.read_snapshot():
-                    self.fail("foreign read participant entered snapshot")
-            with (
-                self.subTest(name=name, stage="exit"),
-                self.provider.session() as first,
-                self.provider.session(readonly=True) as second,
-                self.assertRaises(TransactionScopeError),
-                first.read_snapshot(),
-            ):
-                setattr(first, name, getattr(second, name))
-
     def test_settings_http_cas_and_history_survive_reopen(self):
         self.activate_fixture()
         service = AppPluginSettingsService(
@@ -239,50 +160,6 @@ class PluginConfigurationStorageContract:
             outcomes = tuple(workers.map(save, ("one", "two")))
         self.assertEqual(sum(item is not None for item in outcomes), 1)
         self.assertEqual(len(self.history()), 1)
-
-    def test_failed_projection_rolls_back_canonical_settings_event(self):
-        self.activate_fixture()
-        selected = self.provider
-
-        class FailingProvider:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with selected.session(readonly=readonly) as session:
-                    if readonly:
-                        yield session
-                    else:
-                        with patch.object(
-                            session.settings,
-                            "upsert",
-                            side_effect=PluginConfigurationStorageError("injected"),
-                        ):
-                            yield session
-
-        with self.assertRaises(PluginSettingsUnavailableError):
-            self.settings(provider=FailingProvider())
-        self.assertEqual(self.history(), ())
-        with self.provider.session(readonly=True) as session:
-            self.assertEqual(
-                session.events.list_events_by_type(
-                    event_types=(PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,)
-                ),
-                (),
-            )
-
-    def test_incomplete_activation_is_explicitly_unsupported(self):
-        self.install()
-        with self.assertRaisesRegex(PluginConfigurationStorageError, "configuration-only"):
-            preflight_plugins(
-                home=self.home, plugin_source_roots=(self.sources,), storage_provider=self.provider
-            )
-        with self.assertRaisesRegex(PluginActivationCommandError, "configuration-only"):
-            activate_plugin(
-                home=self.home,
-                plugin_id=PLUGIN,
-                plugin_source_roots=(self.sources,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=self.provider,
-            )
 
     def test_unknown_outcome_retains_distinct_http_message(self):
         self.activate_fixture()

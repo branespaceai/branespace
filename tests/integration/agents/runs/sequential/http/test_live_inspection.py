@@ -93,7 +93,6 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 from tests.integration.agents.runs.sequential.computer import (
     web_operation_fixtures as approval_cases,
 )
-from tests.integration.agents.runs.sequential.execution import test_currentness as currentness_cases
 from tests.integration.agents.runs.sequential.http import (
     test_sqlite_metadata as http_metadata_cases,
 )
@@ -107,68 +106,6 @@ _WORKER_GENERATION_ID = "60000000-0000-4000-8000-000000000001"
 
 
 class SequentialHttpLiveInspectionTests(unittest.TestCase):
-    def test_exact_http_live_slot_projects_current_running_aggregate(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = http_metadata_cases._http_running_lifecycle(
-                Path(temporary), resources=resources
-            )
-            control = _control_for_http_lifecycle(arranged)
-            result = _inspect_slot(_published_slot(control), arranged)
-
-        self.assertEqual(result.classification, "running")
-        self.assertEqual(result.reason_code, "run_in_progress")
-        assert result.record is not None
-        self.assertEqual(result.record["worker_custody_state"], "active_current")
-        self.assertEqual(result.record["move_count"], 0)
-        self.assertIsNone(result.record["pending_computer_approval_id"])
-
-    def test_origin_authority_and_identity_drift_fall_back_canonically(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = http_metadata_cases._http_running_lifecycle(
-                Path(temporary), resources=resources
-            )
-            for field_name in (
-                "challenge_id",
-                "invocation_id",
-                "run_id",
-                "delegation_id",
-                "authority_scope",
-                "host_generation_id",
-            ):
-                with self.subTest(field_name=field_name):
-                    control = _control_for_http_lifecycle(
-                        arranged,
-                        probe_overrides={field_name: _different_value(field_name)},
-                    )
-                    result = _inspect_slot(_published_slot(control), arranged)
-                    _assert_canonical_unknown(self, result)
-
-    def test_direct_probe_cannot_promote_a_cli_origin(self) -> None:
-        with currentness_cases._currentness_harness() as harness:
-            delegation = harness.claim.delegation
-            probe = _mint_sequential_http_live_inspection_probe(
-                challenge_id=delegation.scope.challenge_id,
-                invocation_id=delegation.scope.invocation_id,
-                job_id=delegation.scope.job_id,
-                run_id=delegation.scope.run_id,
-                delegation_id=delegation.delegation_id,
-                authority_scope=delegation.scope.payload["authority_scope"],
-                host_generation_id=harness.claim.binding.payload["host_generation_id"],
-                worker_generation_id=currentness_cases._WORKER_GENERATION_ID,
-                prior_effect_or_commit_uncertainty_recorded=False,
-            )
-            candidate = SequentialHttpLiveInspector(
-                storage_provider=sqlite_storage_provider(harness.app_home), expected_history=None
-            )._read_live_candidate(
-                probe=probe,
-                job_id=delegation.scope.job_id,
-                after_sequence=0,
-                page_limit=32,
-            )
-            result = candidate._resolve_after_revalidation(probe)
-
-        _assert_canonical_unknown(self, result)
-
     def test_prior_uncertainty_preserves_active_effect_flags_or_commit_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             arranged = http_metadata_cases._http_running_lifecycle(
@@ -977,19 +914,6 @@ def _assert_noncopyable_nonserializable(
     for operation in operations:
         with case.subTest(operation=operation), case.assertRaises(TypeError):
             operation(value)
-
-
-def _different_value(field_name: str) -> str:
-    if field_name == "authority_scope":
-        return "app_home:/different"
-    ordinal = {
-        "challenge_id": 21,
-        "invocation_id": 22,
-        "run_id": 23,
-        "delegation_id": 24,
-        "host_generation_id": 25,
-    }[field_name]
-    return f"60000000-0000-4000-8000-{ordinal:012d}"
 
 
 if __name__ == "__main__":

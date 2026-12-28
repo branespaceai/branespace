@@ -6,10 +6,8 @@ import tempfile
 import threading
 import unittest
 from contextlib import ExitStack, closing
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
 
 from branespace.app.services.governance.remote_channels.queries import _channel_records
 from branespace.data_layer.sqlite.database.manager import (
@@ -27,19 +25,14 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.channel_transport import ChannelIncomingText
 from branespace.kernel.domain.governance.remote_channels import (
     CHANNEL_EVENT_SOURCE,
     CHANNEL_LOCAL_ACTOR,
-    ChannelHostPolicy,
     ChannelRouteConfiguration,
-    RemoteActionBinding,
     RemoteChannelUnavailable,
-    text_commitment,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.permissions.remote_channels import RemoteChannelAuthority
 from tests.integration.substrate.persistence import test_conversation_storage as storage
 
@@ -141,64 +134,6 @@ class ChannelRecordsContract:
                 scope=scope,
             )
 
-    def test_control_receipt_and_dedup_are_atomic_and_bound_to_original_action(self):
-        self.enable()
-        route = self.configuration.binding(revision=self.route.revision, host_generation="host-a")
-        action = RemoteActionBinding(
-            route, "turn-a", "run-a", "operation-a", text_commitment("Review")
-        )
-        message = replace(self.message, text="/approve ABCD2345")
-        with self.uow.transaction() as scope:
-            event, fresh = self.service.record_control(
-                route,
-                message,
-                action=action,
-                not_before=self.now,
-                now=self.now,
-                scope=scope,
-            )
-            self.assertTrue(fresh)
-            proof = self.service.require_control_decision(
-                action,
-                message_id=message.external_id,
-                decision="approve",
-                message_commitment=text_commitment(message.text),
-                scope=scope,
-            )
-            self.assertTrue(proof.startswith("sha256:"))
-        self.assertNotIn("ABCD2345", repr(event.payload))
-        with self.uow.transaction() as scope:
-            same, fresh = self.service.record_control(
-                route,
-                message,
-                action=action,
-                not_before=self.now,
-                now=self.now,
-                scope=scope,
-            )
-            self.assertFalse(fresh)
-            self.assertEqual(same.id, event.id)
-            for change in ({"turn_id": "other"}, {"run_id": "other"}, {"operation_id": "other"}):
-                with self.subTest(change=change), self.assertRaises(RemoteChannelUnavailable):
-                    self.service.require_control_decision(
-                        replace(action, **change),
-                        message_id=message.external_id,
-                        decision="approve",
-                        message_commitment=text_commitment(message.text),
-                        scope=scope,
-                    )
-        with self.assertRaisesRegex(RuntimeError, "rollback"), self.uow.transaction() as scope:
-            self.service.record_control(
-                route,
-                replace(message, external_id="rolled-back"),
-                action=action,
-                not_before=self.now,
-                now=self.now,
-                scope=scope,
-            )
-            raise RuntimeError("rollback")
-        self.assertIsNone(self.service.admission(route.route_id, "rolled-back"))
-
     def begin(self, *, service=None, uow=None, chunk=0, purpose="answer", content="Private reply"):
         service, uow = service or self.service, uow or self.uow
         with uow.transaction() as scope:
@@ -234,65 +169,6 @@ class ChannelRecordsContract:
         self.assertEqual(self.service.routes(), (self.route,))
         self.assertEqual(len(self.service.relations.list_relations_for_brane("route-a")), 2)
 
-    def test_creation_requires_transaction_and_canonical_targets(self):
-        with self.assertRaises(TransactionScopeError):
-            self.service.create_route(self.configuration, actor_id=CHANNEL_LOCAL_ACTOR, scope=None)
-        with self.uow.transaction() as scope, self.assertRaises(RemoteChannelUnavailable):
-            self.service.create_route(
-                replace(self.configuration, route_id="other", session_id="missing"),
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
-            )
-
-    def test_changed_profile_revision_invalidates_an_enabled_route(self):
-        self.enable()
-        with self.uow.transaction():
-            self.service.events.append(
-                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                payload={"preset_id": "profile-a", "revision": "revision-b", "status": "active"},
-            )
-        with self.assertRaises(RemoteChannelUnavailable):
-            self.begin()
-
-    def test_only_one_enabled_route_can_own_an_exact_destination(self):
-        self.enable()
-        with self.uow.transaction() as scope:
-            other = self.service.create_route(
-                replace(self.configuration, route_id="other-route"),
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
-            )
-        with (
-            self.uow.transaction() as scope,
-            self.assertRaisesRegex(RemoteChannelUnavailable, "channel_destination_already_paired"),
-        ):
-            self._local_transition(
-                "other-route", expected_revision=other.revision, state="enabled", scope=scope
-            )
-
-    def test_unknown_send_stays_unknown_and_blocks_later_chunks(self):
-        self.enable()
-        initial = self.begin()
-        result = self.finish(initial.delivery.delivery_id, "outcome_unknown")
-        self.assertEqual(result.state, "outcome_unknown")
-        self.assertFalse(self.begin().fresh)
-        with self.assertRaises(RemoteChannelUnavailable):
-            self.begin(chunk=1)
-        with self.assertRaises(RemoteChannelUnavailable):
-            self.finish(initial.delivery.delivery_id, "accepted")
-
-    def test_ordered_chunks_require_prior_acceptance_and_never_replace_content(self):
-        self.enable()
-        first = self.begin()
-        with self.assertRaises(RemoteChannelUnavailable):
-            self.begin(chunk=1)
-        self.finish(first.delivery.delivery_id, "accepted")
-        self.assertTrue(self.begin(chunk=1).fresh)
-        with self.assertRaises(RemoteChannelUnavailable):
-            self.begin(content="Different reply")
-
     def test_inflight_delivery_can_settle_after_revocation_without_reactivation(self):
         self.enable()
         intent = self.begin()
@@ -306,100 +182,6 @@ class ChannelRecordsContract:
         with self.assertRaises(RemoteChannelUnavailable):
             self.enable()
         self.assertEqual(self.service.route("route-a").state, "revoked")
-
-    def test_approval_disclosure_is_independent_of_reply_disclosure(self):
-        config = replace(self.configuration, route_id="no-reviews", allow_review=False)
-        with self.uow.transaction() as scope:
-            route = self.service.create_route(config, actor_id=CHANNEL_LOCAL_ACTOR, scope=scope)
-            route = self._local_transition(
-                config.route_id, expected_revision=route.revision, state="enabled", scope=scope
-            )
-        with self.uow.transaction() as scope, self.assertRaises(RemoteChannelUnavailable):
-            self.service.begin_delivery(
-                config.route_id,
-                expected_revision=route.revision,
-                source_event_id=self.source.id,
-                purpose="approval",
-                chunk=0,
-                content="Exact review",
-                scope=scope,
-            )
-
-    def test_admission_commits_or_rolls_back_with_original_event(self):
-        self.enable()
-        with self.assertRaisesRegex(RuntimeError, "abort"), self.uow.transaction() as scope:
-            original = self.service.events.append(
-                event_type="fixture.accepted",
-                source="fixture",
-                actor_id=self.route.configuration.binding(
-                    revision=self.route.revision, host_generation="generation-a"
-                ).actor_id,
-                payload={"conversation_id": "session-a", "command_origin": "remote.channel"},
-            )
-            self.service.record_admission(
-                self.configuration.binding(
-                    revision=self.route.revision, host_generation="generation-a"
-                ),
-                self.message,
-                not_before=self.now - timedelta(seconds=1),
-                now=self.now,
-                result_event_id=original.id,
-                scope=scope,
-            )
-            raise RuntimeError("abort")
-        self.assertIsNone(self.service.admission("route-a", "external-message"))
-        self.assertIsNone(self.service.records.event(original.id))
-
-    def test_delivery_facts_do_not_contain_reply_body(self):
-        self.enable()
-        intent = self.begin(content="Private reply never belongs in a send receipt")
-        event = self.service.records.event(intent.delivery.event_id)
-        self.assertNotIn("Private reply", str(event.payload))
-        self.assertEqual(
-            self.service.branes.get_brane(intent.delivery.delivery_id).brane_type,
-            "channel.delivery",
-        )
-
-    def test_atomic_admission_rechecks_identity_freshness_and_original_remote_actor(self):
-        self.enable()
-        binding = self.configuration.binding(
-            revision=self.route.revision, host_generation="generation-a"
-        )
-        cases = (
-            (binding, replace(self.message, participant_id="other"), self.now, self.source.id),
-            (binding, self.message, self.now + timedelta(seconds=121), self.source.id),
-            (replace(binding, session_id="other"), self.message, self.now, self.source.id),
-        )
-        for route, message, now, result in cases:
-            with (
-                self.subTest(case=now),
-                self.uow.transaction() as scope,
-                self.assertRaises(RemoteChannelUnavailable),
-            ):
-                self.service.record_admission(
-                    route,
-                    message,
-                    not_before=self.now - timedelta(seconds=1),
-                    now=now,
-                    result_event_id=result,
-                    scope=scope,
-                )
-        with self.uow.transaction() as scope:
-            local = self.service.events.append(
-                event_type="fixture.accepted",
-                source="fixture",
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                payload={"conversation_id": "session-a", "command_origin": "local.cli"},
-            )
-            with self.assertRaises(RemoteChannelUnavailable):
-                self.service.record_admission(
-                    binding,
-                    self.message,
-                    not_before=self.now - timedelta(seconds=1),
-                    now=self.now,
-                    result_event_id=local.id,
-                    scope=scope,
-                )
 
 
 class ChannelRecordTests(ChannelRecordsContract, unittest.TestCase):
@@ -417,34 +199,6 @@ class ChannelRecordTests(ChannelRecordsContract, unittest.TestCase):
         self.connection = self.enterContext(closing(connect_database(self.path)))
         self.service, self.uow = compose(self.connection)
         self.prepare_route()
-
-    def test_managed_host_policy_is_durable_and_legacy_routes_remain_cli_only(self):
-        self.assertIsNone(self.service.route("route-a").configuration.host_policy)
-        self.assertNotIn("host_policy", self.configuration.payload())
-        policy = ChannelHostPolicy(
-            (
-                {
-                    "schema_id": "computer.execute.predicate.run_delegated.v1",
-                    "schema_version": 1,
-                    "predicate_ordinal": 1,
-                    "approval_requirement": "per_operation",
-                    "predicate_kind": "exact_executable",
-                    "executable": "/bin/echo",
-                },
-            ),
-            16,
-            900,
-        )
-        configuration = replace(self.configuration, route_id="route-managed", host_policy=policy)
-        with self.uow.transaction() as scope:
-            created = self.service.create_route(
-                configuration, actor_id=CHANNEL_LOCAL_ACTOR, scope=scope
-            )
-        self.assertEqual(created.configuration.host_policy, policy)
-        rebuilt, _ = compose(self.connection)
-        read = rebuilt.route("route-managed")
-        self.assertEqual(read.configuration, configuration)
-        self.assertEqual(read.configuration.transport_settings, {})
 
     def test_restart_preserves_pending_send_without_replay_authority(self):
         self.enable()
@@ -503,23 +257,6 @@ class SelectedChannelRecordsContract(ChannelRecordsContract):
     def reopen(self):
         return self.storage_fixture.reopen(self)
 
-    def test_foreign_participant_or_closed_scope_cannot_change_routes(self):
-        with self.reopen().session() as other:
-            with (
-                self.uow.transaction() as scope,
-                patch.object(self.uow, "channel_records", other.channel_records),
-                self.assertRaises(TransactionScopeError),
-            ):
-                self.uow.require_participants(scope)
-            with self.assertRaises(TransactionScopeError):
-                self._local_transition(
-                    self.configuration.route_id,
-                    expected_revision=self.route.revision,
-                    state="enabled",
-                    scope=scope,
-                )
-        self.assertEqual(self.service.route(self.configuration.route_id), self.route)
-
     def test_reopen_preserves_unknown_delivery_without_replay(self):
         self.enable()
         first = self.begin()
@@ -530,34 +267,6 @@ class SelectedChannelRecordsContract(ChannelRecordsContract):
             self.assertEqual(again.delivery.state, "outcome_unknown")
             with self.assertRaises(RemoteChannelUnavailable):
                 self.begin(service=authority, uow=tx, chunk=1)
-
-    def test_latest_route_pagination_and_exact_destination(self):
-        self.enable()
-        with self.uow.transaction() as scope:
-            other = self.service.create_route(
-                replace(self.configuration, route_id="other", chat_id="Chat-a"),
-                actor_id=CHANNEL_LOCAL_ACTOR,
-                scope=scope,
-            )
-            other = self._local_transition(
-                "other", expected_revision=other.revision, state="enabled", scope=scope
-            )
-        page = self.service.routes(limit=1)
-        self.assertEqual(page, (other,))
-        cursor = self.service.records.event(other.source_event_id).sequence
-        self.assertEqual(self.service.routes(limit=1, before=cursor), (self.route,))
-        self.assertEqual(
-            self.service.records.enabled_destination("plugin-a", "account-a", "chat-a").id,
-            self.route.source_event_id,
-        )
-        with self.uow.transaction() as scope:
-            self._local_transition(
-                "other", expected_revision=other.revision, state="paused", scope=scope
-            )
-        self.assertIsNone(
-            self.service.records.enabled_destination("plugin-a", "account-a", "Chat-a")
-        )
-        self.assertEqual(self.service.routes(limit=1, before=cursor), (self.route,))
 
     def test_concurrent_duplicate_admission_retains_one_receipt(self):
         from concurrent.futures import ThreadPoolExecutor

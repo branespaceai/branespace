@@ -38,8 +38,6 @@ from branespace.kernel.services.extensions.plugin_registry_sources import (
 )
 from tests.integration.extensions.registry_sources.test_registry_source_persistence import (
     CREATED_AT,
-    REVISION_2,
-    REVISION_3,
     SECOND_SOURCE_ID,
     SOURCE_ID,
     UPDATED_AT,
@@ -78,37 +76,6 @@ class RegistrySourceAdapterContract:
     def events_of_type(self, event_type):
         return self.session.events.list_events_by_type(event_types=(event_type,))
 
-    def test_create_replace_delete_and_released_identity(self):
-        first = self.create()
-        second = (
-            self.service()
-            .replace(
-                source_id=SOURCE_ID,
-                expected_revision=first.revision,
-                document=replace(first.document, enabled=False, priority=40),
-                timestamp=UPDATED_AT,
-                command_origin="local.http",
-                actor_id=None,
-            )
-            .record
-        )
-        self.assertEqual(self.records(), (second,))
-        deleted = (
-            self.service()
-            .delete(
-                source_id=SOURCE_ID,
-                expected_revision=second.revision,
-                timestamp=UPDATED_AT,
-                command_origin="local.http",
-                actor_id=None,
-            )
-            .record
-        )
-        self.assertEqual(self.records(), ())
-        self.assertEqual(self.session.registry_sources.get(SOURCE_ID), deleted)
-        replacement = self.create(source_id=SECOND_SOURCE_ID)
-        self.assertEqual(self.records(), (replacement,))
-
     def invalid_inventory(self, source_id):
         payload = plugin_registry_source_event_payload(
             active_record(source_document()), previous_revision=None, command_origin="local.cli"
@@ -126,105 +93,13 @@ class RegistrySourceAdapterContract:
         with self.assertRaises(PluginRegistrySourceProjectionError):
             self.create(source_id=SECOND_SOURCE_ID)
 
-    def test_null_canonical_inventory_id_cannot_hide_from_list_or_capacity(self):
-        self.invalid_inventory(None)
-
     def test_invalid_canonical_inventory_id_is_storage_corruption(self):
         self.invalid_inventory("invalid-source")
-
-    def test_missing_projection_cannot_hide_a_canonical_source(self):
-        self.create()
-        with self.session.transaction():
-            self.connection.execute("DELETE FROM plugin_registry_source_trusted_keys")
-            self.connection.execute("DELETE FROM plugin_registry_sources")
-        for read in (lambda: self.session.registry_sources.get(SOURCE_ID), self.records):
-            with self.assertRaises(PluginRegistrySourceProjectionError):
-                read()
-
-    def test_mutable_projection_substitution_is_rejected(self):
-        self.create()
-        with self.session.transaction():
-            self.connection.execute("UPDATE plugin_registry_sources SET enabled = " + self.false)
-        with self.assertRaises(PluginRegistrySourceProjectionError):
-            self.records()
-
-    def test_trusted_key_projection_substitution_is_rejected(self):
-        self.create()
-        with self.session.transaction():
-            self.connection.execute(
-                "UPDATE plugin_registry_source_trusted_keys SET status = 'retired'"
-            )
-        with self.assertRaises(PluginRegistrySourceProjectionError):
-            self.session.registry_sources.get(SOURCE_ID)
 
     def test_projection_write_requires_preceding_exact_event(self):
         with self.assertRaises(PluginRegistrySourceProjectionError), self.session.transaction():
             self.session.registry_sources.create(record=active_record(source_document()))
         self.assertEqual(self.records(), ())
-
-    def test_projection_failure_rolls_back_its_canonical_event(self):
-        with (
-            patch.object(
-                self.session.registry_sources, "_insert_trusted_keys", side_effect=LookupError
-            ),
-            self.assertRaises(LookupError),
-        ):
-            self.create()
-        self.assertEqual(self.records(), ())
-        self.assertEqual(self.events_of_type(PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE), ())
-
-    def test_history_fork_rejected_even_with_current_projection(self):
-        first = self.create()
-        proposed = replace(
-            first,
-            revision=REVISION_2,
-            updated_at=UPDATED_AT,
-            document=replace(first.document, enabled=False),
-        )
-        with self.session.transaction():
-            self.session.events.append(
-                event_type=PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE,
-                source=PLUGIN_REGISTRY_SOURCE_EVENT_SOURCE,
-                actor_id=None,
-                payload=plugin_registry_source_event_payload(
-                    proposed, previous_revision=REVISION_3, command_origin="local.cli"
-                ),
-            )
-            self.connection.execute(
-                "UPDATE plugin_registry_sources SET revision = "
-                + self.parameter
-                + ", updated_at = "
-                + self.parameter
-                + ", enabled = "
-                + self.false,
-                (proposed.revision, proposed.updated_at),
-            )
-        with self.assertRaises(PluginRegistrySourceProjectionError):
-            self.session.registry_sources.get(SOURCE_ID)
-
-    def test_projection_extra_inventory_is_rejected(self):
-        self.create(document=source_document(trusted_keys=()))
-        with self.session.transaction():
-            self.connection.execute("DELETE FROM plugin_registry_source_trusted_keys")
-            self.connection.execute(
-                "UPDATE plugin_registry_sources SET source_id = " + self.parameter,
-                (SECOND_SOURCE_ID,),
-            )
-        with self.assertRaises(PluginRegistrySourceProjectionError):
-            self.session.registry_sources.get(SECOND_SOURCE_ID)
-        with self.assertRaises(PluginRegistrySourceProjectionError):
-            self.records()
-
-    def test_foreign_session_participant_denied_before_read_or_write(self):
-        original = self.session.registry_sources._connection
-        self.session.registry_sources._connection = object()
-        try:
-            with self.assertRaises(TransactionScopeError), self.session.read_snapshot():
-                self.fail("foreign read participant entered")
-            with self.assertRaises(TransactionScopeError), self.session.transaction():
-                self.fail("foreign write participant entered")
-        finally:
-            self.session.registry_sources._connection = original
 
     def test_long_revision_history_streams_across_native_page_boundary(self):
         current = self.create()

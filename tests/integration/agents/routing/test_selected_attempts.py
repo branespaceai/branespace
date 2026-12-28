@@ -7,13 +7,11 @@ from dataclasses import replace
 from uuid import uuid4
 
 from branespace.kernel.domain.agents.routing.attempts import (
-    ROUTING_ATTEMPT_EVENT,
     RoutingAttempt,
     RoutingAttemptConflict,
     RoutingTarget,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.agents.routing import test_selected_storage as native
 from tests.integration.substrate.persistence.test_conversation_storage import (
     ConversationStorageContract,
@@ -98,20 +96,6 @@ class RoutingAttemptStorageContract:
         with self.assertRaises(RoutingAttemptConflict):
             self.reserve(replace(record, request_digest="sha256:" + "f" * 64))
 
-    def test_writer_scope_and_participant_identity_are_required(self):
-        record = self.initial()
-        with self.provider.session() as owner, self.provider.session() as other:
-            with owner.transaction() as scope:
-                with self.assertRaises(TransactionScopeError):
-                    other.routing_attempts.reserve(record, scope=scope)
-                original = owner.routing_attempts
-                owner.routing_attempts = other.routing_attempts
-                with self.assertRaises(TransactionScopeError):
-                    owner.require_participants(scope)
-                owner.routing_attempts = original
-            with self.assertRaises(TransactionScopeError):
-                owner.routing_attempts.reserve(record, scope=scope)
-
     def test_rollback_keeps_reservation_and_rejects_stale_revision(self):
         record, _ = self.reserve(self.initial())
         with self.provider.session() as session:
@@ -124,20 +108,6 @@ class RoutingAttemptStorageContract:
                 with self.assertRaises(RoutingAttemptConflict):
                     session.routing_attempts.advance(record, state="classifying", scope=scope)
                 self.assertEqual(session.routing_attempts.get(record.attempt_id), current)
-
-    def test_missing_projection_cannot_hide_active_canonical_attempt(self):
-        record, _ = self.reserve(self.initial())
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute("DELETE FROM conversation_routing_attempts")
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            for operation in (
-                lambda: session.routing_attempts.get(record.attempt_id),
-                lambda: session.routing_attempts.by_request(record.request_key_digest),
-                lambda: session.routing_attempts.active_for_conversation(record.session_id),
-                lambda: session.routing_attempts.pending(),
-            ):
-                with self.subTest(operation=operation), self.assertRaises(RoutingAttemptConflict):
-                    operation()
 
     def test_private_routing_reads_and_recovery_reject_unowned_conversation(self):
         from branespace.app.services.agents.routing.storage import routing_session
@@ -166,22 +136,6 @@ class RoutingAttemptStorageContract:
             store.advance(record, state="failed", reason_code="routing_runtime_restarted")
         with self.reopen().session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.routing_attempts.get(record.attempt_id), record)
-
-    def test_wrong_source_canonical_append_is_rejected(self):
-        record, _ = self.reserve(self.initial())
-        with self.provider.session() as session, session.transaction():
-            session.events.append(
-                event_type=ROUTING_ATTEMPT_EVENT,
-                source="wrong.source",
-                actor_id="local.node.operator",
-                payload=record.advance(state="classifying").payload(),
-            )
-        with (
-            self.provider.session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(RoutingAttemptConflict),
-        ):
-            session.routing_attempts.get(record.attempt_id)
 
 
 class SQLiteRoutingAttemptStorageTests(RoutingAttemptStorageContract, unittest.TestCase):

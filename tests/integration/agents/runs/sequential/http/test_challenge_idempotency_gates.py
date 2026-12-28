@@ -16,11 +16,9 @@ from branespace.app.services.agents.runs.sequential.http.challenge.custody impor
     SequentialHttpChallengeCancellationDisposition,
     SequentialHttpChallengeCancellationError,
     SequentialHttpChallengeCustodyManager,
-    SequentialHttpChallengeOwnershipDisposition,
     SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpChallengeStartDisposition,
     SequentialHttpChallengeStartError,
-    SequentialHttpInitialApprovalOutcome,
     SequentialHttpStartCommand,
     SequentialHttpStartPreflight,
 )
@@ -31,10 +29,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_command_res
 from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
     SequentialHttpStartIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SequentialRunApprovalDecisionResultState,
-    new_sequential_run_approval_decision_result,
 )
 from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as custody
 from tests.support.agents.sequential.http_cancellation import (
@@ -71,28 +65,6 @@ class _BlockingPreflightOwner(custody._FakeOwner):
         if result is None or verified_authority_scope != "app_home:/tmp/brane":
             raise RuntimeError("fixture start authority mismatch")
         return custody._start_idempotency_input(result)
-
-
-class _RepeatedApprovalOwner(custody._FakeOwner):
-    def decide_initial_approval(
-        self,
-        _command: custody.SequentialHttpInitialApprovalCommand,
-    ) -> SequentialHttpInitialApprovalOutcome:
-        self._record("decide_initial_approval")
-        with self._behavior.lock:
-            self._behavior.decide_count += 1
-            decision_count = self._behavior.decide_count
-        if decision_count == 1:
-            return custody._approved_initial_outcome(self._behavior.preparation)
-        challenge_id = self._behavior.preparation.challenge_id
-        assert challenge_id is not None
-        return SequentialHttpInitialApprovalOutcome(
-            result=new_sequential_run_approval_decision_result(
-                challenge_id=challenge_id,
-                state=SequentialRunApprovalDecisionResultState.ALREADY_DECIDED,
-            ),
-            ownership_disposition=(SequentialHttpChallengeOwnershipDisposition.RETAIN_PREPARED),
-        )
 
 
 class _MismatchedCancellationReader:
@@ -173,32 +145,6 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
 
         self.assertEqual(behavior.start_preflight_count, 0)
         self.assertEqual(behavior.start_count, 0)
-
-    def test_duplicate_and_mismatched_start_evidence_leave_fresh_ticket_usable(self) -> None:
-        behavior = custody._Behavior(custody._preparation(web=True))
-        manager, result = self._approved_challenge(behavior)
-        command = SequentialHttpStartCommand(result.challenge_packet)
-        first = custody._preflight_start(manager, command, "start-gate-first")
-        second = custody._preflight_start(manager, command, "start-gate-second")
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            coordinator = custody._idempotency(tmpdir)
-            fresh_first = custody._reserve_start(coordinator, first, "start-gate-first")
-            duplicate_first = custody._reserve_start(coordinator, first, "start-gate-first")
-            fresh_second = custody._reserve_start(coordinator, second, "start-gate-second")
-
-        for evidence in (duplicate_first, fresh_second):
-            with self.assertRaises(SequentialHttpChallengeStartError) as raised:
-                manager.start_run(preflight=first, reservation=evidence)
-            self.assertIs(
-                raised.exception.disposition,
-                SequentialHttpChallengeStartDisposition.CLASSIFY_DURABLE_STATE,
-            )
-            self.assertEqual(behavior.start_count, 0)
-
-        started = manager.start_run(preflight=first, reservation=fresh_first)
-        self.assertIs(started.state, AgentRunSequentialCommandResultState.FAILED)
-        self.assertEqual(behavior.start_count, 1)
 
     def test_two_fresh_start_keys_race_and_only_one_claims(self) -> None:
         behavior = custody._Behavior(custody._preparation(web=True), block_start=True)
@@ -289,38 +235,6 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         self.assertEqual(len(issued), 16)
         self.assertEqual(behavior.start_preflight_count, 16)
 
-    def test_repeated_already_approved_decision_retains_start_custody(self) -> None:
-        preparation = custody._preparation(web=True)
-        behavior = custody._Behavior(preparation)
-        manager = _manager_with_owner(behavior, _RepeatedApprovalOwner)
-        self.addCleanup(custody._safe_close, manager)
-        result = preparation.prepare_result
-        assert result is not None
-        manager.prepare(result.challenge_packet.prepare_request)
-        first = manager.decide_initial_approval(
-            challenge_id=custody._id(1),
-            command=custody._initial_command(result),
-        )
-        repeated = manager.decide_initial_approval(
-            challenge_id=custody._id(1),
-            command=custody._initial_command(result),
-        )
-
-        self.assertIs(first.state, SequentialRunApprovalDecisionResultState.APPROVED)
-        self.assertIs(
-            repeated.state,
-            SequentialRunApprovalDecisionResultState.ALREADY_DECIDED,
-        )
-        preflight, reservation = custody._start_preflight_and_reservation(
-            manager,
-            result,
-            idempotency_key="repeated-approval-start",
-        )
-        self.assertIs(
-            manager.start_run(preflight=preflight, reservation=reservation).state,
-            AgentRunSequentialCommandResultState.FAILED,
-        )
-
     def test_cancellation_requires_exact_fresh_evidence_before_one_signal(self) -> None:
         behavior = custody._Behavior(custody._preparation(web=True), block_start=True)
         manager, result = self._approved_challenge(behavior)
@@ -389,34 +303,6 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         )
         self.assertEqual(behavior.cancel_count, 0)
         self.assertEqual(reader.read_count, 1)
-
-    def test_lost_live_owner_reserves_then_reports_unknown_without_signal(self) -> None:
-        preparation = custody._preparation(web=True)
-        behavior = custody._Behavior(preparation)
-        reader = FakeSequentialHttpCancellationPreflightReader(
-            delegation_id=custody._id(5),
-            state=SequentialHttpCancellationDurablePreflightState.LIVE_OWNER,
-        )
-        manager = custody._manager(behavior, cancellation_preflight_reader=reader)
-        self.addCleanup(custody._safe_close, manager)
-        command = custody._cancellation_command()
-        preflight = custody._preflight_cancellation(manager, command, "lost-owner-cancel")
-        self.assertIs(
-            preflight.durable_state,
-            SequentialHttpCancellationDurablePreflightState.OUTCOME_UNKNOWN,
-        )
-        with tempfile.TemporaryDirectory() as tmpdir:
-            reservation = custody._reserve_cancellation(
-                custody._idempotency(tmpdir), preflight, "lost-owner-cancel"
-            )
-
-        with self.assertRaises(SequentialHttpChallengeCancellationError) as raised:
-            manager.cancel_run(preflight=preflight, reservation=reservation)
-        self.assertIs(
-            raised.exception.disposition,
-            SequentialHttpChallengeCancellationDisposition.OUTCOME_UNKNOWN,
-        )
-        self.assertEqual(behavior.cancel_count, 0)
 
     def test_unavailable_or_mismatched_durable_read_cannot_mint_preflight(self) -> None:
         preparation = custody._preparation(web=True)

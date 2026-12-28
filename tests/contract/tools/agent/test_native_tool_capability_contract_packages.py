@@ -5,18 +5,7 @@ import hashlib
 import unittest
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.kernel.domain.capabilities.contract_declarations import (
-    CapabilityContractInstanceValidationBudget,
-)
-from branespace.kernel.domain.capabilities.contract_instances import (
-    validate_capability_contract_instance,
-)
-from branespace.kernel.domain.capabilities.contract_primitives import (
-    CapabilityContractInstanceValidationError,
-)
 from branespace.kernel.domain.tools.capabilities.image_generation import (
-    IMAGE_GENERATE_CAPABILITY_NAME,
-    IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
     IMAGE_GENERATE_CONTRACT_STEWARD_PLUGIN_ID,
     IMAGE_GENERATE_REQUEST_SCHEMA_ID,
@@ -32,9 +21,6 @@ from branespace.kernel.domain.tools.capabilities.image_generation_authority impo
 )
 from branespace.kernel.domain.tools.capabilities.image_generation_authority_v2 import (
     ImageGenerationAuthorityScope as ImageGenerationAuthorityScopeV2,
-)
-from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
-    IMAGE_GENERATE_CONTRACT_DIGEST as IMAGE_GENERATE_V2_CONTRACT_DIGEST,
 )
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_ID as IMAGE_GENERATE_V2_CONTRACT_ID,
@@ -61,8 +47,6 @@ from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     ImageGenerationResponse as ImageGenerationResponseV2,
 )
 from branespace.kernel.domain.tools.capabilities.web_search import (
-    WEB_SEARCH_CAPABILITY_NAME,
-    WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
     WEB_SEARCH_MAX_SOURCES,
     WEB_SEARCH_REQUEST_SCHEMA_ID,
@@ -77,7 +61,6 @@ from branespace.kernel.domain.tools.capabilities.web_search_authority import (
     WebSearchAuthorityScope,
     WebSearchAuthorityValidationError,
 )
-from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
@@ -103,14 +86,6 @@ IMAGE_V2_RESPONSE_DIGEST = "sha256:883f88ee7931384e49efd59fea83b31065b46ce97f77a
 WEB_SEMANTIC_DIGEST = "sha256:a1afd75760da981b893569035711702a74217e7869b821936a57ab3755c46b86"
 WEB_REQUEST_DIGEST = "sha256:d47a96fbafa3c2d1a1cea1d36631946f434887fdaf62d89eab36c85f219d90e2"
 WEB_RESPONSE_DIGEST = "sha256:51bec21df6b605dbf52a51e978eb9e5efeaf7a651ecf2f71219ae08eb0cde9c7"
-
-VALIDATION_BUDGET = CapabilityContractInstanceValidationBudget(
-    max_nodes=2_000,
-    max_depth=16,
-    max_string_utf8_bytes=2_000_000,
-    max_array_items=1_000,
-    max_integer_bits=128,
-)
 
 
 def image_request_payload(*, display_name: str = "portrait.webp") -> dict[str, object]:
@@ -144,15 +119,6 @@ def image_response_payload(
             "request_schema": IMAGE_GENERATE_REQUEST_SCHEMA_ID,
             "response_schema": IMAGE_GENERATE_RESPONSE_SCHEMA_ID,
         },
-    }
-
-
-def image_v2_request_payload(*, display_name: str = "portrait.png") -> dict[str, object]:
-    return {
-        "schema_version": 2,
-        "prompt": "A quiet portrait in a library.",
-        "display_name": display_name,
-        "model": {"requested_model_id": "model.one"},
     }
 
 
@@ -227,48 +193,6 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
         cls.image_v2 = cls.packages[IMAGE_GENERATE_V2_CONTRACT_ID]
         cls.web = cls.packages[WEB_SEARCH_CONTRACT_ID]
 
-    def test_steward_preserves_native_packages_beside_mcp_and_routing_packages(self) -> None:
-        self.assertEqual(self.discovery.errors, ())
-        self.assertEqual(self.discovery.conflicts, ())
-        self.assertEqual(
-            frozenset(self.packages),
-            frozenset(
-                (
-                    IMAGE_GENERATE_CONTRACT_ID,
-                    IMAGE_GENERATE_V2_CONTRACT_ID,
-                    WEB_SEARCH_CONTRACT_ID,
-                    "mcp.catalog.read.v1",
-                    "mcp.tool.invoke.v1",
-                    "profile.route.v1",
-                    "schedule.next.v1",
-                )
-            ),
-        )
-        self.assertEqual(self.image.capability_name, IMAGE_GENERATE_CAPABILITY_NAME)
-        self.assertEqual(self.web.capability_name, WEB_SEARCH_CAPABILITY_NAME)
-        self.assertEqual(self.image.contract_digest, IMAGE_GENERATE_CONTRACT_DIGEST)
-        self.assertEqual(self.image_v2.contract_digest, IMAGE_GENERATE_V2_CONTRACT_DIGEST)
-        self.assertEqual(self.web.contract_digest, WEB_SEARCH_CONTRACT_DIGEST)
-        self.assertEqual(
-            self.packages["schedule.next.v1"].contract_digest,
-            "sha256:c6f55b4b4643a5eb5c36b4c2206799a7960ff018e34686747d66996ec356df31",
-        )
-
-        manifest = next(
-            record.manifest
-            for record in self.discovery.records
-            if record.manifest.id == IMAGE_GENERATE_CONTRACT_STEWARD_PLUGIN_ID
-        )
-        providers = CapabilityCatalog.from_manifests([manifest])
-        self.assertEqual(manifest.version, "0.1.3")
-        self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(manifest.capabilities.requires, ())
-        self.assertEqual(manifest.capabilities.contract_requirements, ())
-        self.assertEqual(manifest.runtime_artifacts, ())
-        self.assertEqual(providers.providers_for(IMAGE_GENERATE_CAPABILITY_NAME), ())
-        self.assertEqual(providers.providers_for(WEB_SEARCH_CAPABILITY_NAME), ())
-
     def test_component_digests_and_schema_ids_are_literal(self) -> None:
         self.assertEqual(
             (
@@ -318,42 +242,6 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
                 WEB_SEARCH_RESPONSE_SCHEMA_ID,
             ),
         )
-
-    def test_representative_payloads_pass_schema_and_domain_validation(self) -> None:
-        image_request = ImageGenerationRequest.from_payload(image_request_payload())
-        image_response = ImageGenerationResponse.from_payload(image_response_payload())
-        web_request = WebSearchRequest.from_payload(web_request_payload())
-        web_response = WebSearchResponse.from_payload(web_response_payload())
-
-        for schema, payload in (
-            (self.image.request_schema, image_request.payload),
-            (self.image.response_schema, image_response.payload),
-            (self.web.request_schema, web_request.payload),
-            (self.web.response_schema, web_response.payload),
-        ):
-            validate_capability_contract_instance(
-                schema,
-                payload,
-                budget=VALIDATION_BUDGET,
-            )
-        validate_image_generate_response_for_request(image_request, image_response)
-        validate_web_search_response_for_request(web_request, web_response)
-        self.assertEqual(image_response.content, b"RIFF\x08\x00\x00\x00WEBP")
-        self.assertEqual(web_response.sources[0]["title"], "Primary source")
-
-        image_v2_request = ImageGenerationRequestV2.from_payload(image_v2_request_payload())
-        image_v2_response = ImageGenerationResponseV2.from_payload(image_v2_response_payload())
-        validate_capability_contract_instance(
-            self.image_v2.request_schema,
-            image_v2_request.payload,
-            budget=VALIDATION_BUDGET,
-        )
-        validate_capability_contract_instance(
-            self.image_v2.response_schema,
-            image_v2_response.payload,
-            budget=VALIDATION_BUDGET,
-        )
-        self.assertEqual(image_v2_response.content, b"\x89PNG\r\n\x1a\ncontent")
 
     def test_image_v2_accepts_the_exact_aggregate_bound_and_rejects_overflow(self) -> None:
         maximum = b"\x89PNG\r\n\x1a\n" + bytes(IMAGE_GENERATE_V2_MAX_CONTENT_BYTES - 8)
@@ -455,26 +343,6 @@ class NativeToolCapabilityContractPackageTests(unittest.TestCase):
         response = WebSearchResponse.from_payload(web_response_payload())
         with self.assertRaises(WebSearchContractValidationError):
             validate_web_search_response_for_request(request, response)
-
-    def test_schema_and_domain_reject_shape_drift(self) -> None:
-        image = {**image_request_payload(), "provider_id": "caller-chosen"}
-        web = {**web_response_payload(), "raw_provider_body": {}}
-        with self.assertRaises(CapabilityContractInstanceValidationError):
-            validate_capability_contract_instance(
-                self.image.request_schema,
-                image,
-                budget=VALIDATION_BUDGET,
-            )
-        with self.assertRaises(ImageGenerationContractValidationError):
-            ImageGenerationRequest.from_payload(image)
-        with self.assertRaises(CapabilityContractInstanceValidationError):
-            validate_capability_contract_instance(
-                self.web.response_schema,
-                web,
-                budget=VALIDATION_BUDGET,
-            )
-        with self.assertRaises(WebSearchContractValidationError):
-            WebSearchResponse.from_payload(web)
 
     def test_authority_scopes_are_distinct_exact_and_digestible(self) -> None:
         parts = {

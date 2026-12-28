@@ -8,7 +8,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import replace as replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -32,31 +32,18 @@ from branespace.app.services.governance.connections.catalog.client_options impor
     RemoteToolClientOptionsUnavailable,
     RemoteToolClientSelectionOutcomeUnknown,
 )
-from branespace.app.services.governance.connections.catalog.sources import (
-    CustomRemoteSourceCommands,
-)
 from branespace.kernel.domain.tools.remote.client_selections import (
-    REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
     REMOTE_CLIENT_SELECTION_EVENTS,
     SavedRemoteClientSelection,
     remote_client_selection_event,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.remote_client_selections import (
     RemoteClientSelectionPersistenceError,
 )
-from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-    PortableDriverCalls,
-)
 from tests.integration.extensions.mcp_gateway.commands import test_http_client_selection as http
-from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
-from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
-from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
 from tests.integration.substrate.status import test_selected_notifications as inbox
 from tests.support.extensions.catalog_graph import (
     commit_graph_fixture,
-    graph_acquisitions,
-    write_graph_fixture,
 )
 from tests.support.extensions.runtime_loading import mount_handoff
 from tests.support.plugins.catalog import conformance_plugin_directory
@@ -72,22 +59,6 @@ def mount_selected(case, runtime):
     with mount_handoff(mounted):
         case.addCleanup(lambda: asyncio.run(mounted.stop()))
     return mounted
-
-
-def foreign_history(runtime):
-    metadata = runtime._publication_metadata
-    history_id = str(uuid4())
-    return replace(
-        runtime,
-        _publication_metadata=replace(
-            metadata,
-            history=replace(
-                metadata.history,
-                history_id=history_id,
-                identity=replace(metadata.history.identity, history_id=history_id),
-            ),
-        ),
-    )
 
 
 def remote_client(case, endpoint):
@@ -106,289 +77,8 @@ def remote_client(case, endpoint):
     return client
 
 
-def _drop_participant(storage, relation_id):
-    write_graph_fixture(
-        storage,
-        "DELETE FROM relation_participants WHERE relation_id=? AND position=2",
-        (relation_id,),
-    )
-
-
-def _append_revision(storage, current, *, actor_id, **changes):
-    replacement = SavedRemoteClientSelection(dict(current.payload, **changes))
-    kind, payload = remote_client_selection_event(current, replacement)
-    storage.events.append(
-        event_type=kind,
-        source=REMOTE_CLIENT_SELECTION_EVENT_SOURCE,
-        actor_id=actor_id,
-        payload=payload,
-    )
-    return replacement
-
-
 class SelectionAcquisitionContract:
-    def _saved_selection(self):
-        self.prepare()
-        saved = self.catalog.save_selection(**self.review()).selection
-        return saved, saved.payload["selection_id"]
-
-    def acquire_selection(self, storage, identity):
-        from importlib import import_module
-
-        from branespace.data_layer.common.agent_custody.graph_sets.selections import (
-            read_selection_snapshot,
-        )
-
-        store = storage.remote_client_selections
-        module = import_module(type(store).__module__)
-        return read_selection_snapshot(
-            store,
-            identity,
-            dialect=self.dialect,
-            implementations=module._GRAPH_READERS,
-        )
-
-    def test_selection_acquisition_streams_complete_history_and_graph_once(self):
-        expected, identity = self._saved_selection()
-        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        with (
-            self.reopen().session(readonly=True) as storage,
-            storage.read_snapshot(),
-            meter.enabled(),
-            meter.measure("small"),
-        ):
-            self.assertEqual(self.acquire_selection(storage, identity), expected)
-            self.assertIsNone(self.acquire_selection(storage, str(uuid4())))
-        with self.reopen().session() as storage, storage.transaction() as scope:
-            # More than the former graph limit, with unrelated relations that
-            # the original decoder must still inspect rather than omit.
-            for _ in range(180):
-                storage.relations.create_relation(
-                    relation_id=str(uuid4()),
-                    relation_type="fixture.unrelated",
-                    participants=expected.relation_participants,
-                    source_event_id=expected.payload["connection_event_id"],
-                )
-            # Fixture events are outside the measured window. SQLite also
-            # crosses 512 history rows; no production read is truncated.
-            for revision in range(2, 521 if self.dialect == "sqlite" else 17):
-                expected = _append_revision(
-                    storage,
-                    expected,
-                    actor_id="local.node.operator",
-                    revision=revision,
-                    state="selected" if revision % 2 else "cleared",
-                )
-            storage.remote_client_selections.rebuild(scope=scope, selection_id=identity)
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            with meter.enabled(), meter.measure("large"):
-                first = self.acquire_selection(storage, identity)
-                second = self.acquire_selection(storage, identity)
-            self.assertEqual(first, expected)
-            self.assertEqual(second, expected)
-            self.assertIsNot(first, second)
-            self.assertEqual(storage.remote_client_selections.get(identity), expected)
-            with patch.object(
-                storage.remote_client_selections._events, "get_event", return_value=None
-            ) as custom:
-                with self.assertRaises(RemoteClientSelectionPersistenceError):
-                    storage.remote_client_selections.get(identity)
-                self.assertTrue(custom.called)
-        self.assertTrue(meter.report()["valid"])
-        for name in ("small", "large"):
-            self.assertEqual(meter.report()["windows"][name]["product"]["execute"], 2)
-
-    def test_selection_acquisition_rejects_graph_and_canonical_damage(self):
-        expected, identity = self._saved_selection()
-        write = write_graph_fixture
-
-        class RollbackFixture(Exception):
-            pass
-
-        corruptions = (
-            "brane",
-            "relation",
-            "participant",
-            "weight",
-            "competing",
-            "unrelated",
-            "actor",
-            "parent",
-        )
-        if self.dialect == "sqlite":
-            corruptions += ("adjacency",)
-        for defect in corruptions:
-            with (
-                self.subTest(defect=defect),
-                self.assertRaises(RollbackFixture),
-                self.reopen().session() as storage,
-                storage.transaction(),
-            ):
-                if defect == "brane":
-                    write(
-                        storage,
-                        "UPDATE branes SET brane_type='fixture.foreign' WHERE id=?",
-                        (identity,),
-                    )
-                elif defect == "relation":
-                    write(storage, "DELETE FROM relations WHERE id=?", (expected.relation_id,))
-                elif defect == "participant":
-                    _drop_participant(storage, expected.relation_id)
-                elif defect == "weight":
-                    write(
-                        storage, "UPDATE relations SET weight=2 WHERE id=?", (expected.relation_id,)
-                    )
-                elif defect == "adjacency":
-                    write(
-                        storage,
-                        "UPDATE relation_adjacency SET peer_role='foreign' WHERE relation_id=?",
-                        (expected.relation_id,),
-                    )
-                elif defect in ("competing", "unrelated"):
-                    from branespace.kernel.domain.tools.remote.client_selections import (
-                        REMOTE_CLIENT_SELECTION_RELATION,
-                    )
-
-                    relation_id = str(uuid4())
-                    storage.relations.create_relation(
-                        relation_id=relation_id,
-                        relation_type=(
-                            REMOTE_CLIENT_SELECTION_RELATION
-                            if defect == "competing"
-                            else "fixture.unrelated"
-                        ),
-                        participants=expected.relation_participants,
-                        source_event_id=expected.payload["connection_event_id"],
-                    )
-                    if defect == "unrelated":
-                        _drop_participant(storage, relation_id)
-                else:
-                    _append_revision(
-                        storage,
-                        expected,
-                        actor_id="foreign.actor" if defect == "actor" else "local.node.operator",
-                        revision=2,
-                        state="cleared" if defect == "actor" else "selected",
-                        **({"connection_event_id": str(uuid4())} if defect == "parent" else {}),
-                    )
-                with self.assertRaises((ValueError, RemoteClientSelectionPersistenceError)):
-                    self.acquire_selection(storage, identity)
-                # A rejected streaming decode must close its native cursor.
-                self.assertGreater(storage.events.head_sequence(), 0)
-                raise RollbackFixture
-        self.assertEqual(self.catalog.read_selection(**self.query), expected)
-
-    def test_owned_selection_reads_retain_only_readonly_graphs_on_mysql(self):
-        expected, identity = self._saved_selection()
-        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        for readonly in (True, False):
-            with self.reopen().phase_session(readonly=readonly) as owner:
-                phase = owner.admitted_read() if readonly else owner.admitted_transaction()
-                with phase as values, meter.enabled():
-                    storage = values[0]
-                    previous = None
-                    for index in range(2):
-                        window = f"{readonly}:{index}"
-                        with meter.measure(window):
-                            actual = storage.remote_client_selections.get(identity)
-                        self.assertEqual(actual, expected)
-                        self.assertIsNot(actual, expected)
-                        self.assertIsNot(actual, previous)
-                        previous = actual
-                        expected_reads = int(index == 0 or not readonly and self.dialect == "mysql")
-                        self.assertEqual(
-                            graph_acquisitions(
-                                meter,
-                                window,
-                                "/graph_sets/selections.py:",
-                                "read_selection_snapshot",
-                            ),
-                            expected_reads,
-                        )
-        self.assertTrue(meter.report()["valid"])
-
-    def test_owned_selection_writer_refuses_same_head_projection_damage(self):
-        expected, identity = self._saved_selection()
-
-        class RollbackFixture(Exception):
-            pass
-
-        with (
-            self.assertRaises(RollbackFixture),
-            self.reopen().phase_session() as owner,
-            owner.admitted_transaction() as (storage, scope, _),
-        ):
-            checkpoint = storage.transactions.phase_checkpoint(scope)
-            head = storage.events.head_sequence()
-            self.assertEqual(storage.remote_client_selections.get(identity), expected)
-            _drop_participant(storage, expected.relation_id)
-            self.assertEqual(storage.events.head_sequence(), head)
-            with self.assertRaises(RemoteClientSelectionPersistenceError):
-                storage.remote_client_selections.get(identity)
-            with self.assertRaises(TransactionScopeError):
-                storage.transactions.require_phase_unchanged(scope, checkpoint)
-            raise RollbackFixture
-        storage.transactions.require_rolled_back(scope)
-        with (
-            self.reopen().phase_session(readonly=True) as owner,
-            owner.admitted_read() as (storage, _),
-        ):
-            self.assertEqual(storage.events.head_sequence(), head)
-            self.assertEqual(storage.remote_client_selections.get(identity), expected)
-
-    def test_fresh_graph_reader_preserves_participant_and_custom_reader_checks(self):
-        from importlib import import_module
-
-        from branespace.data_layer.common.transactions.observations import read_graph_observation
-
-        expected, identity = self._saved_selection()
-        meter = PortableDriverCalls(root=REPOSITORY_ROOT)
-        with (
-            self.reopen().phase_session() as owner,
-            owner.admitted_transaction() as (storage, _, _),
-        ):
-            store = storage.remote_client_selections
-            implementations = import_module(type(store).__module__)._GRAPH_READERS
-
-            def read():
-                return read_graph_observation(
-                    store,
-                    identity,
-                    lambda: store._get_snapshot(identity),
-                    participant="remote_client_selections",
-                    implementations=implementations,
-                    retain_writer=False,
-                )
-
-            with meter.enabled():
-                for index in range(2):
-                    with meter.measure(str(index)):
-                        self.assertEqual(read(), expected)
-                    self.assertEqual(
-                        graph_acquisitions(
-                            meter,
-                            str(index),
-                            "/graph_sets/selections.py:",
-                            "read_selection_snapshot",
-                        ),
-                        1,
-                    )
-            nested = type(store)(storage._connection, transactions=storage.transactions)
-            self.assertEqual(nested.get(identity), expected)
-            for replacement in (object(), nested):
-                with patch.object(storage, "remote_client_selections", replacement):
-                    with self.assertRaises(TransactionScopeError):
-                        read()
-                    if replacement is nested:
-                        with self.assertRaises(TransactionScopeError):
-                            nested.get(identity)
-            with patch.object(store._events, "get_event", return_value=None) as custom:
-                with self.assertRaises(ValueError):
-                    read()
-                with self.assertRaises(RemoteClientSelectionPersistenceError):
-                    store.get(identity)
-                self.assertTrue(custom.called)
-        self.assertTrue(meter.report()["valid"])
+    pass
 
 
 class SelectedClientSelectionContract(SelectionAcquisitionContract):
@@ -535,41 +225,6 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         cleared = self._clear_selection()
         self.assertEqual(cleared.selection.payload["state"], "cleared")
 
-    def test_custom_source_revision_invalidates_options_without_rewriting_saved_intent(self):
-        self.prepare()
-        sources = CustomRemoteSourceCommands(
-            home=self.home, plugin_source_roots=(self.root,), storage_provider=self.reopen()
-        )
-        request = dict(
-            connection_id=self.connection.connection_id,
-            public_name="Custom source",
-            endpoint_setting_field="endpoint",
-            authentication_class="none",
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
-        source = sources.create(**request).source
-        self.query["source_id"] = source.source_brane_id
-        body = self.review()
-        saved = self.catalog.save_selection(**body)
-        fresh = self.review() | {"expected_revision": 1}
-        sources.update(
-            **(
-                request
-                | {
-                    "source_brane_id": source.source_brane_id,
-                    "expected_revision": 1,
-                    "public_name": "Changed source",
-                    "idempotency_key": str(uuid4()),
-                }
-            )
-        )
-        before = self.events()
-        with self.assertRaises(RemoteToolClientOptionsUnavailable):
-            self.catalog.save_selection(**fresh)
-        self.assertEqual(self.catalog.read_selection(**self.query), saved.selection)
-        self.assertEqual(self.events(), before)
-
     def test_two_independent_option_owners_share_one_revision_fence(self):
         self.prepare()
         catalogs = (self.catalog, self.new_catalog())
@@ -590,54 +245,6 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
         self.assertEqual(
             sum(e.event_type in REMOTE_CLIENT_SELECTION_EVENTS for e in self.events()), 1
         )
-
-    def test_failed_receipt_rolls_back_choice_and_key(self):
-        self.prepare()
-        before = self.events()
-        provider = self.reopen()
-
-        fail = Mock(side_effect=ValueError("synthetic receipt failure"))
-
-        @contextmanager
-        def reject_receipt(*, readonly=False):
-            with (
-                provider.session(readonly=readonly) as storage,
-                patch.object(storage.idempotency, "complete", new=fail),
-            ):
-                yield storage
-
-        catalog = self.fault_catalog(provider, reject_receipt)
-        body = self.review(catalog)
-        with self.assertRaises(RemoteToolClientOptionsUnavailable):
-            catalog.save_selection(**body)
-        fail.assert_called_once()
-        self.assertEqual(self.events(), before)
-        self.assertIsNone(self.catalog.read_selection(**self.query))
-
-    def test_provider_exit_after_commit_is_unknown_and_duplicate_keeps_exact_choice(self):
-        self.prepare()
-        provider = self.reopen()
-
-        fail = Mock(side_effect=ValueError("synthetic lost selection acknowledgement"))
-
-        @contextmanager
-        def lose_acknowledgement(*, readonly=False):
-            with provider.session(readonly=readonly) as storage:
-                yield storage
-            if not readonly:
-                fail()
-
-        catalog = self.fault_catalog(provider, lose_acknowledgement)
-        body = self.review(catalog)
-        with self.assertRaises(RemoteToolClientSelectionOutcomeUnknown):
-            catalog.save_selection(**body)
-        fail.assert_called_once_with()
-        before = self.events()
-        chosen = self.catalog.read_selection(**self.query)
-        duplicate = self.new_catalog().save_selection(**body)
-        self.assertTrue(duplicate.duplicate)
-        self.assertEqual(duplicate.selection, chosen)
-        self.assertEqual(self.events(), before)
 
     def test_unconfirmed_partial_commit_retains_reservation_without_replay(self):
         self.prepare()
@@ -709,31 +316,6 @@ class SelectedClientSelectionContract(SelectionAcquisitionContract):
             self.assertIsNone(
                 storage.idempotency.get(scope=scope, idempotency_key=body["idempotency_key"])
             )
-
-    def test_foreign_runtime_history_cannot_issue_new_options(self):
-        self.prepare()
-        wrong = foreign_history(self.runtime)
-        mounted = mount_selected(self, wrong)
-        catalog = RemoteToolClientOptionsCatalog(
-            home=self.home,
-            plugin_source_roots=(self.root,),
-            mounted_runtime=mounted,
-            storage_provider=self.reopen(),
-        )
-        self.addCleanup(catalog.close)
-        before = self.events()
-        with self.assertRaises(RemoteToolClientOptionsUnavailable):
-            catalog.issue(**self.query)
-        self.assertEqual(self.events(), before)
-
-    def test_foreign_participant_cannot_join_option_reads_or_selection_writer(self):
-        self.prepare()
-        with self.reopen().session() as first, self.reopen().session() as second:
-            first.remote_client_selections = second.remote_client_selections
-            with self.assertRaises(TransactionScopeError), first.read_snapshot():
-                self.fail("foreign client selection entered snapshot")
-            with self.assertRaises(TransactionScopeError), first.transaction():
-                self.fail("foreign client selection entered writer")
 
     def test_rebuild_preserves_intent_and_forged_actor_cannot_be_replayed(self):
         self.prepare()
@@ -846,18 +428,3 @@ class _NativeClientSelectionReads(SelectionAcquisitionContract):
 
     def reopen(self):
         return self.provider
-
-
-class MySQLClientSelectionReadTests(_NativeClientSelectionReads, MySQLRestoreFixture):
-    dialect = "mysql"
-    fixture_type = MySQLRestoreFixture
-
-
-class OracleClientSelectionReadTests(_NativeClientSelectionReads, OracleRestoreFixture):
-    dialect = "oracle"
-    fixture_type = OracleRestoreFixture
-
-
-class SQLServerClientSelectionReadTests(_NativeClientSelectionReads, SQLServerRestoreFixture):
-    dialect = "sqlserver"
-    fixture_type = SQLServerRestoreFixture

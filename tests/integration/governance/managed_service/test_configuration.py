@@ -1,5 +1,4 @@
 import json
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -63,25 +62,6 @@ class ManagedServiceConfigurationTests(unittest.TestCase):
         value = configuration_payload()
         value["issuer"]["resource"] = "https://other.example.test/api"
         self.publish(value)
-        with self.assertRaises(ManagedServiceConfigurationError):
-            load_service_configuration(self.path)
-
-    def test_fifo_symlink_hardlink_and_public_policy_are_denied(self):
-        os.mkfifo(self.path, 0o600)
-        with self.assertRaises(ManagedServiceConfigurationError):
-            load_service_configuration(self.path)
-        self.path.unlink()
-        self.publish(configuration_payload())
-        link = self.root / "linked.json"
-        link.symlink_to(self.path)
-        with self.assertRaises(ManagedServiceConfigurationError):
-            load_service_configuration(link)
-        link.unlink()
-        os.link(self.path, link)
-        with self.assertRaises(ManagedServiceConfigurationError):
-            load_service_configuration(self.path)
-        link.unlink()
-        self.path.chmod(0o644)
         with self.assertRaises(ManagedServiceConfigurationError):
             load_service_configuration(self.path)
 

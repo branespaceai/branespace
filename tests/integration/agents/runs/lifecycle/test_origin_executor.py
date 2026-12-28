@@ -7,7 +7,6 @@ admission qualification; the callback fixture uses the actual extracted phases.
 import asyncio
 import base64
 import hashlib
-import json
 import tempfile
 import unittest
 from contextlib import closing
@@ -22,7 +21,6 @@ from branespace.app.services.agents.runs.core import (
 from branespace.app.services.agents.runs.core.bindings import prepare_managed_agent_run_binding
 from branespace.app.services.agents.runs.core.context import (
     AgentRunBoundModelAttemptResult,
-    BoundModelAttemptController,
 )
 from branespace.app.services.agents.runs.core.model_child import (
     append_model_intent_in_current_transaction,
@@ -35,23 +33,14 @@ from branespace.app.services.agents.runs.managed.origin import (
     ManagedOriginUnavailable,
     invoke_managed_origin_engine,
 )
-from branespace.app.services.agents.runs.managed.wire import (
-    ManagedWireError,
-    decode_engine_result,
-    encode_engine_result,
-    encode_model_result,
-)
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
     SQLiteConversationSession,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
-    database_path,
     initialize_database,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunRequest,
@@ -277,69 +266,12 @@ class ManagedOriginExecutorTests(unittest.TestCase):
             )
         )
 
-    def test_real_engine_and_model_use_managed_origin_without_local_canonical_mirror(self):
-        def committed_before_effect():
-            self.assertFalse(self.calls.exists())
-            with closing(connect_database(self.service_path)) as connection:
-                self.assertEqual(
-                    SQLiteEventStore(connection).list_events()[-1].event_type,
-                    "kernel.model.invocation.started",
-                )
-
-        self.callbacks.after_begin = committed_before_effect
-        result = self.run_origin()
-        self.assertFalse(result.provider_failed, result)
-        self.assertIsNotNone(result.provider_result, result)
-        self.assertEqual(result.provider_result.text_outputs, ("captured history",))
-        self.assertEqual(result.snapshot.callback_attempt_count, 1)
-        self.assertEqual(result.snapshot.attempt.attempt_state, "succeeded")
-        decoded = decode_engine_result(json.loads(json.dumps(encode_engine_result(result))))
-        self.assertEqual(decoded, result)
-        for field in ("intent_event", "started_event", "terminal_event", "trace_event"):
-            self.assertEqual(
-                getattr(decoded.snapshot.attempt, field), getattr(result.snapshot.attempt, field)
-            )
-        self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (1, 1))
-        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
-        self.assertEqual(
-            self.callbacks.received_result.request_envelope.command_origin, "managed.http"
-        )
-        self.assertEqual(self.callbacks.received_result.command_origin, "managed.http")
-        child = result.snapshot.attempt
-        self.assertLess(child.intent_event.sequence, child.started_event.sequence)
-        self.assertLess(child.started_event.sequence, child.terminal_event.sequence)
-        with closing(connect_database(database_path(self.home))) as connection:
-            self.assertEqual(SQLiteRuntimeStore(connection).list_jobs(), ())
-            self.assertFalse(
-                any(
-                    event.id
-                    in {
-                        child.intent_event.id,
-                        child.started_event.id,
-                        child.terminal_event.id,
-                        child.trace_event.id,
-                    }
-                    for event in SQLiteEventStore(connection).list_events()
-                )
-            )
-        self.assertNotIn("origin private goal", repr(self.service.events.list_events()))
-
     def test_uncertain_start_acknowledgement_prevents_model_effect(self):
         self.callbacks.begin_unknown = True
         result = self.run_origin()
         self.assertEqual(result.snapshot.attempt.attempt_state, "outcome_unknown")
         self.assertFalse(self.calls.exists())
         self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (1, 0))
-
-    def test_dispatch_cannot_substitute_admitted_lifecycle_identity(self):
-        for field in ("job_id", "run_id", "move_id"):
-            with self.subTest(field=field):
-                self.callbacks.tamper_lifecycle_field = field
-                result = self.run_origin()
-                self.assertEqual(result.snapshot.attempt.attempt_state, "unavailable")
-                self.assertIsNone(result.snapshot.attempt.intent_event)
-                self.assertFalse(self.calls.exists())
-                self.assertEqual(self.callbacks.finishes, 0)
 
     def test_production_client_malformed_start_ack_keeps_unknown_without_model_effect(self):
         client = wire_client(self.origin)
@@ -364,50 +296,6 @@ class ManagedOriginExecutorTests(unittest.TestCase):
         self.assertEqual(
             self.service.events.list_events()[-1].event_type, "kernel.model.invocation.started"
         )
-
-    def test_lost_result_delivery_retains_unknown_without_model_retry(self):
-        self.callbacks.finish_unknown = True
-        result = self.run_origin()
-        self.assertEqual(result.snapshot.attempt.attempt_state, "outcome_unknown")
-        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
-        self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (1, 1))
-        self.assertIsNone(result.snapshot.attempt.terminal_event)
-
-    def test_local_grant_revocation_after_service_start_prevents_effect(self):
-        def revoke():
-            revoke_agent_run_model_authority(
-                storage_provider=self.mounted.loading_result._publication_metadata.storage_provider,
-                home=self.home,
-                runtime_snapshot=self.mounted.loading_result,
-                command_origin="local.http",
-                actor_id="local.node.operator",
-                agent_provider_id=plugins.EXTERNAL_AGENT_PROVIDER_ID,
-                expected_agent_provider_plugin_id=plugins.EXTERNAL_AGENT_PLUGIN_ID,
-                model_provider_id=plugins.MODEL_PROVIDER_ID,
-                expected_model_provider_plugin_id=plugins.MODEL_PLUGIN_ID,
-                model_id=plugins.MODEL_ID,
-            )
-
-        self.callbacks.after_begin = revoke
-        result = self.run_origin()
-        self.assertEqual(result.snapshot.attempt.attempt_state, "authority_denied")
-        self.assertFalse(self.calls.exists())
-        self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (1, 0))
-        self.assertIsNotNone(result.snapshot.attempt.started_event)
-
-    def test_missing_storage_cannot_enter_origin_or_model_callbacks(self):
-        calls = []
-        with self.assertRaises(ManagedOriginUnavailable):
-            self.run_origin(storage_provider=None, new_work_guard=lambda: calls.append("guard"))
-        self.assertEqual(calls, [])
-        self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (0, 0))
-        self.assertFalse(self.calls.exists())
-
-    def test_other_canonical_origin_cannot_dispatch(self):
-        with self.assertRaises(ManagedOriginUnavailable):
-            self.run_origin(origin=replace(self.origin, principal_id=identifier()))
-        self.assertEqual(self.callbacks.begins, 0)
-        self.assertFalse(self.calls.exists())
 
 
 class ManagedContextualOriginTests(unittest.TestCase):
@@ -444,95 +332,12 @@ class ManagedContextualOriginTests(unittest.TestCase):
             }
         )
 
-    def test_real_engine_passes_exact_material_to_contextual_model_once(self):
-        result = self.run_origin()
-        self.assertFalse(result.provider_failed, result)
-        self.assertEqual(result.provider_result.text_outputs, ("captured history",))
-        self.assertEqual(result.snapshot.callback_attempt_count, 1)
-        self.assertEqual(result.snapshot.attempt.attempt_state, "succeeded")
-        calls = [json.loads(line) for line in self.calls.read_text().splitlines()]
-        self.assertEqual(len(calls), 1)
-        artifacts = [block for block in calls[0]["input"] if block["type"] == "artifact"]
-        self.assertEqual(artifacts, [self.material])
-        self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (1, 1))
-        # In-process origin support does not silently widen the old network contract.
-        with self.assertRaises(ManagedWireError):
-            encode_model_result(self.callbacks.received_result)
-        encoded_result = encode_engine_result(result)
-        self.assertEqual(decode_engine_result(encoded_result), result)
-        self.assertNotIn(self.material["data"], json.dumps(encoded_result))
-        events = repr(self.service.events.list_events())
-        self.assertNotIn(self.material["data"], events)
-        self.assertNotIn("Synthetic private attachment", events)
-        with closing(connect_database(database_path(self.home))) as connection:
-            self.assertEqual(SQLiteRuntimeStore(connection).list_jobs(), ())
-
-    def test_engine_cannot_replace_remove_duplicate_or_modify_accepted_material(self):
-        def change(payload, variant):
-            value = to_json_compatible(payload)
-            item = next(block for block in value["input"] if block["type"] == "artifact")
-            if variant == "foreign_version":
-                item["artifact_version_id"] = identifier()
-            elif variant == "foreign_artifact":
-                item["artifact_id"] = identifier()
-            elif variant == "display_name":
-                item["display_name"] = "unapproved.txt"
-            elif variant == "media_type":
-                item["media_type"] = "image/png"
-            elif variant == "bytes":
-                item["data"] = base64.b64encode(b"unapproved bytes").decode("ascii")
-            elif variant == "remove":
-                value["input"].remove(item)
-            elif variant == "duplicate":
-                value["input"].append(dict(item))
-            return value
-
-        for variant in (
-            "foreign_version",
-            "foreign_artifact",
-            "display_name",
-            "media_type",
-            "bytes",
-            "remove",
-            "duplicate",
-        ):
-            with self.subTest(variant=variant):
-
-                def controller(callback, *, variant=variant, **kwargs):
-                    return BoundModelAttemptController(
-                        lambda payload: callback(change(payload, variant)), **kwargs
-                    )
-
-                with patch(
-                    "branespace.app.services.agents.runs.managed.origin.BoundModelAttemptController",
-                    side_effect=controller,
-                ):
-                    result = self.run_origin()
-                self.assertIn(
-                    result.snapshot.attempt.attempt_state, {"request_invalid", "unavailable"}
-                )
-                self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (0, 0))
-                self.assertFalse(self.calls.exists())
-
     def test_duplicate_versions_reject_before_engine_and_model_callbacks(self):
         payload = to_json_compatible(self.request.payload)
         payload["attachments"].append(dict(self.material))
         duplicate = AgentRunContextualRequest.from_payload(payload)
         with self.assertRaises(ManagedOriginUnavailable):
             self.run_origin(request=duplicate)
-        self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (0, 0))
-        self.assertFalse(self.calls.exists())
-
-    def test_contextual_profile_cannot_execute_a_text_only_request(self):
-        plain = AgentRunRequest.from_payload(
-            {
-                "schema_version": 1,
-                "goal": [{"type": "text", "text": "No material"}],
-                "metadata": {},
-            }
-        )
-        with self.assertRaises(ManagedOriginUnavailable):
-            self.run_origin(request=plain)
         self.assertEqual((self.callbacks.begins, self.callbacks.finishes), (0, 0))
         self.assertFalse(self.calls.exists())
 

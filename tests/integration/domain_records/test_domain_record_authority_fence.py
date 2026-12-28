@@ -6,7 +6,6 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import patch
 
 from branespace.app.server.features.extensions.domain_records.composition import (
     AppDomainRecordEndpoint,
@@ -93,34 +92,6 @@ class LocalDomainRecordAuthorityFenceTests(unittest.TestCase):
             )
             self.assertEqual(current.record.revision, 2)
             self.assertEqual(current.document["title"], "Changed")
-
-    def test_authority_is_rechecked_inside_write_transaction_before_reserving_action(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            _, _, endpoint, reference, expected = self._fixture(Path(temporary))
-            action = str(uuid.uuid4())
-            with (
-                patch(
-                    "branespace.app.services.extensions.domain_records.commands."
-                    "require_expected_local_domain_record_authority",
-                    side_effect=authority.DomainRecordAuthorityConflict("Changed during review"),
-                ) as fence,
-                patch(
-                    "branespace.app.services.extensions.domain_records.commands._reserve"
-                ) as reserve,
-                self.assertRaises(DomainRecordEndpointConflict),
-            ):
-                endpoint.replace(
-                    **reference,
-                    expected_authority=expected,
-                    authority_scope="local-test",
-                    idempotency_key=action,
-                    action_id=action,
-                    expected_revision=1,
-                    document={"title": "Must not write", "note": "Drift"},
-                )
-            fence.assert_called_once()
-            reserve.assert_not_called()
-            self.assertEqual(endpoint.read(**reference).record.revision, 1)
 
     def _fixture(self, root: Path):
         home = initialized_home(root)

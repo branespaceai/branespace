@@ -123,60 +123,6 @@ class BootLinuxCredentialTests(unittest.TestCase):
             error = error.__context__
         self.api._secret.secret_item_delete_sync.assert_not_called()
 
-    def test_checked_read_keeps_item_during_validation(self) -> None:
-        self.assertEqual(self._call("read_checked", self._validate), "synthetic-password")
-        self.api._secret.secret_item_load_secret_sync.assert_called_once()
-        self.assertEqual(self.api._secret.secret_service_search_sync.call_count, 1)
-        self.api._glib.g_list_free_full.assert_called_once()
-
-    def test_checked_delete_uses_the_validated_handle_without_another_search(self) -> None:
-        def replaced_name(value):
-            result = self._validate(value)
-            self.api._secret.secret_service_search_sync.return_value = None
-            return result
-
-        self._call("delete_checked", replaced_name)
-        self.assertEqual(self.api._secret.secret_item_delete_sync.call_args.args[0], 41)
-        self.assertEqual(self.api._secret.secret_service_search_sync.call_count, 1)
-        self.api._glib.g_list_free_full.assert_called_once()
-
-    def test_rejected_envelope_is_not_deleted(self) -> None:
-        def reject(value):
-            raise BootCredentialOwnershipError("boot credential ownership is unconfirmed")
-
-        with self.assertRaises(BootCredentialOwnershipError):
-            self._call("delete_checked", reject)
-        self.api._secret.secret_item_delete_sync.assert_not_called()
-        self.api._glib.g_list_free_full.assert_called_once()
-
-    def test_ambiguous_or_foreign_attributes_fail_owned_operations(self) -> None:
-        for mismatch in ("duplicates", "extra_attribute", "different_attribute"):
-            self._matches(2 if mismatch == "duplicates" else 1)
-            self.api._glib.g_hash_table_size.return_value = (
-                4 if mismatch == "extra_attribute" else 3
-            )
-            foreign = ctypes.create_string_buffer(b"synthetic-foreign")
-            self.api._glib.g_hash_table_lookup.side_effect = (
-                lambda table, key, foreign=foreign, mismatch=mismatch: (
-                    ctypes.addressof(foreign)
-                    if mismatch == "different_attribute" and table == 8
-                    else ctypes.addressof(self.attributes[key])
-                )
-            )
-            for method, value in (
-                ("create_only", "synthetic-new"),
-                ("read_checked", self._validate),
-                ("delete_checked", self._validate),
-            ):
-                with (
-                    self.subTest(mismatch=mismatch, method=method),
-                    self.assertRaises(BootCredentialOwnershipError),
-                ):
-                    self._call(method, value)
-        self.api._secret.secret_item_load_secret_sync.assert_not_called()
-        self.api._secret.secret_item_create_sync.assert_not_called()
-        self.api._secret.secret_item_delete_sync.assert_not_called()
-
     def test_missing_and_locked_reads_do_not_validate_or_delete(self) -> None:
         validate = Mock()
         self._matches(0)

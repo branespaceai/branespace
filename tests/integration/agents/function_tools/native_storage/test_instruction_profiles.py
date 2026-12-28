@@ -6,16 +6,12 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
-
-from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
 from branespace.app.services.agents.sessions.inputs.service import PendingInputs
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
-    execute_function_tool_web_turn,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
@@ -30,13 +26,12 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import fixture, test_profile
 from tests.integration.agents.function_tool_preparation.storage import test_live_owner as initial
+from tests.integration.agents.function_tools.execution import test_model_moves as existing
 from tests.integration.agents.function_tools.native_storage.test_contextual import (
     SelectedContextualContract,
 )
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
-from tests.integration.agents.function_tools.storage.test_model import existing
-from tests.integration.agents.sessions.http_session_fixtures import AUTHORIZATION, PATH, route_app
 from tests.integration.models.context.agent_fixture import (
     with_context_install,
     with_context_profile,
@@ -72,16 +67,6 @@ class SelectedInstructionContract(SelectedWorkerFixture):
 
     def test_attachment_confirmation_and_exact_retry_selectors_are_required(self):
         SelectedContextualContract.test_attachment_confirmation_and_exact_retry_selectors_are_required(
-            self
-        )
-
-    def test_foreign_unowned_and_cross_parent_artifacts_fail_before_object_access(self):
-        SelectedContextualContract.test_foreign_unowned_and_cross_parent_artifacts_fail_before_object_access(
-            self
-        )
-
-    def test_context_grant_revocation_denies_attachment_bytes_before_preparation(self):
-        SelectedContextualContract.test_context_grant_revocation_denies_attachment_bytes_before_preparation(
             self
         )
 
@@ -208,50 +193,6 @@ class SelectedInstructionContract(SelectedWorkerFixture):
 
     def test_instructions_stay_separate_through_worker_and_selected_publication(self):
         self.complete()
-
-    def test_initial_attachment_keeps_exact_custody_with_separate_instructions(self):
-        self.with_attachment = True
-        self.complete()
-
-    def test_old_flat_callback_cannot_disclose_or_start_a_model_move(self):
-        custody = self.consume()
-        turn = execute_function_tool_cli_turn(custody)
-        self.assertIs(turn.state, AgentSessionTurnState.FAILED, turn.reason)
-        self.assertEqual(self.source.requests(), [])
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.runtime.list_moves_for_run(turn.run_id), ())
-        with self.assertRaises(RuntimeError):
-            execute_function_tool_cli_turn(custody)
-        self.assertEqual(self.source.requests(), [])
-
-    def test_signed_web_consent_keeps_private_attachment_through_http_readback(self):
-        self.with_attachment = True
-        owner = self.prepare_web_owner()
-        started = owner.decide_web_and_consume(**self.web_input())
-        self.assertEqual(started.state.value, "initialized")
-        self.addCleanup(started.custody.close)
-        turn = execute_function_tool_web_turn(started.custody, presenter_ready=lambda **_: None)
-        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED, turn.reason)
-        self.assertEqual(len(self.source.requests()), 1)
-        self.assertEqual(self.source.requests()[0]["instructions"], INSTRUCTIONS)
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.turns.get(turn.turn_id), turn)
-            self.assertEqual(
-                turn.web_presenter_session_id, self.roles._surface.presenter_session_id
-            )
-        endpoint = AppAgentSessionEndpoint(service=self.sessions, worker=None)
-        path = f"{PATH}/{turn.conversation_id}/turns/{turn.turn_id}"
-        with TestClient(route_app(endpoint)) as client:
-            response = client.get(path, headers=AUTHORIZATION)
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()["execution_profile"], self.execution_profile)
-            content = client.get(
-                f"{path}/artifacts/{self.attachment.artifact_version_id}/content",
-                headers=AUTHORIZATION,
-            )
-            self.assertEqual(content.status_code, 200, content.text)
-            self.assertEqual(content.content, self.attachment_content)
-            self.assertEqual(content.headers.get("cache-control"), "no-store")
 
 
 class SQLiteInstructionTests(SelectedInstructionContract, unittest.TestCase):

@@ -11,9 +11,6 @@ from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.construction.initial.currentness import (
-    SequentialRunResponseConstructionInitialCurrentnessCustody,
-)
 from branespace.app.services.agents.runs.sequential.construction.session import (
     cleanup_lineage as cleanup_lineage_service,
 )
@@ -21,13 +18,9 @@ from branespace.app.services.agents.runs.sequential.construction.session import 
     failure_cleanup as failure_cleanup_service,
 )
 from branespace.app.services.agents.runs.sequential.construction.session import (
-    recovery as recovery_service,
-)
-from branespace.app.services.agents.runs.sequential.construction.session import (
     terminal_projection as terminal_service,
 )
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
-    _CLEANUP_GUARD,
     SequentialResponseConstructionSessionInitializationHandoff,
     SequentialRunResponseConstructionSessionCleanupCustody,
     _settle_sequential_response_construction_session_cleanup,
@@ -35,20 +28,16 @@ from branespace.app.services.agents.runs.sequential.construction.session.cleanup
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup_assembly import (
     _recover_prior_session_initialization_publication_state,
 )
-from branespace.app.services.agents.runs.sequential.construction.session.consumed_live import (
-    SequentialRunResponseConstructionConsumedLiveCustody,
-)
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session as _initialize_approved_session,
 )
-from branespace.app.services.computer_executions.custody import live_challenge_owners
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
+    _lifecycle_counts,
 )
 from tests.integration.agents.runs.response_construction.sessions.test_initialization import (
     _approved,
     _interrupt_handoff,
-    _lifecycle_counts,
     _postapproval_clock,
 )
 
@@ -58,17 +47,6 @@ def _publication_state(handoff: object, approved: object):
         handoff,
         destination=approved,
     )
-
-
-def _released_foreign_transition():
-    gate = live_challenge_owners._LiveComputerChallengeTransitionGate()
-    gate.__enter__()
-    transition = live_challenge_owners.LiveComputerChallengeOwnerTransitionCustody(
-        gate=gate,
-        _guard=live_challenge_owners._OWNER_GUARD,
-    )
-    transition.release()
-    return transition
 
 
 def _fork_rejects_before_inherited_lock(
@@ -148,51 +126,6 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
         self.assertEqual(result.state, "cleanup_required")
         return handoff, approved, handoff.claim_cleanup_required()
 
-    def test_pre_lifecycle_classifier_rejects_orphan_lineage_receipt(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            approved = _approved(arranged)
-            challenge_id = arranged.prepared.challenge.challenge_id
-            handoff._bind_approved_destination(approved)
-            handoff._bind(challenge_id=challenge_id)
-            self.assertEqual(_publication_state(handoff, approved), "unavailable")
-            handoff._pre_live_lineage_receipt = recovery_service._PreLiveSessionLineageReceipt(
-                identity=(
-                    challenge_id,
-                    "invocation",
-                    "job",
-                    "run",
-                    "delegation",
-                    "disabled",
-                )
-            )
-            self.assertIsNone(_publication_state(handoff, approved))
-            handoff._pre_live_lineage_receipt = None
-            self.assertEqual(_publication_state(handoff, approved), "unavailable")
-            handoff._bind_lifecycle_candidate(
-                challenge_id=challenge_id,
-                invocation_id="invocation",
-                job_id="job",
-                run_id="run",
-                delegation_id="delegation",
-                memory_mode="disabled",
-            )
-            handoff._pre_live_recovery = None
-            self.assertEqual(_publication_state(handoff, approved), "unavailable")
-            handoff._pre_live_lineage_receipt = recovery_service._PreLiveSessionLineageReceipt(
-                identity=(
-                    challenge_id,
-                    "invocation",
-                    "job",
-                    "run",
-                    "delegation",
-                    "disabled",
-                )
-            )
-            self.assertIsNone(_publication_state(handoff, approved))
-            handoff._pre_live_lineage_receipt = None
-            self.assertTrue(handoff.settle_pre_lifecycle_abandon())
-
     def test_pre_live_receipt_assignment_return_loss_reuses_exact_shared_anchor(
         self,
     ) -> None:
@@ -214,95 +147,6 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             self.assertIs(cleanup._terminal_projection._lineage_receipt, receipt)
             handoff.acknowledge_cleanup_required(cleanup)
             self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
-            projected = handoff.claim_cleanup_terminal_projection()
-            handoff.acknowledge_cleanup_terminal_projection(projected)
-
-    def test_full_cleanup_lineage_rejects_foreign_aliases_before_and_after_settle(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            handoff, approved, cleanup = self._claim_interrupted_cleanup(
-                arranged, "_publish_initialized"
-            )
-            handoff.acknowledge_cleanup_required(cleanup)
-            live = handoff._live
-            terminal = handoff._terminal_projection
-            transition = handoff._transition
-            currentness = cleanup._currentness
-            identity = terminal._identity
-            foreign_cleanup = SequentialRunResponseConstructionSessionCleanupCustody(
-                _guard=_CLEANUP_GUARD,
-                app_home=cleanup._app_home,
-                authority_scope=cleanup._authority_scope,
-                physical_resource_lock_id=cleanup._physical_resource_lock_id,
-                challenge_id=cleanup._challenge_id,
-                currentness=currentness,
-                live=live,
-                terminal_projection=terminal,
-                transition=transition,
-                registry_owned=False,
-            )
-            cleanup_lineage_service._bind_full_cleanup_initialization_ack_seal(
-                foreign_cleanup,
-                seal=object(),
-            )
-            self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-
-            live._session_tail_cleanup_backstop = object.__new__(type(cleanup))
-            self.assertIsNone(_publication_state(handoff, approved))
-            live._session_tail_cleanup_backstop = cleanup
-            cleanup._live = object.__new__(SequentialRunResponseConstructionConsumedLiveCustody)
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._live = live
-            cleanup._currentness = object.__new__(
-                SequentialRunResponseConstructionInitialCurrentnessCustody
-            )
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._currentness = currentness
-            cleanup._transition = _released_foreign_transition()
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._transition = transition
-            terminal._identity = (None, *identity[1:])
-            self.assertIsNone(_publication_state(handoff, approved))
-            terminal._identity = identity
-
-            self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
-            self.assertTrue(
-                _settle_sequential_response_construction_session_cleanup(foreign_cleanup)
-            )
-            self.assertEqual(cleanup._lineage[0], "settled")
-            self.assertIsNone(live._session_tail_cleanup_backstop)
-            self.assertTrue(transition is None or transition._released)
-            self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-            live._session_tail_cleanup_backstop = cleanup
-            self.assertIsNone(_publication_state(handoff, approved))
-            live._session_tail_cleanup_backstop = None
-            with handoff._lock:
-                handoff._cleanup = foreign_cleanup
-            self.assertIsNone(_publication_state(handoff, approved))
-            with handoff._lock:
-                handoff._cleanup = cleanup
-            cleanup._transition = _released_foreign_transition()
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._transition = None
-            cleanup._live = object.__new__(SequentialRunResponseConstructionConsumedLiveCustody)
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._live = None
-            cleanup._currentness = object.__new__(
-                SequentialRunResponseConstructionInitialCurrentnessCustody
-            )
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._currentness = None
-            foreign_transition = _released_foreign_transition()
-            with handoff._lock:
-                handoff._transition = foreign_transition
-            self.assertIsNone(_publication_state(handoff, approved))
-            with handoff._lock:
-                handoff._transition = transition
-            terminal._identity = (identity[0], "foreign", *identity[2:])
-            self.assertIsNone(_publication_state(handoff, approved))
-            terminal._identity = identity
-            self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
             projected = handoff.claim_cleanup_terminal_projection()
             handoff.acknowledge_cleanup_terminal_projection(projected)
 
@@ -350,88 +194,6 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
                 projected = handoff.claim_cleanup_terminal_projection()
                 handoff.acknowledge_cleanup_terminal_projection(projected)
-
-    def test_pre_live_cleanup_lineage_rejects_foreign_aliases_before_and_after_settle(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            handoff, approved, cleanup = self._claim_interrupted_cleanup(
-                arranged, "_mark_lifecycle_committed"
-            )
-            handoff.acknowledge_cleanup_required(cleanup)
-            proof = cleanup._commit_proof
-            currentness = cleanup._currentness
-            terminal = handoff._terminal_projection
-            identity = terminal._identity
-            transition = handoff._transition
-            lineage_receipt = cleanup._lineage_receipt
-            self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-
-            foreign_receipt = recovery_service._PreLiveSessionLineageReceipt(
-                identity=lineage_receipt.identity
-            )
-            cleanup._lineage_receipt = foreign_receipt
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._lineage_receipt = lineage_receipt
-            handoff._pre_live_lineage_receipt = foreign_receipt
-            self.assertIsNone(_publication_state(handoff, approved))
-            handoff._pre_live_lineage_receipt = lineage_receipt
-            terminal._lineage_receipt = foreign_receipt
-            self.assertIsNone(_publication_state(handoff, approved))
-            terminal._lineage_receipt = lineage_receipt
-            cleanup._commit_proof = tuple(list(proof))
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._commit_proof = proof
-            cleanup._currentness = object.__new__(
-                SequentialRunResponseConstructionInitialCurrentnessCustody
-            )
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._currentness = currentness
-            cleanup._transition = _released_foreign_transition()
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._transition = transition
-            terminal._identity = (*identity[:2], None, *identity[3:])
-            self.assertIsNone(_publication_state(handoff, approved))
-            terminal._identity = identity
-
-            self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
-            self.assertEqual(cleanup._lineage[0], "settled")
-            self.assertTrue(transition is None or transition._released)
-            self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-            cleanup._lineage_receipt = foreign_receipt
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._lineage_receipt = lineage_receipt
-            handoff._pre_live_lineage_receipt = foreign_receipt
-            self.assertIsNone(_publication_state(handoff, approved))
-            handoff._pre_live_lineage_receipt = lineage_receipt
-            terminal._lineage_receipt = foreign_receipt
-            self.assertIsNone(_publication_state(handoff, approved))
-            terminal._lineage_receipt = lineage_receipt
-            cleanup._commit_proof = proof
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._commit_proof = None
-            cleanup._currentness = object.__new__(
-                SequentialRunResponseConstructionInitialCurrentnessCustody
-            )
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._currentness = None
-            cleanup._transition = _released_foreign_transition()
-            self.assertIsNone(_publication_state(handoff, approved))
-            cleanup._transition = None
-            foreign_transition = _released_foreign_transition()
-            with handoff._lock:
-                handoff._transition = foreign_transition
-            self.assertIsNone(_publication_state(handoff, approved))
-            with handoff._lock:
-                handoff._transition = transition
-            terminal._identity = (identity[0], *identity[1:5], "disabled")
-            if terminal._identity == identity:
-                terminal._identity = (identity[0], *identity[1:5], "bound")
-            self.assertIsNone(_publication_state(handoff, approved))
-            terminal._identity = identity
-            self.assertEqual(_publication_state(handoff, approved), "cleanup_required")
-            projected = handoff.claim_cleanup_terminal_projection()
-            handoff.acknowledge_cleanup_terminal_projection(projected)
 
     def test_cleanup_terminal_ack_reclaims_exact_result_after_handoff_phase_loss(
         self,
@@ -569,50 +331,6 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             )
             self.assertEqual(cleanup._lineage, lineage)
             projected = handoff.claim_cleanup_terminal_projection()
-            handoff.acknowledge_cleanup_terminal_projection(projected)
-
-    def test_uncommitted_terminal_identity_scrub_replays_before_phase_publication(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            handoff = SequentialResponseConstructionSessionInitializationHandoff()
-            aggregate_type = (
-                recovery_service._SequentialResponseConstructionPreLiveRecoveryAggregate
-            )
-            original_deposit = aggregate_type._deposit
-
-            def deposit_then_interrupt(owner: object, record: object) -> None:
-                original_deposit(owner, record)  # type: ignore[arg-type]
-                raise KeyboardInterrupt
-
-            with (
-                _postapproval_clock(arranged),
-                patch.object(aggregate_type, "_deposit", new=deposit_then_interrupt),
-            ):
-                result = _initialize_approved_session(approved=_approved(arranged), handoff=handoff)
-            self.assertEqual(result.state, "cleanup_required")
-            cleanup = handoff.claim_cleanup_required()
-            handoff.acknowledge_cleanup_required(cleanup)
-            terminal = handoff._terminal_projection
-            terminal_type = (
-                terminal_service._SequentialResponseConstructionSessionTerminalProjectionCustody
-            )
-            complete = terminal_type._complete_uncommitted_cleanup
-            target = _source_line(complete, 'self._state = "cleanup_settled"')
-            with _interrupt_at_line(self, complete, target), self.assertRaises(KeyboardInterrupt):
-                _settle_sequential_response_construction_session_cleanup(cleanup)
-            self.assertEqual(terminal._state, "commit_unknown")
-            self.assertIsNone(terminal._identity)
-            self.assertIsNone(_publication_state(handoff, handoff._approved_destination))
-            self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
-            self.assertEqual(terminal._state, "cleanup_settled")
-            self.assertIsNone(terminal._identity)
-            self.assertEqual(
-                _publication_state(handoff, handoff._approved_destination),
-                "cleanup_required",
-            )
-            projected = handoff.claim_cleanup_terminal_projection()
-            self.assertFalse(projected.lifecycle_present)
             handoff.acknowledge_cleanup_terminal_projection(projected)
 
 

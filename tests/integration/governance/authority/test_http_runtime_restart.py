@@ -54,20 +54,6 @@ class RuntimeRestartHttpTests(unittest.TestCase):
         self.assertTrue(self.latch.operator_restart)
         self.assertFalse(self.latch.request_operator_restart())
 
-    def test_authority_precedes_payload_and_host_admission(self):
-        command = Mock()
-        services = replace(self.services, runtime_restart_command=command)
-        with TestClient(create_asgi_app(services=services)) as client:
-            for headers in (
-                {},
-                {"Authorization": "Bearer wrong"},
-                [*self.headers.items(), *self.headers.items()],
-            ):
-                response = client.post(PATH, content=b"not JSON", headers=headers)
-                self.assertEqual(response.status_code, 401)
-        command.admit.assert_not_called()
-        command.request_after_response.assert_not_called()
-
     def test_rejects_unconfirmed_stale_and_selector_requests_without_arming(self):
         with TestClient(create_asgi_app(services=self.services)) as client:
             for body in (

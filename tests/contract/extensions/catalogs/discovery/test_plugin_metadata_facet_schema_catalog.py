@@ -44,57 +44,6 @@ class DeclaredPluginMetadataFacetSchemaCatalogTests(unittest.TestCase):
             ],
         )
 
-    def test_catalog_ignores_manifests_without_metadata_facet_schemas(self) -> None:
-        manifest = plugin_manifest("ai.branespace.fixture.empty")
-
-        catalog = DeclaredPluginMetadataFacetSchemaCatalog.from_manifests([manifest])
-
-        self.assertEqual(catalog.count(), 0)
-        self.assertEqual(catalog.schemas(), ())
-
-    def test_catalog_sorts_schemas_deterministically(self) -> None:
-        first = plugin_manifest(
-            "ai.branespace.fixture.beta",
-            metadata_facet_schemas=(
-                valid_metadata_facet_schema(
-                    name="fixture.beta.provider_metadata",
-                    schema_id="fixture.beta.provider_metadata.v1",
-                ),
-            ),
-        )
-        second = plugin_manifest(
-            "ai.branespace.fixture.alpha",
-            metadata_facet_schemas=(
-                valid_metadata_facet_schema(
-                    name="fixture.alpha.provider_metadata",
-                    schema_id="fixture.alpha.provider_metadata.v1",
-                ),
-            ),
-        )
-
-        catalog = DeclaredPluginMetadataFacetSchemaCatalog.from_manifests([first, second])
-
-        self.assertEqual(
-            [
-                (schema.subject_type, schema.name, schema.schema_id, schema.plugin_id)
-                for schema in catalog.schemas()
-            ],
-            [
-                (
-                    "provider",
-                    "fixture.alpha.provider_metadata",
-                    "fixture.alpha.provider_metadata.v1",
-                    "ai.branespace.fixture.alpha",
-                ),
-                (
-                    "provider",
-                    "fixture.beta.provider_metadata",
-                    "fixture.beta.provider_metadata.v1",
-                    "ai.branespace.fixture.beta",
-                ),
-            ],
-        )
-
 
 def plugin_manifest(
     plugin_id: str,

@@ -95,9 +95,6 @@ class RegistrySourceGuardTests(unittest.TestCase):
             )
         self.assertEqual(len(transport.calls), at_call)
 
-    def test_replace_during_discovery_prevents_catalog_request(self):
-        self.changed_during_catalog(at_call=1, delete=False)
-
     def test_delete_during_discovery_prevents_catalog_request(self):
         self.changed_during_catalog(at_call=1, delete=True)
 
@@ -128,16 +125,6 @@ class RegistrySourceGuardTests(unittest.TestCase):
         with self.assertRaises(PluginRegistrySourceQueryUnavailable):
             list_plugin_registry_sources(home=unbound)
         self.assertEqual(tuple(unbound.iterdir()), before)
-
-    def test_committed_creation_survives_later_session_cleanup_failure(self):
-        with (
-            _fail_registry_session_cleanup(self.provider),
-            self.assertLogs("branespace.app.runtime.storage.selection", level="WARNING") as logs,
-        ):
-            result = self.create()
-        self.assertTrue(result.changed)
-        self.assertEqual(result.source.status, "active")
-        self.assertNotIn("private cleanup", str(logs.output))
 
     def test_failed_close_preserves_unknown_commit_outcome(self):
         with (

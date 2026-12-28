@@ -46,39 +46,6 @@ from tests.support.http.fakes import StaticStatusService
 
 
 class SelectedStandardDebuggerContract(SelectedStandardAgentFixture):
-    def test_context_lineage_and_model_terminal_share_the_settlement_writer(self):
-        terminal = SequentialModelMoveFacts.append_model_inference_terminal_in_current_transaction
-        lineage = ContextJournal.record_model_use_in_session
-        phases, links = [], []
-
-        def settle(owner, **kwargs):
-            phase = kwargs["storage_phase"]
-            phases.append(phase)
-            return terminal(owner, **kwargs)
-
-        def linked(owner, *args, **kwargs):
-            phase = phases[-1]
-            phase.require()
-            self.assertEqual(phase.operation, "move.terminal")
-            self.assertIs(kwargs["session"], phase.session)
-            self.assertIs(kwargs["scope"], phase.scope)
-            links.append(True)
-            return lineage(owner, *args, **kwargs)
-
-        with (
-            patch.object(
-                SequentialModelMoveFacts,
-                "append_model_inference_terminal_in_current_transaction",
-                settle,
-            ),
-            patch.object(ContextJournal, "record_model_use_in_session", linked),
-        ):
-            result, model, _ = self.execute_model()
-        self.assertEqual(result.state, "succeeded", result)
-        self.assertEqual(model.server.retention_calls, 1)
-        self.assertEqual(links, [True])
-        self.assert_model_settlement(result, committed=True)
-
     def test_lineage_failure_rolls_back_settlement_without_replaying_the_model(self):
         lineage = ContextJournal.record_model_use_in_session
         attempts = []

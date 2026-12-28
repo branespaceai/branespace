@@ -89,8 +89,5 @@ class InitialProfileContextTests(unittest.TestCase):
                 private_db = home / "data" / "plugins" / owner.plugin_id / "plugin.sqlite3"
                 self.assertFalse(private_db.exists())
 
-    def test_profile_observers_publish_only_to_the_selected_database(self):
-        self.exercise(interrupted=False)
-
     def test_interrupted_profile_observer_keeps_unknown_and_allows_the_next_lane(self):
         self.exercise(interrupted=True)

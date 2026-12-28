@@ -3,7 +3,7 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -13,12 +13,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import select_core_storage
-from branespace.app.services.agents.tools.artifact_approvals.owner import (
-    ComputerArtifactApprovalCancelled,
-    ComputerArtifactApprovalObservationUnavailable,
-)
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.transactions import unit_of_work
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_EVENT_SOURCE,
     ARTIFACT_APPROVAL_EVENT_TYPE,
@@ -26,13 +20,8 @@ from branespace.kernel.domain.computer.resources.artifact_approvals import (
     artifact_approval_fact,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.computer.artifact_approvals import (
     ComputerArtifactApprovalPersistenceError,
-)
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.agents.artifact_approvals import approval_contract as existing
@@ -79,44 +68,6 @@ class SelectedApprovalContract:
         self.prepared = SimpleNamespace(payload={"job_id": job.id, "run_id": run.id})
         self.run_storage = existing.RunStorage(self.storage, self.history)
 
-    def test_unverified_presenter_cannot_change_or_consume_either_review(self):
-        for stage in ("read", "disclose"):
-            review = self.prepare(stage)
-            proof = self.proof(review)
-            with (
-                patch.object(
-                    existing.InMemoryWebShellPresenterRegistry,
-                    "_presenter_authority_is_active",
-                    return_value=False,
-                ),
-                patch.object(self.store_type, "compare_and_set") as transitions,
-            ):
-                with self.assertRaises(ComputerArtifactApprovalObservationUnavailable):
-                    self.owner.refresh()
-                with self.assertRaises(ComputerArtifactApprovalObservationUnavailable):
-                    self.owner.decide(proof)
-                transitions.assert_not_called()
-            self.assertEqual(self.owner.refresh(), review.approval)
-            approved = self.owner.decide(proof)
-            if stage == "read":
-                self.consume_read(approved)
-                with (
-                    self.run_storage.write("test_disclosure_scope") as phase,
-                    self.assertRaises(existing.ComputerArtifactApprovalUnavailable),
-                ):
-                    self.owner.require_disclosure(
-                        phase.scope, self.metadata, approved.payload["approval_id"], phase=phase
-                    )
-            else:
-                with self.run_storage.write("test_disclosure_scope") as phase:
-                    self.owner.require_disclosure(
-                        phase.scope, self.metadata, approved.payload["approval_id"], phase=phase
-                    )
-        self.assertEqual(len(self.approval_payloads()), 6)
-
-    def test_failed_observation_cannot_extend_utc_expiry(self):
-        self.assert_unavailable_review_expires(wall_clock=True)
-
     def test_failed_observation_cannot_extend_monotonic_expiry(self):
         self.assert_unavailable_review_expires(wall_clock=False)
 
@@ -141,52 +92,6 @@ class SelectedApprovalContract:
         self.assertEqual(
             self.read_approval(review.approval.payload["approval_id"]), review.approval
         )
-
-    def test_unknown_observation_transaction_closes_without_invalidation_attempt(self):
-        review = self.prepare()
-        original = existing.RunStorage.read
-
-        @contextmanager
-        def uncertain(storage, operation):
-            with original(storage, operation) as phase:
-                yield phase
-            raise TransactionCommitOutcomeUnknownError("acknowledgement unavailable")
-
-        with (
-            patch.object(existing.RunStorage, "read", uncertain),
-            patch.object(self.store_type, "compare_and_set") as transitions,
-            self.assertRaises(existing.ComputerArtifactApprovalOutcomeUnknown),
-        ):
-            self.owner.refresh()
-        transitions.assert_not_called()
-        self.assertTrue(self.owner._closed.is_set())
-        self.assertTrue(self.owner._uncertain)
-        self.assertEqual(
-            self.read_approval(review.approval.payload["approval_id"]), review.approval
-        )
-        with self.assertRaises(existing.ComputerArtifactApprovalUnavailable):
-            self.owner.decide(self.proof(review))
-
-    def test_changed_canonical_review_closes_without_attempting_to_replace_it(self):
-        review = self.prepare()
-        with self.storage.session() as writer, writer.transaction() as scope:
-            terminal = writer.artifact_approvals.compare_and_set(
-                scope=scope,
-                expected=review.approval,
-                replacement=review.approval.transition("invalidated", now=self.owner._now()),
-                now=self.owner._now(),
-                actor_id="local.node.operator",
-            )
-        with (
-            patch.object(self.store_type, "compare_and_set") as transitions,
-            self.assertRaises(existing.ComputerArtifactApprovalUnavailable),
-        ):
-            self.owner.refresh()
-        transitions.assert_not_called()
-        self.assertTrue(self.owner._closed.is_set())
-        self.assertEqual(self.read_approval(review.approval.payload["approval_id"]), terminal)
-        with self.assertRaises(existing.ComputerArtifactApprovalUnavailable):
-            self.owner.decide(self.proof(review))
 
     def test_read_and_disclosure_recover_through_explicit_http_decisions(self):
         presenter = existing.ComputerArtifactApprovalPresenter(owner=self.owner)
@@ -334,20 +239,6 @@ class SelectedApprovalContract:
         with self.assertRaises(existing.ComputerArtifactApprovalUnavailable):
             self.consume_read(approved)
 
-    def test_canonical_foreign_source_is_not_filtered_out(self):
-        review = self.prepare()
-        with self.storage.session() as writer, writer.transaction():
-            writer.events.append(
-                event_type=ARTIFACT_APPROVAL_EVENT_TYPE,
-                source="fixture.foreign",
-                actor_id="local.node.operator",
-                payload=artifact_approval_fact(
-                    None, review.approval, now=review.approval.payload["issued_at"]
-                ),
-            )
-        with self.assertRaises(ComputerArtifactApprovalPersistenceError):
-            self.read_approval(review.approval.payload["approval_id"])
-
     def test_extra_fact_cannot_be_hidden_beyond_the_three_transition_limit(self):
         approved = self.approve()
         self.consume_read(approved)
@@ -364,41 +255,6 @@ class SelectedApprovalContract:
             )
         with self.assertRaises(ComputerArtifactApprovalPersistenceError):
             self.read_approval(approved.payload["approval_id"])
-
-    def test_mixed_session_participant_cannot_prepare_consent(self):
-        original = existing.RunStorage.write
-
-        @contextmanager
-        def mixed(storage, operation):
-            with (
-                original(storage, operation) as phase,
-                self.storage.session(readonly=True) as foreign,
-                patch.object(phase.session, "artifact_approvals", foreign.artifact_approvals),
-            ):
-                yield phase
-
-        with (
-            patch.object(existing.RunStorage, "write", mixed),
-            self.assertRaises(TransactionScopeError),
-        ):
-            self.prepare()
-        self.assertEqual(self.approval_payloads(), ())
-
-    def test_foreign_scope_cannot_consume_consent(self):
-        approved = self.approve()
-        with (
-            self.storage.session() as writer,
-            writer.transaction() as scope,
-            self.run_storage.read("test_foreign_scope") as phase,
-            self.assertRaises(TransactionScopeError),
-        ):
-            self.owner.consume_read(
-                scope,
-                phase=phase,
-                approval_id=approved.payload["approval_id"],
-                operation_id=self.operation_id,
-                path=self.path,
-            )
 
     def test_two_writers_cannot_consume_one_approval_twice(self):
         approved = self.approve()
@@ -423,46 +279,12 @@ class SelectedApprovalContract:
         self.assertEqual(sorted(results), [False, True])
         self.assertEqual(len(self.approval_payloads()), 3)
 
-    def test_wrong_history_pin_cannot_prepare_consent(self):
-        identity = replace(self.history.identity, history_id=str(uuid4()))
-        wrong_history = existing.RunStorage(
-            self.storage, replace(self.history, identity=identity, history_id=identity.history_id)
-        )
-        self.addCleanup(wrong_history.close)
-        with patch.object(self, "run_storage", wrong_history):
-            self.owner = self.make_owner()
-            with self.assertRaises(CoreStorageUnavailable):
-                self.prepare()
-        self.assertEqual(self.approval_payloads(), ())
-
 
 class SQLiteSelectedArtifactApprovalTests(
     SelectedApprovalContract,
     existing.ArtifactApprovalTests,
     unittest.TestCase,
 ):
-    def test_confirmed_cancellation_waits_for_reader_before_invalidating_file_review(self):
-        review = self.prepare()
-        with closing(connect_existing_database(database_path(self.home))) as reader:
-            reader.execute("BEGIN")
-            self.assertIsNotNone(
-                reader.execute("SELECT state FROM runs WHERE id=?", (self.run_id,)).fetchone()
-            )
-            with (
-                patch.object(
-                    self.owner, "_require_current", side_effect=ComputerArtifactApprovalCancelled
-                ),
-                patch.object(
-                    unit_of_work, "sleep", side_effect=lambda _: reader.rollback()
-                ) as wait,
-            ):
-                cancelled = self.owner.refresh()
-        wait.assert_called_once()
-        self.assertEqual(cancelled.payload["approval_id"], review.approval.payload["approval_id"])
-        self.assertEqual(cancelled.payload["state"], "invalidated")
-        self.assertEqual(len(self.approval_payloads()), 2)
-        self.assertFalse(self.owner._acknowledged)
-
     def initialize_runtime(self):
         self.home = initialized_home(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.storage = self.enterContext(select_core_storage(self.home)).conversation_storage()

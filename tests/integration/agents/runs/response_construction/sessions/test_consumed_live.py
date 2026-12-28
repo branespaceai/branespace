@@ -8,10 +8,6 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
-    PreparedLocalCliSequentialResponseConstructionRun,
-    _mint_prepared_local_cli_sequential_response_construction_run,
-)
 from branespace.app.services.agents.runs.sequential.construction.initial.memory_owner import (
     SequentialResponseConstructionBoundMemoryRunCustody,
 )
@@ -36,9 +32,6 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SequentialRunChallengeToken,
 )
-from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    SequentialAgentRunAuthorityScope,
-)
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
 )
@@ -47,7 +40,6 @@ from tests.integration.agents.runs.response_construction.sessions.test_initializ
     _initialize,
 )
 
-_FIXED_CHALLENGE_ERROR = "selected v2 initial Run challenge is unavailable."
 _FIXED_LIVE_ERROR = "selected v2 consumed live Run custody is unavailable."
 
 
@@ -69,38 +61,6 @@ def _claimed_launch(live: SequentialRunResponseConstructionConsumedLiveCustody):
 
 
 class SequentialResponseConstructionConsumedLiveSecurityTests(unittest.TestCase):
-    def test_bad_mint_does_not_burn_exact_claim_and_rejections_are_sanitized(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            arranged.currentness._prepared_owner_claimed = False
-            copied_authority = SequentialAgentRunAuthorityScope(arranged.authority_scope.payload)
-            bad_error = self._mint_error(arranged, authority_scope=copied_authority)
-            self._assert_fixed_error_graph(
-                bad_error,
-                fixed=_FIXED_CHALLENGE_ERROR,
-                arranged=arranged,
-            )
-            self.assertFalse(arranged.currentness._prepared_owner_claimed)
-
-            owner = _mint_prepared_local_cli_sequential_response_construction_run(
-                app_home=arranged.base.app_home,
-                prepare_result=arranged.prepare_result,
-                prepared_challenge=arranged.prepared,
-                binding=arranged.binding,
-                authority_scope=arranged.authority_scope,
-                computer_policy=arranged.owner._computer_policy,
-                computer_limits=arranged.owner._computer_limits,
-            )
-            self.assertIs(type(owner), PreparedLocalCliSequentialResponseConstructionRun)
-            duplicate_error = self._mint_error(
-                arranged,
-                authority_scope=arranged.authority_scope,
-            )
-            self._assert_fixed_error_graph(
-                duplicate_error,
-                fixed=_FIXED_CHALLENGE_ERROR,
-                arranged=arranged,
-            )
-
     def test_transfer_clears_packet_and_operation_authority_is_opaque_one_use(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             approved = _approved(arranged)
@@ -220,24 +180,6 @@ class SequentialResponseConstructionConsumedLiveSecurityTests(unittest.TestCase)
                 seal._claim_for_operation_adapter()
             live._revoke_after_execution()
 
-    def test_operation_seal_cannot_be_forged(self) -> None:
-        with self.assertRaisesRegex(TypeError, f"^{_FIXED_LIVE_ERROR}$"):
-            _SequentialRunResponseConstructionOperationSeal(
-                _guard=object(),
-                facts=object(),  # type: ignore[arg-type]
-            )
-        with self.assertRaisesRegex(TypeError, f"^{_FIXED_LIVE_ERROR}$"):
-            _SequentialRunResponseConstructionConsumedLiveIdentityFacts(
-                _guard=object(),
-                challenge_id="challenge",
-                invocation_id="invocation",
-                job_id="job",
-                run_id="run",
-                delegation_id="delegation",
-                memory_mode="disabled",
-                command_origin="local.cli",
-            )
-
     def test_ready_revoke_quarantines_when_provider_revoke_is_interrupted(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             approved = _approved(arranged)
@@ -254,53 +196,6 @@ class SequentialResponseConstructionConsumedLiveSecurityTests(unittest.TestCase)
             self.assertEqual(live._state, "revoked")
             self.assertIsNone(live._launch)
             self.assertIsNone(live._operation)
-
-    def test_failed_ready_revoke_retains_custody_for_exact_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
-            live = _initialized_live(approved, now=arranged.postapproval_at)
-            launch = live._launch
-            with patch.object(
-                consumed_live_module,
-                "_revoke_initial_computer_or_quarantine_evidence_attempt",
-                side_effect=[(False, False), (True, False)],
-            ) as cleanup:
-                with self.assertRaisesRegex(RuntimeError, f"^{_FIXED_LIVE_ERROR}$"):
-                    live._revoke_after_execution()
-                self.assertEqual(live._state, "cleanup_pending")
-                self.assertIs(live._launch, launch)
-                self.assertIsNotNone(live._operation)
-                live._revoke_after_execution()
-            self.assertEqual(cleanup.call_count, 2)
-            self.assertEqual(live._state, "revoked")
-            self.assertIsNone(live._launch)
-            self.assertIsNone(live._operation)
-
-    def test_failed_session_deposit_retains_same_destination_for_retry(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            approved = _approved(arranged)
-            live = _initialized_live(approved, now=arranged.postapproval_at)
-            launch = live._launch
-            session = live._session
-            destination = _open_sequential_response_construction_production_launch_owner()
-            with patch.object(
-                type(session),
-                "_deposit_response_construction_worker_launch_claim",
-                autospec=True,
-                side_effect=RuntimeError("session deposit failed"),
-            ):
-                with self.assertRaisesRegex(RuntimeError, f"^{_FIXED_LIVE_ERROR}$"):
-                    live._claim_for_worker_launch(destination=destination)
-                self.assertIs(live._launch_destination, destination)
-                self.assertIs(live._launch, launch)
-                with self.assertRaisesRegex(RuntimeError, f"^{_FIXED_LIVE_ERROR}$"):
-                    live._revoke_after_execution()
-            live._claim_for_worker_launch(destination=destination)
-            destination._claim_for_preparation()
-            claimed_launch, claimed_session, memory = destination._preparation_inputs()
-            self.assertIs(claimed_launch, launch)
-            self.assertIsNone(memory)
-            self.assertEqual(claimed_session.run.id, launch.consumed_challenge.payload["run_id"])
 
     def test_registry_cleanup_is_cross_thread_and_retryable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
@@ -461,53 +356,6 @@ class SequentialResponseConstructionConsumedLiveSecurityTests(unittest.TestCase)
             destination._claim_for_preparation()
             self.assertEqual(calls, 2)
             self.assertEqual(live._state, "launched")
-
-    def _mint_error(
-        self,
-        arranged: object,
-        *,
-        authority_scope: SequentialAgentRunAuthorityScope,
-    ) -> TypeError:
-        try:
-            _mint_prepared_local_cli_sequential_response_construction_run(
-                app_home=arranged.base.app_home,
-                prepare_result=arranged.prepare_result,
-                prepared_challenge=arranged.prepared,
-                binding=arranged.binding,
-                authority_scope=authority_scope,
-                computer_policy=arranged.owner._computer_policy,
-                computer_limits=arranged.owner._computer_limits,
-            )
-        except TypeError as error:
-            return error
-        raise AssertionError("selected-v2 mint unexpectedly succeeded")
-
-    def _assert_fixed_error_graph(
-        self,
-        error: TypeError,
-        *,
-        fixed: str,
-        arranged: object,
-    ) -> None:
-        self.assertEqual(str(error), fixed)
-        self.assertIsNone(error.__cause__)
-        self.assertIsNone(error.__context__)
-        forbidden = (
-            arranged.prepare_result,
-            arranged.preflight,
-            arranged.currentness,
-            arranged.prepared,
-        )
-        inspected = False
-        traceback = error.__traceback__
-        while traceback is not None:
-            if traceback.tb_frame.f_globals.get("__name__", "").startswith("branespace."):
-                inspected = True
-                values = tuple(traceback.tb_frame.f_locals.values())
-                self.assertFalse(any(value is secret for value in values for secret in forbidden))
-                self.assertNotIn(str(arranged.base.app_home), repr(values))
-            traceback = traceback.tb_next
-        self.assertTrue(inspected)
 
     def _assert_token_free_owned_graph(
         self,

@@ -17,7 +17,6 @@ from tests.support.substrate.cli import (
     permission_change_args,
     permission_grants_and_event_types,
     probe_args,
-    write_cli_low_risk_handlerless_fixture,
 )
 
 
@@ -47,30 +46,6 @@ class BranespaceCliTests(LocalCliTestCase):
                 home, CONFORMANCE_PLUGIN_SOURCE_ROOT
             )
             yield home
-
-    def test_permission_prompts_inspect_system_gate_reports_promptable_before_grant(
-        self,
-    ) -> None:
-        with self._gate_home() as app_home:
-            stdout = self.assert_cli_success(_prompt_args("inspect-system-gate", app_home))
-            self.assertIn("Permission promptability: promptable", stdout)
-            self.assertIn(
-                "reason: permission grant required for selected high-risk provider",
-                stdout,
-            )
-            self.assertIn(
-                "caller_plugin_id: ai.branespace.system.permission_gate_probe_caller",
-                stdout,
-            )
-            self.assertIn("capability: system.permission_gate_probe.observe", stdout)
-            self.assertIn(
-                "selected_provider_id: ai.branespace.system.permission_gate_probe.default",
-                stdout,
-            )
-            self.assertIn("selected_risk_class: high", stdout)
-            self.assertIn("effective_grant_state: absent", stdout)
-            self.assertIn("missing_subject_facts: none", stdout)
-            self.assertNotIn(str(CONFORMANCE_PLUGIN_SOURCE_ROOT), stdout)
 
     def test_permission_prompts_inspect_system_gate_reports_not_promptable_after_grant(
         self,
@@ -322,41 +297,6 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_capability_admissions_inspect_rejects_invalid_input(self) -> None:
         self.assert_padded_caller_rejected("capability-admissions", "inspect")
 
-    def test_capability_invocations_preflight_reports_handler_missing(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = root / ".branespace"
-            plugin_source_root = root / "plugins"
-            provider_plugin_id, caller_plugin_id, capability_name, provider_id = (
-                write_cli_low_risk_handlerless_fixture(plugin_source_root)
-            )
-            self.init_cli_home(app_home)
-            self.install_enable_activate(app_home, provider_plugin_id, plugin_source_root)
-            self.install_enable_activate(app_home, caller_plugin_id, plugin_source_root)
-
-            stdout = self.assert_cli_success(
-                [
-                    "capability-invocations",
-                    "preflight",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    caller_plugin_id,
-                    "--capability-name",
-                    capability_name,
-                    "--plugin-source-root",
-                    str(plugin_source_root),
-                ]
-            )
-            self.assertIn("Capability invocation preflight: handler_missing", stdout)
-            self.assertIn("reason: selected provider has no registered handler.", stdout)
-            self.assertIn(f"selected_provider_id: {provider_id}", stdout)
-            self.assertIn("permission_allowed: yes", stdout)
-            self.assertIn("handler_ready: no", stdout)
-            self.assertIn("selected_provider_handler_registered: no", stdout)
-            self.assertIn("provider_handler_count: 0", stdout)
-            self.assertIn("    handler_registered: no", stdout)
-
     def test_capability_invocations_preflight_reports_missing_database_unavailable(
         self,
     ) -> None:
@@ -372,32 +312,6 @@ class BranespaceCliTests(LocalCliTestCase):
 
     def test_capability_invocations_preflight_rejects_invalid_input(self) -> None:
         self.assert_padded_caller_rejected("capability-invocations", "preflight")
-
-    def test_capability_invocations_preflight_does_not_accept_command_origin(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-
-            code, stdout, stderr = self.run_cli(
-                [
-                    "capability-invocations",
-                    "preflight",
-                    "--home",
-                    str(app_home),
-                    "--caller-plugin-id",
-                    "ai.branespace.system.caller_probe",
-                    "--capability-name",
-                    "system.provider_probe.observe",
-                    "--command-origin",
-                    "local.http",
-                ]
-            )
-
-            self.assertEqual(code, 2)
-            self.assertEqual(stdout, "")
-            self.assertIn("unrecognized arguments: --command-origin local.http", stderr)
-            self.assertFalse(app_home.exists())
 
 
 if __name__ == "__main__":

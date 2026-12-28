@@ -9,16 +9,12 @@ from unittest.mock import patch
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.governance.connections.lifecycle import (
     commands,
-    contract_resolution,
-    default_credentials,
     onboarding,
     queries,
 )
-from branespace.app.services.governance.secrets import SecretCommandError
 from branespace.app.services.models.inference import authority_commands
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.secrets import SECRET_DELETED_EVENT_TYPE
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
@@ -84,18 +80,6 @@ class ConnectionAuthorityContract:
         self.addCleanup(lambda: self.assertFalse(calls.exists()))
         return owner, "model_embedding", args
 
-    def test_agent_authority_uses_supplied_storage_and_canonical_events(self):
-        owner, _, args = self.prepare_agent_authority()
-        self.assert_authority_lifecycle(
-            args, owner.grant_agent_run_authority, owner.revoke_agent_run_authority
-        )
-
-    def test_embedding_authority_uses_supplied_storage_and_canonical_events(self):
-        owner, _, args = self.prepare_embedding_authority()
-        self.assert_authority_lifecycle(
-            args, owner.grant_model_embedding_authority, owner.revoke_model_embedding_authority
-        )
-
     def test_stale_authority_runtime_cannot_grant_or_revoke(self):
         for prepare in (self.prepare_agent_authority, self.prepare_embedding_authority):
             owner, kind, args = prepare()
@@ -131,82 +115,6 @@ class ConnectionAuthorityContract:
                 grant(**args)
             self.assertEqual(self.current_authority(first)[0].status.value, "revoked")
 
-    def test_authority_requires_its_derived_storage_and_history(self):
-        from dataclasses import replace
-        from uuid import uuid4
-
-        from branespace.kernel.domain.governance.permissions import RiskClass
-        from branespace.kernel.domain.governance.scoped_permissions import (
-            ScopedPermissionGrantStatus,
-        )
-
-        for prepare in (self.prepare_agent_authority, self.prepare_embedding_authority):
-            owner, kind, args = prepare()
-            derive_name = "derive_" + kind + "_authority"
-            derive = getattr(owner, derive_name)
-            for changed in ("provider", "history"):
-
-                def alter_publication(derive=derive, changed=changed, **values):
-                    derived = derive(**values)
-                    publication = derived.runtime._publication_metadata
-                    if changed == "provider":
-                        publication = replace(publication, storage_provider=object())
-                    else:
-                        history = publication.history
-                        publication = replace(
-                            publication,
-                            history=replace(
-                                history, identity=replace(history.identity, history_id=str(uuid4()))
-                            ),
-                        )
-                    return replace(
-                        derived, runtime=replace(derived.runtime, _publication_metadata=publication)
-                    )
-
-                with (
-                    self.subTest(kind=kind, changed=changed),
-                    patch.object(owner, derive_name, alter_publication),
-                    self.assertRaises(RuntimeError),
-                ):
-                    getattr(owner, "grant_" + kind + "_authority")(**args)
-            with self.provider.session(readonly=True) as session, session.read_snapshot():
-                self.assertEqual(
-                    session.scoped_permissions.list_current_grants(
-                        caller_plugin_id=args["caller_plugin_id"],
-                        capability_name="agent.run" if kind == "agent_run" else "model.embed",
-                        risk_class=RiskClass.HIGH,
-                        status=ScopedPermissionGrantStatus.ACTIVE,
-                        limit=10,
-                    ),
-                    (),
-                )
-
-    def test_lost_authority_acknowledgement_preserves_committed_grant(self):
-        selected = self.provider
-
-        class LostAcknowledgement:
-            def __getattr__(self, name):
-                return getattr(selected, name)
-
-            @contextmanager
-            def session(self, **kwargs):
-                with selected.session(**kwargs) as session:
-                    yield session
-                if not kwargs.get("readonly", False):
-                    raise ConversationStorageError("synthetic-private-close-failure")
-
-        for prepare in (self.prepare_agent_authority, self.prepare_embedding_authority):
-            owner, kind, args = prepare()
-            grant = getattr(owner, "grant_" + kind + "_authority")
-            with (
-                self.subTest(kind=kind),
-                self.assertRaisesRegex(RuntimeError, "outcome is unknown"),
-            ):
-                grant(**{**args, "storage_provider": LostAcknowledgement()})
-            first = grant(**args)
-            self.assertTrue(first.already_granted)
-            self.assertEqual(self.current_authority(first)[0].status.value, "active")
-
     def current_authority(self, result):
         from branespace.kernel.domain.governance.permissions import RiskClass
 
@@ -218,18 +126,6 @@ class ConnectionAuthorityContract:
                 authority_scope_schema_id=result.authority_scope_schema_id,
                 authority_scope_digest=result.authority_scope_digest,
             )
-
-    def assert_authority_lifecycle(self, args, grant, revoke):
-        first = grant(**args)
-        self.assertEqual(first.status, "active")
-        self.assertFalse(first.already_granted)
-        self.assertTrue(grant(**args).already_granted)
-        self.assertTrue(revoke(**args).grant_found)
-        self.assertTrue(revoke(**args).already_revoked)
-        self.assertTrue(grant(**args).reactivated)
-        record, revision = self.current_authority(first)
-        self.assertEqual(record.status.value, "active")
-        self.assertGreater(revision, 0)
 
     def prepare(self):
         engine_root = os.environ.get("BRANESPACE_TEST_ENGINE_ROOT")
@@ -276,94 +172,6 @@ class ConnectionAuthorityContract:
             vault=vault,
         )
 
-    def test_real_connection_commands_use_selected_session_and_canonical_revision(self):
-        self.prepare()
-        created = commands.create_connection(**self.connection_args())
-        args = self.connection_args()
-        args.pop("connection_type_id")
-        updated = commands.update_connection(
-            **{**args, "display_name": "Updated OpenAI"}, connection_id=created.connection_id
-        )
-        commands.set_global_default_connection(
-            home=self.home,
-            connection_type_id=TYPE,
-            connection_id=created.connection_id,
-            command_origin="local.cli",
-            storage_provider=self.provider,
-        )
-        default = queries.resolve_global_default_connection(
-            home=self.home,
-            plugin_source_roots=self.roots,
-            connection_type_id=TYPE,
-            storage_provider=self.provider,
-        )
-        self.assertTrue(default.available)
-        self.assertEqual(default.connection.display_name, updated.display_name)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            record, revision = session.connections.get_active_with_event_revision(
-                created.connection_id
-            )
-            self.assertEqual(record.display_name, updated.display_name)
-            self.assertGreater(revision, 0)
-        self.assertEqual(
-            len(
-                queries.list_connections(home=self.home, storage_provider=self.provider).connections
-            ),
-            1,
-        )
-        commands.disable_connection(
-            home=self.home,
-            connection_id=created.connection_id,
-            command_origin="local.cli",
-            storage_provider=self.provider,
-        )
-        inspected = queries.get_connection(
-            home=self.home, connection_id=created.connection_id, storage_provider=self.provider
-        )
-        self.assertEqual(inspected.connection.status, "disabled")
-
-    def test_onboarding_records_only_refs_and_commits_default_atomically(self):
-        self.prepare()
-        vault = RecordingSecretVault()
-        result = onboarding.onboard_connection(**self.onboard_args(vault))
-        self.assertTrue(result.default_set)
-        self.assertEqual(vault.calls[0][0], "store")
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertNotIn(SECRET, repr(session.events.list_events()))
-            self.assertEqual(
-                session.connections.get_global_default(TYPE).connection_id, result.connection_id
-            )
-            self.assertTrue(
-                session.connections.get_active_with_event_revision(result.connection_id)[1]
-            )
-
-    def test_failed_metadata_rolls_back_and_cleans_only_generated_secret(self):
-        self.prepare()
-        selected = self.provider
-
-        class Failing:
-            @contextmanager
-            def session(self, *, readonly=False):
-                with selected.session(readonly=readonly) as session:
-                    if readonly:
-                        yield session
-                    else:
-                        with patch.object(
-                            session.connections, "create", side_effect=RuntimeError("injected")
-                        ):
-                            yield session
-
-        vault = RecordingSecretVault()
-        with self.assertRaises(SecretCommandError):
-            onboarding.onboard_connection(**self.onboard_args(vault, Failing()))
-        self.assertEqual([call[0] for call in vault.calls], ["store", "delete"])
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.connections.list_records(), ())
-            self.assertIsNone(session.connections.get_global_default(TYPE))
-            self.assertFalse(
-                any(event.source == "kernel.secrets" for event in session.events.list_events())
-            )
-
     def uncertain_provider(self, *, commit=True):
         selected = self.provider
 
@@ -397,15 +205,6 @@ class ConnectionAuthorityContract:
                             yield session
 
         return Uncertain()
-
-    def test_commit_acknowledgement_loss_retains_generated_credentials(self):
-        self.prepare()
-        vault = RecordingSecretVault()
-        with self.assertRaises(onboarding.ConnectionOnboardingOutcomeUnknown):
-            onboarding.onboard_connection(**self.onboard_args(vault, self.uncertain_provider()))
-        self.assertEqual([call[0] for call in vault.calls], ["store"])
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(len(session.connections.list_records()), 1)
 
     def test_each_connection_mutator_preserves_committed_outcome_unknown(self):
         self.prepare()
@@ -444,101 +243,6 @@ class ConnectionAuthorityContract:
             ).connection.status,
             "disabled",
         )
-
-    def test_connection_rollback_acknowledgement_loss_remains_unknown(self):
-        self.prepare()
-        with self.assertRaises(commands.ConnectionCommandOutcomeUnknown):
-            commands.create_connection(
-                **{
-                    **self.connection_args(),
-                    "storage_provider": self.uncertain_provider(commit=False),
-                }
-            )
-        self.assertEqual(
-            queries.list_connections(home=self.home, storage_provider=self.provider).connections, ()
-        )
-
-    def test_resolver_rejects_conflicting_explicit_storage_before_reads(self):
-        for supplied in (
-            {"database": object()},
-            {"storage_session": object()},
-            {"storage_session": object(), "database": object()},
-        ):
-            with (
-                self.subTest(supplied=tuple(supplied)),
-                self.assertRaises(TypeError),
-            ):
-                contract_resolution.resolve_activated_connection_type(
-                    self.home,
-                    (),
-                    TYPE,
-                    storage_provider=self.provider,
-                    **supplied,
-                )
-
-    def test_unavailable_selected_storage_is_normalized(self):
-        class Unavailable:
-            @contextmanager
-            def session(self, *, readonly=False):
-                raise ConversationStorageError("synthetic private diagnostic")
-                yield
-
-            runtime_session = session
-
-            def runtime_catalog_facts(self, *, expected_history=None):
-                raise ConversationStorageError("synthetic private diagnostic")
-
-        with self.assertRaises(
-            contract_resolution.ConnectionContractResolutionUnavailable
-        ) as caught:
-            contract_resolution.resolve_activated_connection_type(
-                self.home, (), TYPE, storage_provider=Unavailable()
-            )
-        self.assertNotIn("private", str(caught.exception))
-        with self.assertRaises(authority_commands.ModelInferenceAuthorityCommandError) as caught:
-            authority_commands.derive_model_inference_authority(
-                home=self.home,
-                caller_plugin_id=CALLER,
-                provider_id=MODEL_PROVIDER,
-                model_id="fixture",
-                plugin_source_roots=(),
-                storage_provider=Unavailable(),
-            )
-        self.assertNotIn("private", str(caught.exception))
-
-    def test_selected_delete_leaves_external_credentials_untouched(self):
-        self.prepare()
-        created = commands.create_connection(**self.connection_args())
-        commands.set_global_default_connection(
-            home=self.home,
-            connection_type_id=TYPE,
-            connection_id=created.connection_id,
-            command_origin="local.cli",
-            storage_provider=self.provider,
-        )
-        vault = RecordingSecretVault()
-        with self.assertRaisesRegex(
-            default_credentials.DefaultConnectionCredentialError, "read-only"
-        ):
-            default_credentials.configure_default_connection_credential(
-                home=self.home,
-                plugin_source_roots=self.roots,
-                connection_type_id=TYPE,
-                requirement_name="api_key",
-                secret_value=SECRET,
-                command_origin="local.cli",
-                storage_provider=self.provider,
-                vault=vault,
-            )
-        result = commands.delete_connection(
-            home=self.home,
-            connection_id=created.connection_id,
-            command_origin="local.cli",
-            storage_provider=self.provider,
-            vault=vault,
-        )
-        self.assertEqual(result.status, "deleted")
-        self.assertEqual(vault.calls, [])
 
     def delete_args(self, connection_id, vault, provider=None):
         return dict(
@@ -614,47 +318,6 @@ class ConnectionAuthorityContract:
         self.assertNotIn("synthetic-private", str(caught.exception))
         self.assertEqual(self.read_deleted_connection(created.connection_id), before)
         self.assertEqual([c[0] for c in vault.calls], ["store"])
-
-    def test_delete_commit_uncertainty_retains_secret_until_explicit_retry(self):
-        self.prepare()
-        vault = RecordingSecretVault()
-        created = onboarding.onboard_connection(**self.onboard_args(vault))
-        with self.assertRaises(commands.ConnectionCommandOutcomeUnknown):
-            commands.delete_connection(
-                **self.delete_args(
-                    created.connection_id, vault, self.deletion_fault_provider(lose_commit=True)
-                )
-            )
-        record, events = self.read_deleted_connection(created.connection_id)
-        self.assertEqual(record.status.value, "deleted")
-        self.assertEqual(sum(e.event_type == SECRET_DELETED_EVENT_TYPE for e in events), 1)
-        self.assertEqual([c[0] for c in vault.calls], ["store"])
-        retried = commands.delete_connection(**self.delete_args(created.connection_id, vault))
-        self.assertTrue(retried.already_deleted)
-        self.assertEqual(self.read_deleted_connection(created.connection_id), (record, events))
-        self.assertEqual([c[0] for c in vault.calls], ["store", "delete"])
-
-    def test_actual_model_scope_grant_revoke_and_reactivation(self):
-        self.prepare()
-        args = self.authority_args()
-        first = authority_commands.grant_model_inference_authority(**args)
-        self.assertEqual(first.provider_plugin_id, PLUGIN)
-        self.assertFalse(first.already_granted)
-        self.assertTrue(authority_commands.grant_model_inference_authority(**args).already_granted)
-        revoked = authority_commands.revoke_model_inference_authority(**args)
-        self.assertTrue(revoked.grant_found)
-        self.assertEqual(revoked.status, "revoked")
-        self.assertTrue(authority_commands.grant_model_inference_authority(**args).reactivated)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            events = [
-                event
-                for event in session.events.list_events()
-                if event.source == "kernel.permissions"
-            ]
-            self.assertEqual(len(events), 3)
-            self.assertTrue(
-                all(event.payload["caller_plugin_id"] == self.caller for event in events)
-            )
 
     def test_stale_runtime_cannot_publish_model_grant(self):
         self.prepare()

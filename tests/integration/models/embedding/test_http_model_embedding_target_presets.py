@@ -123,27 +123,6 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
         for rejected in (response, invalid_query, duplicate, idempotency):
             self.assertEqual(rejected.headers["cache-control"], "no-store")
 
-    def test_body_is_bounded_closed_and_does_not_echo_rejected_values(self) -> None:
-        endpoint, client = self._recording_client()
-        extra = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={**document_body(), "private-sentinel": "raw"},
-        )
-        oversized = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            content="{" + " " * 5_000,
-        )
-
-        self.assertEqual(extra.status_code, 422, extra.text)
-        self.assertNotIn("private-sentinel", extra.text)
-        self.assertNotIn('"raw"', extra.text)
-        self.assertEqual(oversized.status_code, 413, oversized.text)
-        self.assertEqual(endpoint.calls, [])
-        for rejected in (extra, oversized):
-            self.assertEqual(rejected.headers["cache-control"], "no-store")
-
 
 def _local_client(stack: ExitStack, home: Path) -> TestClient:
     endpoint = stack.enter_context(

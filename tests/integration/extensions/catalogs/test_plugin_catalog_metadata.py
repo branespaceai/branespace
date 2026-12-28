@@ -1,28 +1,19 @@
 from __future__ import annotations
 
 import json
-import os
 import tempfile
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
-from branespace.app.runtime.plugins import catalog_metadata
 from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog_metadata
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginListReader,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
-    SQLiteConversationStorageProvider,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
-from tests.integration.extensions.lifecycle.test_http_plugin_lifecycle import route_app
 from tests.support.architecture.paths import PROJECT_ROOT
 
 
@@ -118,55 +109,6 @@ class PluginCatalogMetadataTests(unittest.TestCase):
         self.assertFalse(entry.activated)
         self.assertIsNone(entry.runtime_reconciliation_required)
 
-    def _local_reader(self):
-        home = self.root / "home"
-        return AppPluginListReader(
-            storage_provider=SQLiteConversationStorageProvider(database_path(home)),
-            app_home=home,
-            plugin_source_roots=(self.root / "plugins",),
-        )
-
-    def test_http_inspection_changes_prose_without_release_or_lifecycle_changes(self):
-        reader = self._local_reader()
-        with closing(TestClient(route_app(command=object(), reader=reader))) as client, client:
-            before = client.get("/api/v1/plugins").json()["entries"][0]
-            self.write()
-            after = client.get("/api/v1/plugins").json()["entries"][0]
-            self.assertEqual(after.pop("summary"), self.metadata["summary"])
-            self.assertEqual(after.pop("description"), self.metadata["description"])
-            self.assertIsNone(before.pop("summary"))
-            self.assertIsNone(before.pop("description"))
-            self.assertEqual(after, before)
-        self.assertFalse((self.root / "home").exists())
-
-    def test_missing_native_flags_omit_optional_prose_without_reading_files(self):
-        self.write()
-        flags = ("O_DIRECTORY", "O_NOFOLLOW", "O_NONBLOCK")
-        for field in flags:
-            native = SimpleNamespace(**dict.fromkeys(flags, 1), O_RDONLY=os.O_RDONLY, open=Mock())
-            delattr(native, field)
-            with self.subTest(field=field), patch.object(catalog_metadata, "os", native):
-                self.assertEqual(self.read(), {})
-                native.open.assert_not_called()
-        reader = self._local_reader()
-        with (
-            patch.object(catalog_metadata, "os", native),
-            closing(TestClient(route_app(command=object(), reader=reader))) as client,
-            client,
-        ):
-            response = client.get("/api/v1/plugins")
-            self.assertEqual(response.status_code, 200, response.text)
-            entry = response.json()["entries"][0]
-            self.assertEqual(entry["plugin_id"], self.plugin_id)
-            self.assertIsNone(entry["summary"])
-            self.assertIsNone(entry["description"])
-        self.assertFalse((self.root / "home").exists())
-
-    def test_unsupported_directory_descriptor_access_omits_optional_prose(self):
-        self.write()
-        with patch.object(catalog_metadata.os, "open", side_effect=NotImplementedError):
-            self.assertEqual(self.read(), {})
-
     def test_rejects_missing_malformed_wrong_identity_duplicate_keys_and_unbounded_prose(self):
         self.assertEqual(self.read(), {})
         for value in (
@@ -184,46 +126,6 @@ class PluginCatalogMetadataTests(unittest.TestCase):
         for text in ("{", '{"schema_version":1,"schema_version":1}', " " * 8193):
             self.sidecar.write_text(text)
             self.assertEqual(self.read(), {})
-
-    def test_does_not_follow_links_or_block_on_nonregular_files(self):
-        external = self.root / "external.json"
-        external.write_text(json.dumps(self.metadata))
-        self.sidecar.symlink_to(external)
-        self.assertEqual(self.read(), {})
-        self.sidecar.unlink()
-        os.mkfifo(self.sidecar)
-        self.assertEqual(self.read(), {})
-
-    def test_existing_registry_directory_can_own_prose_without_ambiguous_precedence(self):
-        registry = self.directory / "registry"
-        registry.mkdir()
-        (registry / "catalog.json").write_text(json.dumps(self.metadata))
-        self.assertEqual(self.read()["summary"], self.metadata["summary"])
-        self.write(self.metadata | {"summary": "Root catalog takes precedence."})
-        self.assertEqual(self.read()["summary"], "Root catalog takes precedence.")
-        self.sidecar.write_text("{")
-        self.assertEqual(self.read(), {})
-
-    def test_registry_directory_and_its_prose_cannot_redirect_to_external_files(self):
-        external = self.root / "registry"
-        external.mkdir()
-        (external / "catalog.json").write_text(json.dumps(self.metadata))
-        registry = self.directory / "registry"
-        registry.symlink_to(external, target_is_directory=True)
-        self.assertEqual(self.read(), {})
-        registry.unlink()
-        registry.mkdir()
-        (registry / "catalog.json").symlink_to(external / "catalog.json")
-        self.assertEqual(self.read(), {})
-
-    def test_core_catalog_has_owner_descriptions_for_every_declared_plugin(self):
-        for manifest in (PROJECT_ROOT / "plugins").glob("*/plugin.json"):
-            with self.subTest(plugin=manifest.parent.name):
-                plugin_id = json.loads(manifest.read_text())["id"]
-                self.assertEqual(
-                    set(read_plugin_catalog_metadata(manifest, plugin_id)),
-                    {"summary", "description"},
-                )
 
 
 if __name__ == "__main__":

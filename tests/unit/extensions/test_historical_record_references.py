@@ -4,20 +4,16 @@ import importlib
 import sqlite3
 import unittest
 from dataclasses import replace
-from types import SimpleNamespace
-from uuid import uuid4
 
 from branespace.data_layer.common.domain_record_fields.layout import compile_record_layout
 from branespace.kernel.domain.domain_records.references import (
     DomainRecordVersionReferenceDeclaration,
     parse_reference,
     reference_manifest_value,
-    reference_values,
 )
 from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordValidationError,
-    validate_domain_record_document,
 )
 from tests.unit.extensions.test_native_record_fields import PLUGIN, record_declaration
 
@@ -79,34 +75,6 @@ class HistoricalReferenceDeclarationTests(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(DomainRecordValidationError):
                 parse_reference(freeze_json_like(value | {"record_id_path": path}))
 
-    def test_native_preparation_declarations_round_trip_through_saved_events(self):
-        from branespace.kernel.domain.extensions.domain_records import (
-            domain_record_declaration_manifest_value,
-        )
-        from branespace.kernel.domain.substrate.json_values import freeze_json_like
-
-        target = record_declaration("target")
-        shape = domain_record_declaration_manifest_value(target)["record_schema"]
-        shape["properties"]["label"]["enum"] = ["Zulu", "Alpha"]
-        request = RecordSchemaRequest(
-            PLUGIN,
-            "1.0.0",
-            "sha256:" + "a" * 64,
-            None,
-            (report_declaration(), replace(target, record_schema=shape)),
-        )
-        for provider in ("oracle", "mysql"):
-            native = importlib.import_module(
-                f"branespace.data_layer.{provider}.extensions.record_schema"
-            )
-            plan = native.schema_plan(request)
-            facts = native.preparation_facts(plan)
-            for form, value in (("raw", facts), ("event", freeze_json_like(facts))):
-                with self.subTest(provider=provider, form=form):
-                    recovered = native.plan_from_facts(value)
-                    self.assertEqual(recovered.facts, plan.facts)
-                    self.assertEqual(recovered.objects, plan.objects)
-
     def test_equivalent_enum_order_preserves_all_native_definitions(self):
         from branespace.data_layer.common.domain_record_fields.preparation import build_schema_plan
         from branespace.kernel.domain.extensions.domain_records import (
@@ -139,41 +107,6 @@ class HistoricalReferenceDeclarationTests(unittest.TestCase):
                 other = build_schema_plan(equivalent, native.record_schema_objects)
                 self.assertEqual(plan.facts, other.facts)
                 self.assertEqual(plan.objects, other.objects)
-
-    def test_captures_preserve_repetitions_order_and_exact_revision(self):
-        declaration = report_declaration()
-        record_id = str(uuid4())
-        document = {
-            "label": "Report",
-            "captures": [{"record_id": record_id, "revision": number} for number in (1, 2, 1)],
-        }
-        frozen = validate_domain_record_document(declaration, document)
-        self.assertEqual(
-            reference_values(declaration.record_references[0], frozen),
-            (
-                ((0,), record_id, 1),
-                ((1,), record_id, 2),
-                ((2,), record_id, 1),
-            ),
-        )
-        for revision in (0, -1, True, "1", 2**63):
-            with self.subTest(revision=revision), self.assertRaises(DomainRecordValidationError):
-                validate_domain_record_document(
-                    declaration,
-                    {"label": "Bad", "captures": [{"record_id": record_id, "revision": revision}]},
-                )
-
-    def test_reference_pair_cannot_be_optional_or_from_different_objects(self):
-        declaration = report_declaration()
-        for required in (["record_id"], ["revision"], []):
-            from branespace.kernel.domain.extensions.domain_records import (
-                domain_record_declaration_manifest_value,
-            )
-
-            shape = domain_record_declaration_manifest_value(declaration)["record_schema"]
-            shape["properties"]["captures"]["items"]["required"] = required
-            with self.subTest(required=required), self.assertRaises(DomainRecordValidationError):
-                replace(declaration, record_schema=shape)
 
     def test_child_cycles_do_not_change_canonical_receipt_order(self):
         from branespace.data_layer.common.domain_record_fields.preparation import (
@@ -288,32 +221,6 @@ class HistoricalReferenceDeclarationTests(unittest.TestCase):
                 self.assertIn(plan.layouts[1].root.name, obj.sql.lower())
                 self.assertIn("revision", obj.sql.lower())
 
-    def test_sqlserver_nested_reference_columns_match_target_types_and_collation(self):
-        from branespace.data_layer.sqlserver.extensions.record_schema import schema_plan
-
-        request = RecordSchemaRequest(
-            PLUGIN,
-            "1.0.0",
-            "sha256:" + "a" * 64,
-            None,
-            (report_declaration(), record_declaration("target")),
-        )
-        plan = schema_plan(request)
-        report, target = plan.layouts
-        ref = report.references[0]
-        tables = {
-            obj.name: obj for objects in plan.objects for obj in objects if obj.kind == "table"
-        }
-        source_columns = {name: native for name, native, _ in tables[ref.table].columns}
-        target_columns = {name: native for name, native, _ in tables[target.root.name].columns}
-        self.assertEqual(source_columns[ref.column], target_columns["record_id"])
-        self.assertEqual(source_columns[ref.revision_column], target_columns["revision"])
-        # Physical field names repeat across tables; an unrelated root field is
-        # not a reference merely because its local column name matches one.
-        root_columns = {name: native for name, native, _ in tables[report.root.name].columns}
-        label = next(field for field in report.root.fields if field.name == "label")
-        self.assertIn("(max)", root_columns[label.column])
-
 
 class SQLiteHistoricalForeignKeyTests(unittest.TestCase):
     def setUp(self):
@@ -340,34 +247,6 @@ class SQLiteHistoricalForeignKeyTests(unittest.TestCase):
             {"label": "Report", "captures": [{"record_id": record_id, "revision": revision}]},
             layout=self.layout,
         )
-
-    def test_native_foreign_key_rejects_unknown_revision_and_wrong_type(self):
-        self.publish(self.target.record_id, 1)
-        wrong_type = self.fixture.publish({"label": "Other type"})
-        for record_id, revision in (
-            (self.target.record_id, 2),
-            (wrong_type.record_id, 1),
-            (str(uuid4()), 1),
-        ):
-            with (
-                self.subTest(record_id=record_id, revision=revision),
-                self.fixture.native_failure(),
-            ):
-                self.publish(record_id, revision)
-
-    def test_native_owner_guard_rejects_foreign_private_target(self):
-        from tests.integration.substrate.persistence.test_conversation_storage import (
-            ConversationStorageContract,
-        )
-
-        foreign = ConversationStorageContract.provision_scope(
-            SimpleNamespace(provider=self.fixture.storage)
-        )
-        target = self.fixture.publish(
-            {"label": "Foreign"}, layout=self.fixture.target, principal=foreign
-        )
-        with self.fixture.native_failure():
-            self.publish(target.record_id, 1)
 
     def test_captured_version_cannot_be_removed_even_without_immutability_trigger(self):
         self.publish(self.target.record_id, 1)

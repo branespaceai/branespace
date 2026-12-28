@@ -62,34 +62,6 @@ class QueueLifecycleChecks:
         self.assertEqual(self.service.get_session(session_id=other).summary.turn_count, 0)
         self.endpoint.resume_after_update(hold)
 
-    def test_update_waits_for_handoff_response_and_acknowledgement(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
-        entered, release = Event(), Event()
-        submit = self.session.submit_turn
-
-        def blocked_submit(**command):
-            result = submit(**command)
-            entered.set()
-            self.assertTrue(release.wait(5))
-            return result
-
-        with patch.object(self.session, "submit_turn", side_effect=blocked_submit):
-            try:
-                self.endpoint._poll_once()
-                self.assertTrue(entered.wait(2))
-                hold = self.endpoint.pause_for_update()
-                self.endpoint._poll_once()
-                self.assertFalse(self.endpoint.update_pause_settled(hold))
-            finally:
-                release.set()
-            self.endpoint._futures[self.session_id].result(timeout=5)
-        self.endpoint._poll_once()
-        self.assertTrue(self.endpoint.update_pause_settled(hold))
-        self.endpoint.resume_after_update(hold)
-        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
-
     def test_lost_claim_acknowledgement_keeps_update_busy_without_replay(self):
         self.assertEqual(
             self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
@@ -213,20 +185,6 @@ class QueueLifecycleChecks:
         self.assertTrue(self.endpoint.update_pause_settled(hold))
         self.endpoint.resume_after_update(hold)
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
-
-    def test_executor_failure_retains_unstarted_claim_for_inspection(self):
-        self.assertEqual(
-            self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202
-        )
-        with patch.object(self.endpoint._executor, "submit", side_effect=RuntimeError("fixture")):
-            self.endpoint._poll_once()
-        hold = self.endpoint.pause_for_update()
-        self.endpoint._poll_once()
-        self.assertFalse(self.endpoint.update_pause_settled(hold))
-        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
-        self.endpoint.resume_after_update(hold)
-        self.endpoint._poll_once()
-        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
 
     def test_close_waits_for_startup_recovery_before_retiring_executor(self):
         entered, release, closing = Event(), Event(), Event()

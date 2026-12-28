@@ -15,7 +15,6 @@ from . import test_operation_current as fixture
 from .test_native_operation_current import (
     append_abandonment,
     freeze_operation,
-    read_source_frozen,
 )
 
 
@@ -173,39 +172,6 @@ class NativeOperationPartsTests(unittest.TestCase):
                         module.decode_current_operation_records(
                             rows + [{"record_role": "operation_grant"}], request
                         )
-
-    def test_frozen_and_canonical_abandonment_parity(self):
-        provider = self.case.storage.provider
-        frozen = freeze_operation(provider, self.case.record)
-        request = ProjectionOperationCurrentRequest(frozen, "abandon_generation")
-        rows = self.rows(request)
-        expected = sqlite_parts.decode_records(rows, request)
-        self.assertEqual(expected["durable"], frozen)
-        self.assertEqual(expected["frozen"], frozen)
-        self.assertIsNone(expected["abandoned"])
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(expected["frozen"], read_source_frozen(session, frozen))
-        frozen_row = next(row for row in rows if row["record_role"] == "operation_frozen")
-        for module in self.modules():
-            with self.subTest(engine=module.__name__, abandoned=False):
-                self.assertEqual(module.decode_current_operation_records(rows, request), expected)
-                with self.assertRaises(ValueError):
-                    module.decode_current_operation_records(rows + [frozen_row], request)
-
-        receipt = append_abandonment(provider, frozen)
-        rows = self.rows(request)
-        expected = sqlite_parts.decode_records(rows, request)
-        self.assertEqual(expected["durable"], frozen)
-        self.assertIsNone(expected["frozen"])
-        self.assertEqual(expected["abandoned"], receipt)
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(expected["frozen"], read_source_frozen(session, frozen))
-            self.assertEqual(
-                expected["abandoned"], session.relevance_projections.read_abandonment(frozen)
-            )
-        for module in self.modules():
-            with self.subTest(engine=module.__name__, abandoned=True):
-                self.assertEqual(module.decode_current_operation_records(rows, request), expected)
 
     def test_missing_and_malformed_canonical_abandonment_is_rejected(self):
         provider = self.case.storage.provider

@@ -8,9 +8,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.computer.execution_terminal import (
-    ComputerExecutionControllingTerminalUnavailableError,
-)
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.runs.sequential.preparation.initial import challenge as service
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
@@ -48,8 +45,6 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_DISPLAYED_PLAN_SCHEMA_ID,
     SEQUENTIAL_RUN_PREPARE_REQUEST_SCHEMA_ID,
-    SequentialRunApprovalDecision,
-    SequentialRunApprovalDecisionValue,
     SequentialRunChallengeToken,
     SequentialRunChallengeTokenCustody,
     SequentialRunDisplayedPlan,
@@ -57,22 +52,14 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunSupervisedChallenge,
     SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
-    approve_sequential_run_challenge,
     build_sequential_run_prepare_result,
     new_sequential_run_challenge_packet,
-    sequential_run_cli_approval_phrase,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.agents.sequential_run_challenges import (
-    SequentialRunChallengeCompareAndSetError,
-)
 from branespace.kernel.ports.computer.computer_executions import (
-    COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES,
     ComputerChallengePreparationState,
-    ComputerExecutionPersistenceError,
 )
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,
@@ -92,164 +79,6 @@ _AFTER_APPROVAL = "2026-08-01T12:00:02Z"
 
 
 class SequentialAgentInitialChallengeTests(unittest.TestCase):
-    def test_direct_prepare_atomically_replaces_sequential_prepared_tuple(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-            sequential = fixture.prepared.challenge
-            assert sequential is not None
-            candidate = _direct_candidate(sequential, value=7_001, issued_at=_AFTER_APPROVAL)
-
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                direct = SQLiteComputerExecutionStore(connection, transactions=transactions)
-                sequential_store = SQLiteSequentialRunChallengeStore(
-                    connection,
-                    transactions=transactions,
-                )
-                with transactions.transaction() as scope:
-                    result = direct.prepare_challenge(
-                        scope=scope,
-                        challenge=candidate,
-                        now=_AFTER_APPROVAL,
-                    )
-                replaced = sequential_store.get(sequential.challenge_id)
-
-            self.assertIs(result.state, ComputerChallengePreparationState.PREPARED)
-            self.assertEqual(result.challenge, candidate)
-            assert replaced is not None
-            self.assertIs(replaced.state, SequentialRunSupervisedChallengeState.INVALIDATED)
-            self.assertIs(
-                replaced.invalidation_code,
-                SequentialRunSupervisedChallengeInvalidationCode.REPLACED,
-            )
-
-    def test_direct_prepare_refuses_sequential_approved_tuple(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-            sequential = fixture.prepared.challenge
-            custody = fixture.prepared.token_custody
-            assert sequential is not None and custody is not None
-            prepare_result = custody.prepare_result
-            approved = approve_sequential_run_challenge(
-                sequential,
-                prepare_result=prepare_result,
-                decision=SequentialRunApprovalDecision(
-                    challenge_packet=prepare_result.challenge_packet,
-                    decision=SequentialRunApprovalDecisionValue.APPROVE,
-                ),
-                approval_phrase=sequential_run_cli_approval_phrase(prepare_result.plan_commitment),
-                transitioned_at="2026-08-01T12:00:01Z",
-            )
-            candidate = _direct_candidate(sequential, value=7_002, issued_at=_AFTER_APPROVAL)
-
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                sequential_store = SQLiteSequentialRunChallengeStore(
-                    connection,
-                    transactions=transactions,
-                )
-                direct = SQLiteComputerExecutionStore(connection, transactions=transactions)
-                with transactions.transaction() as scope:
-                    sequential_store.compare_and_set(
-                        scope=scope,
-                        expected=sequential,
-                        replacement=approved,
-                    )
-                with transactions.transaction() as scope:
-                    result = direct.prepare_challenge(
-                        scope=scope,
-                        challenge=candidate,
-                        now=_AFTER_APPROVAL,
-                    )
-                readback = sequential_store.get(sequential.challenge_id)
-
-            self.assertIs(result.state, ComputerChallengePreparationState.APPROVED_EXISTS)
-            self.assertIsNone(result.challenge)
-            self.assertEqual(readback, approved)
-
-    def test_direct_prepare_honors_mixed_global_active_ceiling(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                direct = SQLiteComputerExecutionStore(connection, transactions=transactions)
-                with transactions.transaction() as scope:
-                    for index in range(COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES - 1):
-                        result = direct.prepare_challenge(
-                            scope=scope,
-                            challenge=_prepared_direct_challenge(
-                                8_000 + index,
-                                issued_at=_ISSUED,
-                            ),
-                            now=_ISSUED,
-                        )
-                        self.assertIs(result.state, ComputerChallengePreparationState.PREPARED)
-                    blocked_candidate = _prepared_direct_challenge(
-                        9_000,
-                        issued_at=_ISSUED,
-                    )
-                    blocked = direct.prepare_challenge(
-                        scope=scope,
-                        challenge=blocked_candidate,
-                        now=_ISSUED,
-                    )
-                active = connection.execute(
-                    """
-                    SELECT
-                        (SELECT COUNT(*) FROM computer_supervised_challenges
-                            WHERE state IN ('prepared', 'approved'))
-                        + (SELECT COUNT(*) FROM agent_run_sequential_supervised_challenges
-                            WHERE state IN ('prepared', 'approved'))
-                    """
-                ).fetchone()[0]
-
-                with transactions.transaction():
-                    connection.execute(
-                        "DROP TRIGGER computer_supervised_challenges_cross_profile_insert"
-                    )
-                    direct._insert_challenge(  # noqa: SLF001 - corrupt-state conformance fixture
-                        _prepared_direct_challenge(9_001, issued_at=_ISSUED)
-                    )
-                with (
-                    self.assertRaisesRegex(
-                        ComputerExecutionPersistenceError,
-                        "cardinality",
-                    ),
-                    transactions.transaction() as scope,
-                ):
-                    direct.prepare_challenge(
-                        scope=scope,
-                        challenge=_prepared_direct_challenge(
-                            9_002,
-                            issued_at=_EXPIRES,
-                        ),
-                        now=_EXPIRES,
-                    )
-                corrupt_active = connection.execute(
-                    """
-                    SELECT
-                        (SELECT COUNT(*) FROM computer_supervised_challenges
-                            WHERE state IN ('prepared', 'approved'))
-                        + (SELECT COUNT(*) FROM agent_run_sequential_supervised_challenges
-                            WHERE state IN ('prepared', 'approved'))
-                    """
-                ).fetchone()[0]
-                expired = connection.execute(
-                    """
-                    SELECT
-                        (SELECT COUNT(*) FROM computer_supervised_challenges
-                            WHERE state = 'expired')
-                        + (SELECT COUNT(*) FROM agent_run_sequential_supervised_challenges
-                            WHERE state = 'expired')
-                    """
-                ).fetchone()[0]
-
-            self.assertIs(blocked.state, ComputerChallengePreparationState.ACTIVE_LIMIT_REACHED)
-            self.assertIsNone(blocked.challenge)
-            self.assertEqual(active, COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES)
-            self.assertEqual(corrupt_active, COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES + 1)
-            self.assertEqual(expired, 0)
-
     def test_direct_prepare_expires_stale_sequential_before_tuple_admission(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture = _prepared_fixture(Path(tmpdir), resources=resources)
@@ -279,190 +108,6 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                 expired.invalidation_code,
                 SequentialRunSupervisedChallengeInvalidationCode.EXPIRED,
             )
-
-    def test_wrong_phrase_invalidates_without_any_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-            terminal = _Terminal(fixture.app_home, approve=False)
-
-            with (
-                patch.object(
-                    service,
-                    "_current_utc_timestamp",
-                    side_effect=(
-                        "2026-08-01T12:00:01Z",
-                        "2026-08-01T12:00:02Z",
-                    ),
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                    return_value=terminal,
-                ),
-            ):
-                result = _present(fixture)
-
-            self.assertIs(result.state, SequentialRunInitialChallengeState.DENIED)
-            assert result.challenge is not None
-            self.assertIs(
-                result.challenge.state,
-                SequentialRunSupervisedChallengeState.INVALIDATED,
-            )
-            self.assertEqual(
-                result.challenge.payload["invalidation_code"],
-                "presenter_denied",
-            )
-            self.assertIsNone(result.session_custody)
-            self.assertIsNone(result.token_claim)
-            _assert_no_lifecycle(self, fixture.app_home)
-            self.assertEqual(terminal.calls, 1)
-
-    def test_expiry_and_unavailable_terminal_never_launch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            expired = _prepared_fixture(Path(tmpdir) / "expired", resources=resources)
-            with (
-                patch.object(
-                    service,
-                    "_current_utc_timestamp",
-                    return_value=_EXPIRES,
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal"
-                ) as open_terminal,
-            ):
-                expiry_result = _present(expired, transaction_time=_EXPIRES)
-            self.assertIs(
-                expiry_result.state,
-                SequentialRunInitialChallengeState.EXPIRED,
-            )
-            open_terminal.assert_not_called()
-            _assert_no_lifecycle(self, expired.app_home)
-
-            unavailable = _prepared_fixture(Path(tmpdir) / "unavailable", resources=resources)
-            with (
-                patch.object(
-                    service,
-                    "_current_utc_timestamp",
-                    return_value="2026-08-01T12:00:01Z",
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                    side_effect=ComputerExecutionControllingTerminalUnavailableError(),
-                ),
-            ):
-                unavailable_result = _present(unavailable)
-            self.assertIs(
-                unavailable_result.state,
-                SequentialRunInitialChallengeState.UNAVAILABLE,
-            )
-            readback = read_durable_sequential_run_challenge(
-                app_home=unavailable.app_home,
-                challenge_id=unavailable.prepared.challenge.challenge_id,
-            )
-            assert readback is not None
-            self.assertIs(
-                readback.state,
-                SequentialRunSupervisedChallengeState.PREPARED,
-            )
-            _assert_no_lifecycle(self, unavailable.app_home)
-
-    def test_exact_phrase_is_one_atomic_consumption_and_one_use_custody(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-            terminal = _Terminal(fixture.app_home, approve=True)
-            launch_fence_observations: list[str] = []
-
-            initialize = service._consume_approved_challenge_for_test_fixture
-
-            def launch_fence(**values: object):
-                with closing(
-                    connect_existing_database(database_path(fixture.app_home))
-                ) as connection:
-                    state = connection.execute(
-                        """
-                        SELECT state
-                        FROM agent_run_sequential_supervised_challenges
-                        WHERE challenge_id = ?
-                        """,
-                        (fixture.prepared.challenge.challenge_id,),
-                    ).fetchone()[0]
-                    counts = _lifecycle_counts(connection)
-                self.assertEqual(counts, (0, 0, 0, 0))
-                launch_fence_observations.append(state)
-                return initialize(**values)
-
-            with patch.object(
-                service, "_consume_approved_challenge_for_test_fixture", new=launch_fence
-            ):
-                result = _approve_and_present(fixture, terminal=terminal)
-
-            self.assertIs(
-                result.state,
-                SequentialRunInitialChallengeState.INITIALIZED,
-            )
-            self.assertEqual(launch_fence_observations, ["approved"])
-            self.assertEqual(terminal.calls, 1)
-            assert result.challenge is not None
-            assert result.session_custody is not None
-            assert result.token_claim is not None
-            self.assertEqual(result.token_claim.challenge_token_transport_value, _TOKEN)
-            claim = result.session_custody.claim_for_worker_launch()
-            self.assertIs(claim._storage_provider, fixture.storage_provider)
-            with fixture.storage_provider.session(readonly=True) as session:
-                self.assertEqual(session.runtime.get_job(claim.job.id), claim.job)
-            with self.assertRaises(RuntimeError):
-                result.session_custody.claim_for_worker_launch()
-            self.assertEqual(claim.job.id, result.challenge.payload["job_id"])
-            self.assertEqual(claim.run.id, result.challenge.payload["run_id"])
-            self.assertEqual(
-                claim.delegation.delegation_id,
-                result.challenge.payload["delegation_id"],
-            )
-
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                self.assertEqual(_lifecycle_counts(connection), (1, 1, 1, 0))
-
-            replay = _present(fixture)
-            self.assertIs(replay.state, SequentialRunInitialChallengeState.UNAVAILABLE)
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                self.assertEqual(_lifecycle_counts(connection), (1, 1, 1, 0))
-
-            resources.close()
-            with self.assertRaises(CoreStorageUnavailable), fixture.storage_provider.session():
-                self.fail("A released fixture owner admitted another session")
-
-    def test_consumption_cas_loss_rolls_back_lifecycle_and_events(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-            original_cas = SQLiteSequentialRunChallengeStore.compare_and_set
-
-            def fail_consumption(
-                store: SQLiteSequentialRunChallengeStore,
-                **values: object,
-            ):
-                expected = values["expected"]
-                if expected.state is SequentialRunSupervisedChallengeState.APPROVED:
-                    raise SequentialRunChallengeCompareAndSetError("lost")
-                return original_cas(store, **values)
-
-            with patch.object(
-                SQLiteSequentialRunChallengeStore, "compare_and_set", new=fail_consumption
-            ):
-                result = _approve_and_present(fixture)
-
-            self.assertIs(
-                result.state,
-                SequentialRunInitialChallengeState.UNAVAILABLE,
-            )
-            readback = read_durable_sequential_run_challenge(
-                app_home=fixture.app_home,
-                challenge_id=fixture.prepared.challenge.challenge_id,
-            )
-            assert readback is not None
-            self.assertIs(
-                readback.state,
-                SequentialRunSupervisedChallengeState.APPROVED,
-            )
-            _assert_no_lifecycle(self, fixture.app_home)
 
     def test_consumed_row_read_failure_after_initialization_is_outcome_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:

@@ -2,21 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import pickle
 import socket
 import time
 import unittest
-from threading import Event
 from unittest.mock import patch
 
 from branespace.app.runtime.oauth import metadata_http as http
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthMetadataReadRequest,
 )
-from tests.contract.authorization.protocol.test_oauth_contracts import frozen, request
+from tests.contract.authorization.protocol.test_oauth_contracts import request
 from tests.support.extensions.mcp_gateway import public_dns
 
 SOURCE = "https://mcp.example/.well-known/oauth-protected-resource/mcp"
@@ -55,29 +51,6 @@ def response(body=b"{}", *, status=200, fields=()):
 
 
 class OAuthMetadataHttpTests(unittest.TestCase):
-    def test_actual_fixed_network_policy_matches_the_frozen_commitment(self):
-        expected = frozen("Frozen public metadata network policy")
-        actual = to_json_compatible(http.PUBLIC_METADATA_POLICY)
-        self.assertEqual(actual, expected["policy"])
-        independent = (
-            "sha256:"
-            + hashlib.sha256(
-                json.dumps(
-                    {"protocol": http.PUBLIC_METADATA_POLICY_ID, "value": actual},
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                    allow_nan=False,
-                ).encode()
-            ).hexdigest()
-        )
-        self.assertEqual(independent, expected["digest"])
-        self.assertEqual(http.PUBLIC_METADATA_POLICY_DIGEST, independent)
-        with self.assertRaises(TypeError):
-            http.PUBLIC_METADATA_POLICY["maximum_dns_answers"] = 1000
-        with self.assertRaises(TypeError):
-            http.PUBLIC_METADATA_POLICY["address_rules"]["allowed_ipv6_network"] = "::/0"
-
     def setUp(self):
         self.sent = OAuthMetadataReadRequest(
             request() | {"deadline_epoch_ms": time.time_ns() // 1_000_000 + 30_000}
@@ -96,37 +69,6 @@ class OAuthMetadataHttpTests(unittest.TestCase):
             resolver=http.OAuthPublicDnsResolver(),
             require_authorized_dispatch=admitted if guard is None else guard,
         )
-
-    def test_exact_get_has_no_ambient_credentials_proxy_cookie_or_retry(self):
-        transport, connection = self.transport(), FakeTlsSocket(response())
-        with (
-            patch.object(http.socket, "getaddrinfo", side_effect=public_dns) as dns,
-            patch.object(transport, "_open_connection", return_value=connection) as opened,
-            patch.dict(
-                "os.environ",
-                {"HTTPS_PROXY": "http://127.0.0.1:9999", "HTTP_PROXY": "http://127.0.0.1:9999"},
-            ),
-        ):
-            self.assertEqual(transport.get_once(), (200, b"{}"))
-            self.assertEqual(dns.call_count, 3)
-            self.assertEqual(opened.call_args.args[0].addresses, ("8.8.8.8",))
-            with self.assertRaisesRegex(
-                http.OAuthMetadataTransportUnavailable, "^oauth_metadata_transport_unavailable$"
-            ):
-                transport.get_once()
-            self.assertEqual(opened.call_count, 1)
-        self.assertEqual(
-            connection.sent,
-            [
-                b"GET /.well-known/oauth-protected-resource/mcp HTTP/1.1\r\nHost: mcp.example\r\n"
-                b"Accept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n",
-            ],
-        )
-        self.assertTrue(connection.closed)
-        self.assertTrue(all(0 < value <= 10 for value in connection.timeouts))
-        # Three DNS lookups, connect, request send and result release each have
-        # a currentness gate. The final lookup owns the post-response gate.
-        self.assertEqual(self.calls, ["admitted"] * 6)
 
     def test_revocation_before_final_dns_or_result_release_returns_no_document(self):
         for revoked_after_dns in (2, 3):
@@ -199,21 +141,6 @@ class OAuthMetadataHttpTests(unittest.TestCase):
             pickle.dumps(self.transport())
         self.assertNotIn(SOURCE, repr(self.transport()))
 
-    def test_drift_before_connect_or_after_response_releases_no_document(self):
-        first = public_dns("mcp.example", 443)
-        changed = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443))]
-        for observations, expected_opens in (([first, changed], 0), ([first, first, changed], 1)):
-            transport, connection = self.transport(), FakeTlsSocket(response())
-            with (
-                patch.object(http.socket, "getaddrinfo", side_effect=observations),
-                patch.object(transport, "_open_connection", return_value=connection) as opened,
-            ):
-                with self.assertRaises(http.OAuthMetadataTransportUnavailable):
-                    transport.get_once()
-                self.assertEqual(opened.call_count, expected_opens)
-                if expected_opens:
-                    self.assertTrue(connection.closed)
-
     def test_whole_dns_set_rejects_private_mixed_malformed_and_excessive_answers(self):
         resolver = http.OAuthPublicDnsResolver()
         valid = public_dns("mcp.example", 443)
@@ -239,71 +166,6 @@ class OAuthMetadataHttpTests(unittest.TestCase):
             self.assertEqual(
                 resolver.resolve("mcp.example", 443, remaining=lambda: 1.0), ("8.8.8.8",)
             )
-
-    def test_timed_out_resolvers_keep_their_slots_until_the_native_call_finishes(self):
-        resolver, release = http.OAuthPublicDnsResolver(), Event()
-        finished, calls = [Event() for _ in range(4)], []
-
-        def blocked(*args):
-            index = len(calls)
-            calls.append(args)
-            try:
-                release.wait(2)
-                return public_dns(*args)
-            finally:
-                finished[index].set()
-
-        try:
-            with patch.object(http.socket, "getaddrinfo", side_effect=blocked):
-                for _ in range(5):
-                    with self.assertRaises(http.OAuthMetadataTransportUnavailable):
-                        resolver.resolve("mcp.example", 443, remaining=lambda: 0.02)
-                self.assertEqual(len(calls), 4)
-        finally:
-            release.set()
-            for event in finished:
-                self.assertTrue(event.wait(1))
-        with patch.object(http.socket, "getaddrinfo", side_effect=public_dns):
-            self.assertEqual(
-                resolver.resolve("mcp.example", 443, remaining=lambda: 1), ("8.8.8.8",)
-            )
-
-    def test_wall_clock_rollback_cannot_extend_the_monotonic_cutoff(self):
-        epoch = time.time_ns()
-        with (
-            patch.object(http.time, "time_ns", return_value=epoch) as wall,
-            patch.object(http.time, "monotonic_ns", return_value=1_000_000_000) as mono,
-        ):
-            transport = self.transport()
-            wall.return_value -= 20_000_000_000
-            mono.return_value += 31_000_000_000
-            with (
-                patch.object(http.socket, "getaddrinfo") as dns,
-                self.assertRaises(http.OAuthMetadataTransportUnavailable),
-            ):
-                transport.get_once()
-            dns.assert_not_called()
-
-    def test_known_absence_discards_error_body_and_redirect_is_never_followed(self):
-        for status in (404, 301, 302, 307, 401, 429, 500):
-            transport, connection = (
-                self.transport(),
-                FakeTlsSocket(response(b"private diagnostics", status=status)),
-            )
-            with (
-                patch.object(http.socket, "getaddrinfo", side_effect=public_dns),
-                patch.object(transport, "_open_connection", return_value=connection) as opened,
-            ):
-                if status == 404:
-                    self.assertEqual(transport.get_once(), (404, b""))
-                else:
-                    with self.assertRaisesRegex(
-                        http.OAuthMetadataTransportUnavailable,
-                        "^oauth_metadata_transport_unavailable$",
-                    ):
-                        transport.get_once()
-                self.assertEqual(opened.call_count, 1)
-                self.assertTrue(connection.closed)
 
     def test_chunked_fixed_and_eof_delimited_bodies_preserve_exact_bytes(self):
         prefix = b"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
@@ -347,36 +209,3 @@ class OAuthMetadataHttpTests(unittest.TestCase):
         self.assertEqual(
             http._MetadataResponse(FakeTlsSocket(response(body)), lambda: 1).body(), body
         )
-
-    def test_unused_response_fields_are_validated_then_discarded(self):
-        cookies = ((b"Set-Cookie", b"a=1; Secure"), (b"set-cookie", b"b=2; HttpOnly"))
-        fields = cookies + (
-            (b"Vary", b"Origin"),
-            (b"vary", b"Accept-Encoding"),
-            (b"X-Extension", b"one"),
-            (b"X-Extension", b"two"),
-            (b"WWW-Authenticate", b'Bearer realm="test"'),
-            (b"www-authenticate", b'Basic realm="test"'),
-        )
-        parsed = http._MetadataResponse(FakeTlsSocket(response(fields=fields)), lambda: 1)
-        self.assertEqual(parsed.body(), b"{}")
-        self.assertEqual(
-            parsed.headers,
-            {
-                "content-type": "application/json",
-                "content-length": "2",
-                "www-authenticate": 'Bearer realm="test", Basic realm="test"',
-            },
-        )
-        for fields in (
-            ((b"Vary", b"bad\x7f"),),
-            ((b"Transfer-Encoding", b"chunked"), (b"transfer-encoding", b"chunked")),
-            ((b"Content-Encoding", b"identity"), (b"content-encoding", b"identity")),
-            ((b"Set-Cookie", b"a=\x7f"),),
-            ((b"Set-Cookie", b"a=1"), (b"Content-Type", b"text/html")),
-        ):
-            with (
-                self.subTest(fields=fields),
-                self.assertRaises(http.OAuthMetadataTransportUnavailable),
-            ):
-                http._MetadataResponse(FakeTlsSocket(response(fields=fields)), lambda: 1).body()

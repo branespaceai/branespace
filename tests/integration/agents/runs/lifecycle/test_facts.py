@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-import uuid
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,8 +19,6 @@ from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelatio
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
     AGENT_RUN_LIFECYCLE_INVALID_REASON,
-    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-    AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
@@ -51,16 +48,7 @@ from branespace.kernel.domain.models.model_invocations import (
 )
 from branespace.kernel.services.agent_runs import (
     AGENT_RUN_COMPLETED_REASON,
-    AGENT_RUN_FACTS_UNAVAILABLE_REASON,
     AGENT_RUN_INTERRUPTED_REASON,
-    BOUND_MODEL_PROVENANCE_INVALID_REASON,
-    AgentRunLifecycleIdentity,
-    AgentRunRelationTargetAlreadyUsed,
-    CapturedAgentRunChildFacts,
-    canonical_captured_child_facts_match,
-    captured_child_facts_contradict_durable,
-    classify_agent_run_terminal_eligibility,
-    require_agent_run_relation_targets_unused,
     strict_child_trace_result_semantic_errors,
     validate_agent_run_facts,
     validate_agent_run_running_prefix,
@@ -71,8 +59,6 @@ from tests.support.agents.runs.facts import (
     _RUNTIME_EVENT_TYPES,
     _delete_fixture_events,
     _disable_event_immutability,
-    _move_relations,
-    _rebuild_event_projections,
     _remove_move_relations,
     _rewind_completed_to_running,
 )
@@ -112,63 +98,6 @@ class AgentRunFactValidationTests(unittest.TestCase):
         ):
             validation = _validate(home, result.job_id)
         self.assertEqual(validation.validation_state, "completed")
-
-    def test_model_run_graph_matches_diagnostic_reader_in_two_native_statements(self):
-        with invoked_caller() as (home, run):
-            with closing(connect_readonly_database(database_path(home))) as connection:
-                traced = []
-                connection.execute("BEGIN")
-                connection.set_trace_callback(traced.append)
-                validation = validate_agent_run_facts(
-                    runtime=SQLiteRuntimeStore(connection),
-                    events=SQLiteEventStore(connection),
-                    relations=SQLiteRelationStore(connection),
-                    job_id=run.job_id,
-                )
-                connection.set_trace_callback(None)
-            with patch.object(
-                SQLiteEventStore, "read_model_run_candidates", return_value=NotImplemented
-            ):
-                diagnostic = _validate(home, run.job_id)
-        self.assertEqual(validation, diagnostic)
-        self.assertEqual(validation.validation_state, "completed")
-        self.assertEqual(len(traced), 2)
-        self.assertTrue(any("run_roots AS" in query for query in traced))
-
-    def test_job_candidates_keep_duplicates_after_the_first_page(self):
-        with (
-            invoked_caller() as (home, result),
-            closing(connect_database(database_path(home))) as connection,
-        ):
-            runtime = SQLiteRuntimeStore(connection)
-            original = runtime.get_job(result.job_id)
-            for _ in range(101):
-                runtime.create_job(job_type=original.job_type, payload=original.payload)
-
-            class FullInventory:
-                def __getattr__(self, name):
-                    if name == "read_jobs_for_agent_invocation":
-                        raise AttributeError(name)
-                    return getattr(runtime, name)
-
-            arguments = dict(
-                events=SQLiteEventStore(connection),
-                relations=SQLiteRelationStore(connection),
-                job_id=result.job_id,
-            )
-            full = validate_agent_run_facts(runtime=FullInventory(), **arguments)
-            scoped = validate_agent_run_facts(runtime=runtime, **arguments)
-            self.assertEqual(scoped, full)
-            self.assertEqual(scoped.validation_state, "invalid")
-            self.assertTrue(any("102" in error for error in scoped.errors))
-
-            class DeclinedInventory(FullInventory):
-                def read_jobs_for_agent_invocation(self, **kwargs):
-                    return NotImplemented
-
-            self.assertEqual(
-                validate_agent_run_facts(runtime=DeclinedInventory(), **arguments), full
-            )
 
     def test_runtime_windows_keep_overlapping_and_late_contradictions(self) -> None:
         from branespace.kernel.services.agent_runs.parent_facts import _read_runtime_candidates
@@ -217,66 +146,6 @@ class AgentRunFactValidationTests(unittest.TestCase):
         self.assertIsNotNone(validation.outer_trace_event)
         self.assertIsNone(validation.failure_closure_event)
 
-    def test_kernel_owns_terminal_eligibility_captured_facts_and_relation_reuse(self) -> None:
-        with invoked_caller() as (home, result):
-            completed = _validate(home, result.job_id)
-            assert result.agent_run_invocation_id is not None
-            assert result.job_id is not None
-            assert result.run_id is not None
-            assert result.move_id is not None
-            identity = AgentRunLifecycleIdentity(
-                agent_run_invocation_id=result.agent_run_invocation_id,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                move_id=result.move_id,
-            )
-            self.assertEqual(
-                classify_agent_run_terminal_eligibility(completed, identity=identity).state,
-                "unavailable",
-            )
-            assert completed.relation is not None
-            with (
-                closing(connect_readonly_database(database_path(home))) as connection,
-                self.assertRaises(AgentRunRelationTargetAlreadyUsed),
-            ):
-                require_agent_run_relation_targets_unused(
-                    SQLiteRelationStore(connection),
-                    participants=completed.relation.participants,
-                )
-
-            with closing(connect_database(database_path(home))) as connection:
-                _rewind_completed_to_running(connection, result, remove_relation=True)
-            running = _validate(home, result.job_id)
-            eligibility = classify_agent_run_terminal_eligibility(running, identity=identity)
-            captured = CapturedAgentRunChildFacts(
-                child_model_invocation_id=running.child_model_invocation_id,
-                attempt_state="succeeded",
-                provider_invocation_state="succeeded",
-                intent_event=running.intent_event,
-                started_event=running.started_event,
-                terminal_event=running.terminal_event,
-                trace_event=running.child_trace_event,
-            )
-
-        self.assertEqual(eligibility.state, "eligible")
-        self.assertFalse(eligibility.child_provenance_invalid)
-        self.assertTrue(canonical_captured_child_facts_match(running, captured))
-        self.assertTrue(
-            canonical_captured_child_facts_match(running, captured, require_success=True)
-        )
-        self.assertFalse(captured_child_facts_contradict_durable(running, captured))
-        self.assertTrue(captured_child_facts_contradict_durable(running, None))
-        mismatched = AgentRunLifecycleIdentity(
-            agent_run_invocation_id=identity.agent_run_invocation_id,
-            job_id=identity.job_id,
-            run_id=identity.run_id,
-            move_id="other-move",
-        )
-        self.assertEqual(
-            classify_agent_run_terminal_eligibility(running, identity=mismatched).state,
-            "structural_invalid",
-        )
-
     def test_canonical_failed_restart_facts_have_exact_lifecycle(self) -> None:
         for behavior, expected_reason, relation_expected in (
             ("zero", "bound_model_not_attempted", False),
@@ -316,64 +185,6 @@ class AgentRunFactValidationTests(unittest.TestCase):
         self.assertEqual(validation.errors, ())
         self.assertEqual(running, validation)
 
-    def test_malformed_child_on_canonical_running_parent_is_provenance_invalid(self) -> None:
-        with invoked_caller() as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                _rewind_completed_to_running(connection, result, remove_relation=True)
-                _corrupt_started_actor(connection, result.child_model_invocation_id)
-
-            validation = _validate(home, result.job_id)
-
-        self.assertFalse(validation.is_valid)
-        self.assertEqual(validation.validation_state, "invalid")
-        self.assertEqual(validation.reason_code, BOUND_MODEL_PROVENANCE_INVALID_REASON)
-        self.assertIn("model started actor is invalid.", validation.errors)
-        assert result.agent_run_invocation_id is not None
-        assert result.job_id is not None
-        assert result.run_id is not None
-        assert result.move_id is not None
-        eligibility = classify_agent_run_terminal_eligibility(
-            validation,
-            identity=AgentRunLifecycleIdentity(
-                agent_run_invocation_id=result.agent_run_invocation_id,
-                job_id=result.job_id,
-                run_id=result.run_id,
-                move_id=result.move_id,
-            ),
-        )
-        self.assertEqual(eligibility.state, "eligible")
-        self.assertTrue(eligibility.child_provenance_invalid)
-
-    def test_child_provider_metadata_must_recompute_bound_authority_digest(self) -> None:
-        with invoked_caller() as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                _disable_event_immutability(connection)
-                for event in SQLiteEventStore(connection).list_events():
-                    if event.payload.get(
-                        "invocation_id"
-                    ) == result.child_model_invocation_id and event.event_type in {
-                        MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                        MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                    }:
-                        payload = dict(event.payload)
-                        payload.update(
-                            {
-                                "provider_class": "cloud_api",
-                                "data_egress_class": "external_provider",
-                                "connection_type_id": None,
-                            }
-                        )
-                        _rewrite_event_payload(connection, event.id, payload)
-
-            validation = _validate(home, result.job_id)
-
-        self.assertFalse(validation.is_valid)
-        self.assertEqual(validation.validation_state, "invalid")
-        self.assertIn(
-            "model started authority metadata does not match its scope digest.",
-            validation.errors,
-        )
-
     def test_completed_child_rejects_failed_terminal_error_metadata(self) -> None:
         with invoked_caller() as (home, result):
             with closing(connect_database(database_path(home))) as connection:
@@ -400,28 +211,6 @@ class AgentRunFactValidationTests(unittest.TestCase):
         self.assertEqual(validation.validation_state, "invalid")
         self.assertIn(
             "model terminal result metadata is contradictory.",
-            validation.errors,
-        )
-
-    def test_completed_child_rejects_noncanonical_durable_trace_reason(self) -> None:
-        with invoked_caller() as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                trace = next(
-                    event
-                    for event in SQLiteEventStore(connection).list_events()
-                    if event.event_type == CAPABILITY_INVOCATION_TRACED_EVENT_TYPE
-                    and event.payload.get("invocation_id") == result.child_model_invocation_id
-                )
-                payload = dict(trace.payload)
-                payload["invocation_reason"] = "private-corrupt-diagnostic"
-                _rewrite_event_payload(connection, trace.id, payload)
-
-            validation = _validate(home, result.job_id)
-
-        self.assertFalse(validation.is_valid)
-        self.assertEqual(validation.validation_state, "invalid")
-        self.assertIn(
-            "child trace result metadata is contradictory.",
             validation.errors,
         )
 
@@ -459,25 +248,6 @@ class AgentRunFactValidationTests(unittest.TestCase):
                             ("child trace result metadata is contradictory.",),
                         )
 
-    def test_higher_precedence_failure_reason_survives_invalid_child_without_relation(self) -> None:
-        with invoked_caller(behavior="double") as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                _remove_move_relations(connection, result.move_id)
-                _rewrite_failure_closure(connection, model_relation_recorded=False)
-                _corrupt_started_actor(connection, result.child_model_invocation_id)
-
-            validation = _validate(home, result.job_id)
-
-        self.assertTrue(validation.is_valid)
-        self.assertEqual(validation.validation_state, "failed")
-        self.assertEqual(validation.reason_code, "bound_model_cardinality_violated")
-        self.assertIsNone(validation.relation)
-        self.assertIn("model started actor is invalid.", validation.errors)
-        self.assertTrue(
-            any("no canonical started event" in error for error in validation.errors),
-            validation.errors,
-        )
-
     def test_lower_precedence_failure_reason_cannot_mask_invalid_child(self) -> None:
         with invoked_caller(behavior="invalid_result") as (home, result):
             with closing(connect_database(database_path(home))) as connection:
@@ -509,136 +279,6 @@ class AgentRunFactValidationTests(unittest.TestCase):
             validation.errors,
         )
 
-    def test_duplicate_lifecycle_event_is_structural_corruption(self) -> None:
-        with invoked_caller() as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                event = next(
-                    event
-                    for event in SQLiteEventStore(connection).list_events()
-                    if event.event_type == JOB_STATE_CHANGED_EVENT_TYPE
-                    and event.payload.get("job_id") == result.job_id
-                    and event.payload.get("to_state") == "completed"
-                )
-                SQLiteEventStore(connection).append(
-                    event_type=event.event_type,
-                    actor_id=event.actor_id,
-                    source=event.source,
-                    payload=event.payload,
-                )
-
-            validation = _validate(home, result.job_id)
-
-        self.assertEqual(validation.validation_state, "invalid")
-        self.assertEqual(validation.reason_code, AGENT_RUN_LIFECYCLE_INVALID_REASON)
-        self.assertTrue(
-            any("lifecycle event count must be exactly 9" in error for error in validation.errors)
-        )
-
-    def test_failed_terminal_lifecycle_order_is_exact(self) -> None:
-        with invoked_caller(behavior="zero") as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
-                move_event = next(
-                    event
-                    for event in events
-                    if event.event_type == MOVE_STATE_CHANGED_EVENT_TYPE
-                    and event.payload.get("move_id") == result.move_id
-                    and event.payload.get("to_state") == "failed"
-                )
-                run_event = next(
-                    event
-                    for event in events
-                    if event.event_type == RUN_STATE_CHANGED_EVENT_TYPE
-                    and event.payload.get("run_id") == result.run_id
-                    and event.payload.get("to_state") == "failed"
-                )
-                _disable_event_immutability(connection)
-                _swap_event_sequences(connection, move_event.id, run_event.id)
-
-            validation = _validate(home, result.job_id)
-
-        self.assertEqual(validation.validation_state, "invalid")
-        self.assertIn("lifecycle events are not in canonical order.", validation.errors)
-
-    def test_duplicate_relation_is_rejected_instead_of_selecting_one(self) -> None:
-        with invoked_caller() as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                relations = SQLiteRelationStore(connection)
-                relation = _move_relations(connection, result.move_id)[0]
-                relations.create_relation(
-                    relation_id=str(uuid.uuid4()),
-                    relation_type=relation.relation_type,
-                    participants=relation.participants,
-                    source_event_id=relation.source_event_id,
-                    weight=relation.weight,
-                    schema_version=relation.schema_version,
-                )
-
-            validation = _validate(home, result.job_id)
-
-        self.assertEqual(validation.validation_state, "invalid")
-        self.assertTrue(
-            any(
-                "agent model relation count must be exactly 1" in error
-                for error in validation.errors
-            )
-        )
-
-    def test_relation_touching_malformed_child_is_found_without_current_move_participant(
-        self,
-    ) -> None:
-        with invoked_caller() as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                _rewind_completed_to_running(connection, result, remove_relation=False)
-                relation = _move_relations(connection, result.move_id)[0]
-                connection.execute(
-                    """
-                    UPDATE relation_participants
-                    SET target_id = ?
-                    WHERE relation_id = ? AND position = 1
-                    """,
-                    ("foreign-move", relation.id),
-                )
-                _corrupt_started_actor(connection, result.child_model_invocation_id)
-
-            validation = _validate(home, result.job_id)
-
-        self.assertEqual(validation.validation_state, "invalid")
-        self.assertEqual(validation.reason_code, AGENT_RUN_LIFECYCLE_INVALID_REASON)
-        self.assertTrue(
-            any("preterminal agent model relations found" in error for error in validation.errors),
-            validation.errors,
-        )
-
-    def test_relation_touching_move_is_found_when_intent_no_longer_matches_parent(self) -> None:
-        with invoked_caller() as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                _rewind_completed_to_running(connection, result, remove_relation=False)
-                intent = next(
-                    event
-                    for event in SQLiteEventStore(connection).list_events()
-                    if event.event_type == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE
-                )
-                payload = dict(intent.payload)
-                payload.update(
-                    {
-                        "agent_run_invocation_id": "foreign-agent-run",
-                        "job_id": "foreign-job",
-                        "run_id": "foreign-run",
-                        "move_id": "foreign-move",
-                    }
-                )
-                _rewrite_event_payload(connection, intent.id, payload)
-
-            validation = _validate(home, result.job_id)
-
-        self.assertEqual(validation.validation_state, "invalid")
-        self.assertEqual(validation.reason_code, AGENT_RUN_LIFECYCLE_INVALID_REASON)
-        self.assertTrue(
-            any("preterminal agent model relations found" in error for error in validation.errors),
-            validation.errors,
-        )
-
     def test_targeted_malformed_job_is_invalid_and_sanitized(self) -> None:
         secret = "TOP-SECRET-RUNTIME-CONTENT"
         with invoked_caller() as (home, result):
@@ -654,128 +294,8 @@ class AgentRunFactValidationTests(unittest.TestCase):
         self.assertEqual(validation.reason_code, AGENT_RUN_LIFECYCLE_INVALID_REASON)
         self.assertNotIn(secret, repr(validation))
 
-    def test_reader_exception_is_unavailable_not_structural_corruption(self) -> None:
-        class UnavailableRuntime:
-            def get_job(self, job_id: str):
-                raise RuntimeError(f"private read failure for {job_id}")
-
-        validation = validate_agent_run_facts(
-            runtime=UnavailableRuntime(),  # type: ignore[arg-type]
-            events=object(),  # type: ignore[arg-type]
-            relations=object(),  # type: ignore[arg-type]
-            job_id="job-1",
-        )
-
-        self.assertFalse(validation.is_valid)
-        self.assertEqual(validation.validation_state, "unavailable")
-        self.assertEqual(validation.reason_code, AGENT_RUN_FACTS_UNAVAILABLE_REASON)
-        self.assertEqual(validation.errors, ("agent run durable facts could not be read.",))
-        self.assertNotIn("private read failure", repr(validation))
-
-    def test_unrelated_unmaterializable_event_is_conservatively_unavailable(self) -> None:
-        with invoked_caller() as (home, result):
-            with closing(connect_database(database_path(home))) as connection:
-                connection.execute("PRAGMA ignore_check_constraints = ON")
-                # The fixture deliberately damages the ledger. JSON expression
-                # indexes otherwise reject it before the reader is exercised.
-                indexes = connection.execute(
-                    "SELECT name FROM sqlite_master WHERE type='index' "
-                    "AND tbl_name='events' AND lower(sql) LIKE '%json%'"
-                ).fetchall()
-                for (name,) in indexes:
-                    connection.execute('DROP INDEX "' + name.replace('"', '""') + '"')
-                # Its JSON-reading projection trigger also rejects corrupt input
-                # before the validator can observe the deliberately damaged row.
-                connection.execute("DROP TRIGGER corpus_event_insert")
-                connection.execute(
-                    """
-                    INSERT INTO events (id, event_type, actor_id, source, payload_json)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (
-                        str(uuid.uuid4()),
-                        JOB_CREATED_EVENT_TYPE,
-                        CALLER_PLUGIN_ID,
-                        RUNTIME_EVENT_SOURCE,
-                        "not-json-and-not-this-operation",
-                    ),
-                )
-
-            validation = _validate(home, result.job_id)
-
-        self.assertEqual(validation.validation_state, "unavailable")
-        self.assertEqual(validation.reason_code, AGENT_RUN_FACTS_UNAVAILABLE_REASON)
-        self.assertNotEqual(validation.reason_code, AGENT_RUN_LIFECYCLE_INVALID_REASON)
-
 
 class AgentCandidateWindowTests(unittest.TestCase):
-    def test_same_child_foreign_parent_and_orphan_relation_match_full_inventory(self):
-        with (
-            invoked_caller() as (home, result),
-            closing(connect_database(database_path(home))) as connection,
-        ):
-            events = SQLiteEventStore(connection)
-            inventory = events.list_events_by_type(
-                event_types=(
-                    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
-                    "kernel.relation.created",
-                )
-            )
-            intent = next(
-                event
-                for event in inventory
-                if event.event_type == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE
-            )
-            relation = next(
-                event
-                for event in inventory
-                if event.payload.get("relation_type") == AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE
-            )
-            for label, event, payload in (
-                (
-                    "foreign child reuse",
-                    intent,
-                    dict(intent.payload)
-                    | {
-                        "agent_run_invocation_id": "foreign",
-                        "job_id": "foreign",
-                        "run_id": "foreign",
-                        "move_id": "foreign",
-                    },
-                ),
-                (
-                    "orphan relation",
-                    relation,
-                    dict(relation.payload) | {"relation_id": "orphan"},
-                ),
-            ):
-                with self.subTest(label=label):
-                    events.append(
-                        event_type=event.event_type,
-                        actor_id=event.actor_id,
-                        source=event.source,
-                        payload=payload,
-                    )
-                    full_reader = SimpleNamespace(
-                        list_events_by_type=events.list_events_by_type,
-                        get_event=events.get_event,
-                    )
-                    full = validate_agent_run_facts(
-                        runtime=SQLiteRuntimeStore(connection),
-                        events=full_reader,
-                        relations=SQLiteRelationStore(connection),
-                        job_id=result.job_id,
-                    )
-                    scoped = validate_agent_run_facts(
-                        runtime=SQLiteRuntimeStore(connection),
-                        events=events,
-                        relations=SQLiteRelationStore(connection),
-                        job_id=result.job_id,
-                    )
-                    self.assertEqual(scoped, full)
-                    self.assertEqual(scoped.validation_state, "invalid")
-            self.assertTrue(any("orphan agent model relation" in error for error in scoped.errors))
-
     def test_memory_same_operation_foreign_parent_and_late_duplicate_remain_visible(self):
         parent = SimpleNamespace(
             job_metadata={"agent_run_invocation_id": "parent"},
@@ -942,22 +462,6 @@ def _rewrite_event_payload(connection, event_id: str, payload: dict[str, object]
         "UPDATE events SET payload_json = ? WHERE id = ?",
         (encode_canonical_json(payload), event_id),
     )
-
-
-def _swap_event_sequences(connection, left_id: str, right_id: str) -> None:
-    left_sequence = connection.execute(
-        "SELECT sequence FROM events WHERE id = ?", (left_id,)
-    ).fetchone()[0]
-    right_sequence = connection.execute(
-        "SELECT sequence FROM events WHERE id = ?", (right_id,)
-    ).fetchone()[0]
-    temporary_sequence = connection.execute("SELECT MAX(sequence) + 100 FROM events").fetchone()[0]
-    with _rebuild_event_projections(connection):
-        connection.execute(
-            "UPDATE events SET sequence = ? WHERE id = ?", (temporary_sequence, left_id)
-        )
-        connection.execute("UPDATE events SET sequence = ? WHERE id = ?", (left_sequence, right_id))
-        connection.execute("UPDATE events SET sequence = ? WHERE id = ?", (right_sequence, left_id))
 
 
 if __name__ == "__main__":

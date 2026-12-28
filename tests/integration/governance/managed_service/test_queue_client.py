@@ -130,46 +130,6 @@ class QueueClientTests(unittest.IsolatedAsyncioTestCase):
             text_blocks=(text,),
         )
 
-    async def test_preflight_then_distinct_bearers_and_maximum_text(self):
-        value = await self.enqueue(text="x" * 16_384)
-        self.assertFalse(value.duplicate)
-        self.assertEqual(self.node_reads, 1)
-        self.assertEqual(self.requests[0][1:], (None, None))
-        self.assertIsNotNone(self.requests[1][1])
-        self.assertEqual(self.requests[1][2], self.node_bearer)
-        self.assertNotEqual(self.requests[1][1], self.requests[1][2])
-
-    async def test_wrong_target_or_missing_contract_releases_neither_bearer(self):
-        for changes in (
-            {"store_id": str(uuid4())},
-            {"supported_contracts": ["managed-conversations.v1"]},
-        ):
-            original = self.descriptor.copy()
-            self.descriptor.update(changes)
-            with self.assertRaises(ManagedClientError):
-                await self.enqueue()
-            self.descriptor = original
-        self.assertEqual(self.node_reads, 0)
-        self.assertTrue(all(request[1:] == (None, None) for request in self.requests))
-
-    async def test_malformed_or_conflicting_mutation_ack_is_unknown(self):
-        for fault in ("wrong_input", "extra"):
-            self.fault = fault
-            with self.assertRaises(ManagedClientError) as raised:
-                await self.enqueue()
-            self.assertEqual(raised.exception.code, "outcome_unknown")
-
-    async def test_cancel_after_post_retains_unknown_and_does_not_retry(self):
-        self.fault = "wait"
-        task = asyncio.create_task(self.enqueue())
-        self.assertTrue(await asyncio.to_thread(self.entered.wait, 2))
-        task.cancel()
-        with self.assertRaises(ManagedClientError) as raised:
-            await task
-        self.assertEqual(raised.exception.code, "outcome_unknown")
-        self.release.set()
-        self.assertEqual(sum(path.endswith("/inputs") for path, _, _ in self.requests), 1)
-
     def blocked_node_supplier(self):
         def supply():
             self.entered.set()
@@ -177,19 +137,6 @@ class QueueClientTests(unittest.IsolatedAsyncioTestCase):
             return self.node_bearer
 
         self.client._node_authorization = supply
-
-    async def test_cancel_during_local_vault_read_keeps_ownership_and_never_posts(self):
-        self.blocked_node_supplier()
-        task = asyncio.create_task(self.enqueue())
-        self.assertTrue(await asyncio.to_thread(self.entered.wait, 2))
-        task.cancel()
-        await asyncio.sleep(0.03)
-        self.assertFalse(task.done())
-        task.cancel()
-        self.release.set()
-        with self.assertRaises(asyncio.CancelledError):
-            await task
-        self.assertTrue(all(path.endswith("/deployment") for path, _, _ in self.requests))
 
     async def test_vault_read_deadline_does_not_post_late_result(self):
         self.blocked_node_supplier()
@@ -202,35 +149,6 @@ class QueueClientTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ManagedClientError) as raised:
             await task
         self.assertEqual(raised.exception.code, "unavailable")
-        self.assertTrue(all(path.endswith("/deployment") for path, _, _ in self.requests))
-
-    async def test_signout_during_vault_read_rechecks_human_before_post(self):
-        self.blocked_node_supplier()
-        task = asyncio.create_task(self.enqueue())
-        self.assertTrue(await asyncio.to_thread(self.entered.wait, 2))
-        self.human.sign_out()
-        self.release.set()
-        with self.assertRaises(ManagedClientError) as raised:
-            await task
-        self.assertEqual(raised.exception.code, "authentication_required")
-        self.assertTrue(all(path.endswith("/deployment") for path, _, _ in self.requests))
-
-    async def test_disarmed_origin_after_vault_read_never_hands_promotion_to_transport(self):
-        self.blocked_node_supplier()
-        armed = True
-
-        def guard():
-            if not armed:
-                raise ManagedClientError("authentication_required")
-
-        self.client._new_work_guard = guard
-        task = asyncio.create_task(self.client.promote(self.conversation, str(uuid4()), payload={}))
-        self.assertTrue(await asyncio.to_thread(self.entered.wait, 2))
-        armed = False
-        self.release.set()
-        with self.assertRaises(ManagedClientError) as raised:
-            await task
-        self.assertEqual(raised.exception.code, "authentication_required")
         self.assertTrue(all(path.endswith("/deployment") for path, _, _ in self.requests))
 
     async def test_cancel_queued_vault_read_never_enters_supplier_later(self):

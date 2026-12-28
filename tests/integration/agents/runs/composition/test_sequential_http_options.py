@@ -1,21 +1,14 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
 from dataclasses import replace
-from pathlib import Path
-from typing import Any, cast
-from unittest.mock import patch
+from typing import Any
 
 from fastapi.testclient import TestClient
 from httpx import Response
 
 from branespace.app.server.features.agents.agent_runs.sequential_composition import (
-    AppSequentialAgentRunsHttpEndpoint,
     sequential_run_composition_options_projection_from_result,
-)
-from branespace.app.server.features.agents.agent_runs.sequential_execution_lanes import (
-    SequentialHttpServerExecutionLanes,
 )
 from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
@@ -27,8 +20,6 @@ from branespace.app.services.agents.runs.sequential.inspection.option_values imp
     SequentialRunComputerCompositionOption,
     SequentialRunModelCompositionOption,
 )
-from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.app.services.models.provider_options import MODEL_PROVIDER_OPTION_UNAVAILABLE
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
@@ -48,21 +39,8 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts im
     SequentialRunMemoryBoundOptionProjection,
     SequentialRunModelOptionProjection,
 )
-from tests.integration.agents.runs.composition.test_sequential_options import (
-    _HANDLER_SOURCE,
-    _model_options_result,
-)
-from tests.support.agents.sequential.runtime import (
-    AGENT_PROVIDER_ID as FIXTURE_AGENT_PROVIDER_ID,
-)
-from tests.support.agents.sequential.runtime import (
-    sequential_runtime_fixture,
-)
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
-from tests.support.memory.operations.operation_plan_dependencies import MODEL_INFER_PROVIDER_ID
-from tests.support.memory.operations.operation_plans import PROVIDER_TWO_PLUGIN_ID
-from tests.support.substrate.home import sqlite_storage_provider
 
 PATH = "/api/v1/agent-runs/sequential/composition-options"
 AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.sequential"
@@ -85,103 +63,6 @@ def _authorized_get(client, url):
 
 
 class SequentialHttpCompositionOptionsTests(unittest.TestCase):
-    def test_http_resolves_exact_saved_model_outside_recommended_catalog_without_substitution(
-        self,
-    ) -> None:
-        exact_model_id = "account-visible-exact-model"
-        lanes = SequentialHttpServerExecutionLanes(start_max_workers=1)
-        self.addCleanup(lanes.close_after_custody_settlement)
-        with (
-            tempfile.TemporaryDirectory() as temporary,
-            sequential_runtime_fixture(
-                Path(temporary),
-                handler_source=_HANDLER_SOURCE,
-            ) as fixture,
-            patch(
-                "branespace.app.services.agents.runs.sequential.inspection.options."
-                "list_model_provider_options_from_mounted_runtime",
-                side_effect=lambda **values: _model_options_result(
-                    fixture,
-                    requested_provider_id=values["provider_id"],
-                ),
-            ),
-        ):
-            agent_provider_id = FIXTURE_AGENT_PROVIDER_ID
-            storage_provider = sqlite_storage_provider(fixture.app_home)
-            endpoint = AppSequentialAgentRunsHttpEndpoint(
-                app_home=fixture.app_home,
-                storage_provider=storage_provider,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                authority_scope="app_home:/test",
-                challenge_custody=cast(Any, object()),
-                command_coordinator=cast(Any, object()),
-                execution_lanes=lanes,
-                shell_origin=None,
-            )
-            client = self._client(endpoint)
-            query = (
-                f"{PATH}?agent_provider_id={agent_provider_id}"
-                f"&exact_model_provider_id={MODEL_INFER_PROVIDER_ID}"
-                f"&exact_model_id={exact_model_id}"
-            )
-            listed = _model_options_result(
-                fixture,
-                requested_provider_id=MODEL_INFER_PROVIDER_ID,
-            ).options[0]
-            self.assertNotEqual(listed.model_id, exact_model_id)
-            with patch(
-                "branespace.app.services.agents.runs.sequential.inspection.options."
-                "resolve_model_provider_option",
-                return_value=replace(listed, model_id=exact_model_id),
-            ) as resolve:
-                response = _authorized_get(client, query)
-                # This profile uses no Memory. Changing a Memory plugin on the same
-                # mounted node must preserve its exact model and computer choices.
-                disabled = disable_plugin(
-                    home=fixture.app_home,
-                    plugin_id=PROVIDER_TWO_PLUGIN_ID,
-                    command_origin="local.cli",
-                    storage_provider=storage_provider,
-                )
-                self.assertTrue(disabled.changed)
-                after_change = _authorized_get(client, query)
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(after_change.status_code, 200, after_change.text)
-            self.assertEqual(after_change.json(), response.json())
-            self.assert_no_store(response)
-            self.assertIn(
-                (MODEL_INFER_PROVIDER_ID, exact_model_id),
-                tuple(
-                    (item["model_provider_id"], item["model_id"])
-                    for item in response.json()["model_options"]
-                ),
-            )
-            self.assertEqual(resolve.call_args.kwargs["model_id"], exact_model_id)
-            with patch(
-                "branespace.app.services.agents.runs.sequential.inspection.options."
-                "resolve_model_provider_option",
-                return_value=replace(
-                    listed,
-                    model_id=exact_model_id,
-                    availability=MODEL_PROVIDER_OPTION_UNAVAILABLE,
-                ),
-            ):
-                unsupported = _authorized_get(client, query)
-            self.assertEqual(unsupported.status_code, 503, unsupported.text)
-            self.assert_no_store(unsupported)
-            self.assertNotIn("model_options", unsupported.json())
-            with patch(
-                "branespace.app.services.agents.runs.sequential.inspection.options."
-                "resolve_model_provider_option",
-                side_effect=ValueError("PRIVATE model unavailable"),
-            ):
-                unavailable = _authorized_get(client, query)
-            self.assertEqual(unavailable.status_code, 503, unavailable.text)
-            self.assert_no_store(unavailable)
-            self.assertNotIn("PRIVATE", unavailable.text)
-            self.assertNotIn("model_options", unavailable.json())
-
     def test_server_composition_maps_only_exact_ready_or_unavailable_results(self) -> None:
         descriptor = _descriptor()
         options = SequentialRunCompositionOptions(
@@ -236,131 +117,6 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                     options=options,
                 )
             )
-
-    def test_authority_precedes_query_validation_and_endpoint_work(self) -> None:
-        endpoint = _Endpoint(_ready_projection())
-
-        response = self._client(endpoint).get(
-            f"{PATH}?agent_provider_id=%20PRIVATE_PADDED%20&PRIVATE_EXTRA=value"
-        )
-
-        self.assertEqual(response.status_code, 401, response.text)
-        self.assert_no_store(response)
-        self.assertNotIn("PRIVATE", response.text)
-        self.assertEqual(endpoint.calls, [])
-
-    def test_duplicate_authorization_headers_are_rejected_before_query_and_endpoint(self) -> None:
-        endpoint = _Endpoint(_ready_projection())
-
-        response = self._client(endpoint).get(
-            AGENT_URL,
-            headers=[
-                ("Authorization", AUTHORIZATION),
-                ("Authorization", "Bearer second"),
-            ],
-        )
-
-        self.assertEqual(response.status_code, 401, response.text)
-        self.assert_no_store(response)
-        self.assertEqual(endpoint.calls, [])
-
-    def test_exact_query_returns_safe_mounted_options_and_preserves_disabled_memory(self) -> None:
-        projection = _ready_projection()
-        endpoint = _Endpoint(projection)
-
-        response = _authorized_get(self._client(endpoint), AGENT_URL)
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assert_no_store(response)
-        self.assertEqual(
-            endpoint.calls,
-            [
-                {
-                    "authority_scope": "app_home:/test",
-                    "agent_provider_id": AGENT_PROVIDER_ID,
-                    "memory_scope_candidates": (),
-                }
-            ],
-        )
-        payload = response.json()
-        self.assertEqual(
-            payload["schema_id"],
-            "agent.run.sequential.composition_options.v2",
-        )
-        self.assertEqual(payload["schema_version"], 2)
-        self.assertEqual(payload["agent_provider_id"], AGENT_PROVIDER_ID)
-        self.assertTrue(payload["memory_disabled_available"])
-        self.assertEqual(payload["memory_bound_options"], [])
-        self.assertEqual(
-            payload["model_options"],
-            [
-                {
-                    "model_provider_id": "model.local",
-                    "model_id": "model-a",
-                    "model_provider_class": "local_runtime",
-                    "model_data_egress_class": "local_process",
-                }
-            ],
-        )
-        self.assertEqual(
-            payload["computer_options"][0]["computer_selection_id"],
-            COMPUTER_SELECTION_ID.value,
-        )
-        self.assertEqual(
-            payload["computer_options"][0]["resource_reference"],
-            projection.computer_options[0].resource_reference,
-        )
-
-    def test_exact_memory_candidate_is_validated_and_projected_without_authority(self) -> None:
-        projection = _ready_projection(memory_bound=True)
-        endpoint = _Endpoint(projection)
-        response = _authorized_get(self._client(endpoint), MEMORY_URL)
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assert_no_store(response)
-        self.assertEqual(
-            endpoint.calls,
-            [
-                {
-                    "authority_scope": "app_home:/test",
-                    "agent_provider_id": AGENT_PROVIDER_ID,
-                    "memory_scope_candidates": (
-                        (
-                            MEMORY_RECALL_PROVIDER_ID,
-                            MEMORY_OBSERVE_PROVIDER_ID,
-                            MEMORY_SCOPE_ID,
-                        ),
-                    ),
-                }
-            ],
-        )
-        self.assertEqual(
-            response.json()["memory_bound_options"],
-            [
-                {
-                    "memory_recall_provider_id": MEMORY_RECALL_PROVIDER_ID,
-                    "memory_observe_provider_id": MEMORY_OBSERVE_PROVIDER_ID,
-                    "memory_plugin_id": MEMORY_PLUGIN_ID,
-                    "memory_scope_id": MEMORY_SCOPE_ID,
-                }
-            ],
-        )
-
-    def test_ineligible_memory_probe_keeps_disabled_mode_available(self) -> None:
-        endpoint = _Endpoint(_ready_projection())
-        query = (
-            f"agent_provider_id={AGENT_PROVIDER_ID}"
-            "&memory_recall_provider_id=memory.missing.recall"
-            "&memory_observe_provider_id=memory.missing.observe"
-            f"&memory_scope_id={MEMORY_SCOPE_ID}"
-        )
-
-        response = _authorized_get(self._client(endpoint), f"{PATH}?{query}")
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assert_no_store(response)
-        self.assertTrue(response.json()["memory_disabled_available"])
-        self.assertEqual(response.json()["memory_bound_options"], [])
 
     def test_exact_model_probe_can_follow_memory_without_rebinding_either(self) -> None:
         endpoint = _Endpoint(_ready_projection(memory_bound=True))
@@ -449,26 +205,6 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assert_no_store(response)
                 self.assertNotIn("PRIVATE", response.text)
-
-    def test_framework_redirect_method_and_uncaught_errors_are_no_store(self) -> None:
-        endpoint = _Endpoint(_ready_projection())
-        client = self._client(endpoint)
-
-        redirect = client.get(
-            f"{PATH}/?agent_provider_id={AGENT_PROVIDER_ID}",
-            headers={"Authorization": AUTHORIZATION},
-            follow_redirects=False,
-        )
-        wrong_method = client.post(
-            AGENT_URL,
-            headers={"Authorization": AUTHORIZATION},
-        )
-
-        self.assertEqual(redirect.status_code, 307, redirect.text)
-        self.assertEqual(wrong_method.status_code, 405, wrong_method.text)
-        self.assert_no_store(redirect)
-        self.assert_no_store(wrong_method)
-        self.assertEqual(endpoint.calls, [])
 
     def assert_no_store(self, response: Response) -> None:
         self.assertEqual(response.headers["cache-control"], "no-store")

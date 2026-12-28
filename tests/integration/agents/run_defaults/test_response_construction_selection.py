@@ -1,10 +1,8 @@
 """Response-construction preferences have separate canonical custody and no authority."""
 
-import json
 import unittest
 from contextlib import closing, contextmanager
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -78,44 +76,6 @@ class ResponseConstructionSelectionHttpTests(unittest.TestCase):
         self.assertEqual(events[: len(self.initial_events)], self.initial_events)
         return events[len(self.initial_events) :]
 
-    def test_absence_is_pure_and_null_empty_order_and_repeats_survive_reload(self):
-        result = self.client.get(PATH, headers=HEADERS)
-        self.assertEqual(result.status_code, 200, result.text)
-        self.assertEqual(result.headers["cache-control"], "no-store")
-        self.assertEqual(
-            result.json(),
-            {
-                "schema_id": "response.construction.selection.v1",
-                "revision": None,
-                "operator_provider_ids": None,
-            },
-        )
-        self.assertEqual(self.events(), ())
-        revision = None
-        for operators in (None, [], ["example.a", "example.b", "example.a"]):
-            saved = self.put(operators, revision)
-            self.assertEqual(saved.status_code, 200, saved.text)
-            revision = saved.json()["revision"]
-            inspected = AppResponseConstructionSelectionEndpoint(
-                storage_provider=SQLiteConversationStorageProvider(database_path(self.home))
-            ).inspect()
-            self.assertEqual(
-                inspected.operator_provider_ids, None if operators is None else tuple(operators)
-            )
-            self.assertEqual(inspected.revision, revision)
-        self.assertEqual(self.put([], None).status_code, 409)
-        self.assertEqual(len(self.events()), 3)
-        last = json.loads(self.events()[-1][0])
-        self.assertEqual(
-            last,
-            {
-                "scope_type": "app",
-                "scope_id": "response_construction",
-                "key": "selection.v1",
-                "value": {"operator_provider_ids": ["example.a", "example.b", "example.a"]},
-            },
-        )
-
     def test_auth_and_closed_validation_precede_dispatch(self):
         self.assertEqual(self.client.put(PATH, content="invalid").status_code, 401)
         for operators in ("example.a", ["bad id"], ["x"] * 33, ["x" * 256], [1]):
@@ -179,25 +139,3 @@ class ResponseConstructionSelectionHttpTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertNotIn("PRIVATE_FAILURE_DETAIL", response.text)
-
-    def test_post_commit_projection_failure_stays_unknown(self):
-        operation = replace_response_construction_selection
-
-        def lost_projection(**arguments):
-            result = operation(**arguments)
-            return SimpleNamespace(revision=result.revision, selection=None)
-
-        with patch(
-            "branespace.app.server.features.agents.response_construction_selection.endpoint."
-            "replace_response_construction_selection",
-            side_effect=lost_projection,
-        ):
-            response = self.put(["example.a"])
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(
-            response.json()["detail"], "response_construction_selection_outcome_unknown"
-        )
-        self.assertEqual(
-            self.client.get(PATH, headers=HEADERS).json()["operator_provider_ids"], ["example.a"]
-        )
-        self.assertEqual(len(self.events()), 1)

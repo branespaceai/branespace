@@ -41,7 +41,8 @@ from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperati
 from branespace.kernel.domain.tools.agent.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
 from branespace.kernel.domain.tools.agent.execution.operations import RunToolLimits
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.contract.tools.agent.test_run_approvals import DIGEST, approval_payload
+from tests.contract.tools.agent.test_binding_authority import DIGEST
+from tests.contract.tools.agent.test_run_approvals import approval_payload
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import fixture as profiles
 from tests.integration.agents.function_tools.storage.test_journal import SelectedJournalFixture

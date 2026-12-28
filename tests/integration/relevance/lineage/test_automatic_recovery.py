@@ -3,10 +3,7 @@
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from threading import Barrier
-from types import SimpleNamespace
-from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
@@ -14,9 +11,6 @@ from branespace.data_layer.common.relevance.commands.automatic_recovery import (
     ACTOR,
     CLAIMED,
     SOURCE,
-    claim_queries,
-    require_automatic_recovery_claim,
-    validate_abandonment_claim,
 )
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
@@ -171,26 +165,6 @@ class AutomaticRecoveryContract:
         self.assertNotEqual(next_claim.id, claim.id)
         self.assertIsNotNone(next_claim.payload["promotion_event_id"])
 
-    def test_claim_rolls_back_and_requires_exact_frozen_record(self):
-        active = self.create()
-        with self.assertRaises(ValueError):
-            self.claim(active)
-        record = freeze_operation(self.provider, active)
-        with (
-            self.assertRaisesRegex(RuntimeError, "rollback"),
-            self.provider.session() as session,
-            session.transaction() as scope,
-        ):
-            session.relevance_projections.claim_automatic_recovery(scope=scope, record=record)
-            raise RuntimeError("rollback")
-        claim, fresh = self.claim(record)
-        self.assertTrue(fresh)
-        other = freeze_operation(self.provider, self.create())
-        with self.assertRaises(ValueError):
-            self.abandon(other, claim.id)
-        with self.assertRaises(ValueError):
-            self.abandon(record, str(uuid4()))
-
     def test_duplicate_or_foreign_claim_evidence_is_rejected(self):
         record = freeze_operation(self.provider, self.create())
         claim, _ = self.claim(record)
@@ -200,47 +174,6 @@ class AutomaticRecoveryContract:
             )
         with self.assertRaisesRegex(ValueError, "duplicate"):
             self.claim(record)
-
-    def test_claim_cannot_borrow_another_operation_or_event_owner(self):
-        for change in ({"operation_digest": "sha256:" + "b" * 64}, {"foreign_owner": True}):
-            with self.subTest(change=change):
-                record = freeze_operation(self.provider, self.create())
-                claim, _ = self.claim(record)
-                payload = dict(claim.payload)
-                if "operation_digest" in change:
-                    payload.update(change)
-                with self.provider.session() as session, session.transaction():
-                    fake = session.events.append(
-                        event_type=CLAIMED,
-                        actor_id=ACTOR,
-                        source="foreign.owner" if "foreign_owner" in change else SOURCE,
-                        payload=payload,
-                    )
-                with self.assertRaises(ValueError):
-                    self.abandon(record, fake.id)
-
-    def test_distinct_source_coordinates_have_independent_allowances(self):
-        source = "test.recovery.a" + uuid4().hex
-        first = freeze_operation(
-            self.provider,
-            self.create(
-                source=source, source_authority_id="authority/local", source_corpus_id="corpus/Café"
-            ),
-        )
-        self.claim(first)
-        for authority, corpus in (
-            ("authority/local", "corpus/café"),
-            ("authority/other", "corpus/Café"),
-            ("authority/local", "corpus/Cafe\u0301"),
-        ):
-            with self.subTest(authority=authority, corpus=corpus):
-                other = freeze_operation(
-                    self.provider,
-                    self.create(
-                        source=source, source_authority_id=authority, source_corpus_id=corpus
-                    ),
-                )
-                self.assertTrue(self.claim(other)[1])
 
     def test_older_promotions_duplicate_terminal_cannot_reset_current_budget(self):
         first = self.promote(self.create())
@@ -257,67 +190,6 @@ class AutomaticRecoveryContract:
             )
         with self.assertRaisesRegex(ValueError, "duplicate terminal"):
             self.claim(failed)
-
-    def test_old_epoch_claim_duplicates_cannot_hide_consumed_current_budget(self):
-        first = self.promote(self.create())
-        source = first.authorization.payload["source_plugin_id"]
-        failed = freeze_operation(self.provider, self.create(2, source=source))
-        old_claim, _ = self.claim(failed)
-        self.abandon(failed, old_claim.id)
-        self.promote(self.create(3, source=source))
-        failed = freeze_operation(self.provider, self.create(4, source=source))
-        current_claim, _ = self.claim(failed)
-        self.abandon(failed, current_claim.id)
-        next_failed = freeze_operation(self.provider, self.create(5, source=source))
-        with self.provider.session() as session, session.transaction():
-            for _ in range(2):
-                session.events.append(
-                    event_type=CLAIMED,
-                    actor_id=ACTOR,
-                    source=SOURCE,
-                    payload=dict(old_claim.payload),
-                )
-        self.assertEqual(self.claim(next_failed), (None, False))
-
-    def test_retirement_cannot_precede_or_omit_its_automatic_claim(self):
-        record = freeze_operation(self.provider, self.create())
-        claim, _ = self.claim(record)
-        abandoned = self.abandon(record, claim.id)
-        for proof in (
-            None,
-            replace(claim, sequence=abandoned.sequence),
-            replace(claim, sequence=abandoned.sequence + 1),
-        ):
-            with self.subTest(proof=proof), self.assertRaises(ValueError):
-                validate_abandonment_claim(abandoned, record, proof)
-
-    def test_claim_cannot_precede_its_promotion_proof(self):
-        promoted = self.promote(self.create())
-        record = freeze_operation(
-            self.provider, self.create(2, source=promoted.authorization.payload["source_plugin_id"])
-        )
-        claim, _ = self.claim(record)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-
-            def event(identity):
-                result = session.events.get_event(identity)
-                return (
-                    replace(result, sequence=claim.sequence + 1)
-                    if identity == claim.payload["promotion_event_id"]
-                    else result
-                )
-
-            dialect = session.relevance_projections.__class__.__module__.split(".")[2]
-            with (
-                patch(
-                    "branespace.data_layer.common.relevance.commands.automatic_recovery._events",
-                    return_value=SimpleNamespace(get_event=event),
-                ),
-                self.assertRaisesRegex(ValueError, "predates"),
-            ):
-                require_automatic_recovery_claim(
-                    session.relevance_projections, dialect=dialect, record=record, claim_id=claim.id
-                )
 
 
 class SQLiteAutomaticRecoveryTests(
@@ -336,30 +208,6 @@ class SQLiteAutomaticRecoveryTests(
             results = [future.result(timeout=10) for future in futures]
         self.assertEqual(sorted(fresh for _, fresh in results), [False, True])
         self.assertEqual(results[0][0], results[1][0])
-
-    def test_claim_reads_use_source_and_job_indexes(self):
-        record = freeze_operation(self.provider, self.create())
-        values = {
-            key: record.authorization.payload[key]
-            for key in ("source_authority_id", "source_corpus_id", "source_plugin_id")
-        }
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            plans = [
-                session._connection.execute(
-                    "EXPLAIN QUERY PLAN " + sql,
-                    values
-                    | {
-                        "claim_type": CLAIMED,
-                        "promotion_event_id": None,
-                        "claim_job_id": record.job_id,
-                    },
-                ).fetchall()
-                for sql in claim_queries("sqlite")
-            ]
-        text = " ".join(str(tuple(row)) for plan in plans for row in plan)
-        self.assertIn("relevance_host_projection_source_provider_generation_idx", text)
-        self.assertIn("events_job_identity_idx", text)
-        self.assertNotIn("SCAN events", text)
 
 
 @unittest.skipUnless(

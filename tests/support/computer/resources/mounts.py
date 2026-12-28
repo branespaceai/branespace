@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -39,9 +39,6 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
 )
 from branespace.kernel.domain.computer.resources.resource_declarations import (
     ComputerResourceDescriptorDeclaration,
-)
-from branespace.kernel.domain.computer.resources.resource_descriptors import (
-    computer_resource_physical_lock_id,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_DECLARATION_SCHEMA_ID,
@@ -475,21 +472,6 @@ def _identity(
     )
 
 
-def _synthetic_identity(
-    catalog: MountedComputerResourceCatalog,
-    *,
-    resource_reference: str = str(RESOURCE_REFERENCE_ONE),
-) -> ComputerResourcePreparationIdentity:
-    return ComputerResourcePreparationIdentity(
-        host_generation_id=catalog.host_generation_id,
-        resource_reference=resource_reference,
-        physical_resource_lock_id=computer_resource_physical_lock_id(),
-        binding_digest="sha256:" + "1" * 64,
-        policy_digest="sha256:" + "2" * 64,
-        limits_digest="sha256:" + "3" * 64,
-    )
-
-
 def _provider_id(suffix: str) -> str:
     return f"{PROVIDER_ID}.{suffix}"
 
@@ -505,25 +487,3 @@ def _loading_result(facet: ComputerProviderRuntimeFacet) -> PluginRuntimeLoading
         active_capabilities=registry,
         computer_provider_runtime_facets=(facet,),
     )
-
-
-def _payload_evidence(value: object) -> tuple[set[str], set[object]]:
-    keys: set[str] = set()
-    scalar_values: set[object] = set()
-
-    def visit(item: object) -> None:
-        if isinstance(item, Mapping):
-            for key, child in item.items():
-                if isinstance(key, str):
-                    keys.add(key)
-                visit(child)
-            return
-        if isinstance(item, tuple | list):
-            for child in item:
-                visit(child)
-            return
-        if isinstance(item, str | int | bool) or item is None:
-            scalar_values.add(item)
-
-    visit(value)
-    return keys, scalar_values

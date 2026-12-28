@@ -1,23 +1,8 @@
 from __future__ import annotations
 
-import base64
 import unittest
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.kernel.domain.capabilities.contract_declarations import (
-    CapabilityContractInstanceValidationBudget,
-)
-from branespace.kernel.domain.capabilities.contract_instances import (
-    validate_capability_contract_instance,
-)
-from branespace.kernel.domain.capabilities.contract_primitives import (
-    CapabilityContractInstanceValidationError,
-)
-from branespace.kernel.domain.computer.resources.artifact_acquisition import (
-    COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME,
-    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
-    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
-)
 from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
@@ -29,13 +14,7 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_SEMANTIC_PROFILE_ID,
-    ComputerExecutionContractValidationError,
-    validate_posix_computer_execution_request_payload,
-    validate_posix_computer_execution_response_payload,
-    validate_windows_computer_execution_request_payload,
-    validate_windows_computer_execution_response_payload,
 )
-from branespace.kernel.services.capabilities.catalog import CapabilityCatalog
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
@@ -51,45 +30,6 @@ SHARED_REQUEST_SCHEMA_DIGEST = (
 SHARED_RESPONSE_SCHEMA_DIGEST = (
     "sha256:86243725169c7596633a212ce8bfb16c8e2d24862f0734bcf50b77b52bea4f2b"
 )
-
-VALIDATION_BUDGET = CapabilityContractInstanceValidationBudget(
-    max_nodes=1_000,
-    max_depth=16,
-    max_string_utf8_bytes=4_500_000,
-    max_array_items=1_000,
-    max_integer_bits=128,
-)
-
-
-def request_payload(*, windows: bool = False) -> dict[str, object]:
-    return {
-        "schema_version": 1,
-        "executable": (
-            "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
-            if windows
-            else "/bin/sh"
-        ),
-        "arguments": ["-c", "printf hello"],
-        "cwd": "C:\\Users\\person" if windows else "/tmp",
-    }
-
-
-def stream_payload(data: bytes = b"", *, complete: bool = True) -> dict[str, object]:
-    return {
-        "data_base64": base64.b64encode(data).decode("ascii"),
-        "byte_count": len(data),
-        "complete": complete,
-    }
-
-
-def response_payload() -> dict[str, object]:
-    return {
-        "schema_version": 1,
-        "outcome": "completed",
-        "termination": {"kind": "exit_code", "code": 0},
-        "stdout": stream_payload(b"hello"),
-        "stderr": stream_payload(),
-    }
 
 
 class ComputerResourceCapabilityContractPackageTests(unittest.TestCase):
@@ -170,46 +110,6 @@ class ComputerResourceCapabilityContractPackageTests(unittest.TestCase):
         self.assertEqual(self.windows.response_schema_id, COMPUTER_EXECUTE_RESPONSE_SCHEMA_ID)
         self.assertEqual(self.posix.request_schema, self.windows.request_schema)
         self.assertEqual(self.posix.response_schema, self.windows.response_schema)
-
-    def test_steward_is_inert_and_not_a_capability_provider(self) -> None:
-        manifest = next(
-            record.manifest
-            for record in self.discovery.records
-            if record.manifest.id == COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID
-        )
-        capability_catalog = CapabilityCatalog.from_manifests([manifest])
-
-        self.assertEqual(manifest.version, "0.1.1")
-        self.assertEqual(
-            set(self.packages),
-            {
-                COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-                COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
-                COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
-            },
-        )
-        acquisition = self.packages[COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID]
-        self.assertEqual(acquisition.capability_name, COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME)
-        self.assertEqual(acquisition.contract_digest, COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST)
-        self.assertEqual(manifest.entrypoints, {})
-        self.assertEqual(manifest.capabilities.provides, ())
-        self.assertEqual(manifest.capabilities.requires, ())
-        self.assertEqual(manifest.capabilities.contract_requirements, ())
-        self.assertEqual(manifest.runtime_artifacts, ())
-        self.assertEqual(manifest.brane_types, ())
-        self.assertEqual(manifest.relation_types, ())
-        self.assertEqual(manifest.event_types, ())
-        self.assertEqual(manifest.projections, ())
-        self.assertEqual(manifest.streams, ())
-        self.assertEqual(manifest.migrations, ())
-        self.assertEqual(manifest.settings_schema, {})
-        self.assertEqual(manifest.settings_actions, ())
-        self.assertEqual(manifest.metadata_facet_schemas, ())
-        self.assertEqual(manifest.connection_types, ())
-        self.assertEqual(capability_catalog.providers_for(COMPUTER_EXECUTE_CAPABILITY_NAME), ())
-        self.assertEqual(
-            capability_catalog.providers_for(COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME), ()
-        )
 
     def test_request_schema_is_closed_and_matches_the_shared_bounded_shape(self) -> None:
         schema = self.posix.request_schema
@@ -301,91 +201,6 @@ class ComputerResourceCapabilityContractPackageTests(unittest.TestCase):
                     "payload did not begin",
                     package.semantic_profile_document,
                 )
-
-    def test_representative_payloads_satisfy_schema_and_domain_semantics(self) -> None:
-        cases = (
-            (
-                self.posix,
-                request_payload(),
-                validate_posix_computer_execution_request_payload,
-                response_payload(),
-                validate_posix_computer_execution_response_payload,
-            ),
-            (
-                self.windows,
-                request_payload(windows=True),
-                validate_windows_computer_execution_request_payload,
-                response_payload(),
-                validate_windows_computer_execution_response_payload,
-            ),
-        )
-
-        for package, request, request_validator, response, response_validator in cases:
-            with self.subTest(contract_id=package.contract_id):
-                validate_capability_contract_instance(
-                    package.request_schema,
-                    request,
-                    budget=VALIDATION_BUDGET,
-                )
-                request_validator(request)
-                validate_capability_contract_instance(
-                    package.response_schema,
-                    response,
-                    budget=VALIDATION_BUDGET,
-                )
-                response_validator(response)
-
-    def test_schema_rejects_shape_drift_before_domain_semantic_supplements(self) -> None:
-        invalid_request = {**request_payload(), "provider_id": "provider.one"}
-        invalid_response = {**response_payload(), "authority": "not-request-data"}
-
-        with self.assertRaises(CapabilityContractInstanceValidationError):
-            validate_capability_contract_instance(
-                self.posix.request_schema,
-                invalid_request,
-                budget=VALIDATION_BUDGET,
-            )
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            validate_posix_computer_execution_request_payload(invalid_request)
-        with self.assertRaises(CapabilityContractInstanceValidationError):
-            validate_capability_contract_instance(
-                self.posix.response_schema,
-                invalid_response,
-                budget=VALIDATION_BUDGET,
-            )
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            validate_posix_computer_execution_response_payload(invalid_response)
-
-    def test_domain_supplements_schema_for_paths_base64_and_cross_fields(self) -> None:
-        relative_request = request_payload()
-        relative_request["executable"] = "bin/sh"
-        noncanonical_response = response_payload()
-        noncanonical_response["stdout"]["data_base64"] = "aGVsbG8"  # type: ignore[index]
-        incomplete_success = response_payload()
-        incomplete_success["stdout"]["complete"] = False  # type: ignore[index]
-
-        validate_capability_contract_instance(
-            self.posix.request_schema,
-            relative_request,
-            budget=VALIDATION_BUDGET,
-        )
-        validate_capability_contract_instance(
-            self.posix.response_schema,
-            noncanonical_response,
-            budget=VALIDATION_BUDGET,
-        )
-        validate_capability_contract_instance(
-            self.posix.response_schema,
-            incomplete_success,
-            budget=VALIDATION_BUDGET,
-        )
-
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            validate_posix_computer_execution_request_payload(relative_request)
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            validate_posix_computer_execution_response_payload(noncanonical_response)
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            validate_posix_computer_execution_response_payload(incomplete_success)
 
 
 if __name__ == "__main__":

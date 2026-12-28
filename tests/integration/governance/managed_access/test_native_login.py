@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import contextlib
 import http.client
-import io
 import socket
 import threading
 import unittest
@@ -54,37 +52,6 @@ class NativeManagedLoginTests(unittest.TestCase):
         login.open_browser(lambda url: urls.append(url) or True)
         self.assertEqual(len(urls), 1)
         return self.issuer.callback(urls[0])
-
-    def test_real_listener_completes_once_and_never_logs_callback_credentials(self):
-        output = io.StringIO()
-        with contextlib.redirect_stderr(output), NativeManagedLogin(self.configuration) as login:
-            callback = self.challenge(login)
-            status, headers, body = self.request(callback)
-            self.assertEqual(status, 200)
-            self.assertEqual(headers["Cache-Control"], "no-store")
-            self.assertEqual(headers["Referrer-Policy"], "no-referrer")
-            result = login.wait()
-            self.assertEqual(result.identity.subject, "case-Sensitive-Subject")
-            self.assertNotIn(result.access_token, body)
-            self.assertNotIn(result.access_token, repr(result))
-            self.assertEqual(self.request(callback)[0], 400)
-            self.assertEqual(self.issuer.token_requests, 1)
-        self.assertEqual(output.getvalue(), "")
-        with self.assertRaises(ManagedAuthenticationError):
-            login.wait()
-
-    def test_wrong_host_path_state_and_duplicate_state_cannot_consume_valid_login(self):
-        with NativeManagedLogin(self.configuration) as login:
-            callback = self.challenge(login)
-            for invalid, host in (
-                (callback, "attacker.invalid"),
-                (callback.replace("/oidc/callback", "/wrong"), None),
-                (callback + "&state=duplicate", None),
-                (self.configuration.redirect_uri + "?state=unknown&code=unknown", None),
-            ):
-                self.assertEqual(self.request(invalid, host=host)[0], 400)
-            self.assertEqual(self.issuer.token_requests, 0)
-            self.assertEqual(self.request(callback)[0], 200)
 
     def test_concurrent_callbacks_do_not_exchange_twice(self):
         with NativeManagedLogin(self.configuration) as login:

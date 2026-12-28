@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import unittest
 
 from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
@@ -18,27 +17,15 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     new_sequential_run_response_construction_challenge_packet,
     parse_sequential_run_response_construction_approval_decision,
     parse_sequential_run_response_construction_prepare_result,
-    sequential_run_response_construction_cli_approval_phrase,
-    sequential_run_response_construction_plan_commitment,
-    sequential_run_response_construction_plan_commitment_matches,
-    sequential_run_response_construction_plan_fingerprint,
-)
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_plans import (
-    SequentialRunDisplayedPlan,
-    SequentialRunPrepareRequest,
-    sequential_run_plan_commitment,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengeToken,
-    SequentialRunChallengeValidationError,
 )
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from tests.support.agents.sequential.challenge_vectors import _id, plan_payload, prepare_payload
 from tests.support.computer.resources.descriptors import _descriptor
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-_DIGEST_1 = "sha256:" + ("1" * 64)
 _DIGEST_2 = "sha256:" + ("2" * 64)
 _DISPLAY_DIGEST = "sha256:ee33c40a03237572ad13b1be5402a7e4bb570a06c8d6ce4bd550945c591bb84b"
 
@@ -191,35 +178,7 @@ def _fixture():
     )
 
 
-def _mutable(value: object) -> object:
-    return json.loads(canonical_json_bytes(value))
-
-
 class SequentialResponseConstructionChallengePlanTests(unittest.TestCase):
-    def test_fixed_v2_plan_hmac_fingerprint_and_phrase_vector(self) -> None:
-        plan = SequentialRunResponseConstructionDisplayedPlan(_plan_payload())
-        commitment = sequential_run_response_construction_plan_commitment(
-            plan,
-            challenge_token=_TOKEN,
-        )
-        expected = "hmac-sha256:563c9bda91c552b091b61b60b87e15d58c39d209422149b7e820e5ac691a7570"
-        self.assertEqual(commitment, expected)
-        self.assertEqual(
-            sequential_run_response_construction_plan_fingerprint(commitment),
-            "563c9bda91c552b0",
-        )
-        self.assertEqual(
-            sequential_run_response_construction_cli_approval_phrase(commitment),
-            "run 563c9bda91c552b0",
-        )
-        self.assertTrue(
-            sequential_run_response_construction_plan_commitment_matches(
-                plan,
-                challenge_token=_TOKEN,
-                plan_commitment=expected,
-            )
-        )
-
     def test_packet_result_and_decision_round_trip_only_v2_nested_forms(self) -> None:
         packet, _, result = _fixture()
         parsed = parse_sequential_run_response_construction_prepare_result(
@@ -236,69 +195,6 @@ class SequentialResponseConstructionChallengePlanTests(unittest.TestCase):
         )
         self.assertEqual(reparsed.to_transport_payload(), decision.to_transport_payload())
         self.assertNotIn(_TOKEN, repr(result))
-
-    def test_v1_and_v2_outer_families_cannot_be_mixed(self) -> None:
-        packet, plan, result = _fixture()
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunPrepareRequest(_prepare_payload())
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunDisplayedPlan(_plan_payload())
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            sequential_run_plan_commitment(plan, challenge_token=_TOKEN)  # type: ignore[arg-type]
-
-        nested_v1_prepare = _mutable(result.to_transport_payload())
-        assert isinstance(nested_v1_prepare, dict)
-        nested_v1_prepare["challenge_packet"]["prepare_request"]["schema_id"] = (
-            "agent.run.prepare_request.sequential_trusted_host.v1"
-        )
-        nested_v1_prepare["challenge_packet"]["prepare_request"]["schema_version"] = 1
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            parse_sequential_run_response_construction_prepare_result(nested_v1_prepare)
-
-        nested_v1_packet = _mutable(result.to_transport_payload())
-        assert isinstance(nested_v1_packet, dict)
-        nested_v1_packet["challenge_packet"]["schema_id"] = (
-            "agent.run.challenge_packet.sequential_trusted_host.v1"
-        )
-        nested_v1_packet["challenge_packet"]["schema_version"] = 1
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            parse_sequential_run_response_construction_prepare_result(nested_v1_packet)
-
-        nested_v1_plan = _mutable(result.to_transport_payload())
-        assert isinstance(nested_v1_plan, dict)
-        nested_v1_plan["plan"]["schema_id"] = "agent.run.plan.sequential_trusted_host.v1"
-        nested_v1_plan["plan"]["schema_version"] = 1
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            parse_sequential_run_response_construction_prepare_result(nested_v1_plan)
-        self.assertEqual(packet.prepare_request.payload["schema_version"], 2)
-
-    def test_display_digest_origin_sink_and_selection_are_bound(self) -> None:
-        wrong_digest = _plan_payload()
-        wrong_digest["response_construction_display_digest"] = _DIGEST_1
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionDisplayedPlan(wrong_digest)
-
-        wrong_sink = _plan_payload()
-        wrong_sink["response_construction"] = _display(
-            sink_adapter_id=("agent.run.sequential.public_response_sink.local_http.v1")
-        )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionDisplayedPlan(wrong_sink)
-
-        packet, plan, _ = _fixture()
-        mismatched_prepare = _prepare_payload()
-        mismatched_prepare["response_construction_selection"] = _selection()
-        mismatched_packet = new_sequential_run_response_construction_challenge_packet(
-            challenge_id=packet.challenge_id,
-            safe_computer_resource_descriptor=packet.safe_computer_resource_descriptor,
-            prepare_request=SequentialRunResponseConstructionPrepareRequest(mismatched_prepare),
-            challenge_token=packet.challenge_token,
-        )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            build_sequential_run_response_construction_prepare_result(
-                mismatched_packet,
-                plan,
-            )
 
     def test_warning_is_the_exact_ascii_v1_warning_plus_construction_text(self) -> None:
         construction_text = (

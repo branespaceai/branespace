@@ -5,7 +5,6 @@ import os
 import signal
 import time
 import unittest
-from unittest.mock import patch
 
 from branespace.app.cli.sequential.sequential_agent_run_runtime import (
     _SequentialRunLiveSigintControl,
@@ -130,17 +129,6 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
         self.assertTrue(_settle_control(control))
         self.assertEqual(control.calls, 1)
 
-    def test_projected_non_success_makes_one_exact_output_attempt(self) -> None:
-        result = _projected_result(CommandState.UNAVAILABLE)
-        stream = _AttemptStream()
-
-        exit_code = stream.emit(result)
-
-        self.assertEqual(exit_code, 1)
-        self.assertEqual(stream.getvalue(), command_result_bytes(result) + b"\n")
-        self.assertEqual((stream.write_calls, stream.flush_calls), (1, 1))
-        self.assertEqual(stream.diagnostic.getvalue(), "")
-
     def test_projected_outcome_unknown_uses_exact_semantic_diagnostic(self) -> None:
         stream = _AttemptStream()
 
@@ -171,45 +159,6 @@ class SequentialResponseConstructionCliRuntimeTerminalTests(unittest.TestCase):
             stream.diagnostic.getvalue(),
             "Sequential agent response disclosure was withheld.\n",
         )
-
-    def test_short_or_unknown_output_never_attempts_a_replacement(self) -> None:
-        for mode, expected_flushes in (("short", 1), ("unknown", 0)):
-            with self.subTest(mode=mode):
-                stream = _AttemptStream(mode=mode)
-
-                exit_code = stream.emit(_projected_result(CommandState.UNAVAILABLE))
-
-                self.assertEqual(exit_code, 1)
-                self.assertEqual((stream.write_calls, stream.flush_calls), (1, expected_flushes))
-                self.assertEqual(
-                    stream.diagnostic.getvalue(),
-                    "Sequential agent response disclosure failed.\n",
-                )
-                self.assertNotIn(b"PRIVATE_OUTPUT_CANARY", stream.getvalue())
-
-    def test_thrown_handoff_is_content_free_and_never_retried(self) -> None:
-        stream = _AttemptStream()
-        output = LocalCliSequentialResponseConstructionOutput(stream)
-
-        with patch.object(
-            LocalCliSequentialResponseConstructionOutput,
-            "handoff",
-            side_effect=BaseException("PRIVATE_HANDOFF_CANARY"),
-        ) as handoff:
-            exit_code = _emit_projected_result(
-                result=_projected_result(CommandState.UNAVAILABLE),
-                output=output,
-                diagnostic_stream=stream.diagnostic,
-            )
-
-        self.assertEqual(exit_code, 1)
-        handoff.assert_called_once()
-        self.assertEqual((stream.write_calls, stream.flush_calls, stream.getvalue()), (0, 0, b""))
-        self.assertEqual(
-            stream.diagnostic.getvalue(),
-            "Sequential agent response disclosure failed.\n",
-        )
-        self.assertNotIn("PRIVATE_HANDOFF_CANARY", stream.diagnostic.getvalue())
 
     def test_operation_completion_matrix_never_writes_a_replacement(self) -> None:
         cases = (

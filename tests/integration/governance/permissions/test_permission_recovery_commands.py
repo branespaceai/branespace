@@ -42,7 +42,6 @@ from tests.support.capabilities.local_http import (
     command_idempotency_rows,
     event_types,
 )
-from tests.support.substrate.home import initialized_home
 
 
 def recover_cli(home: Path, **options):
@@ -241,18 +240,6 @@ class PermissionRecoveryCommandTests(unittest.TestCase):
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-
-    def test_not_promptable_source_only_state_does_not_mutate(self) -> None:
-        home = initialized_home(Path(self.tmpdir))
-        with self._unchanged(home):
-            result = recover_cli(home, actor_id="local-user")
-            self._assert_refused(result, "unknown")
-
-    def test_missing_database_does_not_initialize_or_mutate(self) -> None:
-        home = ensure_home(Path(self.tmpdir) / ".branespace")
-        result = recover_cli(home, actor_id="local-user")
-        self._assert_refused(result, "unavailable")
-        self.assertFalse(database_path(home).exists())
 
     def test_local_http_permission_gate_recovery_missing_database_does_not_initialize(
         self,

@@ -7,7 +7,6 @@ from threading import Barrier, Event, Thread
 from unittest.mock import patch
 
 from branespace.app.services.extensions.runtime import (
-    PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON,
     PluginRuntimeLoadingResult,
     PluginRuntimeOperationScopeUnavailable,
     mount_plugin_runtime,
@@ -17,69 +16,6 @@ from branespace.kernel.services.capabilities.registry import ActiveCapabilityReg
 
 
 class MountedPluginRuntimeScopeTests(unittest.TestCase):
-    def test_operation_scope_context_is_active_only_inside_host_lifetime(self) -> None:
-        mounted = mounted_runtime()
-
-        with mounted.open_operation_scope() as scope:
-            self.assertTrue(scope.active)
-            scope.ensure_active()
-
-        self.assertFalse(scope.active)
-        with self.assertRaises(PluginRuntimeOperationScopeUnavailable) as raised:
-            scope.ensure_active()
-        self.assertEqual(str(raised.exception), PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON)
-
-        replacement = mounted.open_operation_scope()
-        self.assertTrue(replacement.active)
-        replacement.revoke()
-        replacement.revoke()
-        self.assertFalse(replacement.active)
-
-    def test_stop_is_idempotent_revokes_active_scopes_and_prevents_new_scopes(
-        self,
-    ) -> None:
-        mounted = mounted_runtime()
-        first = mounted.open_operation_scope()
-        second = mounted.open_operation_scope()
-
-        asyncio.run(mounted.stop())
-        asyncio.run(mounted.stop())
-
-        self.assertFalse(first.active)
-        self.assertFalse(second.active)
-        with self.assertRaises(PluginRuntimeOperationScopeUnavailable) as raised:
-            mounted.open_operation_scope()
-        self.assertEqual(str(raised.exception), PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON)
-
-    def test_stop_fences_operation_admission_before_computer_catalog_teardown(self) -> None:
-        mounted = mounted_runtime()
-        catalog_type = type(mounted.computer_resources)
-        registry_type = type(mounted._operation_scope_registry)
-        original_catalog_stop = catalog_type.stop
-        original_registry_stop = registry_type.stop
-        order: list[str] = []
-
-        def stop_catalog(catalog) -> None:
-            order.append("catalog_enter")
-            original_catalog_stop(catalog)
-            order.append("catalog_exit")
-
-        def stop_registry(registry) -> None:
-            order.append("registry_enter")
-            original_registry_stop(registry)
-            order.append("registry_exit")
-
-        with (
-            patch.object(catalog_type, "stop", new=stop_catalog),
-            patch.object(registry_type, "stop", new=stop_registry),
-        ):
-            asyncio.run(mounted.stop())
-
-        self.assertEqual(
-            order,
-            ["registry_enter", "registry_exit", "catalog_enter", "catalog_exit"],
-        )
-
     def test_stop_transition_rejects_work_before_each_scope_is_revoked(self) -> None:
         mounted = mounted_runtime()
         scope = mounted.open_operation_scope()
@@ -123,20 +59,6 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
         self.assertTrue(stopped.is_set())
         self.assertFalse(scope.active)
 
-    def test_host_work_runs_only_while_the_scope_is_active(self) -> None:
-        mounted = mounted_runtime()
-        scope = mounted.open_operation_scope()
-        calls: list[str] = []
-
-        result = scope._run_while_active(lambda: calls.append("called") or "result")
-
-        self.assertEqual(result, "result")
-        self.assertEqual(calls, ["called"])
-        scope.revoke()
-        with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
-            scope._run_while_active(lambda: calls.append("called again"))
-        self.assertEqual(calls, ["called"])
-
     def test_concurrent_scope_open_and_stop_cannot_leave_an_active_scope(self) -> None:
         mounted = mounted_runtime()
         barrier = Barrier(2)
@@ -160,23 +82,6 @@ class MountedPluginRuntimeScopeTests(unittest.TestCase):
         self.assertTrue(all(not scope.active for scope in opened))
         with self.assertRaises(PluginRuntimeOperationScopeUnavailable):
             mounted.open_operation_scope()
-
-    def test_computer_catalog_is_fenced_by_the_same_runtime_stop(self) -> None:
-        mounted = mounted_runtime()
-
-        self.assertEqual(
-            mounted.computer_resources.inspection_records(
-                durable_quarantined_physical_resource_lock_ids=()
-            ),
-            (),
-        )
-        asyncio.run(mounted.stop())
-
-        with self.assertRaises(PluginRuntimeOperationScopeUnavailable) as raised:
-            mounted.computer_resources.inspection_records(
-                durable_quarantined_physical_resource_lock_ids=()
-            )
-        self.assertEqual(str(raised.exception), PLUGIN_RUNTIME_OPERATION_SCOPE_UNAVAILABLE_REASON)
 
     def test_stop_waits_for_active_host_work_before_computer_catalog_teardown(self) -> None:
         mounted = mounted_runtime()

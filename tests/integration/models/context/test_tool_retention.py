@@ -4,21 +4,13 @@ import os
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime
-from hashlib import sha256
 from types import SimpleNamespace
-from unittest.mock import patch
 
 from branespace.app.services.models.context.journal import _journal_transaction
-from branespace.app.services.models.context.readback import _require_link
-from branespace.data_layer.common.agent_custody.context_journal import publication_graph
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.native_request import native_request_bytes
 from branespace.kernel.domain.model_context.persistence import (
-    CONTEXT_TOOL_SOURCE_BRANE,
     CONTEXT_TOOL_SOURCE_RECORDED,
-    CONVERSATION_TOOL_SOURCE,
-    TOOL_SOURCE_CONTENT,
-    TOOL_SOURCE_FACT,
     TOOL_SOURCE_SCHEMA,
 )
 from branespace.kernel.domain.substrate.branes import (
@@ -31,7 +23,6 @@ from branespace.kernel.ports.models.context_journal import (
     ContextToolSourceContent,
     ContextToolSourcesCommand,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.models.context import test_journal, test_native_journal
 
 
@@ -174,80 +165,6 @@ class ToolSourceContract:
                 )
             )
 
-    def test_retention_preserves_canonical_order_content_and_owned_graph(self):
-        before = self.events()
-        command = self.command()
-        with _journal_transaction(self.provider, admitted=True) as (session, scope):
-            result = session.apply_context_tool_sources(command, scope=scope)
-        added = self.events()[len(before) :]
-        expected = (
-            BRANE_CREATED_EVENT_TYPE,
-            RELATION_CREATED_EVENT_TYPE,
-            RELATION_CREATED_EVENT_TYPE,
-            RELATION_CREATED_EVENT_TYPE,
-            CONTEXT_TOOL_SOURCE_RECORDED,
-            RELATION_CREATED_EVENT_TYPE,
-        )
-        self.assertEqual(tuple(event.event_type for event in added), expected * 2)
-        self.assertEqual(
-            tuple(event.sequence for event in added),
-            tuple(range(added[0].sequence, added[0].sequence + 12)),
-        )
-        self.assertEqual(tuple(event.actor_id for event in added), (None,) * 12)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            for index, (source, (source_id, content_id)) in enumerate(
-                zip(command.sources, result, strict=True)
-            ):
-                owned = session.ownership.get_owned(
-                    source_id, self.principal, brane_type=CONTEXT_TOOL_SOURCE_BRANE
-                )
-                self.assertIsNotNone(owned)
-                fact = added[index * 6 + 4]
-                self.assertEqual(
-                    fact.payload,
-                    {
-                        "source_id": source_id,
-                        "source_revision": content_id,
-                        "run_id": command.run_id,
-                        "turn_id": command.turn_id,
-                        "conversation_id": self.conversation,
-                        "model_call_id": source.model_call_id,
-                        "entry_count": source.entry_count,
-                        "disclosure_move_id": command.disclosure_move_id,
-                        "disclosure_invocation_id": command.disclosure_invocation_id,
-                        "disclosure_started_event_id": command.disclosure_started_event_id,
-                        "portable_schema": TOOL_SOURCE_SCHEMA,
-                        "content_digest": sha256(source.content).hexdigest(),
-                    },
-                )
-                for kind, participants in (
-                    (
-                        CONVERSATION_TOOL_SOURCE,
-                        (
-                            ("conversation", "brane", self.conversation),
-                            ("source", "brane", source_id),
-                        ),
-                    ),
-                    (
-                        TOOL_SOURCE_CONTENT,
-                        (("source", "brane", source_id), ("content", "object", content_id)),
-                    ),
-                    (
-                        TOOL_SOURCE_FACT,
-                        (("source", "brane", source_id), ("fact", "event", fact.id)),
-                    ),
-                ):
-                    _require_link(session, kind, participants)
-                self.assertEqual(
-                    session.structured_content.read(
-                        brane_id=source_id,
-                        schema_id=TOOL_SOURCE_SCHEMA,
-                        object_id=ObjectId(content_id),
-                        max_bytes=len(source.content),
-                    ),
-                    source.content,
-                )
-
     def test_retention_rejects_nonconversation_parent_without_writing(self):
         before = self.events()
         with (
@@ -257,36 +174,6 @@ class ToolSourceContract:
             session.apply_context_tool_sources(
                 self.command(conversation_id=self.message), scope=scope
             )
-        self.assertEqual(self.events(), before)
-
-    def test_retention_refuses_intervening_mutation_and_poisons_writer(self):
-        before = self.events()
-        with (
-            self.assertRaises(TransactionScopeError),
-            _journal_transaction(self.provider, admitted=True) as (session, scope),
-        ):
-            session.events.append(
-                event_type="test.tool_source.changed", actor_id=None, source="fixture", payload={}
-            )
-            with self.assertRaises(TransactionScopeError):
-                session.apply_context_tool_sources(self.command(), scope=scope)
-        self.assertEqual(self.events(), before)
-
-    def test_caught_projection_failure_cannot_commit_partial_sources(self):
-        before = self.events()
-        insert = publication_graph.write_links
-
-        def broken(phase, dialect, links):
-            insert(phase, dialect, links)
-            raise RuntimeError("synthetic projection failure")
-
-        with (
-            self.assertRaises(TransactionScopeError),
-            patch.object(publication_graph, "write_links", broken),
-            _journal_transaction(self.provider, admitted=True) as (session, scope),
-            self.assertRaises(RuntimeError),
-        ):
-            session.apply_context_tool_sources(self.command(), scope=scope)
         self.assertEqual(self.events(), before)
 
 

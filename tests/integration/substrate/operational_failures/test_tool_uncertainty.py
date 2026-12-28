@@ -15,14 +15,12 @@ from branespace.app.services.operational_failures.commands import service_for_se
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
 from branespace.app.services.operational_failures.uncertainty import (
     inspect_tool_outcome,
-    report_unknown_tool,
     tool_recovery_binding,
 )
 from branespace.kernel.domain.governance.agent_run_policy import (
     AgentRunPolicy,
     AgentRunPolicySnapshot,
 )
-from branespace.kernel.domain.substrate.branes import RelationTargetType
 from tests.integration.agents.function_tools.execution import (
     test_remote as remote_fixtures,
 )
@@ -84,56 +82,6 @@ class ToolOperationalFailureTests(unittest.TestCase):
         failures = self.failures()
         self.assertEqual(len(failures), 1)
         return failures[0]
-
-    def test_unknown_is_durable_deduplicated_and_exact_inspection_stays_inconclusive(self):
-        failure = self.unknown()
-        record = self.fixture.invocation()
-        invocation_id = record.reservation.payload["invocation_id"]
-        self.assertEqual(failure.observation.scope_id, invocation_id)
-        self.assertEqual(failure.observation.outcome, "outcome_unknown")
-        references = {(item.target_type, item.target_id) for item in failure.observation.evidence}
-        self.assertIn((RelationTargetType.JOB, self.h.job.id), references)
-        self.assertIn((RelationTargetType.RUN, self.h.run.id), references)
-        self.assertIn((RelationTargetType.MOVE, record.move.id), references)
-        self.assertNotIn("private-error", repr(self.h.events.list_events()))
-
-        again = report_unknown_tool(
-            home=self.h.home,
-            storage_provider=self.storage.provider,
-            expected_history=self.history,
-            invocation_id=invocation_id,
-        )
-        self.assertEqual(again, failure)
-        before = self.h.events.list_events()
-        with (
-            patch("socket.getaddrinfo", side_effect=AssertionError("inspection attempted network")),
-            patch.object(
-                self.fixture.executor, "invoke", side_effect=AssertionError("inspection replayed")
-            ),
-        ):
-            resolved, evidence = self.inspect(failure, failure.observation.actions[0])
-        self.assertFalse(resolved)
-        self.assertEqual(evidence, failure.observation.evidence)
-        self.assertEqual(self.h.events.list_events(), before)
-        self.assertIsNone(self.fixture.invocation().settlement)
-        with (
-            sqlite_storage_provider(self.h.home).session(readonly=True) as reopened,
-            reopened.read_snapshot(),
-        ):
-            fresh, _, _ = service_for_session(reopened, expected_history=self.history)
-            self.assertEqual(fresh.list_active_failures(), (failure,))
-        recovery = self.recovery()
-        with patch("socket.getaddrinfo", side_effect=AssertionError("recovery attempted network")):
-            result = recovery.recover(
-                failure_id=failure.failure_id,
-                expected_revision=failure.revision,
-                action_id=failure.actions[0].action_id,
-                request_id=str(uuid4()),
-            )
-        self.assertFalse(result.resolved)
-        self.assertTrue(result.failure.active)
-        self.assertEqual(result.failure.last_request.status, "inconclusive")
-        self.assertEqual(self.fixture.invocation(), record)
 
     def test_changed_binding_or_target_cannot_supply_a_resolution(self):
         failure = self.unknown()

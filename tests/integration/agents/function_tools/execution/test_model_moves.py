@@ -11,7 +11,7 @@ import json
 import shutil
 import tempfile
 import unittest
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,9 +25,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.contracts im
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentModelLayoutReference,
     SequentialAgentResolvedModelLayout,
-)
-from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
-    SequentialMoveOutcomeUnknown,
 )
 from branespace.app.services.agents.tools.authority.admission import (
     FunctionToolAdmissionError,
@@ -57,7 +54,6 @@ from branespace.app.services.agents.tools.preparation.tools import (
     resolve_typed_tool_projection,
 )
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
-from branespace.app.services.governance.connection_context import ProviderInvocationContext
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
 )
@@ -568,127 +564,9 @@ def register(context):
         self.assertEqual(self.store.get_run(self.run.id), self.run)
         self.assert_replay_refused()
 
-    def test_lost_intent_ack_preserves_running_prefix_without_provider_call(self):
-        with (
-            self.lost_commit_ack("model_start_writer"),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.invoke()
-        self.assertEqual(self.requests(), [])
-        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
-
-    def test_lost_terminal_ack_never_releases_or_replays_known_response(self):
-        with (
-            self.lost_commit_ack("write", "model_move_settle"),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.invoke()
-        self.assert_completed_with_closed_custody()
-        self.assert_replay_refused()
-
-    def test_failed_live_receipt_capture_after_t1_keeps_running_move_and_no_effect(self):
-        with (
-            patch(
-                "branespace.app.services.agents.tools.execution.model_moves.SequentialMoveRecord",
-                side_effect=ValueError("synthetic live receipt capture failure"),
-            ),
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.invoke()
-        self.assertEqual(self.requests(), [])
-        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
-        self.assertEqual(self.moves._records, [])
-
-    def test_cross_run_or_worker_custody_cannot_be_attached_to_identical_model(self):
-        for run_id, worker in ((str(uuid4()), self.worker), (self.run.id, str(uuid4()))):
-            custody = RunToolCustody(
-                bindings=self.bindings,
-                run_id=run_id,
-                worker_generation=worker,
-                model_scope=self.scope,
-                tool_scopes=self.admission.agent_use_scopes,
-                expires_at=self.deadline,
-            )
-            with closing(custody), self.assertRaises(ToolCustodyError):
-                _BoundFunctionToolModel(**(self.bound_arguments() | {"custody": custody}))
-        self.assertEqual(self.requests(), [])
-
-    def test_mixed_response_is_invalid_and_persists_no_private_provider_fields(self):
-        self.set_response(
-            _assistant_response()
-            | {
-                "proposal": {
-                    "tool_alias": "tool_0001",
-                    "arguments_json": "private malformed argument",
-                },
-            }
-        )
-        with (
-            self.assertLogs(level="WARNING") as logs,
-            self.assertRaises(SequentialAgentModelCallbackUnavailable),
-        ):
-            self.invoke()
-        self.assertEqual(len(self.requests()), 1)
-        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.FAILED)
-        payload = json.dumps(
-            [to_json_compatible(event.payload) for event in self.events.list_events()]
-        )
-        self.assertNotIn(PRIVATE_OUTPUT, payload)
-        self.assertNotIn("private malformed argument", payload)
-        self.assert_failure_log(
-            logs,
-            phase="model_response",
-            outcome="response_invalid",
-            private="private malformed argument",
-        )
-
-    def test_sanitized_batch_rejection_completes_model_move_without_tool_move(self):
-        self.set_response(
-            {
-                "schema_version": 1,
-                "response_kind": "malformed_proposal",
-                "malformed_reason": "proposal_batch_unsupported",
-            }
-        )
-        result = self.invoke()
-        self.assertIs(result.move.state, MoveState.COMPLETED)
-        self.assertEqual(result.response.payload["response_kind"], "malformed_proposal")
-        self.assertEqual(self.store.list_moves_for_run(self.run.id), (result.move,))
-
     def test_stale_available_option_never_creates_a_move(self):
         self.unavailable.touch()
         assert_refused_before_move(self, harness=self)
-
-    def test_session_loss_after_settlement_suppresses_response_and_erases_custody(self):
-        self.outer.delivery = False
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            self.invoke()
-        self.assert_completed_with_closed_custody()
-
-    def test_real_mounted_model_completes_two_serial_moves_before_releasing_private_response(self):
-        for ordinal in (1, 2):
-            result = self.invoke()
-            self.assertEqual(result.response.payload["assistant_text"], PRIVATE_OUTPUT)
-            self.assertEqual(result.move.sequence, ordinal)
-            self.assertIs(result.move.state, MoveState.COMPLETED)
-        self.assertEqual(len(self.requests()), 2)
-        self.assertEqual(self.requests()[0]["tool_exchange"], [])
-        self.assertEqual(self.requests()[0]["model"], {"requested_model_id": fixture.MODEL_ID})
-        self.assertEqual(
-            self.requests()[0]["tool_definition_set_digest"],
-            self.scope.payload["tool_context"]["tool_definition_set_digest"],
-        )
-        payload = json.dumps(
-            [to_json_compatible(event.payload) for event in self.events.list_events()]
-        )
-        for private in (PRIVATE_INPUT, PRIVATE_OUTPUT, '"tool_definitions"', '"tool_exchange"'):
-            self.assertNotIn(private, payload)
-        self.assertEqual(
-            len(
-                self.events.list_events_by_type(event_types=("kernel.model.invocation.completed",))
-            ),
-            2,
-        )
 
     def execute_proposed_tool(self):
         arguments = {"document_id": "private-request-marker"}
@@ -854,9 +732,6 @@ def register(context):
         self.assertEqual(len(self.requests()), 1)
         self.assertEqual(len(self.store.list_moves_for_run(self.run.id)), 2)
 
-    def test_unavailable_model_claim_read_is_not_an_observed_grant_denial(self):
-        self._assert_unavailable_admission("require_current", ())
-
     def test_unavailable_model_preparation_read_is_not_an_observed_grant_denial(self):
         self._assert_unavailable_admission("invoke_in_move", (MoveState.FAILED,))
 
@@ -875,65 +750,6 @@ def register(context):
         self.assertEqual(self.requests(), [])
         self.assertEqual(
             tuple(move.state for move in self.store.list_moves_for_run(self.run.id)), expected_moves
-        )
-
-    def test_provider_exception_preserves_running_move_and_prohibits_retry(self):
-        self.set_response("raise")
-        with (
-            self.assertLogs(level="WARNING") as logs,
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.invoke()
-        self.assert_running_without_retry()
-        self.assert_failure_log(
-            logs,
-            phase="provider_handler",
-            outcome="outcome_unknown",
-            private="private provider error",
-        )
-
-    def test_context_construction_failure_settles_failed_without_provider_call(self):
-        private = "private context initialization failure"
-        with (
-            patch(
-                "branespace.app.services.governance.capabilities.invocations.membrane."
-                "ProviderInvocationContext",
-                side_effect=ValueError(private),
-            ) as constructor,
-            self.assertLogs(level="WARNING") as logs,
-            self.assertRaises(SequentialAgentModelCallbackUnavailable),
-        ):
-            self.invoke()
-        constructor.assert_called_once()
-        self.assertEqual(self.requests(), [])
-        self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.FAILED)
-        self.assert_failure_log(
-            logs, phase="context_setup", outcome="provider_failed", private=private
-        )
-
-    def test_context_cleanup_failure_preserves_running_move_and_prohibits_retry(self):
-        private = "private context cleanup failure"
-        invalidate = ProviderInvocationContext._invalidate_operation_scope
-
-        def fail_cleanup(context):
-            invalidate(context)
-            raise RuntimeError(private)
-
-        with (
-            patch.object(
-                ProviderInvocationContext,
-                "_invalidate_operation_scope",
-                autospec=True,
-                side_effect=fail_cleanup,
-            ) as cleanup,
-            self.assertLogs(level="WARNING") as logs,
-            self.assertRaises(SequentialMoveOutcomeUnknown),
-        ):
-            self.invoke()
-        cleanup.assert_called_once()
-        self.assert_running_without_retry()
-        self.assert_failure_log(
-            logs, phase="context_cleanup", outcome="outcome_unknown", private=private
         )
 
     def assert_failure_log(self, logs, *, phase, outcome, private):

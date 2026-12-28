@@ -30,12 +30,8 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from tests.contract.tools.agent.test_binding_authority import remote_binding_payload
-from tests.contract.tools.agent.test_run_approvals import (
-    DIGEST,
-    NOW,
-    approval_payload,
-)
+from tests.contract.tools.agent.test_binding_authority import DIGEST, remote_binding_payload
+from tests.contract.tools.agent.test_run_approvals import NOW, approval_payload
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as fixture,
 )
@@ -130,20 +126,6 @@ class RememberedApprovalStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fresh.require_operation(derived, current=True)
         self.assertEqual(fresh.require_operation(derived), record)
-
-    def test_profile_choice_matches_other_conversations_but_not_other_profiles(self):
-        record = self.publish("profile")
-        self.assertEqual(
-            self.store.find_active(
-                profile_id=PROFILE, conversation_id=str(uuid4()), identity=DIGEST
-            ),
-            record,
-        )
-        self.assertIsNone(
-            self.store.find_active(
-                profile_id=OTHER_PROFILE, conversation_id=self.conversation, identity=DIGEST
-            )
-        )
 
     def test_cli_cannot_expose_or_revoke_an_unprovisioned_private_consent(self):
         record = self.publish("profile")

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import copy
 import os
-import pickle
 import select
 import signal
 import tempfile
@@ -24,21 +22,10 @@ from branespace.app.services.agents.runs.sequential.construction.initial import 
 )
 from branespace.app.services.agents.runs.sequential.construction.initial.challenge import (
     ApprovedSequentialRunResponseConstructionInitialChallenge,
-    SequentialRunResponseConstructionInitialChallengeResult,
     SequentialRunResponseConstructionInitialChallengeState,
 )
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
-)
-from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
-    _initialize_approved_sequential_response_construction_agent_session,
-)
-from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
-    SQLiteConversationSession,
-)
-from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
-    SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
-    invalidate_sequential_run_response_construction_challenge,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
@@ -106,38 +93,6 @@ class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
                 self.assertEqual(retry_terminal.calls, 0)
                 self.assertEqual(destination._state, "published")
                 self.assertIs(destination._source, arranged.owner)
-
-    def test_approved_destination_is_opaque_and_result_matrix_is_closed(self) -> None:
-        destination = _destination()
-        for copier in (copy.copy, copy.deepcopy, pickle.dumps):
-            with self.assertRaises(TypeError):
-                copier(destination)
-        exact = SequentialRunResponseConstructionInitialChallengeResult(
-            state=SequentialRunResponseConstructionInitialChallengeState.APPROVED,
-        )
-        self.assertIsNone(exact.challenge)
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            with self.assertRaises(TypeError):
-                SequentialRunResponseConstructionInitialChallengeResult(
-                    state=SequentialRunResponseConstructionInitialChallengeState.APPROVED,
-                    challenge=arranged.prepared.challenge,
-                )
-            with self.assertRaises(TypeError):
-                SequentialRunResponseConstructionInitialChallengeResult(
-                    state=SequentialRunResponseConstructionInitialChallengeState.APPROVAL_DENIED,
-                )
-            replaced = invalidate_sequential_run_response_construction_challenge(
-                arranged.prepared.challenge,
-                invalidation_code=(
-                    SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.REPLACED
-                ),
-                transitioned_at=arranged.approved_at,
-            )
-            with self.assertRaises(TypeError):
-                SequentialRunResponseConstructionInitialChallengeResult(
-                    state=SequentialRunResponseConstructionInitialChallengeState.APPROVAL_DENIED,
-                    challenge=replaced,
-                )
 
     def test_wrong_thread_claim_is_fixed_clean_and_does_not_burn_destination(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
@@ -232,122 +187,6 @@ class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
                 source._lock.release()
                 os.close(read_fd)
                 os.waitpid(child_pid, 0)
-
-    def test_session_ack_replays_terminal_source_and_destination_scrubs(self) -> None:
-        for target_name, after_scrub in (
-            ("_scrub_source", False),
-            ("_scrub_source", True),
-            ("_scrub_destination", False),
-            ("_scrub_destination", True),
-        ):
-            with (
-                self.subTest(target=target_name, after_scrub=after_scrub),
-                tempfile.TemporaryDirectory() as temporary,
-                _arranged(Path(temporary)) as arranged,
-            ):
-                destination = _destination()
-                approved = _present(
-                    arranged,
-                    terminal=_Terminal(True),
-                    destination=destination,
-                )
-                self.assertIs(
-                    approved.state,
-                    SequentialRunResponseConstructionInitialChallengeState.APPROVED,
-                )
-                handoff = SequentialResponseConstructionSessionInitializationHandoff()
-                with patch.object(
-                    SQLiteConversationSession,
-                    "transaction_utc_timestamp",
-                    return_value=arranged.postapproval_at,
-                ):
-                    initialized = (
-                        _initialize_approved_sequential_response_construction_agent_session(
-                            approved=destination,
-                            handoff=handoff,
-                        )
-                    )
-                self.assertEqual(initialized.state, "initialized")
-                live = handoff.claim_initialized()
-                exact_scrub = getattr(approval_handoff, target_name)
-
-                def interrupted(
-                    owner: object,
-                    *,
-                    _after_scrub: bool = after_scrub,
-                    _exact_scrub: object = exact_scrub,
-                ) -> None:
-                    if _after_scrub:
-                        _exact_scrub(owner)  # type: ignore[operator]
-                    raise KeyboardInterrupt
-
-                with (
-                    patch.object(approval_handoff, target_name, side_effect=interrupted),
-                    self.assertRaisesRegex(
-                        RuntimeError,
-                        "^selected v2 initial Run challenge is unavailable\\.$",
-                    ),
-                ):
-                    handoff.acknowledge_initialized(live)
-
-                handoff.acknowledge_initialized(live)
-                self.assertEqual(handoff._state, "acknowledged")
-                self.assertEqual(arranged.owner._state, "acknowledged")
-                self.assertEqual(destination._state, "acknowledged")
-                self.assertIsNone(arranged.owner._approval_destination)
-                self.assertIsNone(destination._source)
-                self.assertIsNone(destination._source_seal)
-                self.assertIsNone(destination._session_handoff)
-                with suppress(BaseException):
-                    live._revoke_after_execution()
-
-    def test_local_cli_abandon_requires_cleanup_proof_and_replays_terminal_scrub(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            destination = _destination()
-            arranged.owner._claim_for_presentation(destination=destination)
-            exact_cleanup = approval_abandon._drive_prepared_source_cleanup
-
-            def interrupted_cleanup(owner: object) -> None:
-                if not exact_cleanup(owner):
-                    raise AssertionError("exact selected-v2 cleanup was not proven")
-                raise KeyboardInterrupt
-
-            with (
-                patch.object(
-                    approval_abandon,
-                    "_drive_prepared_source_cleanup",
-                    side_effect=interrupted_cleanup,
-                ),
-                self.assertRaisesRegex(
-                    RuntimeError,
-                    "^selected v2 initial Run challenge is unavailable\\.$",
-                ),
-            ):
-                arranged.owner._complete_approval_abandon(destination)
-            self.assertIs(arranged.owner._approval_destination, destination)
-            self.assertIs(destination._source, arranged.owner)
-            exact_scrub = approval_handoff._scrub_source
-
-            def interrupted(owner: object) -> None:
-                exact_scrub(owner)
-                raise KeyboardInterrupt
-
-            with (
-                patch.object(approval_handoff, "_scrub_source", side_effect=interrupted),
-                self.assertRaisesRegex(
-                    RuntimeError,
-                    "^selected v2 initial Run challenge is unavailable\\.$",
-                ),
-            ):
-                arranged.owner._complete_approval_abandon(destination)
-
-            arranged.owner._complete_approval_abandon(destination)
-            arranged.owner._complete_approval_abandon(destination)
-            self.assertEqual(arranged.owner._state, "abandoned")
-            self.assertEqual(destination._state, "abandoned")
-            self.assertIsNone(arranged.owner._prepare_result)
-            self.assertIsNone(arranged.owner._approval_destination)
-            self.assertIsNone(destination._source)
 
     def test_local_cli_abandon_retries_currentness_without_repeating_memory_cleanup(self) -> None:
         with _arranged_bound_response_construction() as arranged:

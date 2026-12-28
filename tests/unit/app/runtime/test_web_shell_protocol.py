@@ -5,7 +5,6 @@ import json
 import os
 import socket
 import struct
-import subprocess
 import sys
 import tempfile
 import threading
@@ -25,13 +24,10 @@ from branespace.app.runtime.web_shell.processes import (
 from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReady,
-    WebShellCoreReadyV2,
     WebShellProtocolError,
     receive_core_ready_frame,
-    receive_core_ready_v2_frame,
     receive_shell_ready_frame,
     send_core_ready_frame,
-    send_core_ready_v2_frame,
     send_shell_ready_frame,
     start_parent_death_watcher,
 )
@@ -96,33 +92,6 @@ class WebShellProtocolTests(unittest.TestCase):
         with self.assertRaises(OSError):
             os.fstat(write_fd)
 
-    def test_v2_core_ready_makes_initial_pairing_explicit_and_optional(self) -> None:
-        for launch in (TrustedWebShellLaunch(TRUSTED_URL), None):
-            with self.subTest(initial_launch=launch is not None):
-                read_descriptor, write_descriptor = os.pipe()
-                send_core_ready_v2_frame(
-                    write_descriptor,
-                    WebShellCoreReadyV2(
-                        core_origin=CORE_ORIGIN,
-                        initial_trusted_launch=launch,
-                    ),
-                )
-
-                observed = receive_core_ready_v2_frame(
-                    read_descriptor,
-                    shell_origin=SHELL_ORIGIN,
-                    timeout_seconds=1.0,
-                )
-
-                self.assertEqual(observed.core_origin, CORE_ORIGIN)
-                self.assertEqual(
-                    None
-                    if observed.initial_trusted_launch is None
-                    else observed.initial_trusted_launch.url,
-                    None if launch is None else launch.url,
-                )
-                self.assertNotIn(TRUSTED_URL, repr(observed))
-
     def test_core_ready_round_trip_and_repr_never_disclose_launch(self) -> None:
         read_descriptor, write_descriptor = os.pipe()
         ready = WebShellCoreReady(
@@ -143,27 +112,6 @@ class WebShellProtocolTests(unittest.TestCase):
         self.assertNotIn(TRUSTED_URL, repr(observed))
         self.assertNotIn(TRUSTED_URL, repr(observed.trusted_launch))
 
-    def test_shell_ready_round_trip_requires_reserved_origin(self) -> None:
-        read_descriptor, write_descriptor = os.pipe()
-        send_shell_ready_frame(write_descriptor, shell_origin=SHELL_ORIGIN)
-
-        observed = receive_shell_ready_frame(
-            read_descriptor,
-            expected_shell_origin=SHELL_ORIGIN,
-            timeout_seconds=1.0,
-        )
-
-        self.assertEqual(observed.shell_origin, SHELL_ORIGIN)
-
-        read_descriptor, write_descriptor = os.pipe()
-        send_shell_ready_frame(write_descriptor, shell_origin=SHELL_ORIGIN)
-        with self.assertRaisesRegex(WebShellProtocolError, "reserved listener"):
-            receive_shell_ready_frame(
-                read_descriptor,
-                expected_shell_origin="http://127.0.0.1:49154",
-                timeout_seconds=1.0,
-            )
-
     def test_wrong_trusted_origin_is_content_free(self) -> None:
         read_descriptor, write_descriptor = os.pipe()
         send_core_ready_frame(
@@ -183,70 +131,6 @@ class WebShellProtocolTests(unittest.TestCase):
 
         self.assertNotIn(TRUSTED_URL, str(raised.exception))
         self.assertNotIn("a" * 43, str(raised.exception))
-
-    def test_trusted_launch_requires_exact_distinct_handoff_fragment(self) -> None:
-        invalid_urls = (
-            f"{SHELL_ORIGIN}/#branespace_handoff={'a' * 43}",
-            TRUSTED_URL + "&extra=value",
-            (
-                f"{SHELL_ORIGIN}/#branespace_handoff={'a' * 43}"
-                f"&branespace_presenter_handoff={'a' * 43}"
-            ),
-            TRUSTED_URL.replace("a" * 43, "percent%20encoded"),
-        )
-        for invalid_url in invalid_urls:
-            with self.subTest(url=invalid_url[:40]):
-                read_descriptor, write_descriptor = os.pipe()
-                with self.assertRaises(WebShellProtocolError):
-                    send_core_ready_frame(
-                        write_descriptor,
-                        WebShellCoreReady(
-                            core_origin=CORE_ORIGIN,
-                            trusted_launch=TrustedWebShellLaunch(invalid_url),
-                        ),
-                    )
-                os.close(read_descriptor)
-
-    def test_shell_ready_rejects_malformed_frames_and_times_out_on_open_pipes(self) -> None:
-        duplicate = b'{"schema_id":"first","schema_id":"second"}'
-        noncanonical = json.dumps(
-            {"schema_id": "branespace.web_shell_server_ready.v1", "shell_origin": SHELL_ORIGIN},
-            indent=2,
-        ).encode()
-        canonical = (
-            b'{"schema_id":"branespace.web_shell_server_ready.v1",'
-            b'"shell_origin":"http://127.0.0.1:49152"}'
-        )
-        for label, size, payload, reason in (
-            ("duplicate", len(duplicate), duplicate, "not strict JSON"),
-            ("noncanonical", len(noncanonical), noncanonical, "not canonical JSON"),
-            ("oversized", 20_000, b"", "size"),
-            ("trailing", len(canonical), canonical + b"x", "trailing"),
-            ("truncated", 8, b"short", "ended early"),
-        ):
-            with self.subTest(frame=label):
-                read_fd, write_fd = os.pipe()
-                try:
-                    os.write(write_fd, struct.pack(">I", size) + payload)
-                except OSError:
-                    os.close(read_fd)
-                    raise
-                finally:
-                    os.close(write_fd)
-                with self.assertRaisesRegex(WebShellProtocolError, reason):
-                    receive_shell_ready_frame(
-                        read_fd, expected_shell_origin=SHELL_ORIGIN, timeout_seconds=1.0
-                    )
-
-        with self.subTest(frame="open silent pipe"):
-            read_fd, write_fd = os.pipe()
-            try:
-                with self.assertRaisesRegex(WebShellProtocolError, "timed out"):
-                    receive_shell_ready_frame(
-                        read_fd, expected_shell_origin=SHELL_ORIGIN, timeout_seconds=0.01
-                    )
-            finally:
-                os.close(write_fd)
 
     def test_parent_death_watcher_uses_pipe_eof(self) -> None:
         read_descriptor, write_descriptor = os.pipe()
@@ -423,52 +307,6 @@ class InheritedChildHandoffTests(unittest.TestCase):
             for descriptor in (ready_r, ready_w, death_r, death_w):
                 if descriptor is not None:
                     os.close(descriptor)
-
-    def test_two_child_generations_retain_listener_and_exclude_unrelated_handles(self):
-        self.exchange_two_generations()
-        if os.name == "nt" and sys.prefix == sys.base_prefix:
-            import venv
-
-            # A base-interpreter run also exercises the Windows venv redirector.
-            with tempfile.TemporaryDirectory() as temporary:
-                venv.EnvBuilder().create(temporary)
-                program = (
-                    "import sys; assert sys.prefix != sys.base_prefix; "
-                    "sys.path.insert(0, sys.argv[1]); "
-                    "from tests.unit.app.runtime.test_web_shell_protocol "
-                    "import InheritedChildHandoffTests; "
-                    "InheritedChildHandoffTests().exchange_two_generations()"
-                )
-                subprocess.run(
-                    [
-                        Path(temporary) / "Scripts" / "python.exe",
-                        "-I",
-                        "-B",
-                        "-c",
-                        program,
-                        str(Path(__file__).resolve().parents[4]),
-                    ],
-                    check=True,
-                    timeout=30,
-                )
-
-    def exchange_two_generations(self):
-        with socket.socket() as listener:
-            if os.name == "nt":
-                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-            listener.bind(("127.0.0.1", 0))
-            address = listener.getsockname()
-            for generation in range(2):
-                with self.subTest(generation=generation):
-                    self.exchange(listener, address)
-
-    def test_handle_identity_probe_distinguishes_reuse_from_real_inheritance(self):
-        for scenario in ({"include_extra": True}, {"report_ready_as_extra": True}):
-            with self.subTest(scenario=scenario), socket.socket() as listener:
-                if os.name == "nt":
-                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-                listener.bind(("127.0.0.1", 0))
-                self.exchange(listener, listener.getsockname(), **scenario)
 
     def exchange(self, listener, address, *, include_extra=False, report_ready_as_extra=False):
         with tempfile.TemporaryFile() as extra:

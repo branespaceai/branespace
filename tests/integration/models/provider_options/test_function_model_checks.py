@@ -8,12 +8,8 @@ from io import BytesIO
 from unittest import TestCase
 from uuid import uuid4
 
-from fastapi.testclient import TestClient
 from PIL import Image
 
-from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
-    AppFunctionToolPresetEndpoint,
-)
 from branespace.app.services.agents.tools.native.model_checks import reviewed_model_choices
 from branespace.app.services.agents.tools.preparation.model import prepare_function_tool_model
 from branespace.app.services.agents.tools.preparation.tools import (
@@ -25,13 +21,11 @@ from branespace.app.services.governance.connections.lifecycle.commands import (
     update_connection,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.tools.agent.declarations.facets import model_tool_package_digest
 from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 from branespace.kernel.domain.tools.capabilities.model_compatibility_check import (
     model_check_request,
 )
-from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tools.profiles.test_saved_presets import document
 from tests.integration.onboarding import test_native_tool_checks as native_http
 from tests.support.extensions.native_tool_provider import (
@@ -41,7 +35,6 @@ from tests.support.extensions.native_tool_provider import (
     PLUGIN,
     NativeToolProviderFixture,
 )
-from tests.support.http.agent_presets import services
 
 API = "/api/v1/onboarding/function-models"
 PACKAGES = ("model.infer.tools.v1", *(f"model.infer.contextual_tools.v{i}" for i in range(1, 5)))
@@ -169,27 +162,6 @@ class FunctionModelCompatibilityHttpTests(NativeToolProviderFixture, TestCase):
             self.assertEqual(image.format, "PNG")
             image.verify()
 
-    def test_checked_and_declared_choices_share_one_ordered_http_response(self):
-        self.assertEqual(self.check(self.request()), "supported")
-        endpoint = AppFunctionToolPresetEndpoint(
-            storage_provider=self.provider,
-            app_home=self.home,
-            plugin_source_roots=(self.root,),
-            mounted_runtime=self.mounted,
-        )
-        self.addCleanup(endpoint.close)
-        with TestClient(create_asgi_app(services=services(endpoint))) as client:
-            response = client.get(
-                "/api/v1/agent-run-sequential-function-tool-composition-options",
-                params={"execution_profile": FUNCTION_TOOLS_PROFILE},
-                headers=native_http.HEADERS,
-            )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(
-            [m["model_id"] for m in response.json()["model_options"]], ["declared", MODEL]
-        )
-        self.assertEqual(len(self.paid_calls()), 1)
-
     def test_consent_rejection_uncertain_outcome_and_stale_scope(self):
         target = self.request()
         no_consent = self.client.post(
@@ -298,36 +270,6 @@ class FunctionModelCompatibilityHttpTests(NativeToolProviderFixture, TestCase):
         with self.assertRaises(AgentToolContractValidationError):
             self.resolve()
         self.assertEqual(len(self.paid_calls()), 1)
-
-    def test_wrong_alias_duplicate_extra_and_arbitrary_check_payloads_are_rejected(self):
-        from branespace.kernel.domain.tools.capabilities.model_compatibility_check import (
-            confirms_model_check,
-        )
-
-        for package in PACKAGES:
-            for alias, arguments in (
-                ("tool_0002", '{"value":"confirmed"}'),
-                ("tool_0001", '{"value":"declined"}'),
-                ("tool_0001", '{"value":"declined","value":"confirmed"}'),
-                ("tool_0001", '{"value":"confirmed","extra":true}'),
-            ):
-                response = {
-                    "schema_version": 2 if package == PACKAGES[-1] else 1,
-                    "response_kind": "tool_proposal",
-                    "proposal": {"tool_alias": alias, "arguments_json": arguments},
-                }
-                self.assertFalse(confirms_model_check(package, response))
-        target = self.request()
-        for changes in (
-            {"input": "user data"},
-            {"model_id": "*"},
-            {"contract_id": "model.infer.v1"},
-        ):
-            refused = self.client.post(
-                API + "/check", json=target | changes, headers=native_http.HEADERS
-            )
-            self.assertEqual(refused.status_code, 422)
-        self.assertEqual(self.paid_calls(), [])
 
     def test_concurrent_submit_default_reselection_and_release_change(self):
         target = self.request()

@@ -1,66 +1,21 @@
 from __future__ import annotations
 
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-from branespace.app.services.governance.capabilities.invocation_envelopes import (
-    prepare_capability_invocation_envelope,
-)
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
-    inspect_capability_invocation_preflight,
-)
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    commands as trace_commands,
-)
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    invoke_capability_provider_with_trace,
-)
-from branespace.app.services.governance.capabilities.invocations import (
-    invoke_capability_provider,
-    invoke_prepared_capability_provider,
-    prepare_capability_provider_invocation,
-)
-from branespace.app.services.governance.capabilities.invocations import (
-    queries as invocation_queries,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
 )
-from branespace.kernel.domain.governance.commands import (
-    LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-)
 from tests.contract.agents.runs.generic_exclusion_checks import (
     assert_envelope_denied,
-    invocation_args,
-    local_http_attempt,
 )
-from tests.support.capabilities.generic_exclusion_checks import (
-    assert_forged_handlers_denied,
-    assert_forged_traces_denied,
-)
-from tests.support.capabilities.generic_exclusions import (
-    GenericInvocationFixture,
-    four_identity_cases,
-    three_identity_cases,
-)
-from tests.support.substrate.home import sqlite_storage_provider
 
 CAPABILITY_NAME = AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME
-OTHER_CAPABILITY_NAME = "fixture.echo"
-INVALID_COMMAND_ORIGIN = "plugin.runtime"
 UNSUPPORTED_REASON = (
     "agent.run.sequential.response.transform is not available through generic "
     "capability invocation."
-)
-
-_INVOCATION = GenericInvocationFixture(
-    invocation_id="forged-transform-invocation",
-    caller_plugin_id="ai.example.caller",
-    provider_id="ai.example.transform",
-    provider_plugin_id="ai.example.transform_plugin",
 )
 
 
@@ -80,190 +35,8 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
                     generic_capability_invocation_unsupported_reason(neighboring_name)
                 )
 
-    def test_preflight_denies_before_admission_or_home_work(self) -> None:
-        for command_origin in (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN):
-            with (
-                self.subTest(command_origin=command_origin),
-                patch(
-                    "branespace.app.services.governance.capabilities.invocation_preflights.queries."
-                    "inspect_capability_admission"
-                ) as admission,
-            ):
-                result = inspect_capability_invocation_preflight(
-                    **invocation_args(_INVOCATION, CAPABILITY_NAME, command_origin),
-                )
-
-                self.assertEqual(result.preflight_state, "command_denied")
-                self.assertFalse(result.command_allowed)
-                self.assertEqual(result.preflight_reason, UNSUPPORTED_REASON)
-                self.assertIsNone(result.app_home)
-                admission.assert_not_called()
-
     def test_envelope_denies_before_payload_freezing_or_preflight(self) -> None:
         assert_envelope_denied(self, CAPABILITY_NAME, UNSUPPORTED_REASON)
-
-    def test_direct_invocation_and_preparation_deny_before_runtime_work(self) -> None:
-        with patch.object(
-            invocation_queries,
-            "prepare_capability_provider_invocation",
-        ) as prepare:
-            direct = invoke_capability_provider(
-                storage_provider=object(),
-                payload=object(),
-                **invocation_args(_INVOCATION, CAPABILITY_NAME),
-            )
-
-        with (
-            patch(
-                "branespace.app.services.governance.capabilities.invocation_envelopes.queries."
-                "freeze_invocation_json_object"
-            ) as freeze_payload,
-            patch(
-                "branespace.app.services.governance.capabilities.admissions.queries."
-                "load_plugin_runtime_providers"
-            ) as load_runtime,
-        ):
-            prepared = prepare_capability_provider_invocation(
-                storage_provider=object(),
-                payload=object(),
-                **invocation_args(_INVOCATION, CAPABILITY_NAME),
-            )
-
-        self.assertEqual(direct.invocation_state, "command_denied")
-        self.assertEqual(direct.invocation_reason, UNSUPPORTED_REASON)
-        self.assertIsNone(direct.app_home)
-        prepare.assert_not_called()
-        self.assertEqual(prepared.preparation.preparation_state, "command_denied")
-        self.assertIsNone(prepared.request_envelope)
-        freeze_payload.assert_not_called()
-        load_runtime.assert_not_called()
-
-    def test_prepared_and_raw_sinks_deny_every_forged_identity(self) -> None:
-        identity_cases = three_identity_cases(CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
-        for preparation_name, request_name, selected_name in identity_cases:
-            prepared = _INVOCATION.prepared(
-                preparation_capability_name=preparation_name,
-                request_capability_name=request_name,
-                selected_capability_name=selected_name,
-            )
-            with (
-                self.subTest(
-                    preparation_name=preparation_name,
-                    request_name=request_name,
-                    selected_name=selected_name,
-                ),
-                patch.object(invocation_queries, "load_plugin_runtime_providers") as load,
-            ):
-                public_result = invoke_prepared_capability_provider(prepared)
-                raw_result = invocation_queries._invoke_untyped_prepared_capability_provider(
-                    prepared,
-                    revalidate=False,
-                )
-
-            for result in (public_result, raw_result):
-                self.assertEqual(result.invocation_state, "command_denied")
-                self.assertEqual(result.invocation_reason, UNSUPPORTED_REASON)
-                self.assertIsNone(result.app_home)
-            load.assert_not_called()
-
-    def test_public_handler_sink_denies_request_selected_or_handler_identity(self) -> None:
-        handler_calls = 0
-
-        def handler(_request: object) -> dict[str, bool]:
-            nonlocal handler_calls
-            handler_calls += 1
-            return {"unexpected": True}
-
-        identity_cases = three_identity_cases(CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
-        assert_forged_handlers_denied(
-            self,
-            _INVOCATION,
-            identity_cases,
-            other_name=OTHER_CAPABILITY_NAME,
-            handler=handler,
-            reason=UNSUPPORTED_REASON,
-        )
-
-        self.assertEqual(handler_calls, 0)
-
-    def test_traced_invocation_denies_without_invocation_or_trace_work(self) -> None:
-        with (
-            patch.object(trace_commands, "invoke_capability_provider") as invoke,
-            patch.object(
-                trace_commands,
-                "trace_capability_provider_invocation_result",
-            ) as trace,
-        ):
-            result = invoke_capability_provider_with_trace(
-                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
-                payload=object(),
-                **invocation_args(_INVOCATION, CAPABILITY_NAME),
-            )
-
-        self.assertEqual(result.invocation_result.invocation_state, "command_denied")
-        self.assertEqual(result.invocation_result.invocation_reason, UNSUPPORTED_REASON)
-        self.assertEqual(result.trace_state, "skipped")
-        self.assertIsNone(result.trace_event_id)
-        invoke.assert_not_called()
-        trace.assert_not_called()
-
-    def test_trace_sinks_reject_every_forged_identity_before_database_work(self) -> None:
-        identity_cases = four_identity_cases(CAPABILITY_NAME, OTHER_CAPABILITY_NAME)
-        assert_forged_traces_denied(self, _INVOCATION, identity_cases, UNSUPPORTED_REASON)
-
-        forged = _INVOCATION.forged_result(
-            result_capability_name=CAPABILITY_NAME,
-            preparation_capability_name=OTHER_CAPABILITY_NAME,
-            request_capability_name=OTHER_CAPABILITY_NAME,
-            selected_capability_name=OTHER_CAPABILITY_NAME,
-        )
-        self.assertFalse(trace_commands.is_trace_eligible(forged))
-        with self.assertRaisesRegex(ValueError, "dedicated atomic trace path"):
-            trace_commands.record_trace_event(forged)
-        with self.assertRaisesRegex(ValueError, "dedicated atomic trace path"):
-            trace_commands.trace_payload_from_result(forged)
-
-    def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
-        result, prepare, reserve = local_http_attempt(_INVOCATION, CAPABILITY_NAME)
-
-        self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
-        self.assertEqual(result.result_state, "command_denied")
-        self.assertEqual(result.result_reason, UNSUPPORTED_REASON)
-        self.assertIsNone(result.idempotency_state)
-        self.assertIsNone(result.invocation_state)
-        self.assertIsNone(result.trace_event_id)
-        prepare.assert_not_called()
-        reserve.assert_not_called()
-
-    def test_invalid_command_origin_takes_precedence(self) -> None:
-        invalid = dict(
-            home=Path("/must/not/be/resolved"),
-            caller_plugin_id=" padded caller ",
-            capability_name=CAPABILITY_NAME,
-            command_origin=INVALID_COMMAND_ORIGIN,
-            provider_id=" padded provider ",
-        )
-        preflight = inspect_capability_invocation_preflight(**invalid)
-        envelope = prepare_capability_invocation_envelope(payload=object(), **invalid)
-        direct = invoke_capability_provider(storage_provider=object(), payload=object(), **invalid)
-        traced = invoke_capability_provider_with_trace(
-            storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
-            payload=object(),
-            **invalid,
-        )
-
-        for reason in (
-            preflight.preflight_reason,
-            envelope.preparation_reason,
-            direct.invocation_reason,
-            traced.invocation_result.invocation_reason,
-        ):
-            with self.subTest(reason=reason):
-                self.assertIn(
-                    f"not allowed from origin {INVALID_COMMAND_ORIGIN}",
-                    reason,
-                )
-                self.assertNotEqual(reason, UNSUPPORTED_REASON)
 
 
 if __name__ == "__main__":

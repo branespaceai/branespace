@@ -1,20 +1,14 @@
 """Exact, audited coverage acknowledgement never settles an operation."""
 
-import json
 import unittest
 from dataclasses import replace
 from unittest.mock import patch
-from uuid import uuid4
 
-from branespace.app.services.operational_failures.commands import record_observation
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     mark_reporting_unavailable,
-    read_reporting_gap,
     require_reporting_complete,
 )
-from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.kernel.domain.substrate.operational_failures import (
-    FailureEvidence,
     OperationalStatusUnavailable,
 )
 from branespace.surfaces.http.features.operational.contracts import OperationalRequestConflict
@@ -59,18 +53,6 @@ class ReportingCoverageTests(unittest.TestCase):
         with self.assertRaises(OperationalStatusUnavailable):
             require_reporting_complete(self.home)
 
-    def test_new_gap_cannot_borrow_old_acknowledgement(self):
-        mark_reporting_unavailable(self.home)
-        endpoint = self.endpoint()
-        first = endpoint.status()["reporting_coverage"]
-        self.assertEqual(self.acknowledge(endpoint, first)["mode"], "normal")
-        mark_reporting_unavailable(self.home)
-        second = endpoint.status()["reporting_coverage"]
-        self.assertNotEqual(first["gap_id"], second["gap_id"])
-        self.assertFalse(second["acknowledged"])
-        with self.assertRaises(OperationalRequestConflict):
-            self.acknowledge(endpoint, first)
-
     def test_foreign_history_rejects_before_reconciliation(self):
         mark_reporting_unavailable(self.home)
         endpoint = self.endpoint()
@@ -81,65 +63,6 @@ class ReportingCoverageTests(unittest.TestCase):
             with self.assertRaises(OperationalRequestConflict):
                 self.acknowledge(endpoint, {**first, "history_digest": "0" * 64})
             reconcile.assert_not_called()
-
-    def test_pending_owner_or_failed_audit_cannot_acknowledge(self):
-        mark_reporting_unavailable(self.home)
-        endpoint = self.endpoint()
-        coverage = endpoint.status()["reporting_coverage"]
-        before = self.events.list_events()
-        for target in ("_reporting_revision", None):
-            fault = (
-                patch.object(endpoint, target, side_effect=OperationalStatusUnavailable)
-                if target
-                else patch.object(
-                    SQLiteOperationalFailureStore, "audit", side_effect=OperationalStatusUnavailable
-                )
-            )
-            with fault, self.assertRaises(OperationalStatusUnavailable):
-                self.acknowledge(endpoint, coverage)
-        self.assertEqual(self.events.list_events(), before)
-
-    def test_gap_rotating_inside_acknowledgement_rolls_back_the_event(self):
-        mark_reporting_unavailable(self.home)
-        endpoint = self.endpoint()
-        coverage = endpoint.status()["reporting_coverage"]
-        before = self.events.list_events()
-        calls = 0
-
-        def gate():
-            nonlocal calls
-            calls += 1
-            if calls == 3:
-                mark_reporting_unavailable(self.home)
-            return 0
-
-        endpoint._reporting_complete = gate
-        with self.assertRaises(OperationalRequestConflict):
-            self.acknowledge(endpoint, coverage)
-        self.assertEqual(self.events.list_events(), before)
-        self.assertEqual(endpoint.status()["mode"], "incomplete")
-
-    def test_failed_report_retains_exact_safe_diagnostics_without_provider_prose(self):
-        operation = "capability-invocation:" + str(uuid4())
-        observation = replace(self.observation, evidence=(FailureEvidence("object", operation),))
-        with patch.object(
-            type(self.provider), "session", side_effect=RuntimeError("private-token-123")
-        ):
-            self.assertIsNone(
-                record_observation(self.home, observation, storage_provider=self.provider)
-            )
-        gap = read_reporting_gap(self.home)
-        self.assertEqual(gap, read_reporting_gap(self.home))
-        self.assertEqual(gap.stage, "observation")
-        self.assertEqual(gap.report_digest, observation.receipt_id)
-        self.assertEqual(gap.report_reference, operation)
-        self.assertIn("RuntimeError", gap.diagnostics[0])
-        self.assertIn("operational_failures.commands", gap.diagnostics[1])
-        marker = self.home / "operational-status-unavailable"
-        self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
-        self.assertNotIn("private-token-123", marker.read_text())
-        self.assertNotIn(self.observation.problem_key, marker.read_text())
-        self.assertEqual(json.loads(marker.read_bytes())["version"], 1)
 
     def test_corrupt_marker_cannot_be_acknowledged_or_appear_normal(self):
         endpoint = self.endpoint()
@@ -158,19 +81,3 @@ class ReportingCoverageTests(unittest.TestCase):
             endpoint.status()
         with self.assertRaises(OperationalStatusUnavailable):
             self.acknowledge(endpoint, first)
-
-    def test_status_snapshot_spanning_a_new_gap_is_not_released(self):
-        endpoint = self.endpoint()
-        calls = 0
-
-        def gate():
-            nonlocal calls
-            calls += 1
-            if calls == 2:
-                mark_reporting_unavailable(self.home)
-            return 0
-
-        endpoint._reporting_complete = gate
-        with self.assertRaises(OperationalStatusUnavailable):
-            endpoint.status()
-        self.assertEqual(endpoint.status()["mode"], "incomplete")

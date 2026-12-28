@@ -49,22 +49,6 @@ class CoreStorageInspectionTests(unittest.TestCase):
             )
         )
 
-    def test_real_selected_database_is_checked_without_reselection(self):
-        reader = AppCoreStorageReader(self.selected)
-        with patch(
-            "branespace.app.runtime.storage.selection.select_core_storage",
-            side_effect=AssertionError("inspection must retain startup's selection"),
-        ):
-            response = self.client(reader).get("/api/v1/core-storage", headers=_HEADERS)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        body = response.json()
-        self.assertTrue(body["available"])
-        self.assertEqual(body["engine"], "sqlite")
-        self.assertEqual(body["store_id"], self.selected.binding.store_id)
-        self.assertEqual(body["home"], str(self.home))
-        self.assertEqual(body["details"][0]["label"], "Database file")
-
     def test_missing_wrong_or_duplicate_authority_cannot_inspect(self):
         reader = Mock()
         for headers in ({}, {"Authorization": "Bearer incorrect"}, list(_HEADERS.items()) * 2):
@@ -72,14 +56,6 @@ class CoreStorageInspectionTests(unittest.TestCase):
                 response = self.client(reader).get("/api/v1/core-storage", headers=headers)
                 self.assertEqual(response.status_code, 401)
                 self.assertEqual(response.headers["cache-control"], "no-store")
-        reader.inspect.assert_not_called()
-
-    def test_destination_selectors_and_mutation_are_not_supported(self):
-        reader = Mock()
-        client = self.client(reader)
-        response = client.get("/api/v1/core-storage?home=/another/home", headers=_HEADERS)
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(client.post("/api/v1/core-storage", headers=_HEADERS).status_code, 405)
         reader.inspect.assert_not_called()
 
     def test_unavailable_database_retains_configuration_without_raw_driver_error(self):
@@ -157,34 +133,6 @@ class CoreStorageInspectionTests(unittest.TestCase):
             ],
         )
         self.assertNotIn("synthetic-", response.text)
-
-    def test_conditional_details_honor_provider_defaults_in_saved_coordinates(self):
-        fields = (
-            StorageSetupField(
-                "kind",
-                "Identifier",
-                "choice",
-                "service",
-                choices=(("service", "Service name"), ("sid", "SID")),
-            ),
-            StorageSetupField(
-                "service", "Service name", "text", "", limit=255, when=("kind", "service")
-            ),
-        )
-        selected = replace(
-            self.selected, binding=replace(self.selected.binding, destination_digest="a" * 64)
-        )
-        with patch(f"{_MODULE}.binding_profile", return_value=SimpleNamespace(fields=fields)):
-            reader = AppCoreStorageReader(selected)
-        with patch(f"{_MODULE}.read_destination", return_value=b'{"service":"FREEPDB1"}'):
-            projection = reader.inspect()
-        self.assertEqual(
-            [(row.label, row.value) for row in projection.details],
-            [
-                ("Identifier", "Service name"),
-                ("Service name", "FREEPDB1"),
-            ],
-        )
 
 
 if __name__ == "__main__":

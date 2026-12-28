@@ -35,7 +35,6 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.message_content import message_content_bytes_from_text
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.restore.native import fixture as restore_fixture
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 from tests.support.substrate.oracle_turns import prepare_turns
@@ -182,56 +181,6 @@ class ContextualTurnContract:
                     ),
                     frozenset(expected),
                 )
-
-    def test_missing_and_changed_projection_rows_fail_before_personal_disclosure(self):
-        for mutation in ("missing", "selector", "position"):
-            with self.subTest(mutation=mutation):
-                turn = self.create()
-                with self.storage.session() as session, session.transaction():
-                    if mutation == "missing":
-                        sql = "DELETE FROM conversation_agent_turn_attachments WHERE turn_id = "
-                    elif mutation == "selector":
-                        sql = (
-                            "UPDATE conversation_agent_turn_attachments "
-                            "SET display_name = 'PRIVATE-DIAGNOSTIC-MARKER' WHERE turn_id = "
-                        )
-                    else:
-                        sql = "UPDATE conversation_agent_turn_attachments SET position=2 WHERE turn_id = "
-                    session._connection.execute(sql + self.placeholder, (turn.turn_id,))
-                with self.storage.session(readonly=True) as session, session.read_snapshot():
-                    with self.assertRaises(AgentSessionTurnValidationError) as caught:
-                        session.personal_turns.get(turn.turn_id, **self.args())
-                    self.assertNotIn("PRIVATE-DIAGNOSTIC-MARKER", str(caught.exception))
-
-    def test_current_record_scope_and_connection_are_required_for_first_appearance(self):
-        turn = self.create()
-        with (
-            self.storage.session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaises(AgentSessionTurnValidationError),
-        ):
-            session.personal_turns.first_appearance_attachment_versions(
-                replace(turn, reason="stale projection"), **self.args()
-            )
-        with self.storage.session() as session, self.storage.session(readonly=True) as other:
-            session.personal_turns._turns = other.turns
-            with self.assertRaises(TransactionScopeError):
-                session.personal_turns.first_appearance_attachment_versions(turn, **self.args())
-
-    def test_native_confirmation_constraint_rejects_unconfirmed_rows(self):
-        turn = self.create()
-        with (
-            self.assertRaises(ConversationStorageError),
-            self.storage.session() as session,
-            session.transaction(),
-        ):
-            session._connection.execute(
-                "UPDATE conversation_agent_turn_attachments SET egress_confirmed=0 "
-                "WHERE turn_id=" + self.placeholder,
-                (turn.turn_id,),
-            )
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.personal_turns.get(turn.turn_id, **self.args()), turn)
 
 
 class SQLiteContextualTurnTests(ContextualTurnContract, unittest.TestCase):

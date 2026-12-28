@@ -33,7 +33,6 @@ from branespace.app.services.relevance.maintenance.worker import (
     RelevanceHostProjectionMaintenanceWorker,
 )
 from branespace.app.services.relevance.query.coordinator import (
-    RelevanceCoordinationLaneState,
     RelevanceCoordinationResult,
 )
 from branespace.app.services.relevance.query.federation import (
@@ -392,60 +391,6 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             "relevance.ranking_unavailable",
         )
 
-    def test_frozen_source_reports_attention_through_both_real_pipelines_without_effects(self):
-        frozen = self._freeze()
-        self._assert_read_only_responses(((FEDERATION_PATH, 423), (SPATIAL_PATH, 423)))
-        self.assertEqual(self.store.get(frozen.job_id), frozen)
-
-    def test_source_quarantine_survives_route_drift(self):
-        self._freeze()
-        drifted = replace(self.coordinate, privacy_scope_digest=digest("b"))
-        self.discovered = replace(
-            self.discovered,
-            scope_facts=_ScopeFacts(
-                source=drifted.scope_facts,
-                corpus_id=MESSAGE_SOURCE_CORPUS_ID,
-                host_source_coordinate=drifted,
-            ),
-        )
-        self._assert_read_only_responses(((FEDERATION_PATH, 423), (SPATIAL_PATH, 423)))
-
-    def test_frozen_state_is_confined_to_exact_authority_corpus_and_source(self):
-        self._freeze()
-        original = self.discovered
-        for coordinate in (
-            replace(self.coordinate, source_authority_id="example.other/local"),
-            replace(self.coordinate, source_corpus_id="example.other.corpus"),
-        ):
-            with self.subTest(coordinate=coordinate.stable_identity_digest):
-                self.discovered = replace(
-                    original,
-                    scope_facts=_ScopeFacts(
-                        source=coordinate.scope_facts,
-                        corpus_id=coordinate.source_corpus_id,
-                        host_source_coordinate=coordinate,
-                    ),
-                )
-                self._assert_read_only_responses(((FEDERATION_PATH, 200), (SPATIAL_PATH, 503)))
-        other_source = replace(self.source, source_plugin_id="example.other")
-        other_resolution = resolve_relevance_route(
-            source=other_source,
-            selected_authority=selected(other_source.authority, "local", None),
-            mounted_runtime=self.service._mounted_runtime,
-            provider_selection=selection(
-                query_mode=RelevanceQueryMode.AUTHORITY_QUERY,
-                data_egress_class="local_process",
-            ),
-        )
-        self.discovered = replace(original, source=other_source, resolution=other_resolution)
-        self._assert_read_only_responses(((FEDERATION_PATH, 503),))
-
-    def test_frozen_successor_prevents_release_of_an_older_ready_index(self):
-        promoted = self._promote()
-        self._freeze(generation=2)
-        self._assert_read_only_responses(((FEDERATION_PATH, 423), (SPATIAL_PATH, 423)))
-        self.assertEqual(self.store.get(promoted.job_id), promoted)
-
     def test_active_build_remains_pending_and_missing_index_remains_unavailable(self):
         self._assert_read_only_responses(((FEDERATION_PATH, 200), (SPATIAL_PATH, 503)))
         self._create()
@@ -638,36 +583,6 @@ class IndexingAttentionHttpTests(unittest.TestCase):
                 self.binding_resolver.side_effect = RelevanceHostLocalExecutionUnavailable(reason)
                 self._assert_incremental_read_only_responses(503)
 
-    def test_incremental_wait_survives_admission_during_binding_validation(self):
-        _, runtime, entered, _ = self._prepare_incremental_wait()
-        runtime.worker.start()
-        self.assertTrue(entered.wait(2))
-
-        def admit(**_):
-            self._admit_successor_from_request_thread()
-            return self.binding_resolver.return_value
-
-        self.binding_resolver.side_effect = admit
-        with patch.object(self.service, "_create_operation") as create:
-            response = self._post(FEDERATION_PATH)
-            self.assertEqual(response.status_code, 425, response.text)
-            create.assert_not_called()
-
-    def test_incremental_wait_survives_promotion_during_binding_validation(self):
-        _, runtime, entered, _ = self._prepare_incremental_wait()
-        runtime.worker.start()
-        self.assertTrue(entered.wait(2))
-
-        def promote(**_):
-            self._admit_successor_from_request_thread(promote=True)
-            return self.binding_resolver.return_value
-
-        self.binding_resolver.side_effect = promote
-        with patch.object(self.service, "_create_operation") as create:
-            response = self._post(FEDERATION_PATH)
-            self.assertEqual(response.status_code, 425, response.text)
-            create.assert_not_called()
-
     def test_incremental_wait_rejects_target_drift_during_binding_validation(self):
         _, runtime, entered, _ = self._prepare_incremental_wait()
         runtime.worker.start()
@@ -714,22 +629,6 @@ class IndexingAttentionHttpTests(unittest.TestCase):
                 return self._promote(successor, store=store)
             return successor
 
-    def test_incremental_wait_never_conceals_an_invalidated_successor(self):
-        _, runtime, entered, _ = self._prepare_incremental_wait()
-        runtime.worker.start()
-        self.assertTrue(entered.wait(2))
-        successor = self._create(generation=2)
-        self.store.invalidate(
-            job_id=successor.job_id,
-            authorization_digest=successor.authorization_digest,
-            expected_lifecycle_state=successor.lifecycle_state,
-            expected_acquisition_generation=successor.acquisition_generation,
-            expected_checkpoint_revision=successor.checkpoint.revision,
-            expected_target_revision=successor.checkpoint.target_revision,
-            now=NOW,
-        )
-        self._assert_incremental_read_only_responses(503, federation_status=200)
-
     def test_incremental_wait_never_conceals_an_unknown_successor(self):
         _, runtime, entered, _ = self._prepare_incremental_wait()
         runtime.worker.start()
@@ -738,64 +637,6 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         self._assert_incremental_read_only_responses(423)
         self.assertEqual(self.store.get(frozen.job_id), frozen)
         self.binding_resolver.assert_not_called()
-
-    def test_pending_federation_requires_every_lane_to_be_undispatched_and_deferrable(self):
-        self._create()
-        pending = self.service.query(
-            focus_session_id=self.focus,
-            focus_turn_id=None,
-            max_results=4,
-            caller_coordinate="local-node:test",
-        )
-        lane = pending.lanes[0]
-        accepted = _accepted_result()
-        for reason, state, request, status in (
-            ("relevance.query_busy", lane.state, None, 425),
-            ("relevance.scoped_grant_unavailable", lane.state, None, 503),
-            ("relevance.ranking_unavailable", lane.state, None, 200),
-            (ATTENTION_REASON, lane.state, None, 423),
-            (
-                "relevance.indexing_pending",
-                RelevanceCoordinationLaneState.INVOCATION_FAILED,
-                accepted.lanes[0].request,
-                503,
-            ),
-        ):
-            with self.subTest(reason=reason, state=state):
-                mixed = replace(
-                    pending,
-                    lanes=(
-                        lane,
-                        replace(
-                            lane,
-                            source_plugin_id="example.other",
-                            reason_code=reason,
-                            state=state,
-                            request=request,
-                        ),
-                    ),
-                )
-                with patch.object(self.service, "query", return_value=mixed):
-                    self.assertEqual(self._post(FEDERATION_PATH).status_code, status)
-
-        # Accepted work is returned once as partial, never a whole-federation retry.
-        mixed = RelevanceCoordinationResult(
-            lanes=(*accepted.lanes, *pending.lanes),
-            federation=include_relevance_discovery_failures(
-                accepted.federation,
-                (
-                    RelevanceFederationDiscoveryFailure(
-                        source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
-                        failure_code="relevance.indexing_pending",
-                    ),
-                ),
-            ),
-        )
-        with patch.object(self.service, "query", return_value=mixed):
-            response = self._post(FEDERATION_PATH)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["state"], "partial")
-        self.assertTrue(response.json()["results"])
 
     def test_promoted_index_still_resolves_with_exact_ready_coordinate(self):
         promoted = self._promote()

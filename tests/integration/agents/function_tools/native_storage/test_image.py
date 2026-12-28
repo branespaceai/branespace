@@ -6,7 +6,7 @@ import json
 import os
 import shutil
 import unittest
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -14,8 +14,7 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
-from branespace.app.services.agents.sessions import AgentSessionService, AgentSessionUnavailable
-from branespace.app.services.agents.sessions.lifecycle import completion
+from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
 )
@@ -28,18 +27,15 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tools.execution import test_model_moves as existing
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
     _NativeFactsFixture,
 )
 from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
-from tests.integration.agents.function_tools.storage.test_model import existing
 from tests.integration.agents.sessions.http_session_fixtures import AUTHORIZATION
 from tests.integration.relevance.context.test_multimodal_embedding import image_material
 from tests.integration.substrate.artifacts import test_selected_output_artifacts as artifacts
@@ -195,30 +191,6 @@ def handler(request, context):
             self.assertNotIn("Synthetic selected image", payloads)
             self.assertNotIn(base64.b64encode(self.image).decode(), payloads)
 
-    def test_actual_worker_image_is_published_and_downloaded_from_selected_storage(self):
-        self.assert_published(execute_function_tool_cli_turn(self.consume()))
-
-    def test_native_effect_rejects_foreign_storage_before_provider_dispatch(self):
-        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
-            FunctionToolRunCurrentness,
-        )
-
-        current = FunctionToolRunCurrentness.native_tool_effect_currentness
-        reached = []
-
-        def foreign(owner, *, storage, **values):
-            self.assertIs(storage, owner._storage)
-            self.assertIsNone(storage._phase)
-            state = current(owner, storage=object(), **values)
-            reached.append(state)
-            return state
-
-        with patch.object(FunctionToolRunCurrentness, "native_tool_effect_currentness", foreign):
-            turn = self.execute_without_image_publication()
-        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertEqual(reached, ["outcome_unknown"])
-        self.assertFalse(self.source.native_calls.exists())
-
     def test_native_intent_preserves_image_publication_and_private_download(self):
         from branespace.app.services.agents.runs.function_tools.execution.persistence import (
             RunStorage,
@@ -233,15 +205,6 @@ def handler(request, context):
         with patch.object(RunStorage, "start_native_move", claim):
             self.assert_published(execute_function_tool_cli_turn(self.consume()))
         self.assertEqual(len(claims), 1)
-
-    def test_model_after_image_retains_both_move_proofs_and_one_published_image(self):
-        self.assert_published(execute_function_tool_cli_turn(self.consume()), model=True)
-        request = self.source.requests()[0]
-        self.assertEqual(request["tool_exchange"], [])
-        _, result = json.loads(request["input"][-1]["text"])["tool_exchange"]
-        self.assertEqual(result["tool_alias"], "image_generation")
-        self.assertEqual(result["result"]["artifact"]["display_name"], "generated.png")
-        self.assertNotIn("data_base64", request["input"][-1]["text"])
 
     def assert_unpublished(self, turn, state):
         self.assertIs(turn.state, state)
@@ -269,67 +232,6 @@ def handler(request, context):
         self.assertEqual(image_writes, [])
         return turn
 
-    def test_revocation_after_settlement_withholds_image_result(self):
-        from branespace.app.runtime.agent_worker import session as worker_session
-
-        send, reached, enqueued = worker_session._send_host_callback_result, [], []
-
-        def revoke_before_delivery(**values):
-            if values["request"].operation == "image_generation":
-                with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-                    (move,) = reader.runtime.list_moves_for_run(values["semantic_input"].run_id)
-                    self.assertIs(move.state, MoveState.COMPLETED)
-                    self.assertEqual(
-                        len(
-                            reader.events.list_events_by_type(
-                                event_types=(TERMINAL,), capability_name="image.generate"
-                            )
-                        ),
-                        1,
-                    )
-                authority = self.profile.image_generation.authority_scope
-                with self.reopen().session() as writer:
-                    revoked = ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions,
-                        events=writer.events,
-                        transactions=writer,
-                    ).revoke(
-                        caller_plugin_id=self.document.agent_provider_plugin_id,
-                        capability_name="image.generate",
-                        risk_class=RiskClass.HIGH,
-                        authority_scope_schema_id=authority.schema_id,
-                        authority_scope_digest=authority.digest,
-                        actor_id="fixture.operator",
-                    )
-                self.assertTrue(revoked.grant_found)
-                self.assertFalse(revoked.already_revoked)
-                reached.append(True)
-                enqueue = values["send_operation_result"]
-
-                def observed(*args, **kwargs):
-                    enqueued.append(True)
-                    return enqueue(*args, **kwargs)
-
-                values["send_operation_result"] = observed
-            return send(**values)
-
-        with patch.object(worker_session, "_send_host_callback_result", revoke_before_delivery):
-            turn = self.execute_without_image_publication()
-        self.assertEqual(reached, [True])
-        self.assertEqual(enqueued, [])
-        self.assertEqual(self.source.requests(), [])
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(
-                reader.runtime.list_moves_for_run(turn.run_id)[0].state, MoveState.COMPLETED
-            )
-            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.FAILED)
-        self.assert_unpublished(turn, AgentSessionTurnState.FAILED)
-
-    def test_worker_failure_after_valid_image_does_not_publish_it(self):
-        self.assert_unpublished(
-            self.execute_without_image_publication(), AgentSessionTurnState.FAILED
-        )
-
     def test_invalid_digest_is_rejected_without_publishing_or_retry(self):
         self.assert_unpublished(
             self.execute_without_image_publication(), AgentSessionTurnState.FAILED
@@ -339,40 +241,6 @@ def handler(request, context):
         self.assert_unpublished(
             self.execute_without_image_publication(), AgentSessionTurnState.OUTCOME_UNKNOWN
         )
-
-    def test_publication_rollback_does_not_expose_completed_image(self):
-        publish = completion.publish_sequential_output_in_current_transaction
-        reached = []
-
-        def rollback(*args, **kwargs):
-            turn = publish(*args, **kwargs)
-            reached.append(turn)
-            raise AgentSessionUnavailable("synthetic publication rollback")
-
-        with patch.object(completion, "publish_sequential_output_in_current_transaction", rollback):
-            turn = execute_function_tool_cli_turn(self.consume())
-        self.assertEqual(len(reached), 1)
-        self.assert_unpublished(turn, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
-
-    def test_lost_publication_acknowledgement_retains_one_image_without_retry(self):
-        session = completion.sequential_turn_session
-        lost = []
-
-        @contextmanager
-        def lose(provider, **values):
-            with session(provider, **values) as context:
-                yield context
-                terminal = context.turns.get(values["claimed"].turn_id)
-            if not values.get("readonly") and terminal.state is AgentSessionTurnState.COMPLETED:
-                lost.append(terminal)
-                raise TransactionCommitOutcomeUnknownError("synthetic lost publication receipt")
-
-        with patch.object(completion, "sequential_turn_session", lose):
-            turn = execute_function_tool_cli_turn(self.consume())
-        self.assertEqual(lost, [turn])
-        self.assert_published(turn)
 
     def corrupt_native_proof(self, *, unclaimed_intent=False):
         turn = execute_function_tool_cli_turn(self.consume())

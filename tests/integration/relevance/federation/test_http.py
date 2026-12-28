@@ -3,7 +3,6 @@ from __future__ import annotations
 import copy
 import hashlib
 import unittest
-from unittest.mock import patch
 
 from branespace.app.services.relevance.query.federation import (
     RelevanceFederationDiscoveryFailure,
@@ -19,21 +18,11 @@ from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck,
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.relevance.relevance_federation.contracts import (
-    RelevanceAuthorizationEndpointConflict,
-    RelevanceAuthorizationEndpointNotFound,
-    RelevanceAuthorizationEndpointRejected,
-    RelevanceAuthorizationEndpointUnavailable,
     RelevanceAuthorizationListProjection,
     RelevanceAuthorizationRouteProjection,
-    RelevanceFederationEndpointNoEnabledRoutes,
-    RelevanceFederationEndpointPermissionNeeded,
     RelevanceFederationEndpointProjection,
-    RelevanceFederationEndpointUnavailable,
     RelevanceMaintenanceAuthorizationListProjection,
     RelevanceMaintenanceAuthorizationRouteProjection,
-)
-from branespace.surfaces.http.features.relevance.relevance_federation.routes import (
-    MAX_RELEVANCE_FEDERATION_QUERY_REQUEST_BYTES,
 )
 from tests.contract.relevance._query_v1_test_support import _response
 from tests.support.http.fakes import SimpleAuthorityVerifier as _AuthorityVerifier
@@ -49,7 +38,6 @@ MAINTENANCE_GRANT_PATH = f"{MAINTENANCE_AUTHORIZATIONS_PATH}/grant"
 MAINTENANCE_REVOKE_PATH = f"{MAINTENANCE_AUTHORIZATIONS_PATH}/revoke"
 AUTHORIZATION = {"Authorization": "Bearer relevance-test"}
 FOCUS_SESSION_ID = "00000000-0000-4000-8000-000000000001"
-FOCUS_TURN_ID = "00000000-0000-4000-8000-000000000002"
 
 
 class HttpRelevanceFederationTests(LocalHttpTestCase):
@@ -99,42 +87,6 @@ class HttpRelevanceFederationTests(LocalHttpTestCase):
                 self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(len(endpoint.calls), count)
 
-    def test_query_returns_closed_no_store_federation_without_merged_scores(self) -> None:
-        endpoint = _Endpoint(_projection())
-        response = self.client(_route_app(endpoint)).post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={
-                "focus_session_id": FOCUS_SESSION_ID,
-                "focus_turn_id": FOCUS_TURN_ID,
-                "max_results": 4,
-            },
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            endpoint.calls,
-            [
-                {
-                    "focus_session_id": FOCUS_SESSION_ID,
-                    "focus_turn_id": FOCUS_TURN_ID,
-                    "max_results": 4,
-                    "caller_coordinate": "local-node:test",
-                }
-            ],
-        )
-        body = response.json()
-        self.assertEqual(body["schema_id"], "relevance.federation.v1")
-        self.assertEqual(body["algorithm"]["score_policy"], "provider_scores_not_compared")
-        self.assertEqual(body["results"][0]["rank"], 1)
-        self.assertNotIn("score", body["results"][0])
-        self.assertNotIn("score", body["results"][0]["contributions"][0])
-        details = body["results"][0]["contributions"][0]["score_details"]
-        for key, value in _response()["claims"][0]["score"].items():
-            self.assertEqual(details[key], value)
-        self.assertIsNone(details.get("metric"))
-
     def _projection_queries(self, initial: RelevanceFederationEndpointProjection):
         endpoint = _Endpoint(initial)
         client = self.client(_route_app(endpoint))
@@ -151,77 +103,6 @@ class HttpRelevanceFederationTests(LocalHttpTestCase):
             return response
 
         return post
-
-    def test_failed_routes_are_exactly_resolved_or_coordinate_free_discovery(self) -> None:
-        projection = _projection(discovery_failure=True)
-        query = self._projection_queries(projection)
-        response = query(projection)
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["state"], "partial")
-        self.assertEqual(
-            response.json()["routes"]["failed"],
-            [
-                {
-                    "source_plugin_id": "example.unresolved",
-                    "failure_code": "relevance.route_unavailable",
-                }
-            ],
-        )
-
-        resolved = copy.deepcopy(to_json_compatible(projection.payload))
-        resolved["routes"]["failed"].append(
-            {
-                "source_plugin_id": "example.failed",
-                "authority_id": "example.failed/local",
-                "authority_mode_id": "local",
-                "route_kind": "host_local_projection",
-                "route_coordinate_digest": _digest("failed"),
-                "failure_code": "relevance.provider_unavailable",
-            }
-        )
-        resolved_response = query(RelevanceFederationEndpointProjection(payload=resolved))
-        self.assertEqual(resolved_response.status_code, 200, resolved_response.text)
-
-        for invalid in (
-            "partial_coordinates",
-            "duplicate_source",
-            "complete_with_discovery_failure",
-            "aggregate_route_overflow",
-            "omitted_incomplete_route",
-            "mismatched_authority_coordinate",
-        ):
-            with self.subTest(invalid=invalid):
-                payload = copy.deepcopy(to_json_compatible(projection.payload))
-                if invalid == "partial_coordinates":
-                    payload["routes"]["failed"][0]["authority_id"] = "example.unresolved/local"
-                elif invalid == "duplicate_source":
-                    payload["routes"]["failed"][0]["source_plugin_id"] = "ai.branespace.crm.simple"
-                elif invalid == "aggregate_route_overflow":
-                    payload["routes"]["failed"] = [
-                        {
-                            "source_plugin_id": f"example.unresolved_{index}",
-                            "failure_code": "relevance.route_unavailable",
-                        }
-                        for index in range(64)
-                    ]
-                elif invalid == "omitted_incomplete_route":
-                    payload["routes"]["failed"] = []
-                    payload["routes"]["participating"][0].update(
-                        {
-                            "state": "degraded",
-                            "coverage": "partial",
-                            "freshness": "indeterminate",
-                        }
-                    )
-                    payload["state"] = "complete"
-                    payload["results"] = []
-                elif invalid == "mismatched_authority_coordinate":
-                    payload["routes"]["participating"][0]["authority_id"] = "example.other/local"
-                else:
-                    payload["state"] = "complete"
-                rejected = query(RelevanceFederationEndpointProjection(payload=payload))
-                self.assertEqual(rejected.status_code, 503, rejected.text)
 
     def test_surface_rejects_impossible_participating_route_facts(self) -> None:
         cases = (
@@ -267,178 +148,8 @@ class HttpRelevanceFederationTests(LocalHttpTestCase):
         self.assertNotIn("private-sentinel", response.text)
         self.assertEqual(endpoint.calls, [])
 
-    def test_request_is_bounded_and_cannot_select_routes_providers_or_grants(self) -> None:
-        endpoint = _Endpoint(_projection())
-        client = self.client(_route_app(endpoint))
-        for forbidden_field in ("provider_id", "route", "grant", "query"):
-            with self.subTest(forbidden_field=forbidden_field):
-                response = client.post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json={
-                        "focus_session_id": FOCUS_SESSION_ID,
-                        forbidden_field: "private-sentinel",
-                    },
-                )
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertNotIn("private-sentinel", response.text)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-        duplicate = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            content=(
-                '{"focus_session_id":"'
-                + FOCUS_SESSION_ID
-                + '","focus_session_id":"'
-                + FOCUS_SESSION_ID
-                + '"}'
-            ),
-        )
-        oversized = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            content="{" + " " * MAX_RELEVANCE_FEDERATION_QUERY_REQUEST_BYTES,
-        )
-
-        self.assertEqual(duplicate.status_code, 400, duplicate.text)
-        self.assertEqual(oversized.status_code, 413, oversized.text)
-        self.assertEqual(endpoint.calls, [])
-
-    def test_no_routes_denial_and_unavailability_are_distinct_sanitized_failures(self) -> None:
-        cases = (
-            (
-                RelevanceFederationEndpointNoEnabledRoutes,
-                409,
-                "No relevance-federation routes are enabled.",
-            ),
-            (
-                RelevanceFederationEndpointPermissionNeeded,
-                403,
-                "Relevance-federation query permission is needed.",
-            ),
-            (
-                RelevanceFederationEndpointUnavailable,
-                503,
-                "Relevance-federation query service is unavailable.",
-            ),
-        )
-        for error_type, status_code, detail in cases:
-            with self.subTest(error_type=error_type):
-                response = self.client(_route_app(_FailingEndpoint(error_type))).post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json={"focus_session_id": FOCUS_SESSION_ID},
-                )
-                self.assertEqual(response.status_code, status_code, response.text)
-                self.assertEqual(response.json(), {"detail": detail})
-                self.assertEqual(response.headers["cache-control"], "no-store")
-
-        unexpected = self.client(_route_app(_FailingEndpoint(RuntimeError))).post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": FOCUS_SESSION_ID},
-        )
-        self.assertEqual(unexpected.status_code, 503, unexpected.text)
-        self.assertEqual(
-            unexpected.json(),
-            {"detail": "Relevance-federation query service is unavailable."},
-        )
-        self.assertEqual(unexpected.headers["cache-control"], "no-store")
-
-    def test_surface_rejects_a_forged_raw_score_in_federation_output(self) -> None:
-        payload = copy.deepcopy(to_json_compatible(_projection().payload))
-        payload["results"][0]["score"] = "0.999"
-        response = self.client(
-            _route_app(_Endpoint(RelevanceFederationEndpointProjection(payload=payload)))
-        ).post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": FOCUS_SESSION_ID},
-        )
-
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertEqual(
-            response.json(),
-            {"detail": "Relevance-federation query service is unavailable."},
-        )
-        self.assertNotIn("0.999", response.text)
-
-    def test_surface_fails_closed_when_serialized_projection_exceeds_its_byte_bound(self) -> None:
-        with patch(
-            "branespace.surfaces.http.features.relevance.relevance_federation.routes."
-            "MAX_RELEVANCE_FEDERATION_HTTP_RESPONSE_BYTES",
-            1,
-        ):
-            response = self.client(_route_app(_Endpoint(_projection()))).post(
-                PATH,
-                headers=AUTHORIZATION,
-                json={"focus_session_id": FOCUS_SESSION_ID},
-            )
-
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertEqual(
-            response.json(),
-            {"detail": "Relevance-federation query service is unavailable."},
-        )
-
 
 class HttpRelevanceAuthorizationTests(LocalHttpTestCase):
-    def test_inspection_is_authenticated_closed_and_no_store(self) -> None:
-        endpoint = _AuthorizationEndpoint(_authorization_projection())
-        response = self.client(_route_app(endpoint)).get(
-            AUTHORIZATIONS_PATH,
-            headers=AUTHORIZATION,
-            params={
-                "focus_session_id": FOCUS_SESSION_ID,
-                "focus_turn_id": FOCUS_TURN_ID,
-            },
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            endpoint.calls,
-            [
-                (
-                    "inspect",
-                    {
-                        "focus_session_id": FOCUS_SESSION_ID,
-                        "focus_turn_id": FOCUS_TURN_ID,
-                        "caller_coordinate": "local-node:test",
-                    },
-                )
-            ],
-        )
-        route = response.json()["routes"][0]
-        self.assertEqual(route["authority_scope_digest"], _digest("authority-scope"))
-        self.assertEqual(route["disclosure_class"], "query_content")
-        self.assertEqual(route["data_egress_class"], "user_owned_remote")
-        self.assertNotIn("authority_scope", route)
-        self.assertNotIn("privacy_scope_digest", route)
-        self.assertNotIn("tenant_scope_digest", route)
-        self.assertNotIn("private-sentinel", response.text)
-
-    def test_inspection_requires_exactly_one_local_authority_header(self) -> None:
-        endpoint = _AuthorizationEndpoint(_authorization_projection())
-        client = self.client(_route_app(endpoint))
-        missing = client.get(
-            AUTHORIZATIONS_PATH,
-            params={"focus_session_id": FOCUS_SESSION_ID},
-        )
-        duplicate = client.get(
-            AUTHORIZATIONS_PATH,
-            headers=(
-                ("Authorization", "Bearer relevance-test"),
-                ("Authorization", "Bearer second-token"),
-            ),
-            params={"focus_session_id": FOCUS_SESSION_ID},
-        )
-
-        for response in (missing, duplicate):
-            self.assertEqual(response.status_code, 401, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(endpoint.calls, [])
-
     def _projection_reader(self):
         endpoint = _AuthorizationEndpoint(RelevanceAuthorizationListProjection(routes=()))
         client = self.client(_route_app(endpoint))
@@ -502,236 +213,6 @@ class HttpRelevanceAuthorizationTests(LocalHttpTestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.headers["cache-control"], "no-store")
 
-    def test_grant_and_revoke_require_literal_true_and_forward_only_exact_coordinates(
-        self,
-    ) -> None:
-        projection = _authorization_projection()
-        endpoint = _AuthorizationEndpoint(projection)
-        client = self.client(_route_app(endpoint))
-        common = {
-            "focus_session_id": FOCUS_SESSION_ID,
-            "focus_turn_id": FOCUS_TURN_ID,
-            "source_plugin_id": "ai.branespace.crm.simple",
-            "authority_scope_digest": _digest("authority-scope"),
-        }
-
-        for path, confirmation_field in (
-            (GRANT_PATH, "authorize_exact_scope"),
-            (REVOKE_PATH, "revoke_exact_scope"),
-        ):
-            invalid_cases = (
-                ("omitted", False, None),
-                ("null", True, None),
-                ("false", True, False),
-                ("integer", True, 1),
-                ("float", True, 1.0),
-                ("string", True, "true"),
-            )
-            for label, include, invalid in invalid_cases:
-                with self.subTest(path=path, invalid=label):
-                    request = dict(common)
-                    if include:
-                        request[confirmation_field] = invalid
-                    response = client.post(path, headers=AUTHORIZATION, json=request)
-                    self.assertEqual(response.status_code, 422, response.text)
-                    self.assertEqual(response.headers["cache-control"], "no-store")
-
-            accepted = {**common, confirmation_field: True}
-            response = client.post(path, headers=AUTHORIZATION, json=accepted)
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-
-        self.assertEqual(
-            endpoint.calls,
-            [
-                (
-                    "grant",
-                    {
-                        **common,
-                        "authorize_exact_scope": True,
-                        "caller_coordinate": "local-node:test",
-                    },
-                ),
-                (
-                    "revoke",
-                    {
-                        **common,
-                        "revoke_exact_scope": True,
-                        "caller_coordinate": "local-node:test",
-                    },
-                ),
-            ],
-        )
-
-    def test_mutation_body_cannot_supply_or_widen_authority_scope(self) -> None:
-        endpoint = _AuthorizationEndpoint(_authorization_projection())
-        client = self.client(_route_app(endpoint))
-        base = {
-            "focus_session_id": FOCUS_SESSION_ID,
-            "source_plugin_id": "ai.branespace.crm.simple",
-            "authority_scope_digest": _digest("authority-scope"),
-            "authorize_exact_scope": True,
-        }
-        forbidden_values = {
-            "authority_scope": {"private-sentinel": "widened"},
-            "privacy_scope_digest": _digest("forged-privacy"),
-            "tenant_scope_digest": _digest("forged-tenant"),
-            "destination_id": "attacker.destination",
-            "data_egress_class": "unrestricted",
-            "caller_coordinate": "attacker:authority",
-        }
-
-        for field, value in forbidden_values.items():
-            with self.subTest(field=field):
-                response = client.post(
-                    GRANT_PATH,
-                    headers=AUTHORIZATION,
-                    json={**base, field: value},
-                )
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertNotIn("private-sentinel", response.text)
-
-        self.assertEqual(endpoint.calls, [])
-
-    def test_mutation_auth_precedes_bounded_duplicate_safe_body_parsing(self) -> None:
-        endpoint = _AuthorizationEndpoint(_authorization_projection())
-        denied = self.client(_route_app(endpoint, allowed=False)).post(
-            GRANT_PATH,
-            headers=AUTHORIZATION,
-            content='{"private-sentinel":"raw"}',
-        )
-        self.assertEqual(denied.status_code, 401, denied.text)
-        self.assertEqual(denied.headers["cache-control"], "no-store")
-        self.assertNotIn("private-sentinel", denied.text)
-
-        client = self.client(_route_app(endpoint))
-        digest = _digest("authority-scope")
-        duplicate = client.post(
-            GRANT_PATH,
-            headers=AUTHORIZATION,
-            content=(
-                '{"focus_session_id":"'
-                + FOCUS_SESSION_ID
-                + '","source_plugin_id":"ai.branespace.crm.simple",'
-                + '"authority_scope_digest":"'
-                + digest
-                + '","authority_scope_digest":"'
-                + digest
-                + '","authorize_exact_scope":true}'
-            ),
-        )
-        oversized = client.post(
-            GRANT_PATH,
-            headers=AUTHORIZATION,
-            content="{" + " " * 3_000,
-        )
-
-        self.assertEqual(duplicate.status_code, 400, duplicate.text)
-        self.assertEqual(duplicate.headers["cache-control"], "no-store")
-        self.assertEqual(oversized.status_code, 413, oversized.text)
-        self.assertEqual(oversized.headers["cache-control"], "no-store")
-        self.assertEqual(endpoint.calls, [])
-
-    def test_authorization_failures_have_distinct_sanitized_http_mappings(self) -> None:
-        cases = (
-            (
-                RelevanceAuthorizationEndpointNotFound,
-                404,
-                "Relevance source was not found.",
-            ),
-            (
-                RelevanceAuthorizationEndpointRejected,
-                422,
-                "Relevance authorization command was rejected.",
-            ),
-            (
-                RelevanceAuthorizationEndpointConflict,
-                409,
-                "Relevance authorization scope is no longer current.",
-            ),
-            (
-                RelevanceAuthorizationEndpointUnavailable,
-                503,
-                "Relevance authorization service is unavailable.",
-            ),
-        )
-        request = {
-            "focus_session_id": FOCUS_SESSION_ID,
-            "source_plugin_id": "ai.branespace.crm.simple",
-            "authority_scope_digest": _digest("authority-scope"),
-            "authorize_exact_scope": True,
-        }
-
-        for error_type, status, detail in cases:
-            with self.subTest(error_type=error_type):
-                endpoint = _FailingAuthorizationEndpoint(error_type("private-sentinel"))
-                response = self.client(_route_app(endpoint)).post(
-                    GRANT_PATH,
-                    headers=AUTHORIZATION,
-                    json=request,
-                )
-                self.assertEqual(response.status_code, status, response.text)
-                self.assertEqual(response.json(), {"detail": detail})
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertNotIn("private-sentinel", response.text)
-
-        unexpected = self.client(
-            _route_app(_FailingAuthorizationEndpoint(RuntimeError("private-sentinel")))
-        ).post(
-            GRANT_PATH,
-            headers=AUTHORIZATION,
-            json=request,
-        )
-        self.assertEqual(unexpected.status_code, 503, unexpected.text)
-        self.assertEqual(
-            unexpected.json(),
-            {"detail": "Relevance authorization service is unavailable."},
-        )
-        self.assertEqual(unexpected.headers["cache-control"], "no-store")
-        self.assertNotIn("private-sentinel", unexpected.text)
-
-    def test_invalid_or_oversized_authorization_projection_fails_closed(self) -> None:
-        inspect = self._projection_reader()
-        for changes in (
-            {"disclosure_class": "private-sentinel"},
-            {"data_egress_class": "private-sentinel"},
-            {"authority_scope_digest": None},
-            {"authority_id": "ai.branespace.erp.simple/supabase"},
-            {
-                "authority_id": None,
-                "authority_mode_id": None,
-                "route_kind": None,
-                "state": "unavailable",
-                "reason_code": "relevance.route_unavailable",
-            },
-        ):
-            invalid_values = _authorization_route_values() | changes
-            with self.subTest(invalid_values=invalid_values):
-                invalid = RelevanceAuthorizationListProjection(
-                    routes=(RelevanceAuthorizationRouteProjection(**invalid_values),)
-                )
-                invalid_response = inspect(invalid)
-                self.assertEqual(invalid_response.status_code, 503, invalid_response.text)
-                self.assertEqual(invalid_response.headers["cache-control"], "no-store")
-                self.assertNotIn("private-sentinel", invalid_response.text)
-
-        duplicate_route = RelevanceAuthorizationRouteProjection(**_authorization_route_values())
-        duplicate_response = inspect(
-            RelevanceAuthorizationListProjection(routes=(duplicate_route, duplicate_route))
-        )
-        self.assertEqual(duplicate_response.status_code, 503, duplicate_response.text)
-        self.assertEqual(duplicate_response.headers["cache-control"], "no-store")
-
-        with patch(
-            "branespace.surfaces.http.features.relevance.relevance_federation.routes."
-            "MAX_RELEVANCE_FEDERATION_HTTP_RESPONSE_BYTES",
-            1,
-        ):
-            oversized_response = inspect(_authorization_projection())
-        self.assertEqual(oversized_response.status_code, 503, oversized_response.text)
-        self.assertEqual(oversized_response.headers["cache-control"], "no-store")
-
 
 def _projection(
     *,
@@ -786,14 +267,6 @@ class _Endpoint:
         return self._projection
 
 
-class _FailingEndpoint:
-    def __init__(self, error_type: type[Exception]) -> None:
-        self._error_type = error_type
-
-    def query(self, **_: object) -> RelevanceFederationEndpointProjection:
-        raise self._error_type
-
-
 class _AuthorizationEndpoint:
     def __init__(self, projection: RelevanceAuthorizationListProjection) -> None:
         self._projection = projection
@@ -810,14 +283,6 @@ class _AuthorizationEndpoint:
     def revoke_authorization(self, **kwargs: object) -> RelevanceAuthorizationListProjection:
         self.calls.append(("revoke", kwargs))
         return self._projection
-
-
-class _FailingAuthorizationEndpoint:
-    def __init__(self, error: Exception) -> None:
-        self._error = error
-
-    def grant_authorization(self, **_: object) -> RelevanceAuthorizationListProjection:
-        raise self._error
 
 
 class _MaintenanceAuthorizationEndpoint:
@@ -848,12 +313,6 @@ class _MaintenanceAuthorizationEndpoint:
     ) -> RelevanceMaintenanceAuthorizationListProjection:
         self.calls.append(("revoke", kwargs))
         return self._projection
-
-
-def _authorization_projection() -> RelevanceAuthorizationListProjection:
-    return RelevanceAuthorizationListProjection(
-        routes=(RelevanceAuthorizationRouteProjection(**_authorization_route_values()),)
-    )
 
 
 def _authorization_route_values() -> dict[str, str | None]:

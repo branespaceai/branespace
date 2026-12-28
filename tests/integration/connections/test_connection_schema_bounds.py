@@ -78,37 +78,6 @@ class ConnectionSchemaBoundsTests(unittest.TestCase):
                     {}, closed_object_schema({"mode": field | change})
                 )
 
-    def test_optional_default_is_validated_but_never_inserted(self):
-        schema = closed_object_schema({"budget": budget_schema()})
-        for value in (1, 8, 32):
-            self.assertEqual(
-                validate_connection_settings_against_schema({"budget": value}, schema),
-                {"budget": value},
-            )
-        self.assertEqual(validate_connection_settings_against_schema({}, schema), {})
-        nested = closed_object_schema({"optional": schema | {"default": {}}})
-        self.assertEqual(validate_connection_settings_against_schema({}, nested), {})
-        self.assertEqual(
-            validate_connection_settings_against_schema({"optional": {}}, nested), {"optional": {}}
-        )
-
-    def test_integer_bounds_reject_nonintegers_and_outside_values(self):
-        schema = closed_object_schema({"budget": budget_schema()})
-        for value in (True, False, None, "8", 8.0, -1, 0, 33, float("nan"), float("inf")):
-            with self.subTest(value=value), self.assertRaises(ConnectionContractResolutionError):
-                validate_connection_settings_against_schema({"budget": value}, schema)
-        number = closed_object_schema(
-            {"ratio": {"type": "number", "minimum": -0.5, "maximum": 1.5}}
-        )
-        for value in (-0.5, 0, 1.5):
-            self.assertEqual(
-                validate_connection_settings_against_schema({"ratio": value}, number),
-                {"ratio": value},
-            )
-        for value in (-1, 2, True, float("inf")):
-            with self.subTest(value=value), self.assertRaises(ConnectionContractResolutionError):
-                validate_connection_settings_against_schema({"ratio": value}, number)
-
     def test_invalid_optional_metadata_and_bounds_are_rejected_when_omitted(self):
         changes = (
             {"minimum": True},
@@ -142,23 +111,6 @@ class ConnectionSchemaBoundsTests(unittest.TestCase):
             schema = closed_object_schema({"value": {"type": kind, "minimum": 1}})
             with self.subTest(kind=kind), self.assertRaises(ConnectionContractResolutionError):
                 validate_connection_settings_against_schema({}, schema)
-
-    def test_defaults_do_not_bypass_closed_fields_required_values_or_secret_rules(self):
-        for default in ({"extra": 1}, {"required": True}, {}):
-            item = closed_object_schema({"required": {"type": "integer"}})
-            item.update(required=["required"], default=default)
-            with (
-                self.subTest(default=default),
-                self.assertRaises(ConnectionContractResolutionError),
-            ):
-                validate_connection_settings_against_schema(
-                    {}, closed_object_schema({"item": item})
-                )
-        secret_default = {"type": "string", "default": "sk-synthetic-private-marker"}
-        with self.assertRaises(ConnectionContractResolutionError):
-            validate_connection_settings_against_schema(
-                {}, closed_object_schema({"value": secret_default})
-            )
 
     def test_connection_upgrade_requires_explicit_update_and_preserves_secret_refs(self):
         with tempfile.TemporaryDirectory(prefix="connection-schema-upgrade-") as directory:

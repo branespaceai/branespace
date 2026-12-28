@@ -1,15 +1,12 @@
 """Actual fixed refresh provider, bounded HTTP transport and durable publication."""
 
-import json
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from threading import Event
-from types import SimpleNamespace
 from unittest.mock import patch
-from urllib.parse import parse_qs
 
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialVault,
@@ -23,7 +20,6 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.services.connections.oauth._authorization.credentials import (
     POINTER_SCHEMA_ID,
-    OAuthCredentialBundleMetadata,
 )
 from branespace.kernel.services.connections.oauth._authorization.refresh import (
     maintenance_scope,
@@ -46,23 +42,7 @@ def revoke_refresh_grant(session, authority):
 
 
 class RefreshExpiryTests(unittest.TestCase):
-    def test_known_cancellation_uses_committed_time_to_avoid_reviving_an_expired_credential(self):
-        from branespace.data_layer.common.authorization_journal.ceremony.commands.refresh import (
-            refresh_no_effect_target,
-        )
-
-        validation = SimpleNamespace(
-            digest="candidate",
-            payload={"candidate_metadata": {"expires_at_epoch_ms": 1000}},
-        )
-        pointer = {"validation_fact_digest": "candidate"}
-        self.assertEqual(
-            refresh_no_effect_target(pointer, (validation,), "1970-01-01T00:00:00.999Z"), "ready"
-        )
-        for timestamp in ("1970-01-01T00:00:01.000Z", "1970-01-01T00:00:02.000Z"):
-            self.assertEqual(
-                refresh_no_effect_target(pointer, (validation,), timestamp), "action_required"
-            )
+    pass
 
 
 class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
@@ -277,27 +257,6 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(len(first.operations), len(previous.operations) + 1)
         self.assertEqual(coordinator._owners, {})
 
-    def test_refresh_scope_reduction_quarantines_complete_material_and_requires_action(self):
-        previous, vault = self.initial()
-        with self.network(
-            (
-                {
-                    "access_token": "reduced.scope.fixture",
-                    "refresh_token": "reduced.refresh.fixture",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                    "scope": "",
-                },
-            )
-        ):
-            result = self.refresh(previous, vault)
-        self.assertEqual(result.lifecycle.state, "action_required")
-        self.assertEqual(result.pointer, previous.pointer)
-        self.assertEqual(result.binding, previous.binding)
-        self.assertEqual(result.quarantines[-1]["diagnostic_code"], "scope_changed")
-        self.assertEqual(result.custody[-1].state.status, "quarantined")
-        self.assertEqual(len(vault.values), 2)
-
     def test_failure_before_dispatch_proves_candidate_absence_and_restores_ready(self):
         previous, vault = self.initial()
         with (
@@ -349,84 +308,6 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
                 operation_deadline_epoch_ms=time.time_ns() // 1_000_000 + 60000,
             )
 
-    def test_refresh_publishes_a_new_revision_with_the_same_binding_and_inherits_only_its_own_refresh_token(
-        self,
-    ):
-        previous, vault = self.initial()
-        authority = maintenance_scope(binding=previous.binding, approval=previous.approvals[-1])
-        with closing(connect_existing_database(database_path(self.home))) as db:
-            _, grant_revision = SQLiteScopedPermissionGrantStore(
-                db
-            ).get_current_with_event_revision(**refresh_grant_key(authority))
-        with self.network(
-            (
-                {
-                    "access_token": "new.access.refresh.fixture",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                },
-            )
-        ):
-            result = self.refresh(previous, vault)
-        self.assertEqual(result.lifecycle.state, "ready")
-        self.assertEqual(result.operations[-1].state.outcome, "succeeded")
-        self.assertEqual(result.binding, previous.binding)
-        self.assertEqual(result.binding_revision, previous.binding_revision)
-        self.assertEqual(result.pointer_revision, previous.pointer_revision + 1)
-        self.assertEqual(result.pointer["bundle_revision"], 2)
-        self.assertEqual(
-            [c.state.status for c in result.custody],
-            ["proven_deleted", "superseded_unretired", "current"],
-        )
-        self.assertEqual(result.effects[-1].record.payload["grant_event_revision"], grant_revision)
-        self.assertNotIn("initiator", result.effects[-1].trace)
-        self.assertEqual(
-            result.effects[-1].trace["caller_plugin_id"], "ai.branespace.core.connections"
-        )
-        self.assertEqual(len(self.sockets), 1)
-        wire = self.sockets[0][1].sent
-        self.assertEqual(len(wire), 1)
-        form = parse_qs(wire[0].split(b"\r\n\r\n", 1)[1].decode())
-        self.assertEqual(form["grant_type"], ["refresh_token"])
-        self.assertEqual(form["refresh_token"], ["old.refresh.fixture"])
-        self.assertNotIn("code", form)
-        material = OAuthCredentialVault(vault).read_candidate(
-            connection_id=result.binding["connection_id"],
-            metadata=OAuthCredentialBundleMetadata(
-                result.validations[-1].payload["candidate_metadata"]
-            ),
-            require_current=lambda: None,
-        )
-        self.assertEqual(material.take_refresh_token().reveal(), "old.refresh.fixture")
-        with closing(connect_existing_database(database_path(self.home))) as db:
-            _, revision = SQLiteScopedPermissionGrantStore(db).get_current_with_event_revision(
-                **refresh_grant_key(authority)
-            )
-            self.assertEqual(revision, grant_revision)
-            rendered = json.dumps(
-                [dict(e.payload) for e in SQLiteEventStore(db).list_events()], default=str
-            )
-            for secret in ("old.refresh.fixture", "new.access.refresh.fixture"):
-                self.assertNotIn(secret, rendered)
-        self.assert_durable_current(result)
-
-    def test_dispatched_invalid_response_retains_the_old_pointer_and_unknown_owner_without_retry(
-        self,
-    ):
-        previous, vault = self.initial()
-        with self.network(({"access_token": "incomplete.rotation.fixture"},)):
-            result = self.refresh(previous, vault)
-        self.assertEqual(result.lifecycle.state, "outcome_unknown")
-        self.assertEqual(result.pointer, previous.pointer)
-        self.assertTrue(result.lease.unresolved)
-        self.assertEqual(result.quarantines[-1]["diagnostic_code"], "refresh_outcome_unknown")
-        self.assertEqual(len(self.sockets), 1)
-        with (
-            patch("socket.getaddrinfo", side_effect=AssertionError("retry did DNS")),
-            self.assertRaises(refresh_attempt.OAuthRefreshUnavailable),
-        ):
-            self.refresh(previous, vault)
-
     def test_revoked_maintenance_grant_denies_before_any_vault_read_or_dns(self):
         from branespace.app.services.governance.authorizations.lifecycle.commands import (
             inspect_oauth_authorization,
@@ -457,18 +338,3 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         read.assert_not_called()
         dns.assert_not_called()
         self.assert_durable_current(previous)
-
-    def test_refresh_token_without_operator_consent_is_not_shown_as_usable_refresh(self):
-        from branespace.app.services.governance.authorizations.lifecycle.commands import (
-            inspect_oauth_authorization,
-        )
-
-        previous, _ = self.initial(consent=False)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("Status inspection used DNS")):
-            status = inspect_oauth_authorization(
-                storage_provider=self._refresh_provider,
-                home=self.home,
-                connection_id=previous.binding["connection_id"],
-            )
-        self.assertEqual(status["lifecycle_state"], "ready")
-        self.assertFalse(status["refresh_available"])

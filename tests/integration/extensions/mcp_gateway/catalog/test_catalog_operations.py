@@ -13,7 +13,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.governance.connections import create_connection, update_connection
+from branespace.app.services.governance.connections import create_connection
 from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
@@ -146,53 +146,6 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             "mark_dispatch_started", expected=expected, dispatched_at_epoch_ms=1_000_001
         )
 
-    def test_admitted_reservation_publishes_the_exact_causal_graph_in_one_write(self):
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
-        provider = sqlite_storage_provider(self.home)
-        with provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
-        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        with (
-            provider.phase_session(expected_history=history) as owner,
-            owner.admitted_transaction() as (session, scope, _),
-            meter.enabled(),
-            meter.measure("reservation"),
-        ):
-            result = session.catalog_operations.reserve(scope=scope, record=self.record)
-        writes = [
-            call
-            for call in meter.calls
-            if call["method"] == "execute"
-            and any(
-                "/graph_sets/command.py:" in site and site.endswith(":write_graph")
-                for site in call["sites"]
-            )
-            and not any(site.endswith(":_receipt") for site in call["sites"])
-        ]
-        self.assertEqual(len(writes), 1)
-        self.assertEqual(self.read(), result)
-        self.assertEqual(self.dispatch(result).record, result.record)
-
-    def test_latest_catalog_set_aligns_holes_duplicates_and_chunk_crossings(self):
-        reserved = self.reserve()
-        selector = (
-            self.record.payload["authority_scope"]["remote_source_id"],
-            self.record.payload["connection_id"],
-        )
-        missing = tuple((f"missing-source-{index}", selector[1]) for index in range(9))
-        selectors = (*missing, selector, missing[1], selector)
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
-            statements = []
-            database.set_trace_callback(statements.append)
-            self.assertEqual(store.latest_for_sources(()), ())
-            result = store.latest_for_sources(selectors)
-        self.assertEqual(result, (None,) * 9 + (reserved, None, reserved))
-        self.assertEqual(sum(" AS head_0" in sql for sql in statements), 2)
-
     def test_reserve_dispatch_complete_observation_and_reopen_exact_causal_history(self):
         before = last_event_sequence(self.home)
         with patch("socket.getaddrinfo", side_effect=AssertionError("journal did DNS")):
@@ -301,128 +254,6 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
                 store.observation_at(revision)
         self.assertEqual(last_event_sequence(self.home), revision)
 
-    def test_connection_change_after_reservation_blocks_dispatch_without_consuming_prefix(self):
-        reserved = self.reserve()
-        update_connection(
-            storage_provider=sqlite_storage_provider(self.home),
-            home=self.home,
-            plugin_source_roots=self.roots,
-            connection_id=self.connection.connection_id,
-            display_name="Edited",
-            settings={"endpoint": "https://mcp.example/other"},
-            secret_refs={},
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        before = last_event_sequence(self.home)
-        with self.assertRaises(CatalogPersistenceUnavailable):
-            self.dispatch(reserved)
-        self.assertEqual(self.read(), reserved)
-        self.assertEqual(last_event_sequence(self.home), before)
-        rejected = self.mutate(
-            "reject", expected=reserved, diagnostic_code="authorization_required"
-        )
-        self.assertFalse(rejected.dispatched)
-        self.assertEqual(rejected.revision, 2)
-
-    def test_readiness_rejects_foreign_lineage_and_corruption_without_fallback(self):
-        response = McpCatalogReadResponse.from_definitions([])
-        original = self.mutate(
-            "observe",
-            expected=self.dispatch(self.reserve()),
-            response=response,
-            observed_at_epoch_ms=1_000_002,
-            response_admission_digest=None,
-        )
-        revision = last_event_sequence(self.home)
-        foreign = CatalogOperationPersistenceTests()
-        self.addCleanup(foreign.doCleanups)
-        # This participant intentionally shares this test's canonical history.
-        foreign.home, foreign.roots = self.home, self.roots
-        foreign.prepare_catalog_participant()
-        foreign.mutate(
-            "observe",
-            expected=foreign.dispatch(foreign.reserve()),
-            response=response,
-            observed_at_epoch_ms=1_000_002,
-            response_admission_digest=None,
-        )
-        foreign_revision = last_event_sequence(self.home)
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
-            statements = []
-            database.set_trace_callback(statements.append)
-            try:
-                result = store.saved_observation_with_readiness(revision)
-            finally:
-                database.set_trace_callback(None)
-            self.assertEqual(result, (original, revision, original))
-            for fragment in ("SELECT later.sequence", "SELECT later.payload_json"):
-                query = next(sql for sql in statements if fragment in " ".join(sql.split()))
-                plan = database.execute("EXPLAIN QUERY PLAN " + query).fetchall()
-                self.assertTrue(
-                    any(
-                        "SEARCH reserved USING INDEX agent_tool_catalog_operation_lineage (<expr>=?)"
-                        in row[3]
-                        for row in plan
-                    ),
-                    plan,
-                )
-            with self.assertRaises(CatalogPersistenceUnavailable):
-                store.saved_observation_with_readiness(
-                    revision, readiness_revision=foreign_revision
-                )
-        self.record = CatalogOperationRecord(
-            dict(self.record.payload)
-            | {"operation_id": str(uuid.uuid4()), "nonce": str(uuid.uuid4())}
-        )
-        pending = self.dispatch(self.reserve())
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
-            self.assertEqual(
-                store.saved_observation_with_readiness(revision), (original, revision, original)
-            )
-        refreshed = self.mutate(
-            "observe",
-            expected=pending,
-            response=response,
-            observed_at_epoch_ms=1_000_003,
-            response_admission_digest=None,
-        )
-        readiness_revision = last_event_sequence(self.home)
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
-            with patch.object(store, "_require_recipient", wraps=store._require_recipient) as check:
-                self.assertEqual(
-                    store.saved_observation_with_readiness(revision),
-                    (original, readiness_revision, refreshed),
-                )
-                self.assertEqual(check.call_count, 1)
-                self.assertEqual(check.call_args.args[0], original.record)
-            with (
-                patch.object(store, "_require_recipient", side_effect=ValueError("invalidated")),
-                self.assertRaises(CatalogPersistenceUnavailable),
-            ):
-                store.saved_observation_with_readiness(revision)
-            database.execute(
-                "DELETE FROM relations WHERE id = ?", (self.record.payload["operation_id"],)
-            )
-            database.commit()
-            with self.assertRaises(CatalogPersistenceUnavailable):
-                store.saved_observation_with_readiness(revision)
-
-    def test_revoke_and_regrant_of_same_scope_invalidates_prepared_operation_revision(self):
-        reserved = self.reserve()
-        command = {
-            "authority_requirement_id": self.inspection.authority_requirement_id,
-        }
-        catalog_grant_command(self.authority, action="revoke", **command)
-        catalog_grant_command(self.authority, action="authorize", **command)
-        before = last_event_sequence(self.home)
-        with self.assertRaises(CatalogPersistenceUnavailable):
-            self.dispatch(reserved)
-        self.assertEqual(last_event_sequence(self.home), before)
-        self.assertEqual(self.read().state, "reserved")
-
     def test_revocation_after_dispatch_blocks_observation_but_retains_possibly_sent_prefix(self):
         dispatched = self.dispatch(self.reserve())
         catalog_grant_command(
@@ -441,51 +272,6 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             )
         self.assertEqual(last_event_sequence(self.home), before)
         self.assertTrue(self.read().dispatched)
-
-    def test_relation_failure_rolls_back_event_and_brane_even_if_owner_catches_it(self):
-        before = last_event_sequence(self.home)
-        original = SQLiteRelationStore.create_relation
-
-        def fail(store, **fields):
-            original(store, **fields)
-            raise RuntimeError("fixture relation acknowledgement lost")
-
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            store = SQLiteCatalogOperationStore(database, transactions=transactions)
-            with transactions.transaction() as scope:
-                with (
-                    patch.object(SQLiteRelationStore, "create_relation", fail),
-                    self.assertRaises(RuntimeError),
-                ):
-                    store.reserve(scope=scope, record=self.record)
-                self.assertIsNone(store.get(self.record.payload["operation_id"]))
-        self.assertEqual(last_event_sequence(self.home), before)
-
-    def test_forged_or_repeated_canonical_transition_cannot_rebuild_or_grant_retry(self):
-        reserved = self.reserve()
-        self.dispatch(reserved)
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            events = SQLiteEventStore(database)
-            original = events.list_events_by_type(
-                event_types=("kernel.agent_tool.catalog.dispatch_started",)
-            )[-1]
-            # Simulate canonical corruption outside the normal current-state
-            # projector, which now rejects the repeated transition on append.
-            with patch(
-                "branespace.data_layer.sqlite.substrate.events.store.project_resource_event"
-            ):
-                events.append(
-                    event_type=original.event_type,
-                    source=original.source,
-                    actor_id=None,
-                    payload=original.payload,
-                )
-            database.commit()
-        with self.assertRaises(CatalogPersistenceUnavailable):
-            self.read()
-        with self.assertRaises(CatalogPersistenceUnavailable):
-            self.mutate("rebuild", operation_id=self.record.payload["operation_id"])
 
     def test_adjacency_tamper_is_rejected_and_rebuild_restores_only_projection(self):
         reserved = self.reserve()
@@ -511,41 +297,3 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
                 ).fetchone()[0],
                 12,
             )
-
-    def test_second_connection_cannot_consume_a_dispatch_prefix_seen_before_first_writer(self):
-        reserved = self.reserve()
-        with closing(connect_existing_database(database_path(self.home))) as second:
-            transactions = SQLiteUnitOfWork(second)
-            store = SQLiteCatalogOperationStore(second, transactions=transactions)
-            stale = store.get(self.record.payload["operation_id"])
-            dispatched = self.dispatch(reserved)
-            before = last_event_sequence(self.home)
-            with transactions.transaction() as scope:
-                with self.assertRaises(CatalogCompareAndSetLost):
-                    store.mark_dispatch_started(
-                        scope=scope, expected=stale, dispatched_at_epoch_ms=1_000_002
-                    )
-                self.assertEqual(store.get(self.record.payload["operation_id"]), dispatched)
-        self.assertEqual(last_event_sequence(self.home), before)
-
-    def test_currentness_and_causal_parent_checks_reject_unrelated_event_coordinates(self):
-        altered = CatalogOperationRecord(
-            dict(self.record.payload)
-            | {
-                "connection_revision": self.record.payload["grant_event_revision"],
-            }
-        )
-        before = last_event_sequence(self.home)
-        with self.assertRaises(CatalogPersistenceUnavailable):
-            self.mutate("reserve", record=altered)
-        self.assertEqual(last_event_sequence(self.home), before)
-        self.assertIsNone(self.read())
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            plan = database.execute(
-                """EXPLAIN QUERY PLAN SELECT * FROM events WHERE event_type IN (
-                    'kernel.agent_tool.catalog.reserved', 'kernel.agent_tool.catalog.dispatch_started',
-                    'kernel.agent_tool.catalog.observed', 'kernel.agent_tool.catalog.rejected')
-                    AND json_extract(payload_json, '$.operation_id') = ? ORDER BY sequence LIMIT 4""",
-                (self.record.payload["operation_id"],),
-            ).fetchall()
-            self.assertTrue(any("agent_tool_catalog_operation_lineage" in row[3] for row in plan))

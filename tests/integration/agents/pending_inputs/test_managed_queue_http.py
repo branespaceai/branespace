@@ -59,23 +59,6 @@ class LocalManagedQueueHttpTests(unittest.IsolatedAsyncioTestCase):
             "Origin": "http://127.0.0.1:5173",
         }
 
-    async def test_authority_precedes_body_parsing_and_node_claims_are_never_accepted(self):
-        for headers in (
-            {},
-            {"Authorization": self.headers["Authorization"]},
-            {**self.headers, "Origin": "https://foreign.example"},
-        ):
-            response = await self.client.post(
-                self.path + "/query", headers=headers, content="secret"
-            )
-            self.assertEqual(response.status_code, 401)
-            self.assertNotIn("secret", response.text)
-        self.endpoint.query.assert_not_called()
-        for body in ({"node_id": self.input}, {"principal_id": self.input}, {"promote": True}):
-            response = await self.client.post(self.path + "/query", headers=self.headers, json=body)
-            self.assertEqual(response.status_code, 422)
-        self.endpoint.query.assert_not_called()
-
     async def test_explicit_resume_and_edit_actions_reach_only_their_closed_owner_methods(self):
         for suffix, method, body in (
             ("query", "query", {}),

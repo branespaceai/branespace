@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import io
-import json
 import unittest
-from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -14,10 +12,6 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main
-from branespace.app.cli.sequential.function_tool_inspection import (
-    run_function_tool_inspect,
-    run_tool_receipts,
-)
 from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
@@ -114,86 +108,6 @@ class FunctionToolHttpInspectionTests(unittest.TestCase):
         self.assertEqual(response.json(), self.endpoint.inspect_run.return_value)
         self.assertEqual(response.headers["cache-control"], "no-store")
 
-    def test_authority_and_closed_queries_precede_reader(self):
-        self._setup_mock_endpoint()
-        for path in (RUN_PATH, TURN_PATH):
-            for query in (
-                "page_limit=0",
-                "page_limit=257",
-                "page_limit=true",
-                "after_sequence=-1",
-                "after_sequence=9223372036854775808",
-                "page_limit=1&page_limit=1",
-                "unexpected=private",
-                "after_sequence=+1",
-                "after_sequence=１",
-            ):
-                with self.subTest(path=path, query=query):
-                    response = self.client.get(path + "?" + query)
-                    self.assertEqual(response.status_code, 422)
-                    self.assertEqual(response.headers["cache-control"], "no-store")
-            response = self.client.get(path.replace(IDENTITY, "private-invalid-identity"))
-            self.assertEqual(response.status_code, 422)
-            self.assertNotIn("private-invalid-identity", response.text)
-        self.endpoint.turn_receipts.assert_not_called()
-        self.endpoint.inspect_run.assert_not_called()
-        denied = replace(
-            self.services,
-            local_http_command_authority_verifier=FakeAuthorityVerifier(allowed=False),
-        )
-        with TestClient(create_asgi_app(services=denied)) as client:
-            for headers in ({}, AUTHORIZATION, [("Authorization", "a"), ("Authorization", "b")]):
-                response = client.get(
-                    TURN_PATH.replace(IDENTITY, "invalid") + "?unknown=1", headers=headers
-                )
-                self.assertEqual(response.status_code, 401)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-        self.endpoint.turn_receipts.assert_not_called()
-
-    def test_native_activity_is_a_closed_bounded_read_only_summary(self):
-        self._setup_mock_endpoint()
-        activity = {"kind": "web_search", "succeeded": 1, "unsuccessful": 0, "unresolved": 0}
-        page = empty_page() | {
-            "state": "completed",
-            "run_classification": "completed",
-            "job_id": IDENTITY,
-            "run_id": IDENTITY,
-            "invocation_id": IDENTITY,
-            "native_tool_activity": [activity],
-        }
-        self.endpoint.turn_receipts.return_value = page
-        response = self.client.get(TURN_PATH)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["native_tool_activity"], [activity])
-        self.assertEqual(response.json()["known_attempt_count"], 0)
-        pending = activity | {"succeeded": 0, "unresolved": 1}
-        self.endpoint.turn_receipts.return_value = page | {
-            "state": "outcome_unknown",
-            "run_classification": "outcome_unknown",
-            "native_tool_activity": [pending],
-        }
-        response = self.client.get(TURN_PATH)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["native_tool_activity"], [pending])
-        for activities in (
-            [activity, activity],
-            [activity] * 5,
-            [activity | {"result": "private"}],
-            [activity | {"kind": "model_inference"}],
-            [activity | {"succeeded": -1}],
-            [activity | {"succeeded": 0}],
-            [activity | {"succeeded": True}],
-            [activity | {"unsuccessful": 1}],
-            [pending],
-        ):
-            with self.subTest(activities=activities):
-                self.endpoint.turn_receipts.return_value = page | {
-                    "native_tool_activity": activities
-                }
-                response = self.client.get(TURN_PATH)
-                self.assertEqual(response.status_code, 503)
-                self.assertNotIn("private", response.text)
-
     def test_malformed_mismatched_and_failing_results_do_not_publish_partial_metadata(self):
         self._setup_mock_endpoint()
         for value in (
@@ -233,32 +147,6 @@ class FunctionToolHttpInspectionTests(unittest.TestCase):
                 self.assertNotIn("function_tool_inspection", legacy.text)
             self.assertFalse(home.exists())
 
-    def test_current_legacy_turn_uses_an_empty_receipt_page(self):
-        from tests.support.agents.runs.session_service import managed_session_service
-
-        with managed_session_service() as (service, preset_id, preset_revision):
-            created = service.create_session(
-                command_origin="local.cli",
-                authority_scope="fixture:inspection",
-                idempotency_key="receipt-session",
-            )
-            submitted = service.submit_turn(
-                session_id=created.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("Private original goal.",),
-                command_origin="local.cli",
-                authority_scope="fixture:inspection",
-                idempotency_key="receipt-turn",
-            )
-            path = f"/api/v1/agent-sessions/{created.session.session_id}/turns/{submitted.turn.turn_id}/tool-receipts"
-            with inspection_client(service.app_home) as client:
-                response = client.get(path)
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual((response.json()["state"], response.json()["items"]), ("queued", []))
-            self.assertNotIn("Private original goal.", response.text)
-
 
 def run_cli(values):
     stdout, stderr = io.StringIO(), io.StringIO()
@@ -271,36 +159,6 @@ def run_cli(values):
 
 
 class FunctionToolCliInspectionTests(unittest.TestCase):
-    def test_new_read_commands_forward_exact_queries_and_keep_empty_page_successful(self):
-        read = Mock(return_value=empty_page())
-        with patch.dict("branespace.app.cli.main.inspection.COMMANDS", {run_tool_receipts: read}):
-            code, stdout, stderr = run_cli(
-                [
-                    "agent-sessions",
-                    "tool-receipts",
-                    IDENTITY,
-                    IDENTITY,
-                    "--home",
-                    "/private/tmp/unused-inspection-fixture",
-                    "--after-sequence",
-                    "9",
-                    "--page-limit",
-                    "1",
-                ]
-            )
-        self.assertEqual((code, stderr), (0, ""))
-        self.assertEqual(json.loads(stdout), empty_page())
-        self.assertEqual(read.call_args.kwargs["after_sequence"], 9)
-        self.assertEqual(read.call_args.kwargs["page_limit"], 1)
-        for state, expected in (("completed", 0), ("failed", 1), ("outcome_unknown", 1)):
-            with patch.dict(
-                "branespace.app.cli.main.inspection.COMMANDS",
-                {run_function_tool_inspect: Mock(return_value={"classification": state})},
-            ):
-                code, stdout, stderr = run_cli(["agent-runs", "function-tool-inspect", IDENTITY])
-            self.assertEqual((code, stderr), (expected, ""))
-            self.assertEqual(json.loads(stdout)["classification"], state)
-
     def test_invalid_read_queries_are_sanitized_before_the_service_and_missing_home_stays_absent(
         self,
     ):

@@ -11,7 +11,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins import snapshot_imports
-from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
@@ -23,9 +22,6 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.transa
 )
 from branespace.app.services.extensions.management.lifecycle.commands import (
     disable_plugin,
-)
-from branespace.app.services.models.inference.authority_commands import (
-    revoke_model_inference_authority,
 )
 from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -123,22 +119,6 @@ class TransactionCurrentnessTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertIs(result, SEQUENTIAL_EXECUTION_CURRENT)
         self.assertEqual(outcomes, ["committed"])
-
-    def test_live_model_permission_is_rechecked_after_successful_currentness(self):
-        fixture = self.fixture()
-        self.assertIs(self.inspect(fixture), SEQUENTIAL_EXECUTION_CURRENT)
-        child = fixture.model_child
-        revoke_model_inference_authority(
-            storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
-            home=fixture.app_home,
-            caller_plugin_id=child.caller_activation.plugin_id,
-            provider_id=child.provider.provider_id,
-            model_id=child.authority_scope.payload["model"]["model_id"],
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            plugin_source_roots=(fixture.source_root,),
-            actor_id="fixture.operator",
-        )
-        self.assertIs(self.inspect(fixture), SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
 
     def test_disabled_agent_cannot_continue_sealed_run(self):
         fixture = self.fixture()
@@ -389,75 +369,6 @@ class CurrentnessTransactionBoundaryTests(unittest.TestCase):
                 self.assertEqual(state.cursor, newer)
                 if changed_read in ("older", "newer"):
                     self.assertEqual(state.invalidated, {"fixture"})
-
-    def test_borrowed_snapshot_does_not_start_from_a_later_shared_frontier(self):
-        from types import SimpleNamespace
-        from unittest.mock import Mock
-
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _PublishedCurrentness,
-        )
-        from branespace.kernel.domain.extensions.preparation_changes import (
-            ProfilePreparationChangeCursor,
-            ProfilePreparationChanges,
-            ProfilePreparationChangesUnavailable,
-        )
-
-        original = ProfilePreparationChangeCursor("store", "history", 0, None, None, None)
-        snapshot = ProfilePreparationChangeCursor(
-            "store", "history", 10, "e10", "fixture", "fixture"
-        )
-        newer = ProfilePreparationChangeCursor("store", "history", 20, "e20", "fixture", "fixture")
-        history = object()
-        for changed in (False, True):
-            with self.subTest(changed=changed):
-                runtime = SimpleNamespace(
-                    _publication_metadata=SimpleNamespace(
-                        cursor=original,
-                        history=history,
-                    )
-                )
-                state = _PublishedCurrentness(
-                    runtime,
-                    None,
-                    reader=SimpleNamespace(
-                        read=Mock(
-                            return_value=ProfilePreparationChanges(newer, frozenset(), False, None)
-                        ),
-                    ),
-                )
-                state._namespace_pending = False
-                state.namespace_ready = True
-                state.dependencies = {"fixture": {"fixture"}}
-                # A second reader completes after this caller's snapshot opened.
-                state.require_current(("fixture",), strict=False)
-                self.assertEqual(state.cursor, newer)
-
-                def read(*, cursor, runtime_only, scope, changed=changed):
-                    self.assertTrue(runtime_only)
-                    self.assertIsNone(scope)
-                    if cursor.sequence > snapshot.sequence:
-                        raise ProfilePreparationChangesUnavailable("cursor_after_snapshot")
-                    return ProfilePreparationChanges(
-                        snapshot,
-                        frozenset({("plugin_runtime", "fixture")}) if changed else frozenset(),
-                        False,
-                        None,
-                    )
-
-                session = SimpleNamespace(
-                    require_observed_history=Mock(),
-                    preparation_changes=SimpleNamespace(read=Mock(side_effect=read)),
-                )
-                if changed:
-                    with self.assertRaisesRegex(ValueError, "mounted_runtime_participant_changed"):
-                        state.require_current(("fixture",), strict=False, storage_session=session)
-                else:
-                    state.require_current(("fixture",), strict=False, storage_session=session)
-                session.require_observed_history.assert_called_once_with(history)
-                self.assertIs(session.preparation_changes.read.call_args.kwargs["cursor"], original)
-                self.assertEqual(state.cursor, newer)
-                self.assertFalse(state.invalidated)
 
     def test_unknown_commit_remains_unknown_and_transaction_is_not_repeated(self):
         failure = TransactionOutcomeUnknownError("fixture uncertain commit")

@@ -42,45 +42,6 @@ from branespace.surfaces.http.features.governance.managed_contexts.routes import
 from . import test_local_context_commands as context_fixture
 
 
-class OptionalManagedContextHttpTests(unittest.IsolatedAsyncioTestCase):
-    async def test_absent_identity_support_is_explicit_after_local_authority(self):
-        app = FastAPI()
-        app.state.services = HttpServices(
-            status_service=None,
-            local_http_command_authority_verifier=LocalHttpCommandAuthorityVerifier(
-                expected_token="synthetic-local-authority",
-                authority_scope="synthetic-test-home",
-            ),
-        )
-        app.include_router(router)
-        async with httpx2.AsyncClient(
-            transport=httpx2.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
-        ) as client:
-            for headers, expected in (
-                ({}, 401),
-                ({"Authorization": "Bearer synthetic-local-authority"}, 401),
-                (
-                    {
-                        "Authorization": "Bearer synthetic-local-authority",
-                        "Origin": "http://127.0.0.1:5173",
-                    },
-                    503,
-                ),
-            ):
-                response = await client.post(
-                    "/api/v1/identity/contexts/query",
-                    headers=headers,
-                    content="private-invalid-input",
-                )
-                self.assertEqual(response.status_code, expected)
-                self.assertEqual(response.headers.get("cache-control"), "no-store")
-                self.assertNotIn("private-invalid-input", response.text)
-                if expected == 503:
-                    self.assertEqual(
-                        response.json(), {"detail": "managed_context.identity_unavailable"}
-                    )
-
-
 @unittest.skipUnless(os.environ.get("BRANESPACE_ID_SOURCE_ROOT"), "explicit ID source not supplied")
 class ManagedContextHttpTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

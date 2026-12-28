@@ -57,11 +57,11 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import fixture, test_profile
 from tests.integration.agents.function_tool_preparation.storage import test_live_owner as initial
+from tests.integration.agents.function_tools.execution import test_model_moves as existing
 from tests.integration.agents.function_tools.native_storage.test_computer_publication import (
     SelectedComputerPublicationContract,
 )
 from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
-from tests.integration.agents.function_tools.storage.test_model import existing
 from tests.integration.agents.sessions.http_session_fixtures import AUTHORIZATION, PATH, route_app
 from tests.integration.models.context.agent_fixture import (
     with_context_install,

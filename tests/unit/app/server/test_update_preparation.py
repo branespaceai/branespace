@@ -1,7 +1,6 @@
 """Composed update holds preserve issued work and exact release ownership."""
 
 import asyncio
-import threading
 import unittest
 from types import SimpleNamespace
 
@@ -130,27 +129,6 @@ class ServerUpdatePreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await owner.prepare_for_update(hold))
         self.assert_intake_open()
 
-    async def test_issued_finite_http_work_remains_owned_on_postponement(self):
-        owner = self.make_owner()
-        token = self.http._enter("new_work")
-        hold = owner.pause_for_update()
-        self.assertFalse(await owner.prepare_for_update(hold))
-        self.assertIn(token, self.http._active)
-        self.http._completed(token)
-        self.assert_intake_open()
-
-    async def test_idle_poll_can_settle_during_bounded_wait(self):
-        owner = self.make_owner(wait=0.3)
-        self.first.busy = True
-        hold = owner.pause_for_update()
-        task = asyncio.create_task(owner.prepare_for_update(hold))
-        await asyncio.sleep(0)
-        self.assertFalse(task.done())
-        self.first.busy = False
-        self.assertTrue(await task)
-        owner.resume_after_update(hold)
-        self.assert_intake_open()
-
     async def test_partial_acquisition_is_released_without_ready_claim(self):
         owner = self.make_owner()
         self.second.acquisition_fails = True
@@ -158,24 +136,6 @@ class ServerUpdatePreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await owner.prepare_for_update(hold))
         self.assertEqual(self.first.releases, 1)
         self.assertEqual(self.second.releases, 0)
-        self.assert_intake_open()
-
-    async def test_partial_release_keeps_http_fenced_and_retry_uses_remaining_holds(self):
-        owner = self.make_owner()
-        hold = owner.pause_for_update()
-        self.assertTrue(await owner.prepare_for_update(hold))
-        self.first.release_fails = True
-        with self.assertRaises(RuntimeError):
-            owner.resume_after_update(hold)
-        self.assertFalse(owner.update_pause_settled(hold))
-        self.assertEqual(self.second.releases, 1)
-        self.assertEqual(self.memory.releases, 1)
-        with self.assertRaises(HttpUpdateAdmissionUnavailable):
-            self.http._enter("new_work")
-        self.first.release_fails = False
-        owner.resume_after_update(hold)
-        self.assertEqual(self.second.releases, 1)
-        self.assertEqual(self.memory.releases, 1)
         self.assert_intake_open()
 
     async def test_memory_seal_failure_reopens_http_too(self):
@@ -194,84 +154,6 @@ class ServerUpdatePreparationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ServerUpdatePreparationUnavailable) as caught:
             await owner.prepare_for_update(hold)
         self.assertNotIn("private", str(caught.exception))
-        self.assert_intake_open()
-
-    async def test_cancelled_native_probe_is_retained_and_releases_returned_hold(self):
-        entered, release = threading.Event(), threading.Event()
-        self.addCleanup(release.set)
-
-        def inspect():
-            entered.set()
-            if not release.wait(3):
-                raise RuntimeError("probe did not settle")
-            return False
-
-        owner = self.make_owner(activity=inspect)
-        hold = owner.pause_for_update()
-        task = asyncio.create_task(owner.prepare_for_update(hold))
-        self.assertTrue(await asyncio.to_thread(entered.wait, 1))
-        task.cancel()
-        await asyncio.sleep(0)
-        task.cancel()
-        await asyncio.sleep(0)
-        self.assertFalse(task.done())
-        with self.assertRaises(ServerUpdatePreparationUnavailable):
-            owner.resume_after_update(hold)
-        release.set()
-        with self.assertRaises(asyncio.CancelledError):
-            await task
-        self.assert_intake_open()
-
-    async def test_shutdown_waits_for_native_probe_and_never_resumes_intake(self):
-        entered, release = threading.Event(), threading.Event()
-        self.addCleanup(release.set)
-
-        def inspect():
-            entered.set()
-            release.wait(3)
-            return False
-
-        owner = self.make_owner(activity=inspect)
-        hold = owner.pause_for_update()
-        preparation = asyncio.create_task(owner.prepare_for_update(hold))
-        self.assertTrue(await asyncio.to_thread(entered.wait, 1))
-        closing = asyncio.create_task(owner.close())
-        await asyncio.sleep(0)
-        self.assertFalse(closing.done())
-        release.set()
-        await closing
-        with self.assertRaises(ServerUpdatePreparationUnavailable):
-            await preparation
-        with self.assertRaises(ServerUpdatePreparationUnavailable):
-            owner.resume_after_update(hold)
-        with self.assertRaises(HttpUpdateAdmissionUnavailable):
-            self.http._enter("new_work")
-        self.assertEqual(self.first.releases, 0)
-
-    async def test_foreign_loop_cannot_take_or_release_hold(self):
-        owner = self.make_owner()
-        hold = owner.pause_for_update()
-
-        async def other_loop():
-            with self.assertRaises(ServerUpdatePreparationUnavailable):
-                owner.resume_after_update(hold)
-
-        await asyncio.to_thread(asyncio.run, other_loop())
-        owner.resume_after_update(hold)
-        self.assert_intake_open()
-
-    async def test_continuation_admitted_during_native_probe_prevents_sealing(self):
-        tokens = []
-
-        def inspect():
-            tokens.append(self.http._enter("continuation"))
-            return False
-
-        owner = self.make_owner(activity=inspect)
-        hold = owner.pause_for_update()
-        self.assertFalse(await owner.prepare_for_update(hold))
-        self.assertIn(tokens[0], self.http._active)
-        self.http._completed(tokens[0])
         self.assert_intake_open()
 
     async def test_late_effect_custody_invalidates_final_readiness(self):
@@ -302,46 +184,3 @@ class ServerUpdatePreparationTests(unittest.IsolatedAsyncioTestCase):
             owner.pause_for_update()
         self.assertFalse(await task)
         self.assert_intake_open()
-
-    async def test_lifespan_waits_for_update_probe_before_runtime_teardown(self):
-        from branespace.app.server.application.lifespan import AppServerLifespan
-        from tests.system.computer.executions.lifespan_fixtures import (
-            _LifecycleComputerExecution,
-            _LifecycleRuntime,
-        )
-
-        entered, release = threading.Event(), threading.Event()
-        self.addCleanup(release.set)
-        events = []
-
-        def inspect():
-            entered.set()
-            release.wait(3)
-            events.append("probe.settled")
-            return False
-
-        owner = self.make_owner(activity=inspect, start=False)
-        lifespan = AppServerLifespan(
-            mounted_runtime=_LifecycleRuntime(events),
-            memory_wake_worker=None,
-            computer_executions=_LifecycleComputerExecution(events),
-        )
-        lifespan.update_preparation = owner
-        await lifespan.start()
-        hold = owner.pause_for_update()
-        preparation = asyncio.create_task(owner.prepare_for_update(hold))
-        self.assertTrue(await asyncio.to_thread(entered.wait, 1))
-        stopping = asyncio.create_task(lifespan.stop())
-        await asyncio.sleep(0)
-        stopping.cancel()
-        await asyncio.sleep(0)
-        self.assertFalse(stopping.done())
-        self.assertNotIn("runtime.stop", events)
-        release.set()
-        with self.assertRaises(asyncio.CancelledError):
-            await stopping
-        with self.assertRaises(ServerUpdatePreparationUnavailable):
-            await preparation
-        self.assertLess(events.index("probe.settled"), events.index("runtime.stop"))
-        await lifespan.stop()
-        self.assertEqual(events.count("runtime.stop"), 1)

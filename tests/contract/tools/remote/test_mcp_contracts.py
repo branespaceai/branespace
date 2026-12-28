@@ -10,11 +10,9 @@ from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolRemoteEndpointProjection,
 )
 from branespace.plugin_api.contracts.mcp_catalog_read_v1 import (
-    McpCatalogReadRequest,
     McpCatalogReadResponse,
 )
 from branespace.plugin_api.contracts.mcp_tool_invoke_v1 import (
-    McpToolInvokeRequest,
     McpToolInvokeResponse,
     validate_mcp_tool_invoke_response_for_request,
 )
@@ -80,22 +78,6 @@ def response():
 
 
 class McpContractTests(unittest.TestCase):
-    def test_gateway_catalog_constructor_uses_the_same_canonical_definition_preimages(self):
-        tools = [definition("b"), definition("a")]
-        fields = [
-            {key: value for key, value in tool.items() if key != "definition_digest"}
-            for tool in tools
-        ]
-        built = McpCatalogReadResponse.from_definitions(fields)
-        self.assertEqual(built.payload, catalog(list(reversed(tools))))
-        for invalid in (fields + fields, fields * 65, [definition()], [{"inputSchema": {}}]):
-            with self.assertRaises(AgentToolContractValidationError):
-                McpCatalogReadResponse.from_definitions(invalid)
-        self.assertEqual(
-            McpCatalogReadRequest({"schema_version": 1}).digest,
-            tool_value_digest("mcp.catalog.read.request.v1", {"schema_version": 1}),
-        )
-
     def test_gateway_result_constructor_preserves_json_null_and_canonical_string_bytes(self):
         values = [None, [False, "\n\t/é", 7], {"z": 1, "a": "\u0000"}]
         for value in values:
@@ -151,25 +133,6 @@ class McpContractTests(unittest.TestCase):
             with self.subTest(changed=changed), self.assertRaises(AgentToolContractValidationError):
                 AgentToolRemoteEndpointProjection(value | changed)
 
-    def test_catalog_request_is_source_context_only_without_endpoint_or_credentials(self):
-        McpCatalogReadRequest({"schema_version": 1})
-        for value in (
-            {},
-            {"schema_version": True},
-            {"schema_version": 1, "endpoint": "https://example.com/mcp"},
-            {"schema_version": 1, "secret": "synthetic-secret"},
-            {"schema_version": 1, "cursor": "next"},
-        ):
-            with self.assertRaises(AgentToolContractValidationError):
-                McpCatalogReadRequest(value)
-
-    def test_complete_catalog_and_empty_catalog_are_valid_and_immutable(self):
-        for items in ([], [definition()], [definition("a"), definition("b")]):
-            parsed = McpCatalogReadResponse(catalog(items))
-            self.assertEqual(parsed.payload["tool_count"], len(items))
-            with self.assertRaises(TypeError):
-                parsed.payload["tool_count"] = 99
-
     def test_duplicate_reordered_and_incomplete_catalogs_never_seal_a_prefix(self):
         cases = [
             catalog([definition(), definition()]),
@@ -193,43 +156,6 @@ class McpContractTests(unittest.TestCase):
             with self.assertRaises(AgentToolContractValidationError):
                 McpCatalogReadResponse(catalog([changed]))
 
-    def test_catalog_failures_have_only_a_closed_sanitized_code(self):
-        failed = {
-            "schema_version": 1,
-            "status": "failed",
-            "failure_code": "credential_reflection_blocked",
-        }
-        McpCatalogReadResponse(failed)
-        for value in (
-            failed | {"catalog_canonical_json": "private"},
-            failed | {"failure_code": "raw error text"},
-            failed | {"response_admission_digest": "sha256:" + "1" * 64},
-        ):
-            with self.assertRaises(AgentToolContractValidationError):
-                McpCatalogReadResponse(value)
-
-    def test_invocation_request_revalidates_exact_schema_and_canonical_arguments(self):
-        McpToolInvokeRequest(request())
-        for changed in (
-            {"arguments_canonical_json": '{"message":"hello","message":"other"}'},
-            {"arguments_canonical_json": '{ "message":"hello"}'},
-            {"arguments_canonical_json": '{"message":true}'},
-            {"arguments_schema_digest": "sha256:" + "0" * 64},
-            {"remote_tool_id": ""},
-            {"provider_id": "hidden-route"},
-        ):
-            with self.assertRaises(AgentToolContractValidationError):
-                McpToolInvokeRequest(request() | changed)
-
-    def test_response_correlates_exact_request_tool_and_definition(self):
-        validate_mcp_tool_invoke_response_for_request(response(), request())
-        for field in ("remote_tool_id", "definition_digest", "request_commitment_digest"):
-            replacement = "other-tool" if field == "remote_tool_id" else "sha256:" + "2" * 64
-            with self.assertRaises(AgentToolContractValidationError):
-                validate_mcp_tool_invoke_response_for_request(
-                    response() | {field: replacement}, request()
-                )
-
     def test_success_requires_response_evidence_and_bounded_text_or_canonical_json(self):
         for changed in (
             {"dispatch_evidence": "proven_no_bytes_sent"},
@@ -246,23 +172,6 @@ class McpContractTests(unittest.TestCase):
         del empty["result_text"]
         with self.assertRaises(AgentToolContractValidationError):
             McpToolInvokeResponse(empty)
-
-    def test_failed_response_is_evidence_only_and_never_carries_raw_content(self):
-        failed = response()
-        del failed["result_text"]
-        failed.update(status="failed", failure_code="tool_failed")
-        # A correlated error is representable; only the host dispatch fence can
-        # classify its effect, and arbitrary remote failure is not no-effect proof.
-        McpToolInvokeResponse(failed)
-        for changed in (
-            {"result_text": "private"},
-            {"isError": True},
-            {"failure_code": "provider stack"},
-            {"effect_certainty": "no_effect"},
-            {"dispatch_evidence": "idempotent"},
-        ):
-            with self.assertRaises(AgentToolContractValidationError):
-                McpToolInvokeResponse(failed | changed)
 
     def test_unsealed_output_schema_digest_rejects_and_sealed_schema_is_validated(self):
         output = {

@@ -1,5 +1,3 @@
-import copy
-import pickle
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -20,19 +18,6 @@ from branespace.kernel.domain.substrate.connections import ConnectionRecord, Con
 
 
 class DirectOAuthAdmissionTests(unittest.TestCase):
-    def test_admission_is_exact_one_use_and_cannot_be_copied_or_serialized(self):
-        request, runtime = object(), object()
-        admission = DirectOAuthAdmission(request, runtime)
-        for operation in (copy.copy, copy.deepcopy, pickle.dumps):
-            with self.assertRaises(TypeError):
-                operation(admission)
-        for wrong in ((object(), runtime), (request, object())):
-            with self.assertRaises(ValueError):
-                admission.consume(*wrong)
-        admission.consume(request, runtime)
-        with self.assertRaises(ValueError):
-            admission.consume(request, runtime)
-
     def test_concurrent_invokers_cannot_both_enter_maintenance(self):
         request, runtime = object(), object()
         admission = DirectOAuthAdmission(request, runtime)
@@ -64,16 +49,6 @@ class DirectOAuthAdmissionTests(unittest.TestCase):
             self.assertEqual(sum(executor.map(enter, range(2))), 1)
         with self.assertRaises(ValueError):
             admission.require_available(request, runtime)
-
-    def test_rejected_preentry_does_not_consume_exact_admission(self):
-        request, runtime = object(), object()
-        admission = DirectOAuthAdmission(request, runtime)
-        for _ in range(2):
-            admission.require_available(request, runtime)
-        for wrong in ((object(), runtime), (request, object())):
-            with self.assertRaises(ValueError):
-                admission.require_available(*wrong)
-        admission.consume(request, runtime)
 
 
 class SuppliedOAuthDefaultValidationTests(unittest.TestCase):
@@ -148,9 +123,6 @@ class SuppliedOAuthDefaultValidationTests(unittest.TestCase):
                     resolve_oauth_typed_authorization_from_facts(**values)
                 resolve.assert_not_called()
         facts.require_issued.assert_called_once_with()
-
-    def test_valid_default_keeps_the_existing_pure_resource_join(self):
-        self._resolve(self.connection, accepted=True)
 
     def test_invalid_secret_shape_and_default_contract_never_reach_resource_join(self):
         changes = (

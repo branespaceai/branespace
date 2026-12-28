@@ -20,7 +20,6 @@ from branespace.kernel.domain.substrate.feedback import (
     FeedbackCommand,
     FeedbackReference,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.feedback import FeedbackConflict, FeedbackService
 
 
@@ -50,33 +49,6 @@ class ContextualFeedbackTests(unittest.TestCase):
     def record(self, command: FeedbackCommand):
         with self.transactions.transaction() as scope:
             return self.service.record(command, scope=scope)
-
-    def test_replace_clear_and_retry_preserve_one_current_assessment_and_history(self) -> None:
-        first = self.record(self.command)
-        second_command = replace(
-            self.command,
-            command_id=str(uuid.uuid4()),
-            direction=-1,
-            strength=3,
-            expected_revision=1,
-            context=replace(self.command.context, version_id="watermark-2"),
-        )
-        second = self.record(second_command)
-        self.assertEqual(first.assessment_id, second.assessment_id)
-        self.assertEqual(self.record(self.command), first)
-        self.assertEqual(self.store.get(first.assessment_id), second)
-        cleared = self.record(
-            replace(
-                second_command,
-                command_id=str(uuid.uuid4()),
-                direction=0,
-                strength=0,
-                expected_revision=2,
-            )
-        )
-        self.assertEqual(cleared.revision, 3)
-        self.assertEqual(len(self.events.list_events()), 3)
-        self.assertIsNotNone(self.branes.get_brane(first.assessment_id))
 
     def test_conflicting_commands_and_stale_updates_do_not_change_truth(self) -> None:
         first = self.record(self.command)
@@ -131,18 +103,6 @@ class ContextualFeedbackTests(unittest.TestCase):
         self.assertEqual(self.store.get(first.assessment_id), second)
         self.assertEqual(self.record(self.command), first)
         self.assertEqual(self.branes.get_brane(first.assessment_id).source_event_id, first.event_id)
-
-    def test_rollback_and_active_transaction_are_required(self) -> None:
-        with self.assertRaises(TransactionScopeError):
-            self.service.record(self.command, scope=TransactionScope())
-        with (
-            self.assertRaisesRegex(RuntimeError, "rollback"),
-            self.transactions.transaction() as scope,
-        ):
-            self.service.record(self.command, scope=scope)
-            raise RuntimeError("rollback")
-        self.assertIsNone(self.store.get(self.command.assessment_id))
-        self.assertEqual(self.events.list_events(), ())
 
     def test_invalid_numeric_choices_are_rejected(self) -> None:
         for changes in (

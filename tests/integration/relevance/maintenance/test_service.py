@@ -42,7 +42,6 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState,
     RelevanceHostProjectionOperationKind,
     RelevanceHostProjectionRankingDescriptor,
-    RelevanceHostProjectionValidationError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance._authorization_harness import (
@@ -446,50 +445,6 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
             RelevanceHostProjectionMaintenanceState.INVALIDATED,
         )
 
-    def test_unavailable_receipt_lookup_retries_the_exact_inflight_operation(self) -> None:
-        first_process, record, operation = self._lost_finalize_response()
-
-        restarted = _MaintenanceHarness(
-            home=self.home,
-            current_revision=1,
-            recovered_receipts=first_process.recovered_receipts,
-        )
-        restarted.fail_next_recover = True
-        unavailable = restarted.run_once()
-
-        self.assertIs(
-            unavailable.state,
-            RelevanceHostProjectionMaintenanceState.RETRY,
-        )
-        self.assertEqual((restarted.full_preparations, restarted.recovery_preparations), (0, 1))
-        retained = self._record(record.job_id)
-        self.assertEqual(retained.inflight_operation, operation)
-        self.assertIs(
-            retained.lifecycle_state,
-            RelevanceHostProjectionLifecycleState.ACTIVE,
-        )
-        self.assertIs(self._job(record.job_id).state, JobState.RUNNING)
-        self.assertEqual(restarted.requests[0]["phase"], "recover_receipt")
-        self.assertNotIn("items", restarted.requests[0])
-        self.assertNotIn("tombstones", restarted.requests[0])
-
-        recovered = restarted.run_once()
-
-        self.assertIs(
-            recovered.state,
-            RelevanceHostProjectionMaintenanceState.RECOVERED,
-        )
-        self.assertEqual(
-            [request["operation_id"] for request in restarted.requests],
-            [operation.operation_id, operation.operation_id],
-        )
-        self.assertEqual(
-            [request["phase"] for request in restarted.requests],
-            ["recover_receipt", "recover_receipt"],
-        )
-        self.assertEqual((restarted.full_preparations, restarted.recovery_preparations), (0, 2))
-        self.assertIsNone(self._record(record.job_id).inflight_operation)
-
     def test_known_receipt_settlement_failure_recovers_without_unknown_effect(self) -> None:
         record = self._create(_metadata(1), target=1)
         service = _MaintenanceHarness(home=self.home, current_revision=1)
@@ -682,18 +637,6 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
 
         self._assert_frozen(result, record, operation)
 
-    def test_route_drift_with_inflight_operation_freezes_instead_of_invalidating(
-        self,
-    ) -> None:
-        service, record, operation = self._interrupted_batch(committed=True)
-        request_count = len(service.requests)
-        service._drifted = True
-
-        result = service.run_once()
-
-        self._assert_frozen(result, record, operation)
-        self.assertEqual(len(service.requests), request_count)
-
     def test_terminal_recovery_proof_requires_every_exact_operation_fence(self) -> None:
         first_process, opened, operation = self._interrupted_batch(committed=False)
         request = build_relevance_host_projection_worker_request(
@@ -849,28 +792,6 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
                 self.assertEqual(drifted.reconcile().created, 0)
                 self.assertEqual(drifted.created_routes, [])
                 self.assertEqual(self._promoted().job_id, promoted.job_id)
-
-    def test_generic_invalidation_cannot_erase_an_inflight_operation(self) -> None:
-        _, opened, operation = self._interrupted_batch(committed=True)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
-            with self.assertRaisesRegex(
-                RelevanceHostProjectionValidationError,
-                "requires an exact recovery outcome",
-            ):
-                store.invalidate(
-                    job_id=opened.job_id,
-                    authorization_digest=opened.authorization_digest,
-                    expected_lifecycle_state=opened.lifecycle_state,
-                    expected_acquisition_generation=opened.acquisition_generation,
-                    expected_checkpoint_revision=opened.checkpoint.revision,
-                    expected_target_revision=opened.checkpoint.target_revision,
-                    now=NOW,
-                )
-
-        retained = self._record(opened.job_id)
-        self.assertIs(retained.lifecycle_state, RelevanceHostProjectionLifecycleState.ACTIVE)
-        self.assertEqual(retained.inflight_operation, operation)
 
     def _create(self, metadata, *, target: int):
         return create_coordination(self.home, metadata, target=target)

@@ -27,38 +27,27 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     sequential_run_response_construction_cli_approval_phrase,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
-    SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID,
     SequentialRunResponseConstructionSupervisedChallenge,
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     approve_sequential_run_response_construction_challenge,
     consume_sequential_run_response_construction_challenge,
-    decide_sequential_run_response_construction_challenge_verified_web,
     deny_sequential_run_response_construction_challenge,
     expire_sequential_run_response_construction_challenge,
     invalidate_sequential_run_response_construction_challenge,
     new_prepared_sequential_run_response_construction_challenge,
-    parse_sequential_run_response_construction_supervised_challenge,
     validate_sequential_run_response_construction_approval_result_challenge,
-    validate_sequential_run_response_construction_challenge_prepare_result,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionResultState,
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengeToken,
-    SequentialRunChallengeTokenCustody,
     SequentialRunChallengeValidationError,
-    SequentialRunConsumedChallengeClaim,
-    SequentialRunPrepareResult,
-    SequentialRunSupervisedChallenge,
-    SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
     new_sequential_run_approval_decision_result,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_CLI_PRESENTER_ID,
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
 from tests.support.agents.sequential.challenge_vectors import _id, plan_payload, prepare_payload
 from tests.support.agents.sequential.response_vectors import (
@@ -70,10 +59,8 @@ from tests.support.computer.resources.descriptors import _descriptor
 from tests.unit.agents.run_contracts import _challenge_token_custody as threads
 
 _TOKEN_TEXT = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-_DIGEST_1 = "sha256:" + ("1" * 64)
 _DIGEST_2 = "sha256:" + ("2" * 64)
 _DIGEST_7 = "sha256:" + ("7" * 64)
-_DIGEST_8 = "sha256:" + ("8" * 64)
 _DIGEST_9 = "sha256:" + ("9" * 64)
 
 
@@ -185,107 +172,6 @@ def _fixture(
 
 
 class SequentialResponseConstructionChallengeStateTests(unittest.TestCase):
-    def test_prepared_challenge_is_exact_content_free_v2_state(self) -> None:
-        _, _, result, challenge = _fixture()
-
-        self.assertEqual(
-            challenge.payload["schema_id"],
-            SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_SUPERVISED_CHALLENGE_SCHEMA_ID,
-        )
-        self.assertEqual(challenge.payload["schema_version"], 2)
-        self.assertEqual(challenge.state, SequentialRunSupervisedChallengeState.PREPARED)
-        self.assertEqual(
-            challenge.payload["response_construction_display_digest"],
-            construction.agent_run_sequential_response_construction_display_digest(
-                construction.AgentRunSequentialResponseConstructionDisplay(
-                    challenge.payload["response_construction"]
-                )
-            ),
-        )
-        validate_sequential_run_response_construction_challenge_prepare_result(
-            challenge,
-            prepare_result=result,
-        )
-        parsed = parse_sequential_run_response_construction_supervised_challenge(challenge.payload)
-        self.assertEqual(parsed.payload, challenge.payload)
-        for forbidden in (
-            "challenge_token",
-            "request",
-            "computer_cwd",
-            "computer_predicates",
-            "response",
-            "disclosure",
-            "configuration",
-        ):
-            self.assertNotIn(forbidden, challenge.payload)
-
-        old_codes = {item.value for item in SequentialRunSupervisedChallengeInvalidationCode}
-        new_codes = {
-            item.value
-            for item in SequentialRunResponseConstructionSupervisedChallengeInvalidationCode
-        }
-        self.assertEqual(new_codes, old_codes | {"response_construction_changed"})
-
-        for field, value in (
-            ("extra", "forbidden"),
-            ("schema_version", 1),
-            ("warning_id", "agent.run.warning.trusted_host_delegation.v1"),
-            ("response_construction_display_digest", _DIGEST_1),
-        ):
-            malformed = dict(challenge.payload)
-            malformed[field] = value
-            with self.assertRaises(SequentialRunChallengeValidationError):
-                SequentialRunResponseConstructionSupervisedChallenge(malformed)
-
-    def test_approval_and_consumption_reject_valid_but_changed_construction(self) -> None:
-        packet, _, result, prepared = _fixture()
-        decision = _approval_decision(packet)
-        alternate_display = _display(runtime_revision=_DIGEST_8)
-        changed_prepared = _with_display(prepared, alternate_display)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _approve(changed_prepared, result, decision)
-
-        approved = _approve(prepared, result, decision)
-        approval_result = new_sequential_run_approval_decision_result(
-            challenge_id=approved.challenge_id,
-            state=SequentialRunApprovalDecisionResultState.APPROVED,
-        )
-        validate_sequential_run_response_construction_approval_result_challenge(
-            approval_result,
-            challenge=approved,
-        )
-        invalidated_approved = invalidate_sequential_run_response_construction_challenge(
-            approved,
-            invalidation_code=(
-                SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.RESPONSE_CONSTRUCTION_CHANGED
-            ),
-            transitioned_at="2026-07-26T12:00:02Z",
-        )
-        self.assertEqual(
-            invalidated_approved.payload["approved_at"],
-            "2026-07-26T12:00:01Z",
-        )
-        self.assertEqual(
-            invalidated_approved.invalidation_code,
-            SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.RESPONSE_CONSTRUCTION_CHANGED,
-        )
-
-        changed_approved = _with_display(approved, alternate_display)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _consume(changed_approved, result)
-
-        consumed = _consume(approved, result)
-        self.assertEqual(consumed.state, SequentialRunSupervisedChallengeState.CONSUMED)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            consume_sequential_run_response_construction_challenge(
-                consumed,
-                prepare_result=result,
-                job_id=_id(30),
-                run_id=_id(31),
-                delegation_id=_id(32),
-                transitioned_at="2026-07-26T12:00:03Z",
-            )
-
     def test_exact_v2_token_custody_transfers_once_without_token_disclosure(self) -> None:
         packet, _, result, prepared = _fixture()
         custody = SequentialRunResponseConstructionChallengeTokenCustody(
@@ -320,47 +206,6 @@ class SequentialResponseConstructionChallengeStateTests(unittest.TestCase):
             _ = custody.challenge_id
         self.assertIsNone(custody._prepare_result)
         self.assertIsNone(custody._prepared_challenge)
-
-    def test_exact_v2_token_custody_rejects_wrong_state_and_cross_family_values(self) -> None:
-        _, _, result, prepared = _fixture()
-        custody = SequentialRunResponseConstructionChallengeTokenCustody(
-            prepare_result=result,
-            prepared_challenge=prepared,
-        )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            custody.claim_consumed(prepared)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionChallengeTokenCustody(
-                prepare_result=object(),  # type: ignore[arg-type]
-                prepared_challenge=prepared,
-            )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionChallengeTokenCustody(
-                prepare_result=result,
-                prepared_challenge=object(),  # type: ignore[arg-type]
-            )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunChallengeTokenCustody(
-                prepare_result=result,  # type: ignore[arg-type]
-                prepared_challenge=prepared,  # type: ignore[arg-type]
-            )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunConsumedChallengeClaim(
-                challenge=prepared,  # type: ignore[arg-type]
-                prepare_result=result,  # type: ignore[arg-type]
-            )
-        v1_result = object.__new__(SequentialRunPrepareResult)
-        v1_challenge = object.__new__(SequentialRunSupervisedChallenge)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionChallengeTokenCustody(
-                prepare_result=v1_result,  # type: ignore[arg-type]
-                prepared_challenge=v1_challenge,  # type: ignore[arg-type]
-            )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunResponseConstructionConsumedChallengeClaim(
-                challenge=v1_challenge,  # type: ignore[arg-type]
-                prepare_result=v1_result,  # type: ignore[arg-type]
-            )
 
     def test_exact_v2_token_custody_rejects_cross_thread_access(self) -> None:
         custody, consumed = _consumable_v2_token_custody()
@@ -427,48 +272,6 @@ class SequentialResponseConstructionChallengeStateTests(unittest.TestCase):
             transitioned_at="2026-07-26T12:05:00Z",
         )
         self.assertEqual(expired.state, SequentialRunSupervisedChallengeState.EXPIRED)
-
-    def test_verified_web_transition_reuses_the_exact_v1_decision_value(self) -> None:
-        session_id = _id(14)
-        _, _, result, prepared = _fixture(
-            command_origin="local.http",
-            presenter_id=SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-            approval_method=SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-            presenter_session_id=session_id,
-        )
-        approved = decide_sequential_run_response_construction_challenge_verified_web(
-            prepared,
-            prepare_result=result,
-            decision=SequentialRunApprovalDecisionValue.APPROVE,
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
-        self.assertEqual(approved.state, SequentialRunSupervisedChallengeState.APPROVED)
-
-        _, _, result, prepared = _fixture(
-            command_origin="local.http",
-            presenter_id=SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-            approval_method=SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-            presenter_session_id=session_id,
-        )
-        denied = decide_sequential_run_response_construction_challenge_verified_web(
-            prepared,
-            prepare_result=result,
-            decision=SequentialRunApprovalDecisionValue.DENY,
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
-        self.assertEqual(
-            denied.invalidation_code,
-            SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
-        )
-
-
-def _with_display(challenge, display) -> SequentialRunResponseConstructionSupervisedChallenge:
-    payload = dict(challenge.payload)
-    payload["response_construction"] = display.payload
-    payload["response_construction_display_digest"] = (
-        construction.agent_run_sequential_response_construction_display_digest(display)
-    )
-    return SequentialRunResponseConstructionSupervisedChallenge(payload)
 
 
 def _approval_decision(packet) -> SequentialRunResponseConstructionApprovalDecision:

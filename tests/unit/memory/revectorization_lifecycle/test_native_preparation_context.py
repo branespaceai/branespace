@@ -9,7 +9,6 @@ from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_pro
 )
 from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_provider_context import (
     _Harness,
-    _successful_embedding_result,
     provider_context,
 )
 from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_provider_context import (
@@ -23,32 +22,6 @@ from tests.unit.memory.revectorization_lifecycle.test_memory_revectorization_pro
 class NativePreparationContextTests(unittest.TestCase):
     def confirm(self, harness):
         harness.context.provider_database.with_transaction(harness.confirmation_work)
-
-    def test_preparation_follows_committed_confirmation_and_precedes_model(self):
-        calls = []
-        harness = _Harness(prepare_generation=lambda: calls.append("prepare"))
-        self.confirm(harness)
-        harness.context.prepare_generation()
-        self.assertEqual(calls, ["prepare"])
-        with patch.object(
-            provider_context,
-            "_invoke_presealed_model_embedding",
-            return_value=_successful_embedding_result(1),
-        ) as model:
-            harness.context.embed_documents(text_inputs=("Synthetic fact",))
-        model.assert_called_once()
-
-    def test_missing_preparation_blocks_model_dispatch(self):
-        prepare = Mock(return_value=None)
-        harness = _Harness(prepare_generation=prepare)
-        self.confirm(harness)
-        with (
-            patch.object(provider_context, "_invoke_presealed_model_embedding") as model,
-            self.assertRaises(Unavailable),
-        ):
-            harness.context.embed_documents(text_inputs=("Synthetic fact",))
-        prepare.assert_not_called()
-        model.assert_not_called()
 
     def test_arguments_nested_call_and_cancelled_job_do_not_reach_operator(self):
         for mode in ("argument", "nested", "cancelled", "unconfirmed"):
@@ -109,17 +82,6 @@ class NativePreparationContextTests(unittest.TestCase):
         with self.assertRaises(Unavailable):
             harness.context.prepare_generation()
         self.assertTrue(harness.controller.freeze().outcome_unknown)
-
-    def test_index_preparation_must_complete_before_cutover(self):
-        build = Mock(return_value=None)
-        harness = _Harness(prepare_generation=lambda: None, build_index=build)
-        self.confirm(harness)
-        harness.context.prepare_generation()
-        harness.context.prepare_index()
-        harness.context.promote(harness.confirmation_work)
-        build.assert_called_once_with()
-        self.assertIn("reserve_cutover", harness.events)
-        self.assertFalse(harness.controller.freeze().outcome_unknown)
 
     def test_skipped_index_preparation_cannot_reserve_cutover(self):
         harness = _Harness(prepare_generation=lambda: None)

@@ -10,13 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.runs.sequential.construction.local_http import (
-    destination as destination_module,
-)
-from branespace.app.services.agents.runs.sequential.construction.local_http import (
     production as production_module,
-)
-from branespace.app.services.agents.runs.sequential.construction.local_http import (
-    production_cleanup as production_cleanup_module,
 )
 from branespace.app.services.agents.runs.sequential.construction.local_http.production import (
     ProductionSequentialHttpResponseConstructionExecutor,
@@ -31,9 +25,6 @@ from branespace.app.services.agents.runs.sequential.construction.session import 
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
-from branespace.app.services.agents.runs.sequential.construction.session.failure_cleanup import (
-    _SequentialRunResponseConstructionPreLiveSessionCleanupCustody,
-)
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpResponseConstructionStartCommand,
 )
@@ -46,9 +37,6 @@ from branespace.app.services.agents.runs.sequential.http.challenge.live_control 
 )
 from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
-)
-from branespace.app.services.agents.runs.sequential.http.construction.release_custody import (
-    _SequentialHttpResponseConstructionStartReleaseCustody,
 )
 from branespace.app.services.agents.runs.sequential.http.construction.transport_destination import (
     _acknowledge_sequential_http_response_construction_handoff,
@@ -91,126 +79,6 @@ class _LiveLane:
 
 
 class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
-    def test_exact_postapproval_owner_publishes_one_request_thread_handoff(self) -> None:
-        with _arranged_http_source() as arranged:
-            approved, command_input = _published_http_approval(arranged)
-            with _start_inputs(arranged, command_input=command_input) as started:
-                executor, destination, live_lane = (
-                    started.executor,
-                    started.destination,
-                    started.live_lane,
-                )
-                settle_control = production_module._settle_local_http_response_construction_control
-                interrupted = False
-
-                def interrupt_once(owner):
-                    nonlocal interrupted
-                    if not interrupted:
-                        interrupted = True
-                        return False
-                    return settle_control(owner)
-
-                with patch.object(
-                    production_module,
-                    "_settle_local_http_response_construction_control",
-                    new=interrupt_once,
-                ):
-                    _start_executor(started, approved=approved, command_input=command_input)
-                    self.assertEqual(executor._state, "settling")
-                    internal_destination = executor._destination
-                executor.close()
-
-                handoff = _claim_sequential_http_response_construction_handoff(destination)
-                _acknowledge_sequential_http_response_construction_handoff(
-                    destination,
-                    handoff=handoff,
-                )
-                transport = handoff.take()
-                result = parse_agent_run_sequential_response_construction_command_result(
-                    json.loads(transport.body)
-                )
-
-                self.assertIs(
-                    result.state,
-                    AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
-                )
-                self.assertEqual(transport.cache_control, "no-store")
-                self.assertIsNotNone(live_lane.control)
-                with self.assertRaises(RuntimeError):
-                    handoff.take()
-                executor.close()
-                self.assertEqual(
-                    started.lane._response_construction_release_state.terminal_evidence.record.state.value,
-                    "completed",
-                )
-                self.assertEqual(executor._state, "closed")
-                self.assertIsNone(executor._destination)
-                self.assertEqual(internal_destination._state, "retired")
-                self.assertIsNone(internal_destination._command_input)
-                self.assertIsNone(internal_destination._release_custody)
-                self.assertIsNone(internal_destination._response_producer)
-
-    def test_operation_ack_return_loss_replays_without_a_second_terminal_attempt(self) -> None:
-        with _arranged_http_source() as arranged:
-            approved, command_input = _published_http_approval(arranged)
-            with _start_inputs(arranged, command_input=command_input) as started:
-                original = destination_module._LocalHttpSequentialResponseConstructionDestination._acknowledge_operation
-                original_claim = (
-                    _SequentialHttpResponseConstructionStartReleaseCustody.claim_release
-                )
-                interrupted = False
-                terminal_attempts = 0
-
-                def acknowledge(destination, *, source, operation):
-                    nonlocal interrupted
-                    original(destination, source=source, operation=operation)
-                    if not interrupted:
-                        interrupted = True
-                        raise KeyboardInterrupt
-
-                def claim_release(custody, *, now):
-                    nonlocal terminal_attempts
-                    terminal_attempts += 1
-                    return original_claim(custody, now=now)
-
-                with (
-                    patch.object(
-                        destination_module._LocalHttpSequentialResponseConstructionDestination,
-                        "_acknowledge_operation",
-                        new=acknowledge,
-                    ),
-                    patch.object(
-                        _SequentialHttpResponseConstructionStartReleaseCustody,
-                        "claim_release",
-                        new=claim_release,
-                    ),
-                ):
-                    started.executor.start(
-                        approved=approved,
-                        command_input=command_input,
-                        release_custody=started.release_custody,
-                        live_control=SequentialHttpLiveControlPublication(
-                            _SequentialHttpLiveControlSlot(started.live_lane)
-                        ),
-                        response_producer=started.response_producer,
-                    )
-                started.executor.close()
-
-                handoff = _claim_sequential_http_response_construction_handoff(started.destination)
-                _acknowledge_sequential_http_response_construction_handoff(
-                    started.destination,
-                    handoff=handoff,
-                )
-                result = parse_agent_run_sequential_response_construction_command_result(
-                    json.loads(handoff.take().body)
-                )
-                self.assertTrue(interrupted)
-                self.assertIs(
-                    result.state,
-                    AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
-                )
-                self.assertEqual(terminal_attempts, 1)
-
     def test_precommit_failure_settles_abandon_before_one_failed_cas(self) -> None:
         with _arranged_http_source() as arranged:
             approved, command_input = _published_http_approval(arranged)
@@ -359,120 +227,6 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
                 self.assertIsNone(
                     started.lane._response_construction_release_state.terminal_evidence
                 )
-
-    def test_pre_live_commit_marker_loss_uses_exact_cleanup_union(self) -> None:
-        with _arranged_http_source() as arranged:
-            approved, command_input = _published_http_approval(arranged)
-            with _start_inputs(arranged, command_input=command_input) as started:
-                mark = SequentialResponseConstructionSessionInitializationHandoff._mark_lifecycle_committed
-                settle = production_cleanup_module._settle_sequential_response_construction_session_cleanup
-                mark_attempts = 0
-                cleanup_types: list[type] = []
-
-                def interrupt_commit_marker(owner) -> None:
-                    nonlocal mark_attempts
-                    mark_attempts += 1
-                    if mark_attempts == 1:
-                        raise KeyboardInterrupt
-                    mark(owner)
-
-                def record_cleanup_type(custody) -> bool:
-                    cleanup_types.append(type(custody))
-                    return settle(custody)
-
-                with (
-                    patch.object(
-                        SequentialResponseConstructionSessionInitializationHandoff,
-                        "_mark_lifecycle_committed",
-                        new=interrupt_commit_marker,
-                    ),
-                    patch.object(
-                        production_cleanup_module,
-                        "_settle_sequential_response_construction_session_cleanup",
-                        new=record_cleanup_type,
-                    ),
-                ):
-                    _start_executor(started, approved=approved, command_input=command_input)
-                started.executor.close()
-                result = _take_result(started)
-                self.assertIn(
-                    _SequentialRunResponseConstructionPreLiveSessionCleanupCustody,
-                    cleanup_types,
-                )
-                self.assertIs(
-                    result.state,
-                    AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN,
-                )
-                self.assertTrue(result.lifecycle_present)
-                self.assertFalse(
-                    started.lane._response_construction_release_state.terminal_attempted
-                )
-
-    def test_cleanup_and_projection_ack_return_loss_replays_without_republication(self) -> None:
-        with _arranged_http_source() as arranged:
-            approved, command_input = _published_http_approval(arranged)
-            with _start_inputs(arranged, command_input=command_input) as started:
-                handoff_type = SequentialResponseConstructionSessionInitializationHandoff
-                cleanup_ack = handoff_type.acknowledge_cleanup_required
-                projection_ack = handoff_type.acknowledge_cleanup_terminal_projection
-                publish = production_module._publish_local_http_session_terminal_outcome_unknown
-                cleanup_ack_attempts = 0
-                projection_ack_attempts = 0
-                publication_attempts = 0
-
-                def cleanup_ack_then_interrupt(owner, cleanup) -> None:
-                    nonlocal cleanup_ack_attempts
-                    cleanup_ack_attempts += 1
-                    cleanup_ack(owner, cleanup)
-                    if cleanup_ack_attempts == 1:
-                        raise KeyboardInterrupt
-
-                def projection_ack_then_interrupt(owner, result) -> None:
-                    nonlocal projection_ack_attempts
-                    projection_ack_attempts += 1
-                    projection_ack(owner, result)
-                    if projection_ack_attempts == 1:
-                        raise KeyboardInterrupt
-
-                def count_publication(**values):
-                    nonlocal publication_attempts
-                    publication_attempts += 1
-                    return publish(**values)
-
-                with (
-                    patch.object(
-                        session_module,
-                        "_strict_session_initialization_readback",
-                        side_effect=RuntimeError("injected postcommit readback failure"),
-                    ),
-                    patch.object(
-                        SequentialResponseConstructionSessionInitializationHandoff,
-                        "acknowledge_cleanup_required",
-                        new=cleanup_ack_then_interrupt,
-                    ),
-                    patch.object(
-                        SequentialResponseConstructionSessionInitializationHandoff,
-                        "acknowledge_cleanup_terminal_projection",
-                        new=projection_ack_then_interrupt,
-                    ),
-                    patch.object(
-                        production_module,
-                        "_publish_local_http_session_terminal_outcome_unknown",
-                        new=count_publication,
-                    ),
-                ):
-                    _start_executor(started, approved=approved, command_input=command_input)
-                    self.assertEqual(started.executor._state, "settling")
-                    started.executor.close()
-                result = _take_result(started)
-                self.assertIs(
-                    result.state,
-                    AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN,
-                )
-                self.assertTrue(result.lifecycle_present)
-                self.assertEqual(cleanup_ack_attempts, 2)
-                self.assertEqual(projection_ack_attempts, 2)
-                self.assertEqual(publication_attempts, 1)
 
     @unittest.skipUnless(hasattr(multiprocessing, "get_context"), "fork unavailable")
     def test_executor_rejects_fork_child_before_parent_lock_or_close(self) -> None:

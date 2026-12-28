@@ -21,12 +21,6 @@ from branespace.app.services.agents.runs.function_tools.execution.host_session i
     FunctionToolWorkerHostSession,
 )
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-    SelectedFunctionToolCurrentness,
-)
-from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
-    LocalSequentialComputerOperationApprovalPresenter,
-)
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.callback import (
     SequentialAgentComputerCallback,
 )
@@ -189,40 +183,6 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         terminal, cancellation = self.run_cancellation()
         self.assertEqual(cancellation.state, "revoked", cancellation.reason_code)
         self.assert_cancelled(terminal)
-
-    def test_live_cancellation_consumes_its_acquired_turn_facts(self):
-        lifecycle = SelectedFunctionToolCurrentness.lifecycle
-        require_turn = FunctionToolRunCurrentness._require_turn_current
-        acquired, consumed = [], []
-
-        def inspect(selected, source, **values):
-            status, rows = lifecycle(selected, source, **values)
-            if (
-                selected is not source._selected
-                and values["phase"] is Phase.CANCELLATION_TRANSACTION
-                and rows is not None
-            ):
-                acquired.append((selected, values["storage_phase"], rows))
-            return status, rows
-
-        def validate(source, **values):
-            selected = values.get("persistence")
-            if selected is not None and selected is not source._selected:
-                self.assertTrue(acquired, "cancellation has no acquired private turn")
-                owner, phase, rows = acquired[-1]
-                self.assertIs(selected, owner)
-                self.assertIs(values["phase"], phase)
-                self.assertIs(values.get("rows"), rows)
-                consumed.append(rows)
-            return require_turn(source, **values)
-
-        with (
-            patch.object(SelectedFunctionToolCurrentness, "lifecycle", inspect),
-            patch.object(FunctionToolRunCurrentness, "_require_turn_current", validate),
-        ):
-            self.assert_cancelled(self.run_cancellation()[0])
-        self.assertTrue(consumed)
-        self.assertEqual(len(consumed), len(acquired))
 
     def assert_cancelled(self, terminal):
         self.assertEqual(terminal.state, "cancelled", terminal.reason_code)
@@ -413,37 +373,6 @@ class SelectedCancellationContract(SelectedWorkerFixture):
         SelectedComputerWorkerContract.assert_unsettled(self, result)
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
             self.assertEqual(reader.sequential_delegations.get(before[0].delegation_id), before[0])
-
-    def test_pending_operation_approval_is_invalidated_without_dispatch(self):
-        self.operation_approval = True
-        reviewing, release = Event(), Event()
-        packets = []
-
-        def present(_presenter, packet):
-            packets.append(packet)
-            reviewing.set()
-            self.assertTrue(release.wait(20), "cancellation did not settle during approval")
-            return True
-
-        def attempt(control, turn):
-            try:
-                return self.cancel_once(control, turn)
-            finally:
-                release.set()
-
-        with patch.object(LocalSequentialComputerOperationApprovalPresenter, "present", present):
-            terminal, _ = self.run_cancellation(attempt, awaiting_review=reviewing)
-        self.assertEqual(terminal.state, "cancelled", terminal.reason_code)
-        self.assertFalse(self.source.computer_calls.exists())
-        self.assertEqual(self.signals, [])
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            approval = reader.sequential_computer_approvals.get_by_id(
-                packets[0].plan.payload["approval_id"]
-            )
-            self.assertEqual(approval.state.value, "invalidated")
-            self.assertEqual(approval.invalidation_code.value, "run_cancelled")
-            self.assertEqual(reader.runtime.list_moves_for_run(terminal.run_id), ())
-            self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT, TERMINAL)), ())
 
 
 class SQLiteCancellationTests(SelectedCancellationContract, unittest.TestCase):

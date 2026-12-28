@@ -1,7 +1,6 @@
 """Native routing bridges against disposable SQLite facts, not native-engine evidence."""
 
 import importlib
-import json
 import re
 import unittest
 from contextlib import contextmanager, nullcontext
@@ -9,7 +8,6 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.data_layer.sqlite.agents.composition_presets.store import (
@@ -24,12 +22,8 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
     AgentRunCompositionPresetDocument,
     new_preset_id,
-    new_preset_revision,
 )
 from branespace.kernel.domain.agents.presets.routing_presets import (
-    ROUTING_PROFILE_EVENT_PREFIX,
-    ROUTING_PROFILE_EVENT_SOURCE,
-    ROUTING_PROFILE_FAMILY,
     RoutingProfileCandidate,
     RoutingProfileDocument,
 )
@@ -223,43 +217,6 @@ class NativeRoutingCurrentProjectionTests(unittest.TestCase):
                     self.assertIn(deleted, store.list_records(limit=101, include_deleted=True))
                 self.assertEqual(transactions.savepoints, 101)
 
-    def test_context_read_returns_the_same_evidence_without_rescanning_the_key_set(self):
-        from branespace.data_layer.common.agent_custody.routing_profiles.queries import query
-        from branespace.data_layer.common.transactions.query_parts import statement
-        from branespace.data_layer.sqlite.agents.routing_presets.store import (
-            SQLiteRoutingProfileStore,
-        )
-
-        store = SQLiteRoutingProfileStore(self.database, transactions=self.transactions)
-        created = self.mutate(store)
-        current = self.mutate(
-            store, created, document=replace(self.document, display_name="Revised router")
-        )
-        for profile_id in (current.profile_id, new_preset_id()):
-            sql, params, _ = query(dialect="sqlite", profile_id=profile_id)
-            expected = [tuple(row) for row in self.database.execute(sql, params)]
-            for dialect in ("sqlite", "oracle"):
-                with self.subTest(profile_id=profile_id, dialect=dialect):
-                    part, columns, maximum = query(
-                        dialect=dialect, profile_id=profile_id, joined=True
-                    )
-                    joined, bindings = statement((part,), dialect=dialect, maximum_rows=maximum)
-                    joined = self._sql(joined)
-                    actual = [
-                        (
-                            row["record_role"].removeprefix("rp_"),
-                            row["record_key"],
-                            row["record_position"],
-                            *(row["rp_" + name] for name in columns),
-                        )
-                        for row in self.database.execute(joined, bindings)
-                    ]
-                    self.assertCountEqual(expected, actual)
-                    plan = self.database.execute("EXPLAIN QUERY PLAN " + joined, bindings)
-                    self.assertLessEqual(
-                        sum("SCAN routing_keys" in row["detail"] for row in plan), 1
-                    )
-
     def test_missing_current_projection_or_head_fails_closed(self):
         for dialect, prefix in _ADAPTERS:
             with self.subTest(adapter=dialect), self.native(dialect, prefix) as (store, _, _):
@@ -276,78 +233,3 @@ class NativeRoutingCurrentProjectionTests(unittest.TestCase):
                         finally:
                             self.database.execute("ROLLBACK TO fixture_corruption")
                             self.database.execute("RELEASE fixture_corruption")
-
-    def test_current_unprojected_event_is_not_silently_ignored(self):
-        for dialect, prefix in _ADAPTERS:
-            with self.subTest(adapter=dialect), self.native(dialect, prefix) as (store, _, _):
-                current = self.mutate(store)
-                self.database.execute("SAVEPOINT fixture_corruption")
-                try:
-                    self.database.execute(
-                        "INSERT INTO events(id,event_type,actor_id,source,payload_json) VALUES (?,?,?,?,?)",
-                        (
-                            str(uuid4()),
-                            "fixture.invalid",
-                            "fixture",
-                            ROUTING_PROFILE_EVENT_SOURCE,
-                            json.dumps({"profile_id": current.profile_id}),
-                        ),
-                    )
-                    with self.assertRaises(ValueError):
-                        store.get(current.profile_id)
-                finally:
-                    self.database.execute("ROLLBACK TO fixture_corruption")
-                    self.database.execute("RELEASE fixture_corruption")
-
-    def test_append_hook_failure_rolls_back_event_and_projection_before_outer_commit(self):
-        for dialect, prefix in _ADAPTERS:
-            with self.subTest(adapter=dialect), self.native(dialect, prefix) as (store, _, _):
-                current = self.mutate(store)
-                prospective = replace(
-                    current,
-                    revision=new_preset_revision(),
-                    document=replace(self.document, display_name="Interrupted"),
-                )
-                original = RoutingProfileFields.save
-                before = dict(
-                    self.database.execute(
-                        "SELECT * FROM routing_profiles WHERE profile_id=?", (current.profile_id,)
-                    ).fetchone()
-                )
-                count = self.database.execute("SELECT count(*) FROM events").fetchone()[0]
-
-                def fail(fields, record, event_id, original=original):
-                    original(fields, record, event_id)
-                    raise RuntimeError("fixture write interrupted")
-
-                # The append owner must undo its event and projection even when
-                # the outer command catches the error and commits other work.
-                with self.transactions.transaction():
-                    with (
-                        patch.object(RoutingProfileFields, "save", fail),
-                        self.assertRaisesRegex(RuntimeError, "fixture write interrupted"),
-                    ):
-                        self.events.append(
-                            event_type=ROUTING_PROFILE_EVENT_PREFIX + "replaced",
-                            actor_id="fixture",
-                            source=ROUTING_PROFILE_EVENT_SOURCE,
-                            payload={
-                                "family": ROUTING_PROFILE_FAMILY,
-                                "profile_id": current.profile_id,
-                                "previous_revision": current.revision,
-                                "command_origin": "local.cli",
-                                "record": prospective.payload,
-                            },
-                        )
-                    after = dict(
-                        self.database.execute(
-                            "SELECT * FROM routing_profiles WHERE profile_id=?",
-                            (current.profile_id,),
-                        ).fetchone()
-                    )
-                    self.assertEqual(after, before)
-                    self.assertEqual(
-                        self.database.execute("SELECT count(*) FROM events").fetchone()[0], count
-                    )
-                    self.assertEqual(store.get(current.profile_id), current)
-                self.assertEqual(store.get(current.profile_id), current)

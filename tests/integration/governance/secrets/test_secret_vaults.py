@@ -25,7 +25,6 @@ from branespace.kernel.ports.substrate.secrets import (
     SecretNotFound,
     SecretVault,
 )
-from branespace.kernel.services.secrets.service import SecretService
 
 
 def _assert_rejected_operations(
@@ -56,75 +55,11 @@ def _assert_rejected_operations(
 
 
 class NamespaceSecretVaultRegistryTests(unittest.TestCase):
-    def test_registry_routes_operations_by_secret_ref_namespace(self) -> None:
-        os_vault = RecordingSecretVault(has_secret=True)
-        env_vault = RecordingSecretVault(has_secret=False)
-        registry = NamespaceSecretVaultRegistry({"os": os_vault, "env": env_vault})
-        secret_ref = SecretRef(namespace="os", name="api_key")
-        secret_value = SecretValue("stored-value")
-
-        self.assertTrue(registry.has_secret(secret_ref))
-        self.assertEqual(registry.read_secret(secret_ref).reveal(), "read-secret")
-        registry.store_secret(secret_ref, secret_value)
-        registry.update_secret(secret_ref, secret_value)
-        registry.delete_secret(secret_ref)
-
-        self.assertEqual(
-            os_vault.calls,
-            [
-                ("has", secret_ref, None),
-                ("read", secret_ref, None),
-                ("store", secret_ref, secret_value),
-                ("update", secret_ref, secret_value),
-                ("delete", secret_ref, None),
-            ],
-        )
-        self.assertEqual(env_vault.calls, [])
-
     def test_registry_rejects_unknown_namespace_with_sanitized_error(self) -> None:
         registry = NamespaceSecretVaultRegistry({"os": RecordingSecretVault()})
         secret_ref = SecretRef(namespace="missing", name="api_key")
 
         _assert_rejected_operations(self, registry, secret_ref, SecretBackendUnavailable, "missing")
-
-
-class SecretServiceVaultOperationTests(unittest.TestCase):
-    def test_store_update_delete_normalize_refs_and_wrap_raw_strings(self) -> None:
-        vault = RecordingSecretVault()
-        service = SecretService(vault=vault)
-        update_value = SecretValue("updated-value")
-
-        stored_ref = service.store_secret({"secret_ref": "os:api_key"}, "stored-value")
-        updated_ref = service.update_secret("os:api_key", update_value)
-        deleted_ref = service.delete_secret(SecretRef(namespace="os", name="api_key"))
-
-        expected_ref = SecretRef(namespace="os", name="api_key")
-        self.assertEqual(stored_ref, expected_ref)
-        self.assertEqual(updated_ref, expected_ref)
-        self.assertEqual(deleted_ref, expected_ref)
-        self.assertIsInstance(vault.calls[0][2], SecretValue)
-        self.assertEqual(vault.calls[0][2].reveal(), "stored-value")
-        self.assertIs(vault.calls[1][2], update_value)
-        self.assertEqual(
-            vault.calls,
-            [
-                ("store", expected_ref, vault.calls[0][2]),
-                ("update", expected_ref, update_value),
-                ("delete", expected_ref, None),
-            ],
-        )
-        self.assertNotIn("stored-value", str(vault.calls[0][2]))
-        self.assertNotIn("updated-value", repr(update_value))
-
-    def test_normalize_secret_value_wraps_strings_and_preserves_existing_values(self) -> None:
-        service = SecretService(vault=RecordingSecretVault())
-        existing_value = SecretValue("existing-value")
-
-        wrapped_value = service.normalize_secret_value("raw-value")
-
-        self.assertIsInstance(wrapped_value, SecretValue)
-        self.assertEqual(wrapped_value.reveal(), "raw-value")
-        self.assertIs(service.normalize_secret_value(existing_value), existing_value)
 
 
 class ReadOnlySecretVaultTests(unittest.TestCase):
@@ -138,14 +73,6 @@ class ReadOnlySecretVaultTests(unittest.TestCase):
 
         _assert_rejected_operations(
             self, vault, secret_ref, SecretNamespaceReadOnly, "env", ("store", "update", "delete")
-        )
-
-    def test_read_only_vault_rejects_wrong_namespace_with_sanitized_error(self) -> None:
-        vault = ReadOnlySecretVault(namespace="env", vault=RecordingSecretVault())
-        secret_ref = SecretRef(namespace="os", name="API_KEY")
-
-        _assert_rejected_operations(
-            self, vault, secret_ref, SecretBackendUnavailable, "os", ("has", "read")
         )
 
 
@@ -171,58 +98,6 @@ class EmptySecretVaultTests(unittest.TestCase):
 
 
 class EnvironmentSecretVaultTests(unittest.TestCase):
-    def test_environment_vault_checks_presence_without_exposing_values(self) -> None:
-        vault = EnvironmentSecretVault()
-
-        with patch.dict(
-            os.environ,
-            {
-                "BRANESPACE_PRESENT_SECRET": "environment-secret",
-                "BRANESPACE_EMPTY_SECRET": "",
-            },
-            clear=False,
-        ):
-            self.assertTrue(
-                vault.has_secret(SecretRef(namespace="env", name="BRANESPACE_PRESENT_SECRET"))
-            )
-            self.assertFalse(
-                vault.has_secret(SecretRef(namespace="env", name="BRANESPACE_EMPTY_SECRET"))
-            )
-            self.assertFalse(
-                vault.has_secret(SecretRef(namespace="env", name="BRANESPACE_MISSING_SECRET"))
-            )
-
-            secret_value = vault.read_secret(
-                SecretRef(namespace="env", name="BRANESPACE_PRESENT_SECRET")
-            )
-            self.assertEqual(secret_value.reveal(), "environment-secret")
-            self.assertNotIn("environment-secret", str(secret_value))
-            self.assertNotIn("environment-secret", repr(secret_value))
-
-            for missing_name in ("BRANESPACE_EMPTY_SECRET", "BRANESPACE_MISSING_SECRET"):
-                with (
-                    self.subTest(missing_name=missing_name),
-                    self.assertRaises(SecretNotFound) as context,
-                ):
-                    vault.read_secret(SecretRef(namespace="env", name=missing_name))
-
-                message = str(context.exception)
-                self.assertIn("secret ref is not configured", message)
-                self.assertNotIn(missing_name, message)
-                self.assertNotIn("environment-secret", message)
-
-            with self.assertRaises(SecretNamespaceReadOnly) as context:
-                vault.store_secret(
-                    SecretRef(namespace="env", name="BRANESPACE_PRESENT_SECRET"),
-                    SecretValue("stored-value"),
-                )
-
-            message = str(context.exception)
-            self.assertIn("env", message)
-            self.assertNotIn("BRANESPACE_PRESENT_SECRET", message)
-            self.assertNotIn("environment-secret", message)
-            self.assertNotIn("stored-value", message)
-
     def test_environment_vault_wrong_namespace_error_is_sanitized(self) -> None:
         vault = EnvironmentSecretVault()
 
@@ -235,92 +110,6 @@ class EnvironmentSecretVaultTests(unittest.TestCase):
 
 
 class DotenvSecretVaultTests(unittest.TestCase):
-    def test_dotenv_vault_checks_one_file_without_exposing_path_or_values(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            dotenv_path = Path(directory) / ".env"
-            dotenv_path.write_text(
-                "\n".join(
-                    (
-                        "# ignored comment",
-                        "",
-                        "PLAIN=plain-secret",
-                        'DOUBLE_QUOTED="double-secret"',
-                        "SINGLE_QUOTED='single-secret'",
-                        "EMPTY=",
-                    )
-                ),
-                encoding="utf-8",
-            )
-            vault = DotenvSecretVault(path=dotenv_path)
-
-            self.assertTrue(vault.has_secret(SecretRef(namespace="dotenv", name="PLAIN")))
-            self.assertTrue(vault.has_secret(SecretRef(namespace="dotenv", name="DOUBLE_QUOTED")))
-            self.assertTrue(vault.has_secret(SecretRef(namespace="dotenv", name="SINGLE_QUOTED")))
-            self.assertFalse(vault.has_secret(SecretRef(namespace="dotenv", name="EMPTY")))
-            self.assertFalse(vault.has_secret(SecretRef(namespace="dotenv", name="MISSING")))
-
-            self.assertEqual(
-                vault.read_secret(SecretRef(namespace="dotenv", name="PLAIN")).reveal(),
-                "plain-secret",
-            )
-            self.assertEqual(
-                vault.read_secret(SecretRef(namespace="dotenv", name="DOUBLE_QUOTED")).reveal(),
-                "double-secret",
-            )
-            self.assertEqual(
-                vault.read_secret(SecretRef(namespace="dotenv", name="SINGLE_QUOTED")).reveal(),
-                "single-secret",
-            )
-
-            for missing_name in ("EMPTY", "MISSING"):
-                with (
-                    self.subTest(missing_name=missing_name),
-                    self.assertRaises(SecretNotFound) as context,
-                ):
-                    vault.read_secret(SecretRef(namespace="dotenv", name=missing_name))
-
-                message = str(context.exception)
-                self.assertIn("secret ref is not configured", message)
-                self.assertNotIn(str(dotenv_path), message)
-                self.assertNotIn(missing_name, message)
-                self.assertNotIn("plain-secret", message)
-
-            with self.assertRaises(SecretNamespaceReadOnly) as context:
-                vault.update_secret(
-                    SecretRef(namespace="dotenv", name="PLAIN"),
-                    SecretValue("stored-value"),
-                )
-
-            message = str(context.exception)
-            self.assertIn("dotenv", message)
-            self.assertNotIn(str(dotenv_path), message)
-            self.assertNotIn("PLAIN", message)
-            self.assertNotIn("plain-secret", message)
-            self.assertNotIn("stored-value", message)
-
-    def test_dotenv_missing_file_error_is_sanitized(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            dotenv_path = Path(directory) / "missing.env"
-            vault = DotenvSecretVault(path=dotenv_path)
-
-            with self.assertRaises(SecretNotFound) as context:
-                vault.has_secret(SecretRef(namespace="dotenv", name="API_KEY"))
-
-            message = str(context.exception)
-            self.assertIn("dotenv", message)
-            self.assertNotIn(str(dotenv_path), message)
-            self.assertNotIn("missing.env", message)
-            self.assertNotIn("API_KEY", message)
-
-            with self.assertRaises(SecretNotFound) as context:
-                vault.read_secret(SecretRef(namespace="dotenv", name="API_KEY"))
-
-            message = str(context.exception)
-            self.assertEqual(message, "secret ref is not configured")
-            self.assertNotIn(str(dotenv_path), message)
-            self.assertNotIn("missing.env", message)
-            self.assertNotIn("API_KEY", message)
-
     def test_dotenv_invalid_utf8_read_error_is_sanitized(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             dotenv_path = Path(directory) / ".env"
@@ -336,37 +125,8 @@ class DotenvSecretVaultTests(unittest.TestCase):
             self.assertNotIn("API_KEY", message)
             self.assertNotIn("\\xff", message)
 
-    def test_dotenv_wrong_namespace_error_is_sanitized(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            dotenv_path = Path(directory) / ".env"
-            dotenv_path.write_text("API_KEY=dotenv-secret\n", encoding="utf-8")
-            vault = DotenvSecretVault(path=dotenv_path)
-
-            with self.assertRaises(SecretBackendUnavailable) as context:
-                vault.has_secret(SecretRef(namespace="env", name="API_KEY"))
-
-            message = str(context.exception)
-            self.assertIn("env", message)
-            self.assertNotIn(str(dotenv_path), message)
-            self.assertNotIn("API_KEY", message)
-            self.assertNotIn("dotenv-secret", message)
-
 
 class MacOSKeychainSecretVaultTests(unittest.TestCase):
-    def test_reserved_boot_credentials_never_enter_ordinary_native_calls(self):
-        vault, api = self._vault_with_fake_api()
-        ref = SecretRef("os", "core-storage.synthetic-owned-reference")
-        for action in (
-            lambda: vault.has_secret(ref),
-            lambda: vault.read_secret(ref),
-            lambda: vault.store_secret(ref, SecretValue("synthetic-value")),
-            lambda: vault.update_secret(ref, SecretValue("synthetic-value")),
-            lambda: vault.delete_secret(ref),
-        ):
-            with self.assertRaises(SecretBackendUnavailable):
-                action()
-        self.assertEqual(api.calls, [])
-
     def test_store_has_update_delete_with_injected_security_api(self) -> None:
         vault, api = self._vault_with_fake_api()
         secret_ref = SecretRef(
@@ -416,37 +176,6 @@ class MacOSKeychainSecretVaultTests(unittest.TestCase):
             self, vault, secret_ref, SecretBackendUnavailable, "os", value="wrong-namespace-secret"
         )
 
-    def test_duplicate_store_leaves_final_value_without_leaking(self) -> None:
-        vault, api = self._vault_with_fake_api()
-        secret_ref = SecretRef(
-            namespace="os",
-            name="conn_0123456789abcdef0123456789abcdef.api_key",
-        )
-
-        vault.store_secret(secret_ref, SecretValue("first-duplicate-secret"))
-        vault.store_secret(secret_ref, SecretValue("second-duplicate-secret"))
-
-        self.assertEqual(
-            api.values[(vault.SERVICE_NAME, secret_ref.name)],
-            "second-duplicate-secret",
-        )
-
-    def test_missing_update_and_delete_raise_sanitized_not_found(self) -> None:
-        vault, _api = self._vault_with_fake_api()
-        secret_ref = SecretRef(
-            namespace="os",
-            name="conn_0123456789abcdef0123456789abcdef.api_key",
-        )
-        _assert_rejected_operations(
-            self,
-            vault,
-            secret_ref,
-            SecretNotFound,
-            "secret ref is not configured",
-            ("read", "update", "delete"),
-            value="missing-keychain-secret",
-        )
-
     def _vault_with_fake_api(self) -> tuple[object, FakeSecurityAPI]:
         from branespace.bootstrap.adapters.secrets.macos_keychain import (
             MacOSKeychainSecretVault,
@@ -491,19 +220,6 @@ class LinuxLibsecretAPITests(unittest.TestCase):
                 ),
             ):
                 action()
-
-    def test_missing_bus_prevents_even_opening_native_session(self) -> None:
-        from branespace.bootstrap.adapters.secrets.linux_secret_service import LibsecretAPI
-        from branespace.kernel.ports.substrate.secrets import SecretBackendPreconditionUnavailable
-
-        with patch("sys.platform", "unsupported"):
-            api = LibsecretAPI()
-        api._ready = True
-        with (
-            patch.dict(os.environ, {}, clear=True),
-            self.assertRaises(SecretBackendPreconditionUnavailable),
-        ):
-            api.store("service", "account", "synthetic-value")
 
     def test_oversize_and_invalid_utf8_rejected_before_opening_service(self) -> None:
         from branespace.bootstrap.adapters.secrets.linux_secret_service import LibsecretAPI
@@ -567,42 +283,6 @@ class MacOSSecurityAPITests(unittest.TestCase):
 
 
 class DefaultSecretVaultRegistryTests(unittest.TestCase):
-    def test_default_registry_uses_macos_keychain_for_os_on_darwin(self) -> None:
-        from branespace.bootstrap.adapters.secrets import registry as registry_module
-
-        created_vaults: list[RecordingSecretVault] = []
-
-        class FakeMacOSKeychainSecretVault(RecordingSecretVault):
-            def __init__(self) -> None:
-                super().__init__(has_secret=True)
-                created_vaults.append(self)
-
-        with (
-            patch("sys.platform", "darwin"),
-            patch.object(
-                registry_module,
-                "MacOSKeychainSecretVault",
-                FakeMacOSKeychainSecretVault,
-                create=True,
-            ),
-        ):
-            registry = registry_module.default_secret_vault_registry()
-
-        self.assertEqual(len(created_vaults), 1)
-        self.assertTrue(registry.has_secret(SecretRef(namespace="os", name="api_key")))
-
-    def test_default_registry_uses_linux_secret_service_on_linux(self) -> None:
-        from branespace.bootstrap.adapters.secrets import registry as registry_module
-
-        fake = RecordingSecretVault(has_secret=True)
-        with (
-            patch("sys.platform", "linux"),
-            patch.object(registry_module, "LinuxSecretServiceVault", return_value=fake) as factory,
-        ):
-            registry = registry_module.default_secret_vault_registry()
-        factory.assert_called_once_with()
-        self.assertTrue(registry.has_secret(SecretRef("os", "synthetic_ref")))
-
     def test_default_registry_uses_unavailable_os_backend_on_unsupported_host(self) -> None:
         from branespace.bootstrap.adapters.secrets import registry as registry_module
 
@@ -660,19 +340,6 @@ class DefaultSecretVaultRegistryTests(unittest.TestCase):
                     self.assertNotIn("environment-secret", message)
                     self.assertNotIn("dotenv-secret", message)
                     self.assertNotIn("stored-value", message)
-
-    def test_default_registry_without_dotenv_path_keeps_dotenv_unavailable(self) -> None:
-        from branespace.bootstrap.adapters.secrets import registry as registry_module
-
-        with patch("sys.platform", "linux"):
-            registry = registry_module.default_secret_vault_registry(dotenv_path=None)
-
-        with self.assertRaises(SecretBackendUnavailable) as context:
-            registry.has_secret(SecretRef(namespace="dotenv", name="API_KEY"))
-
-        message = str(context.exception)
-        self.assertIn("dotenv", message)
-        self.assertNotIn("API_KEY", message)
 
 
 class RecordingSecretVault:

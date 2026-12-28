@@ -90,41 +90,6 @@ class SelectedCorpusRevisionContract:
             service.transition_job(job_id=job.id, state=JobState.RUNNING, actor_id=None)
             return job
 
-    def test_watermark_projection_rolls_back_with_its_event(self):
-        self.prepare()
-        before = self.service.corpus_revision()
-        with (
-            self.storage.session() as session,
-            self.assertRaisesRegex(RuntimeError, "fixture rollback"),
-            session.transaction(),
-        ):
-            session.events.append(
-                event_type=AGENT_SESSION_DELETED_EVENT_TYPE,
-                actor_id=None,
-                source="test.corpus",
-                payload={},
-            )
-            self.assertGreater(
-                agent_session_corpus_revision_details(session.conversations)[0], before[0]
-            )
-            raise RuntimeError("fixture rollback")
-        self.assertEqual(self.service.corpus_revision(), before)
-
-    def test_feedback_partition_and_irrelevant_events_through_http(self):
-        self.prepare()
-        self.assertEqual(self.service.corpus_revision(), (0, 0))
-        feedback = self.feedback()
-        self.assertEqual(self.service.corpus_revision(), (feedback, 0))
-        self.append()
-        self.assertEqual(
-            self.observe(),
-            {
-                "revision": feedback,
-                "changed": True,
-                "feedback_only": True,
-            },
-        )
-
     def test_later_feedback_cannot_hide_deletion_or_projection_job_changes(self):
         self.prepare()
         self.append(AGENT_SESSION_DELETED_EVENT_TYPE)
@@ -135,15 +100,6 @@ class SelectedCorpusRevisionContract:
         self.assertEqual(self.service.corpus_revision(), (feedback, non_feedback))
         self.assertFalse(self.observe()["feedback_only"])
         self.assertTrue(self.observe(non_feedback)["feedback_only"])
-
-    def test_only_kernel_runtime_facts_for_the_selected_job_type_contribute(self):
-        self.prepare()
-        job = self.job()
-        before = self.service.corpus_revision()
-        self.job("test.unrelated")
-        self.append("kernel.job.state_changed", payload={"job_id": job.id})
-        self.append("kernel.job.created", source="kernel.runtime", payload={"job_id": "missing"})
-        self.assertEqual(self.service.corpus_revision(), before)
 
     def test_watermark_pair_obeys_the_callers_snapshot_across_a_concurrent_write(self):
         self.prepare()

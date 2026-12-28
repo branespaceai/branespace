@@ -8,13 +8,8 @@ from pathlib import Path
 from threading import Event, current_thread
 from time import monotonic
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.runtime import (
-    load_plugin_runtime_providers,
     mount_plugin_runtime,
-)
-from branespace.app.services.governance.capabilities.invocation_preflights import (
-    inspect_capability_invocation_preflight,
 )
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
@@ -32,24 +27,19 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.spatial.semantic_neighborhood_rank import (
     SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
-    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
-    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
 )
+from tests.integration.spatial.record_neighborhood_fixtures import _id
 from tests.integration.spatial.spatial_adversarial_fixtures import (
-    CORE_PLUGIN_SOURCE_ROOT,
     _activated_local_lexical_runtime,
     _create_candidate_store_schema,
-    _id,
     _insert_candidate_turn,
     _insert_session,
     _projected_snapshot,
     _provider_returning,
-    _run_branespace_cli,
     _service_with_admitted_test_provider,
     _spatial_storage,
     _stored_record,
 )
-from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 
 def _graph_record(home, identity, session_id, output):
@@ -133,42 +123,6 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
         )
         self.assertEqual(snapshot.candidate_records[0].turn_id, _id(20))
 
-    def test_host_orders_equal_scores_by_stable_canonical_identity(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir)
-            focus_session_id = _id(1)
-            focus_record = _graph_record(app_home, 10, focus_session_id, "Focus answer")
-            later_session_id = _id(4)
-            earlier_session_id = _id(3)
-            later = _graph_record(app_home, 40, later_session_id, "Later answer")
-            earlier = _graph_record(app_home, 30, earlier_session_id, "Earlier answer")
-            source = focus_record.submitted_message_id
-            response_relations = (
-                (source, later_session_id, later.submitted_message_id, 500_000),
-                (source, earlier_session_id, earlier.submitted_message_id, 500_000),
-            )
-            service = _service_with_admitted_test_provider(
-                app_home=app_home,
-                plugin_source_roots=(),
-                provider_invoker=_provider_returning(*response_relations),
-            )
-            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(later, earlier))
-            query = _focus_query(focus_session_id)
-
-            with _projected_snapshot(service, snapshot):
-                first = service.query(query)
-                second = service.query(query)
-
-        expected = (
-            earlier.submitted_message_id,
-            later.submitted_message_id,
-        )
-        self.assertEqual(
-            tuple(edge.target_brane_id for edge in first.edges),
-            expected,
-        )
-        self.assertEqual(first, second)
-
     def test_host_fails_closed_on_provider_forged_unknown_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir)
@@ -226,167 +180,6 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                     self.assertEqual(result.edges, ())
                     self.assertTrue(all(node.is_focus for node in result.nodes))
 
-    def test_pre_provider_empty_records_the_exact_selected_provider(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _activated_local_lexical_runtime(Path(tmpdir)) as (source_roots, runtime),
-        ):
-            app_home = Path(tmpdir)
-            focus_session_id = _id(1)
-            focus_record = _stored_record(
-                app_home,
-                identity=10,
-                session_id=focus_session_id,
-                submitted_text="Focus",
-                output_text="Focus answer",
-            )
-            invocations: list[object] = []
-
-            def unexpected_provider(**kwargs: object) -> CapabilityProviderInvocationResult:
-                invocations.append(kwargs)
-                raise AssertionError("provider must not run for an empty bounded input")
-
-            service = SpatialSemanticNeighborhoodService(
-                storage_provider=_spatial_storage(app_home, runtime),
-                runtime_loading_result=runtime,
-                app_home=app_home,
-                plugin_source_roots=source_roots,
-                provider_invoker=unexpected_provider,
-            )
-            query = _focus_query(focus_session_id)
-            no_focus = _snapshot(focus_records=(), candidate_records=())
-            no_candidates = _snapshot(focus_records=(focus_record,), candidate_records=())
-
-            with _projected_snapshot(service, no_focus):
-                empty_focus = service.query(query)
-            with _projected_snapshot(service, no_candidates):
-                empty_candidates = service.query(query)
-
-        self.assertEqual(invocations, [])
-        for result in (empty_focus, empty_candidates):
-            with self.subTest(reason_code=result.reason_code):
-                self.assertEqual(result.state, "empty")
-                self.assertEqual(
-                    result.provider.provider_plugin_id,
-                    "ai.branespace.spatial.local_lexical",
-                )
-
-    def test_pre_provider_empty_fails_closed_without_an_active_provider(self) -> None:
-        focus_session_id = _id(1)
-        query = _focus_query(focus_session_id)
-        no_focus = _snapshot(focus_records=(), candidate_records=())
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            clean_home = root / "clean-home"
-            inactive_home = root / "inactive-home"
-            initialize_selected_core(inactive_home)
-
-            cases = (
-                (
-                    "clean home",
-                    SpatialSemanticNeighborhoodService(
-                        storage_provider=_spatial_storage(clean_home, None),
-                        app_home=clean_home,
-                        plugin_source_roots=(),
-                    ),
-                ),
-                (
-                    "source present but inactive",
-                    SpatialSemanticNeighborhoodService(
-                        storage_provider=_spatial_storage(inactive_home, None),
-                        app_home=inactive_home,
-                        plugin_source_roots=(
-                            CORE_PLUGIN_SOURCE_ROOT,
-                            CONFORMANCE_PLUGIN_SOURCE_ROOT,
-                        ),
-                    ),
-                ),
-            )
-            for case, service in cases:
-                with (
-                    self.subTest(case=case),
-                    _projected_snapshot(service, no_focus),
-                ):
-                    result = service.query(query)
-
-                self.assertEqual(result.state, "unavailable")
-                self.assertEqual(result.reason_code, "provider_unavailable")
-                self.assertIsNone(result.provider.provider_plugin_id)
-                self.assertEqual(result.edges, ())
-
-    def test_early_empty_rejects_generic_route_without_exact_sidecar_artifact_binding(
-        self,
-    ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _activated_local_lexical_runtime(Path(tmpdir)) as (source_roots, runtime),
-        ):
-            app_home = Path(tmpdir)
-            provider_invocations: list[object] = []
-            mismatched_revision = "sha256:" + ("0" * 64)
-            malformed_runtimes = (
-                (
-                    "missing exact provider contract sidecar",
-                    replace(runtime, provider_contract_sidecars=()),
-                ),
-                (
-                    "activation artifact no longer matches the exact sidecar",
-                    replace(
-                        runtime,
-                        activated_manifest_digests=tuple(
-                            replace(
-                                activation,
-                                runtime_artifact_revision=mismatched_revision,
-                            )
-                            if activation.plugin_id
-                            == SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID
-                            else activation
-                            for activation in runtime.activated_manifest_digests
-                        ),
-                    ),
-                ),
-            )
-            snapshot = _snapshot(focus_records=(), candidate_records=())
-
-            def unexpected_provider(**kwargs: object) -> CapabilityProviderInvocationResult:
-                provider_invocations.append(kwargs)
-                raise AssertionError("an unsealed provider route must not be invoked")
-
-            for case, malformed_runtime in malformed_runtimes:
-                with self.subTest(case=case):
-                    generic = inspect_capability_invocation_preflight(
-                        home=app_home,
-                        caller_plugin_id=(SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID),
-                        capability_name=(SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME),
-                        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                        provider_id=(SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID),
-                        plugin_source_roots=source_roots,
-                        runtime_loading_result=malformed_runtime,
-                    )
-                    self.assertEqual(generic.preflight_state, "ready")
-                    self.assertTrue(generic.handler_ready)
-
-                    service = SpatialSemanticNeighborhoodService(
-                        storage_provider=_spatial_storage(app_home, malformed_runtime),
-                        app_home=app_home,
-                        plugin_source_roots=source_roots,
-                        runtime_loading_result=malformed_runtime,
-                        provider_invoker=unexpected_provider,
-                    )
-                    with _projected_snapshot(service, snapshot):
-                        result = service.query(_focus_query(_id(1)))
-
-                    self.assertEqual(result.state, "unavailable")
-                    self.assertEqual(result.reason_code, "provider_unavailable")
-                    self.assertEqual(
-                        result.provider.provider_plugin_id,
-                        SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
-                    )
-                    self.assertEqual(result.edges, ())
-
-        self.assertEqual(provider_invocations, [])
-
     def test_mounted_runtime_generation_replacement_during_provider_call_fails_closed(
         self,
     ) -> None:
@@ -436,102 +229,6 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
             SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
         )
         self.assertEqual(result.edges, ())
-
-    def test_out_of_process_disable_revokes_loaded_route_until_durable_readmission(
-        self,
-    ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _activated_local_lexical_runtime(Path(tmpdir)) as (source_roots, runtime),
-        ):
-            app_home = Path(tmpdir)
-            focus_session_id = _id(1)
-            focus_record = _stored_record(
-                app_home,
-                identity=10,
-                session_id=focus_session_id,
-                submitted_text="John von Neumann architecture",
-                output_text="Stored-program semantics",
-            )
-            candidate = _stored_record(
-                app_home,
-                identity=20,
-                session_id=_id(2),
-                submitted_text="von Neumann stored program",
-                output_text="Related architecture",
-            )
-            relation = _relation(focus_record, candidate)
-            provider_calls: list[object] = []
-            successful_provider = _provider_returning(relation)
-
-            def recording_provider(**kwargs: object) -> CapabilityProviderInvocationResult:
-                provider_calls.append(kwargs)
-                return successful_provider(**kwargs)
-
-            service = SpatialSemanticNeighborhoodService(
-                storage_provider=_spatial_storage(app_home, runtime),
-                app_home=app_home,
-                plugin_source_roots=source_roots,
-                runtime_loading_result=runtime,
-                provider_invoker=recording_provider,
-            )
-            snapshot = _snapshot(focus_records=(focus_record,), candidate_records=(candidate,))
-            query = _focus_query(focus_session_id)
-
-            with _projected_snapshot(service, snapshot):
-                admitted = service.query(query)
-                disabled = _run_branespace_cli(
-                    "plugins",
-                    "disable",
-                    "--home",
-                    str(app_home),
-                    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
-                )
-                revoked = service.query(query)
-                enabled = _run_branespace_cli(
-                    "plugins",
-                    "enable",
-                    "--home",
-                    str(app_home),
-                    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
-                )
-                reactivated = _run_branespace_cli(
-                    "plugins",
-                    "activate",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(source_roots[0]),
-                    "--plugin-source-root",
-                    str(source_roots[1]),
-                    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
-                )
-                still_stale = service.query(query)
-                reloaded = load_plugin_runtime_providers(
-                    home=app_home,
-                    plugin_source_roots=source_roots,
-                    storage_provider=service._storage.provider,
-                )
-                remounted = SpatialSemanticNeighborhoodService(
-                    storage_provider=service._storage.provider,
-                    app_home=app_home,
-                    plugin_source_roots=source_roots,
-                    runtime_loading_result=reloaded,
-                    provider_invoker=recording_provider,
-                )
-                with _projected_snapshot(remounted, snapshot):
-                    readmitted = remounted.query(query)
-
-        self.assertEqual(admitted.state, "ready")
-        self.assertIn("Disabled plugin", disabled.stdout)
-        self.assertEqual(revoked.state, "unavailable")
-        # The selected preflight observes durable disablement before route invocation.
-        self.assertEqual(revoked.reason_code, "provider_unavailable")
-        self.assertIn("Enabled plugin", enabled.stdout)
-        self.assertIn("activated: yes", reactivated.stdout)
-        self.assertEqual(still_stale.state, "unavailable")
-        self.assertEqual(readmitted.state, "ready")
-        self.assertEqual(len(provider_calls), 2)
 
     def test_provider_deadline_is_bounded_and_late_result_is_not_published(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

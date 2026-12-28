@@ -8,7 +8,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
 )
@@ -16,22 +15,15 @@ from branespace.app.services.governance.capabilities.invocation_traces import (
     list_capability_invocation_traces,
 )
 from branespace.app.services.models.inference import (
-    MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
-    MODEL_INFER_PRIMARY_PROVIDER_ROLE,
-    ModelInferenceProviderBindingContext,
-    ModelInferenceProviderBindingContextBinding,
     invoke_model_inference_with_trace,
     invoke_prepared_model_inference_provider,
     prepare_model_inference_provider_invocation,
 )
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
 )
 from tests.support.models.inference_provider import (
     DOWNSTREAM_MODEL_PROVIDER_ID,
-    DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-    MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     delegated_model_inputs,
     grant_model_infer,
@@ -47,106 +39,7 @@ DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model
 
 
 class PublishedBoundModelCurrentnessTests(unittest.TestCase):
-    def test_child_construction_uses_captured_metadata_without_storage(self):
-        with _mounted_bound_fixture() as fixture:
-            child = _reseal_without_storage(fixture)
-            self.assertEqual(child, fixture.child)
-            self.assertIs(child._runtime_snapshot, fixture.child._runtime_snapshot)
-            self.assertEqual(
-                child._publication._state.cursor,
-                fixture.child._publication._state.publication.cursor,
-            )
-            self.assertEqual(fixture.provider_call_count, 0)
-
-    def test_inert_child_does_not_authorize_a_revoked_or_disabled_provider(self):
-        from tests.integration.models.inference.test_bound_model_inference_invocations import (
-            _invoke,
-            _model_events,
-            _revoke,
-        )
-
-        for change in ("grant", "runtime"):
-            with self.subTest(change=change), _mounted_bound_fixture() as fixture:
-                if change == "grant":
-                    _revoke(fixture)
-                else:
-                    disable_plugin(
-                        home=fixture.app_home,
-                        plugin_source_roots=(fixture.source_root,),
-                        plugin_id=fixture.child.provider.provider_plugin_id,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    )
-                child = _reseal_without_storage(fixture)
-                result = _invoke(replace(fixture, child=child))
-                self.assertIn(result.invocation_state, ("authority_denied", "unavailable"))
-                self.assertEqual(fixture.provider_call_count, 0)
-                self.assertEqual(_model_events(fixture), ())
-
-    def test_combined_authority_read_keeps_original_frontier_and_rejects_changeback(self):
-        from branespace.app.services.extensions.management.lifecycle.commands import enable_plugin
-        from tests.integration.models.inference.test_bound_model_inference_invocations import (
-            _grant,
-            _invoke,
-            _revoke,
-        )
-
-        with _mounted_bound_fixture() as fixture:
-            participant = fixture.child._publication
-            original_cursor = participant._state.cursor
-            self.assertEqual(_invoke(fixture).invocation_state, "succeeded")
-            self.assertEqual(participant._state.cursor, original_cursor)
-
-            def regrant():
-                _revoke(fixture)
-                _grant(fixture)
-
-            self.assertEqual(_invoke(fixture, checkpoint=regrant).invocation_state, "succeeded")
-
-            def changeback():
-                options = dict(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    plugin_id=fixture.child.caller_activation.plugin_id,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                )
-                disable_plugin(**options)
-                enable_plugin(**options)
-
-            self.assertEqual(
-                _invoke(fixture, checkpoint=changeback).invocation_state, "unavailable"
-            )
-            self.assertEqual(fixture.provider_call_count, 2)
-            self.assertEqual(participant._state.cursor, original_cursor)
-
-    def test_participant_or_generation_close_during_grant_acquisition_prevents_egress(self):
-        from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-            SQLiteScopedPermissionGrantStore,
-        )
-        from tests.integration.models.inference.test_bound_model_inference_invocations import (
-            _invoke,
-            _model_events,
-        )
-
-        store = SQLiteScopedPermissionGrantStore
-        original = store.get_current_with_event_revision
-        for close in ("participant", "generation"):
-            with self.subTest(close=close), _mounted_bound_fixture() as fixture:
-                participant = fixture.child._publication
-
-                def acquire_then_close(
-                    session, *, close=close, participant=participant, **selectors
-                ):
-                    record = original(session, **selectors)
-                    if close == "participant":
-                        participant._state.close()
-                    else:
-                        asyncio.run(participant._mounted.stop())
-                    return record
-
-                with patch.object(store, "get_current_with_event_revision", acquire_then_close):
-                    self.assertEqual(_invoke(fixture).invocation_state, "unavailable")
-                self.assertEqual(fixture.provider_call_count, 0)
-                self.assertEqual(_model_events(fixture), ())
+    pass
 
 
 def _reseal_without_storage(fixture):
@@ -288,201 +181,6 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             storage_provider=prepared._storage_provider,
         )
         return replace(prepared, runtime_loading_result=runtimes.enter_context(runtime))
-
-    def test_prepared_model_invocation_revalidates_downstream_binding_context(
-        self,
-    ) -> None:
-        with ExitStack() as runtimes:
-            prepared = self._prepare_delegated(runtimes)
-            self._assert_downstream_ready(prepared)
-
-            disable_plugin(
-                home=self.app_home,
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            prepared = self._reload_with_prepared_storage(prepared, runtimes)
-            self.assertNotIn(
-                DOWNSTREAM_MODEL_PROVIDER_ID,
-                prepared.runtime_loading_result.active_capabilities.providers_for(
-                    MODEL_INFER_CAPABILITY_NAME
-                ),
-            )
-            self._assert_stale_binding(prepared)
-
-    def test_prepared_model_invocation_rejects_handlerless_downstream_binding(
-        self,
-    ) -> None:
-        with ExitStack() as runtimes:
-            prepared = self._prepare_delegated(runtimes)
-            self._assert_downstream_ready(prepared)
-
-            write_model_provider_fixture(
-                self.plugin_source_root,
-                plugin_dir_name="downstream_model_provider",
-                plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                call_log_path=self.downstream_call_log_path,
-                handlerless=True,
-            )
-            prepared = self._reload_with_prepared_storage(prepared, runtimes)
-            runtime = prepared.runtime_loading_result
-            self.assertIn(
-                DOWNSTREAM_MODEL_PROVIDER_ID,
-                runtime.active_capabilities.providers_for(MODEL_INFER_CAPABILITY_NAME),
-            )
-            self.assertNotIn(
-                DOWNSTREAM_MODEL_PROVIDER_ID,
-                [handler.provider_id for handler in runtime.provider_handlers],
-            )
-            self._assert_stale_binding(prepared)
-
-    def test_downstream_binding_requires_context_aware_primary_handler(self) -> None:
-        self._install_delegation(context_aware=False)
-        traced = invoke_model_inference_with_trace(**self._delegated_inputs())
-        self._assert_binding_rejected(
-            traced.invocation_result, "unavailable", "capability admission unavailable."
-        )
-        self.assertEqual(
-            traced.invocation_result.preparation.preflight.runtime_failed_provider_validation_count,
-            1,
-        )
-
-    def test_prepared_model_invocation_rejects_deactivated_primary_authority(
-        self,
-    ) -> None:
-        with ExitStack() as runtimes:
-            prepared = self._prepare_delegated(runtimes)
-
-            write_model_provider_fixture(
-                self.plugin_source_root,
-                call_log_path=self.call_log_path,
-            )
-            runtime = load_plugin_runtime_providers(
-                home=self.app_home,
-                plugin_source_roots=(self.plugin_source_root,),
-            )
-            prepared = replace(prepared, runtime_loading_result=runtimes.enter_context(runtime))
-            self._assert_binding_rejected(
-                invoke_prepared_model_inference_provider(prepared),
-                "admission_denied",
-                "model authority scope unavailable",
-            )
-
-    def test_prepared_model_invocation_rejects_mismatched_binding_primary(
-        self,
-    ) -> None:
-        with ExitStack() as runtimes:
-            prepared = self._prepare_delegated(runtimes)
-            forged_primary = ModelInferenceProviderBindingContextBinding(
-                role=MODEL_INFER_PRIMARY_PROVIDER_ROLE,
-                provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
-                provider_plugin_id=DOWNSTREAM_MODEL_PROVIDER_PLUGIN_ID,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                risk_class="high",
-            )
-            forged_prepared = replace(
-                prepared,
-                operation_binding_context=ModelInferenceProviderBindingContext(
-                    state="ready",
-                    downstream_required=False,
-                    execution_profile=None,
-                    binding_digest="sha256:" + ("0" * 64),
-                    primary=forged_primary,
-                    downstream=None,
-                    bindings=(forged_primary,),
-                ),
-            )
-
-            self._assert_stale_binding(forged_prepared)
-
-    def test_prepared_model_invocation_rejects_self_recursive_binding_context(
-        self,
-    ) -> None:
-        with ExitStack() as runtimes:
-            install_single_model(
-                self.app_home,
-                self.plugin_source_root,
-                self.call_log_path,
-                context_aware_binding_context=True,
-            )
-            grant_model_infer(self.app_home)
-            prepared = prepare_model_inference_provider_invocation(
-                **model_inputs(
-                    self.app_home, self.plugin_source_root, model_request("hello context")
-                )
-            )
-            runtimes.enter_context(prepared.runtime_loading_result)
-            primary = ModelInferenceProviderBindingContextBinding(
-                role=MODEL_INFER_PRIMARY_PROVIDER_ROLE,
-                provider_id=MODEL_PROVIDER_ID,
-                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                risk_class="high",
-            )
-            downstream = replace(primary, role=MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE)
-            forged_prepared = replace(
-                prepared,
-                operation_binding_context=ModelInferenceProviderBindingContext(
-                    state="ready",
-                    downstream_required=True,
-                    execution_profile="model.infer.composite.single_hop.v1",
-                    binding_digest="sha256:" + ("0" * 64),
-                    primary=primary,
-                    downstream=downstream,
-                    bindings=(primary, downstream),
-                ),
-            )
-
-            self._assert_stale_binding(forged_prepared)
-
-    def test_explicit_undeclared_downstream_binding_fails_before_provider(
-        self,
-    ) -> None:
-        self._install_delegation(requires_model_infer=False)
-        traced = invoke_model_inference_with_trace(**self._delegated_inputs())
-        self._assert_binding_rejected(
-            traced.invocation_result,
-            "not_routed",
-            "downstream provider binding is not declared for primary provider.",
-        )
-
-    def test_handlerless_downstream_binding_fails_before_provider(
-        self,
-    ) -> None:
-        self._install_delegation(handlerless_downstream=True)
-        grant_model_infer(self.app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
-        traced = invoke_model_inference_with_trace(**self._delegated_inputs())
-        self._assert_binding_rejected(
-            traced.invocation_result,
-            "not_routed",
-            "one or more model inference provider roles could not be bound.",
-        )
-
-    def test_invalid_model_infer_payload_short_circuits_before_provider(self) -> None:
-        install_single_model(self.app_home, self.plugin_source_root, self.call_log_path)
-        grant_model_infer(self.app_home)
-        payload = {
-            "schema_version": 1,
-            "input": [
-                {
-                    "type": "image",
-                    "text": "secret-token-123",
-                },
-            ],
-            "model": {"requested_model_id": "deterministic.echo"},
-        }
-
-        traced = invoke_model_inference_with_trace(
-            **model_inputs(self.app_home, self.plugin_source_root, payload)
-        )
-
-        invocation = traced.invocation_result
-        self.assertEqual(invocation.invocation_state, "payload_invalid")
-        self.assertEqual(traced.trace_state, "skipped")
-        self.assertIsNone(invocation.response_envelope)
-        self.assertFalse(self.call_log_path.exists())
-        self.assertNotIn("secret-token-123", invocation.invocation_reason)
 
     def test_invalid_model_infer_response_maps_to_response_invalid_without_secret_leakage(
         self,

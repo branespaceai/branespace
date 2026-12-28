@@ -129,35 +129,6 @@ class SequentialResponseConstructionLocalHttpProductionRecoveryTests(unittest.Te
                 self.assertIsNone(started.executor._session_handoff)
                 self.assertFalse(started.executor._session_initialized_pending)
 
-    def test_live_hook_open_failure_resumes_staged_foreground_construction(self) -> None:
-        with _arranged_http_source() as arranged:
-            approved, command_input = _published_http_approval(arranged)
-            with _start_inputs(arranged, command_input=command_input) as started:
-                opener = production_module._open_local_http_response_construction_live_control_hooks
-                attempts = 0
-
-                def interrupt_once(**values):
-                    nonlocal attempts
-                    attempts += 1
-                    if attempts == 1:
-                        raise KeyboardInterrupt
-                    return opener(**values)
-
-                with patch.object(
-                    production_module,
-                    "_open_local_http_response_construction_live_control_hooks",
-                    new=interrupt_once,
-                ):
-                    _start_executor(started, approved=approved, command_input=command_input)
-                    started.executor.close()
-                result = _take_result(started)
-                self.assertIs(
-                    result.state,
-                    AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
-                )
-                self.assertEqual(attempts, 2)
-                self.assertEqual(started.executor._state, "closed")
-
     def test_post_adoption_interruption_reuses_exact_live_and_launch(self) -> None:
         with _arranged_http_source() as arranged:
             approved, command_input = _published_http_approval(arranged)

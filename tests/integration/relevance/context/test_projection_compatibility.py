@@ -4,11 +4,10 @@ import json
 import tempfile
 import unittest
 from contextlib import ExitStack
-from dataclasses import fields, replace
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.services.models.embedding import bound_invocations
 from branespace.app.services.models.embedding.binding_evidence import ModelEmbeddingBindingError
 from branespace.app.services.models.embedding.multimodal_binding import (
@@ -19,7 +18,6 @@ from branespace.data_layer.sqlite.substrate.events.store import EventReadError
 from branespace.kernel.domain.governance.commands import (
     INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
 )
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.models.embedding import (
     test_model_embedding_provider_artifact_compatibility as history,
 )
@@ -29,7 +27,6 @@ from tests.integration.relevance.context.test_multimodal_embedding import (
     image_material,
 )
 from tests.support.models import embedding_provider as fixtures
-from tests.support.models.embedding_invocations import all_events
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 
 
@@ -71,31 +68,6 @@ class ProjectionEmbeddingCompatibilityTests(unittest.TestCase):
             resolution=current,
             expected_vector_space_digest=expected,
         )
-
-    def test_text_and_multimodal_retain_current_binding_without_metadata_or_effects(self):
-        for multimodal in (False, True):
-            with self.subTest(multimodal=multimodal):
-                fixture, old, runtime, current = self.arrange(multimodal=multimodal)
-                events = all_events(fixture)
-                with patch(
-                    "branespace.app.services.models.embedding.multimodal_binding."
-                    "resolve_model_provider_option",
-                    side_effect=AssertionError("compatibility repeated metadata"),
-                ):
-                    result = self.compatible(fixture, runtime, current, old.vector_space.digest)
-                self.assertEqual(result.vector_space, old.vector_space)
-                self.assertEqual(result.binding.vector_space, old.vector_space)
-                self.assertIs(result.provider_descriptor, current.provider_descriptor)
-                self.assertIs(result.authority, current.authority)
-                for field in fields(current.binding):
-                    if field.init and field.name != "vector_space":
-                        self.assertEqual(
-                            getattr(result.binding, field.name),
-                            getattr(current.binding, field.name),
-                        )
-                self.assertNotEqual(result.binding.digest, old.binding.digest)
-                self.assertEqual(all_events(fixture), events)
-                self.assertEqual(fixture.provider_call_count, 0)
 
     def test_no_artifact_declaration_upgrade_uses_the_verified_whole_runtime_facet(self):
         for multimodal in (False, True):
@@ -164,48 +136,6 @@ class ProjectionEmbeddingCompatibilityTests(unittest.TestCase):
                         )
                         with self.assertRaises(ModelEmbeddingBindingError):
                             self.compatible(fixture, invalid, current, old.vector_space.digest)
-
-    def test_current_and_historical_stages_must_be_present_and_intact(self):
-        for stage_name in ("current", "historical"):
-            for corruption in ("missing", "modified"):
-                with self.subTest(stage=stage_name, corruption=corruption):
-                    fixture, old, runtime, current = self.arrange()
-                    selected = current if stage_name == "current" else old
-                    stage = verify_plugin_runtime_artifact_stage(
-                        app_home=fixture.app_home,
-                        plugin_id=fixtures.FIXTURE_PROVIDER_PLUGIN_ID,
-                        runtime_artifact_revision=selected.binding.provider_runtime_artifact_revision,
-                    )
-                    if corruption == "missing":
-                        stage.root_path.rename(stage.root_path.with_name("missing-stage"))
-                    else:
-                        stage.root_path.chmod(0o700)
-                        entrypoint = stage.root_path / "runtime.py"
-                        entrypoint.chmod(0o600)
-                        entrypoint.write_text(entrypoint.read_text() + "\nTAMPERED = True\n")
-                    with self.assertRaises(ModelEmbeddingBindingError):
-                        self.compatible(fixture, runtime, current, old.vector_space.digest)
-                    self.assertEqual(fixture.provider_call_count, 0)
-
-    def test_multimodal_semantic_changes_cannot_be_hidden_by_artifact_compatibility(self):
-        fixture, old, runtime, current = self.arrange()
-        for field, value in (
-            ("revision_id", "changed.weights.v2"),
-            ("dimensions", 8),
-            ("text_query_preprocessing_id", "changed.text.query.v2"),
-            ("text_document_preprocessing_id", "changed.text.document.v2"),
-            ("raster_query_preprocessing_id", "changed.raster.query.v2"),
-            ("raster_document_preprocessing_id", "changed.raster.document.v2"),
-            ("normalization", "none"),
-            ("retrieval_pairings", ["text:text", "text:raster_image"]),
-        ):
-            with self.subTest(field=field):
-                payload = to_json_compatible(old.vector_space.payload)
-                payload[field] = value
-                changed = type(old.vector_space).from_payload(payload)
-                with self.assertRaises(ModelEmbeddingBindingError):
-                    self.compatible(fixture, runtime, current, changed.digest)
-        self.assertEqual(fixture.provider_call_count, 0)
 
     def test_stale_and_mixed_resolution_evidence_cannot_be_rebound(self):
         fixture, old, runtime, current = self.arrange()

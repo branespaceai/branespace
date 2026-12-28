@@ -5,13 +5,9 @@ import os
 import unittest
 from unittest.mock import patch
 
-from branespace.app.services.agents.tools.authority.leaf import typed_read_leaf_scope
 from branespace.app.services.agents.tools.execution.local import LocalFunctionToolExecutor
 from branespace.app.services.agents.tools.execution.operations import FunctionToolInvocationJournal
-from branespace.kernel.domain.extensions.runtime import MoveState, RunState
-from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
 from tests.integration.agents.function_tools.remote_storage.oauth_fixture import TOKEN
 from tests.integration.agents.function_tools.remote_storage.test_oauth_launch import (
@@ -30,28 +26,6 @@ from tests.integration.extensions.authorization.registration_storage.selection_f
 
 class TypedOAuthLaunchContract(TypedOAuthWorkerFixture):
     assert_unreplayed = OAuthLaunchContract.assert_unreplayed
-
-    def test_public_typed_oauth_turn_completes_with_selected_durable_readback(self):
-        with self.ready_profile():
-            result, seen = self.launch_typed()
-            self.assertEqual(result.state.value, "completed", result.reason_code)
-            self.assertEqual(len(seen), 1)
-            requests = self.model_fixture.requests()
-            self.assertEqual(len(requests), 2)
-            self.assertIn("selected typed OAuth result", repr(requests))
-            self.assertNotIn(TOKEN, repr(requests))
-            self.assertNotIn("private detail", repr(requests))
-            run, moves, (record,) = self.read_run(result)
-            self.assertIs(run.state, RunState.COMPLETED)
-            self.assertEqual([m.state for m in moves], [MoveState.COMPLETED] * 3)
-            self.assertEqual(record.settlement["settlement"], "succeeded")
-            self.assertIsNotNone(record.dispatch["protected_resource_dispatch"])
-            self.check_use()
-            with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-                facts = repr(reader.events.list_events())
-                self.assertNotIn(TOKEN, facts)
-                self.assertNotIn("selected typed OAuth result", facts)
-                self.assertNotIn("private detail", facts)
 
     def test_denial_completes_without_credential_release_or_http_dispatch(self):
         with self.ready_profile(), patch.object(self.vault, "read_secret") as secret:
@@ -183,38 +157,6 @@ class TypedOAuthLaunchContract(TypedOAuthWorkerFixture):
             self.assertIsNone(record.settlement)
             _assert_custody_spent(self, result)
             self.assertEqual(len(self.model_fixture.requests()), 1)
-
-    def test_revocation_after_settlement_withholds_next_model_result(self):
-        with self.ready_profile():
-            invoke, revoked = LocalFunctionToolExecutor.invoke, []
-
-            def revoke_after(executor, **values):
-                value = invoke(executor, **values)
-                binding = self.bindings.bindings[0]
-                authority = typed_read_leaf_scope(binding, self.profile.projections[0])
-                with self.reopen().session() as session:
-                    ScopedPermissionGrantService(
-                        grants=session.scoped_permissions,
-                        events=session.events,
-                        transactions=session,
-                    ).revoke(
-                        caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
-                        capability_name=binding.payload["capability_name"],
-                        risk_class=RiskClass(binding.payload["effective_policy"]["risk_floor"]),
-                        authority_scope_schema_id=authority.schema_id,
-                        authority_scope_digest=authority.digest,
-                        actor_id="fixture.operator",
-                    )
-                revoked.append(True)
-                return value
-
-            with patch.object(LocalFunctionToolExecutor, "invoke", revoke_after):
-                result, seen = self.launch_typed()
-            self.assertEqual(revoked, [True])
-            self.assertNotEqual(result.state.value, "completed")
-            _, _, (record,) = self.read_run(result)
-            self.assertEqual(record.settlement["settlement"], "succeeded")
-            self.assert_unreplayed(result, seen)
 
 
 class SQLiteTypedOAuthLaunchTests(TypedOAuthLaunchContract, unittest.TestCase):

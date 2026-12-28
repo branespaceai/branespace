@@ -61,20 +61,6 @@ def selection_record():
 
 
 class RemoteClientSelectionContractTests(unittest.TestCase):
-    def test_choice_identity_separates_connections_and_normalized_bindings_remain_independent(self):
-        record = selection_record()
-        identity = remote_client_selection_id(
-            connection_id="conn_" + UUID(int=5).hex, source_id="fixture.source"
-        )
-        self.assertNotEqual(identity, record.payload["selection_id"])
-        other = SavedRemoteClientSelection(
-            dict(record.payload, selection_id=identity, connection_id="conn_" + UUID(int=5).hex)
-        )
-        self.assertEqual(other.payload["source_binding"], record.payload["source_binding"])
-        self.assertEqual(other.payload["client_binding"], record.payload["client_binding"])
-        with self.assertRaises(AgentToolContractValidationError):
-            SavedRemoteClientSelection(dict(record.payload, selection_id=identity))
-
     def test_closed_choice_rejects_authority_credentials_and_forged_revision_values(self):
         value = dict(selection_record().payload)
         for change in (

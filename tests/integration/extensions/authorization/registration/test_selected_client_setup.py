@@ -4,15 +4,12 @@ import json
 import os
 import unittest
 from contextlib import contextmanager
-from dataclasses import replace
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.app.runtime.oauth.client_setup_http import OAuthClientRegistrationTransport
 from branespace.app.runtime.oauth.metadata_http import OAuthMetadataHttpTransport
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.services.connections.oauth._authorization.client_setup import (
     SETUP_EVENT,
@@ -191,12 +188,6 @@ class SelectedClientSetupContract(SelectionFixture):
         self.complete_sign_in(next_step, client_id="selected-public-client")
         self.assertEqual(len(self.registration_calls), 1)
 
-    def test_manual_client_uses_the_same_reviews_without_registration_post(self):
-        ready = self.decide(self.review(method="manual"))
-        self.assertEqual(ready["client_setup"]["state"], "ready")
-        self.assertEqual(self.registration_calls, [])
-        self.assertEqual(self.prepare()["step"], "registration")
-
     def test_registration_and_ready_roll_back_together_without_replaying_the_effect(self):
         review = self.review()
         before = self.registration_events()
@@ -207,68 +198,6 @@ class SelectedClientSetupContract(SelectionFixture):
         self.assertIsNone(self.record(review["request_id"]).payload["registration_id"])
         self.assertEqual(self.decide(review), result)
         self.assertEqual(len(self.registration_calls), 1)
-
-    def test_lost_ready_acknowledgement_reads_the_atomic_committed_result(self):
-        review = self.review()
-        before = self.registration_events()
-        with self.publication_fault(lambda v: v.payload["state"] == "ready", after_commit=True):
-            ready = self.decide(review)
-        self.assertEqual(ready["client_setup"]["state"], "ready")
-        self.assertEqual(len(self.registration_events()), len(before) + 1)
-        self.assertEqual(self.decide(review), ready)
-        self.assertEqual(len(self.registration_calls), 1)
-
-    def test_lost_dispatch_acknowledgement_prevents_registration_post_and_replay(self):
-        review = self.review()
-        before = self.registration_events()
-
-        def registration_dispatch(value):
-            return value.payload["state"] == "registering" and any(
-                e["role"] == "registration" and e["state"] == "dispatched"
-                for e in value.payload["effects"]
-            )
-
-        with self.publication_fault(registration_dispatch, after_commit=True):
-            result = self.decide(review)
-        self.assertEqual(result["client_setup"]["state"], "outcome_unknown")
-        self.assertEqual(self.registration_events(), before)
-        self.assertEqual(self.decide(review), result)
-        self.assertEqual(self.registration_calls, [])
-
-    def test_lost_remote_response_stays_unknown_after_a_new_endpoint(self):
-        review = self.review()
-
-        def lost(transport, body):
-            self.registration_response(transport, body)
-            raise TimeoutError("synthetic registration response lost")
-
-        with patch.object(OAuthClientRegistrationTransport, "post_once", lost):
-            result = self.decide(review)
-        self.assertEqual(result["client_setup"]["state"], "outcome_unknown")
-        self.endpoint.close()
-        self.client.close()
-        self.open_endpoint()
-        self.assertEqual(self.post("inspect", {"presenter": self.presenter}), result)
-        self.assertEqual(self.prepare(), result)
-        self.assertEqual(len(self.registration_calls), 1)
-
-    def test_foreign_published_history_cannot_read_a_saved_review(self):
-        self.prepare()
-        runtime = self.mounted.loading_result
-        metadata = runtime._publication_metadata
-        foreign = replace(
-            metadata.history,
-            identity=replace(metadata.history.identity, store_id=str(uuid4())),
-        )
-        replacement = replace(runtime, _publication_metadata=replace(metadata, history=foreign))
-        before = self.registration_events()
-        with patch.object(self.mounted, "loading_result_for_host", return_value=replacement):
-            response = self.client.post(
-                self.prefix + "inspect", headers=self.headers, json={"presenter": self.presenter}
-            )
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(self.registration_events(), before)
-        self.assertEqual(self.registration_calls, [])
 
     def test_native_journal_rejects_duplicate_canonical_revision(self):
         view = self.prepare()
@@ -285,14 +214,6 @@ class SelectedClientSetupContract(SelectionFixture):
         )
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.registration_calls, [])
-
-    def test_native_setup_participant_cannot_join_a_different_session(self):
-        with self.reopen().session() as first, self.reopen().session() as second:
-            first.client_setups = second.client_setups
-            with self.assertRaises(TransactionScopeError), first.transaction():
-                self.fail("foreign writer admitted")
-            with self.assertRaises(TransactionScopeError), first.read_snapshot():
-                self.fail("foreign reader admitted")
 
 
 class SQLiteSelectedClientSetupTests(SelectedClientSetupContract, unittest.TestCase):

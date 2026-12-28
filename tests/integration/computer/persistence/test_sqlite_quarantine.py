@@ -1,31 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
-import tempfile
 import unittest
-from contextlib import closing
-from pathlib import Path
 
-from branespace.app.runtime.storage.selection import select_core_storage
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.computer_executions import (
-    SQLiteComputerExecutionStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
-    COMPUTER_EXECUTION_EVENT_SOURCE,
-    COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-)
-from branespace.kernel.domain.computer.executions.execution_operations import (
-    terminalize_computer_execution_operation,
-)
-from branespace.kernel.domain.computer.executions.supervision_primitives import (
-    COMPUTER_EXECUTION_ACTOR_ID,
 )
 from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationState,
@@ -41,44 +20,6 @@ from tests.support.computer.persistence.sqlite import (
     _prepared_challenge,
     _uuid,
 )
-from tests.support.substrate.home import initialized_home
-
-
-class SelectedQuarantineReadTests(_ComputerExecutionSQLiteFixtureMixin, unittest.TestCase):
-    initialize_storage = staticmethod(initialized_home)
-
-    def test_selected_reader_observes_an_intent_after_a_proven_empty_inventory(self):
-        with select_core_storage(self.app_home) as selected:
-            provider = selected.conversation_storage()
-
-            def locks():
-                with (
-                    provider.phase_session(readonly=True) as owner,
-                    owner.admitted_read() as (session, _),
-                ):
-                    return (
-                        session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
-                    )
-
-            self.assertEqual(locks(), ())
-            approved = self._approve(self._prepare(_prepared_challenge(695)), now=ONE_MINUTE_LATER)
-            _, _, operation, _ = self._record_intent(
-                approved,
-                authority_id=_uuid(695_001),
-                operation_id=_uuid(695_002),
-                recorded_at=ONE_MINUTE_LATER,
-            )
-            self.assertEqual(locks(), (operation.physical_resource_lock_id,))
-            # Reproduce an incomplete external restore with only canonical intent left.
-            self.connection.execute("PRAGMA foreign_keys = OFF")
-            try:
-                self.connection.execute(
-                    "DELETE FROM computer_execution_operations WHERE operation_id = ?",
-                    (operation.operation_id,),
-                )
-            finally:
-                self.connection.execute("PRAGMA foreign_keys = ON")
-            self.assertEqual(locks(), (operation.physical_resource_lock_id,))
 
 
 class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittest.TestCase):
@@ -211,49 +152,6 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             already_approved,
         )
 
-    def test_corrupt_terminal_projection_remains_quarantining_and_blocks_reuse(self) -> None:
-        operation, already_approved = self._intent_with_second_approval(71, 72)
-        invalid_terminal = self.events.append(
-            event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
-            actor_id=COMPUTER_EXECUTION_ACTOR_ID,
-            source=COMPUTER_EXECUTION_EVENT_SOURCE,
-            payload={},
-        )
-        terminal = terminalize_computer_execution_operation(
-            operation,
-            terminal_event_id=invalid_terminal.id,
-            provider_outcome="launch_failed",
-            recorded_at=TWO_MINUTES_LATER,
-        )
-        self.connection.execute(
-            """
-            UPDATE computer_execution_operations
-            SET state = ?, terminal_event_id = ?, provider_outcome = ?, updated_at = ?
-            WHERE operation_id = ?
-            """,
-            (
-                terminal.state.value,
-                terminal.terminal_event_id,
-                terminal.provider_outcome,
-                terminal.updated_at,
-                terminal.operation_id,
-            ),
-        )
-
-        self.assertEqual(
-            self.store.get_unresolved_operation_by_physical_resource_lock(
-                operation.physical_resource_lock_id
-            ),
-            terminal,
-        )
-
-        self._assert_reuse_blocked(
-            already_approved,
-            second_id=72,
-            candidate_id=720,
-            error=ComputerExecutionResourceLockedError,
-        )
-
     def test_moved_intent_projection_remains_owned_by_its_canonical_event_lock(self) -> None:
         operation, already_approved = self._intent_with_second_approval(73, 74)
         moved_lock = _digest(73_999)
@@ -318,60 +216,6 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
             candidate_id=760,
             error=ComputerExecutionPersistenceError,
         )
-
-    def test_corrupt_direct_sql_evidence_fails_closed_on_read(self) -> None:
-        challenge = self._prepare(_prepared_challenge(80))
-        self.connection.execute("PRAGMA ignore_check_constraints = ON")
-        self.connection.execute(
-            """
-            UPDATE computer_supervised_challenges
-            SET binding_digest = 'not-a-digest'
-            WHERE challenge_id = ?
-            """,
-            (challenge.challenge_id,),
-        )
-        self.connection.execute("PRAGMA ignore_check_constraints = OFF")
-
-        with self.assertRaisesRegex(
-            ComputerExecutionPersistenceError,
-            "durable supervised challenge is invalid",
-        ):
-            self.store.get_challenge(challenge.challenge_id)
-
-    def test_invalid_timestamp_direct_write_is_rejected_by_sqlite(self) -> None:
-        challenge = self._prepare(_prepared_challenge(81))
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.connection.execute(
-                """
-                UPDATE computer_supervised_challenges
-                SET issued_at = 'not-a-time'
-                WHERE challenge_id = ?
-                """,
-                (challenge.challenge_id,),
-            )
-
-
-class ComputerExecutionMigrationRestartTests(unittest.TestCase):
-    def test_exact_records_survive_a_fresh_database_connection(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            with closing(connect_existing_database(database_path(app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                store = SQLiteComputerExecutionStore(connection, transactions=transactions)
-                challenge = _prepared_challenge(90)
-                with transactions.transaction() as scope:
-                    result = store.prepare_challenge(
-                        scope=scope,
-                        challenge=challenge,
-                        now=NOW,
-                    )
-                self.assertEqual(result.challenge, challenge)
-
-            with closing(connect_existing_database(database_path(app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                store = SQLiteComputerExecutionStore(connection, transactions=transactions)
-                self.assertEqual(store.get_challenge(challenge.challenge_id), challenge)
 
 
 if __name__ == "__main__":

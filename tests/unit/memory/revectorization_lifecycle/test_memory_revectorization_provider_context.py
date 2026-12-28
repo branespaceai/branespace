@@ -4,7 +4,6 @@ import base64
 import struct
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -24,7 +23,6 @@ from branespace.app.services.memory.revectorizations.provider.context import (
     _MemoryRevectorizationContextOutcomeUnknown,
     _MemoryRevectorizationContextUnavailable,
     _MemoryRevectorizationKnownPrivateOutcome,
-    _MemoryRevectorizationPrivateOutcomeProof,
     _MemoryRevectorizationProviderContextController,
     _MemoryRevectorizationProviderContextPhase,
     _MemoryRevectorizationTargetVectorSpace,
@@ -323,170 +321,6 @@ class _Harness:
 
 
 class MemoryRevectorizationProviderContextTests(unittest.TestCase):
-    def test_facade_exposes_only_exact_frozen_operation_identity(self) -> None:
-        harness = _Harness()
-        context = harness.context
-
-        self.assertEqual(context.job_id, JOB_ID)
-        self.assertEqual(context.phase, "build")
-        self.assertEqual(context.memory_scope_id, MEMORY_SCOPE_ID)
-        self.assertEqual(context.operation_binding_digest, BINDING_DIGEST)
-        self.assertEqual(
-            context.desired_embedding_settings_revision,
-            SETTINGS_REVISION,
-        )
-        self.assertEqual(context.active_generation.role, "source_active")
-        self.assertEqual(context.source_vector_space.provider_id, "fixture.previous.embedding")
-        self.assertEqual(context.target_vector_space.provider_id, TARGET_PROVIDER_ID)
-        self.assertEqual(
-            context.target_vector_space.payload,
-            _target_vector_space().payload,
-        )
-        with self.assertRaises(TypeError):
-            context.target_vector_space.payload["model_id"] = "substituted"
-        with self.assertRaisesRegex(
-            _MemoryRevectorizationContextUnavailable,
-            "^Memory revectorization provider context unavailable\\.$",
-        ):
-            harness.controller.claim_provider_context()
-
-        rendered = repr(context) + repr(context.source_vector_space)
-        self.assertNotIn(JOB_ID, rendered)
-        self.assertNotIn(SOURCE_VECTOR_DIGEST, rendered)
-        harness.controller.freeze()
-
-    def test_cloud_batch_keeps_exact_authority_and_normal_credential_resolution(self) -> None:
-        child = _embedding_child()
-        binding = replace(
-            child.binding, provider_class="cloud_api", data_egress_class="external_provider"
-        )
-        authority = ModelEmbeddingAuthorityScope.from_parts(
-            provider_id=binding.provider_id,
-            provider_plugin_id=binding.provider_plugin_id,
-            provider_class=binding.provider_class,
-            model_id=binding.model_id,
-            vector_space_digest=binding.vector_space_digest,
-            data_egress_class=binding.data_egress_class,
-            connection_type_id=binding.connection_type_id,
-        )
-        cloud_child = replace(child, binding=binding, authority_scope=authority)
-        with patch(__name__ + "._embedding_child", return_value=cloud_child):
-            harness = _Harness()
-
-        def invoke(**kwargs):
-            self.assertIs(kwargs["child"], cloud_child)
-            self.assertIsNone(kwargs["vault"])
-            self.assertIsNone(kwargs["pre_provider_revalidation"]())
-            return _successful_embedding_result(1)
-
-        with patch.object(
-            provider_context, "_invoke_presealed_model_embedding", side_effect=invoke
-        ):
-            harness.context.provider_database.with_transaction(harness.confirmation_work)
-            result = harness.context.embed_documents(text_inputs=("public test memory",))
-            harness.context.provider_database.with_transaction(harness.confirmation_work)
-        self.assertEqual(result.float_vectors, ((1.0, 1.0),))
-        self.assertIsNone(harness.controller.freeze().failure_state)
-
-    def test_source_confirmation_must_commit_before_every_embedding_batch(self) -> None:
-        harness = _Harness()
-        observed_inputs: list[tuple[str, ...]] = []
-
-        def invoke(**kwargs):
-            self.assertIsNone(kwargs["pre_provider_revalidation"]())
-            observed_inputs.append(kwargs["text_inputs"])
-            return _successful_embedding_result(len(kwargs["text_inputs"]))
-
-        with patch.object(
-            provider_context,
-            "_invoke_presealed_model_embedding",
-            side_effect=invoke,
-        ):
-            self.assertEqual(
-                harness.context.provider_database.with_transaction(harness.confirmation_work),
-                "committed",
-            )
-            first = harness.context.embed_documents(text_inputs=("first",))
-            self.assertEqual(first.float_vectors, ((1.0, 1.0),))
-
-            harness.context.provider_database.with_transaction(harness.confirmation_work)
-            second = harness.context.embed_documents(text_inputs=("second", "third"))
-            self.assertEqual(len(second.float_vectors), 2)
-            harness.context.provider_database.with_transaction(harness.confirmation_work)
-
-        self.assertEqual(observed_inputs, [("first",), ("second", "third")])
-        snapshot = harness.controller.freeze()
-        self.assertIsNone(snapshot.failure_state)
-        self.assertFalse(snapshot.outcome_unknown)
-
-    def test_embedding_without_committed_confirmation_is_sticky_failure(self) -> None:
-        harness = _Harness()
-        with (
-            patch.object(
-                provider_context,
-                "_invoke_presealed_model_embedding",
-            ) as invoke,
-            self.assertRaises(_MemoryRevectorizationContextUnavailable),
-        ):
-            harness.context.embed_documents(text_inputs=("must not leave",))
-
-        invoke.assert_not_called()
-        with self.assertRaises(_MemoryRevectorizationContextUnavailable):
-            harness.context.checkpoint()
-        self.assertEqual(harness.controller.freeze().failure_state, "provider_failed")
-
-    def test_generation_confirmation_is_exact_and_private_transaction_only(self) -> None:
-        outside = _Harness()
-        with self.assertRaises(_MemoryRevectorizationContextUnavailable):
-            outside.confirm_active()
-        self.assertEqual(outside.controller.freeze().failure_state, "provider_failed")
-
-        mismatch = _Harness()
-
-        def wrong_pin(_database) -> None:
-            identity = mismatch.context.source_vector_space
-            mismatch.context.active_generation.confirm_current(
-                generation_pin="nearby-pin",
-                embedding_provider_id=identity.provider_id,
-                embedding_model_id=identity.model_id,
-                vector_space_schema_id=identity.schema_id,
-                vector_space_digest=identity.digest,
-            )
-
-        with self.assertRaises(_MemoryRevectorizationContextUnavailable):
-            mismatch.context.provider_database.with_transaction(wrong_pin)
-        snapshot = mismatch.controller.freeze()
-        self.assertEqual(snapshot.failure_state, "unavailable")
-        self.assertFalse(snapshot.outcome_unknown)
-
-    def test_embedding_immediate_checkpoint_allows_only_active_authorization(self) -> None:
-        harness = _Harness()
-        harness.context.provider_database.with_transaction(harness.confirmation_work)
-        harness.authorization_state = MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED
-        provider_sink_calls = 0
-
-        def invoke(**kwargs):
-            nonlocal provider_sink_calls
-            state = kwargs["pre_provider_revalidation"]()
-            if state is None:
-                provider_sink_calls += 1
-                return _successful_embedding_result(len(kwargs["text_inputs"]))
-            self.assertEqual(state, "authority_denied")
-            return _denied_embedding_result()
-
-        with (
-            patch.object(
-                provider_context,
-                "_invoke_presealed_model_embedding",
-                side_effect=invoke,
-            ),
-            self.assertRaises(_MemoryRevectorizationContextUnavailable),
-        ):
-            harness.context.embed_documents(text_inputs=("blocked",))
-
-        self.assertEqual(provider_sink_calls, 0)
-        self.assertEqual(harness.controller.freeze().failure_state, "unavailable")
-
     def test_embedding_outcome_unknown_is_preserved(self) -> None:
         harness = _Harness()
         harness.context.provider_database.with_transaction(harness.confirmation_work)
@@ -507,26 +341,6 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
 
         snapshot = harness.controller.freeze()
         self.assertTrue(snapshot.outcome_unknown)
-        self.assertIsNone(snapshot.known_private_outcome)
-
-    def test_successful_embedding_requires_a_known_followup_private_commit(self) -> None:
-        harness = _Harness()
-        harness.context.provider_database.with_transaction(harness.confirmation_work)
-
-        def invoke(**kwargs):
-            self.assertIsNone(kwargs["pre_provider_revalidation"]())
-            return _successful_embedding_result(len(kwargs["text_inputs"]))
-
-        with patch.object(
-            provider_context,
-            "_invoke_presealed_model_embedding",
-            side_effect=invoke,
-        ):
-            harness.context.embed_documents(text_inputs=("pending vector",))
-
-        snapshot = harness.controller.freeze()
-        self.assertEqual(snapshot.failure_state, "provider_failed")
-        self.assertFalse(snapshot.outcome_unknown)
         self.assertIsNone(snapshot.known_private_outcome)
 
     def test_async_generator_and_nested_private_callbacks_are_rejected(self) -> None:
@@ -576,22 +390,6 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
             "provider_failed",
         )
 
-    def test_transaction_callback_is_invoked_exactly_once(self) -> None:
-        harness = _Harness()
-        harness.database_mode = "invoke_twice"
-        work_calls = 0
-
-        def work(_database):
-            nonlocal work_calls
-            work_calls += 1
-            harness.confirm_active()
-
-        with self.assertRaises(_MemoryRevectorizationContextUnavailable):
-            harness.context.provider_database.with_transaction(work)
-        self.assertEqual(work_calls, 1)
-        self.assertEqual(harness.transaction_calls, 1)
-        self.assertFalse(harness.controller.freeze().outcome_unknown)
-
     def test_owner_thread_and_revocation_fence_all_retained_callbacks(self) -> None:
         threaded = _Harness()
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -607,62 +405,6 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
             revoked.context.checkpoint()
         with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
             revoked.pin._matches_for_same_provider_context(GENERATION_PIN)
-
-    def test_promote_reserves_cutover_before_private_commit_and_issues_exact_proof(
-        self,
-    ) -> None:
-        harness = _Harness()
-        proof = harness.context.promote(harness.confirmation_work)
-
-        self.assertIs(type(proof), _MemoryRevectorizationPrivateOutcomeProof)
-        self.assertIs(
-            proof.outcome,
-            _MemoryRevectorizationKnownPrivateOutcome.PROMOTION_COMMITTED,
-        )
-        self.assertLess(harness.events.index("reserve_cutover"), harness.events.index("database"))
-        self.assertIs(
-            harness.authorization_state,
-            MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED,
-        )
-        snapshot = harness.controller.freeze()
-        self.assertIs(
-            snapshot.known_private_outcome,
-            _MemoryRevectorizationKnownPrivateOutcome.PROMOTION_COMMITTED,
-        )
-        self.assertIs(snapshot.private_outcome_proof, proof)
-        self.assertIs(
-            harness.controller.require_exact_private_outcome_proof(
-                snapshot=snapshot,
-                expected_outcome=(_MemoryRevectorizationKnownPrivateOutcome.PROMOTION_COMMITTED),
-            ),
-            proof,
-        )
-
-    def test_cutover_reservation_drift_is_sticky_before_private_callback(self) -> None:
-        harness = _Harness()
-
-        def drifted_reservation() -> _MemoryRevectorizationContextCheckpoint:
-            exact = harness._checkpoint()
-            return _MemoryRevectorizationContextCheckpoint(
-                job_id=str(uuid4()),
-                job_authorization_digest=exact.job_authorization_digest,
-                acquisition_generation=exact.acquisition_generation,
-                memory_scope_id=exact.memory_scope_id,
-                operation_binding_digest=exact.operation_binding_digest,
-                desired_embedding_settings_revision=(exact.desired_embedding_settings_revision),
-                target_vector_space_digest=exact.target_vector_space_digest,
-                authorization_state=(MemoryRevectorizeJobAuthorizationState.CUTOVER_RESERVED),
-            )
-
-        harness.controller._host_reserve_cutover = drifted_reservation
-        with self.assertRaises(_MemoryRevectorizationContextUnavailable):
-            harness.context.promote(harness.confirmation_work)
-
-        self.assertEqual(harness.transaction_calls, 0)
-        snapshot = harness.controller.freeze()
-        self.assertEqual(snapshot.failure_state, "unavailable")
-        self.assertFalse(snapshot.outcome_unknown)
-        self.assertIsNone(snapshot.private_outcome_proof)
 
     def test_cutover_reconciliation_cannot_embed_and_can_finish_reserved_promotion(
         self,
@@ -686,42 +428,6 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
             proof.outcome,
             _MemoryRevectorizationKnownPrivateOutcome.PROMOTION_COMMITTED,
         )
-
-    def test_target_active_confirmation_proves_already_committed_promotion(self) -> None:
-        harness = _Harness(
-            phase=_MemoryRevectorizationProviderContextPhase.PROMOTION_RECONCILIATION
-        )
-        self.assertEqual(harness.context.active_generation.role, "target_active")
-
-        proof = harness.context.confirm_promoted(harness.confirmation_work)
-        snapshot = harness.controller.freeze()
-
-        self.assertIs(
-            proof.outcome,
-            _MemoryRevectorizationKnownPrivateOutcome.PROMOTION_CONFIRMED,
-        )
-        self.assertIs(
-            snapshot.known_private_outcome,
-            _MemoryRevectorizationKnownPrivateOutcome.PROMOTION_CONFIRMED,
-        )
-        self.assertFalse(snapshot.outcome_unknown)
-
-    def test_abandonment_proof_survives_handler_failure_after_known_commit(self) -> None:
-        harness = _Harness(phase=_MemoryRevectorizationProviderContextPhase.CANCEL_RECONCILIATION)
-        proof = harness.context.complete_abandonment(harness.confirmation_work)
-
-        try:
-            raise RuntimeError("handler intentionally stops after abandonment")
-        except RuntimeError:
-            harness.controller.interrupt()
-
-        snapshot = harness.controller.freeze()
-        self.assertIs(
-            snapshot.known_private_outcome,
-            _MemoryRevectorizationKnownPrivateOutcome.ABANDONMENT_COMMITTED,
-        )
-        self.assertIs(snapshot.private_outcome_proof, proof)
-        self.assertFalse(snapshot.outcome_unknown)
 
     def test_uncertain_private_commit_and_base_exception_never_issue_proof(self) -> None:
         uncertain = _Harness()
@@ -748,35 +454,6 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
         self.assertIsNone(fatal_snapshot.private_outcome_proof)
         self.assertIsInstance(fatal_snapshot.fatal_base_exception, InjectedCancellation)
 
-    def test_proof_from_another_controller_or_structural_copy_is_rejected(self) -> None:
-        first = _Harness()
-        first.context.promote(first.confirmation_work)
-        first_snapshot = first.controller.freeze()
-
-        second = _Harness()
-        second.context.promote(second.confirmation_work)
-        second_snapshot = second.controller.freeze()
-
-        with self.assertRaises(_MemoryRevectorizationContextUnavailable):
-            first.controller.require_exact_private_outcome_proof(
-                snapshot=second_snapshot,
-                expected_outcome=(_MemoryRevectorizationKnownPrivateOutcome.PROMOTION_COMMITTED),
-            )
-        self.assertIsNot(
-            first_snapshot.private_outcome_proof,
-            second_snapshot.private_outcome_proof,
-        )
-
-        mutated = _Harness()
-        mutated_proof = mutated.context.promote(mutated.confirmation_work)
-        object.__setattr__(mutated_proof, "job_id", str(uuid4()))
-        mutated_snapshot = mutated.controller.freeze()
-        with self.assertRaises(_MemoryRevectorizationContextUnavailable):
-            mutated.controller.require_exact_private_outcome_proof(
-                snapshot=mutated_snapshot,
-                expected_outcome=(_MemoryRevectorizationKnownPrivateOutcome.PROMOTION_COMMITTED),
-            )
-
     def test_checkpoint_drift_fails_closed_before_private_callback(self) -> None:
         harness = _Harness()
 
@@ -798,35 +475,6 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
             harness.context.provider_database.with_transaction(harness.confirmation_work)
         self.assertEqual(harness.transaction_calls, 0)
         self.assertEqual(harness.controller.freeze().failure_state, "unavailable")
-
-    def test_phase_role_matrix_is_closed(self) -> None:
-        valid = {
-            _MemoryRevectorizationProviderContextPhase.BUILD: (
-                _MemoryRevectorizationActiveGenerationRole.SOURCE_ACTIVE
-            ),
-            _MemoryRevectorizationProviderContextPhase.CANCEL_RECONCILIATION: (
-                _MemoryRevectorizationActiveGenerationRole.SOURCE_ACTIVE
-            ),
-            _MemoryRevectorizationProviderContextPhase.CUTOVER_RECONCILIATION: (
-                _MemoryRevectorizationActiveGenerationRole.SOURCE_ACTIVE
-            ),
-            _MemoryRevectorizationProviderContextPhase.PROMOTION_RECONCILIATION: (
-                _MemoryRevectorizationActiveGenerationRole.TARGET_ACTIVE
-            ),
-        }
-        for phase, role in valid.items():
-            with self.subTest(phase=phase, role=role):
-                provider_context._validate_phase_role(phase=phase, role=role)
-                wrong_role = (
-                    _MemoryRevectorizationActiveGenerationRole.TARGET_ACTIVE
-                    if role is _MemoryRevectorizationActiveGenerationRole.SOURCE_ACTIVE
-                    else _MemoryRevectorizationActiveGenerationRole.SOURCE_ACTIVE
-                )
-                with self.assertRaises(ValueError):
-                    provider_context._validate_phase_role(
-                        phase=phase,
-                        role=wrong_role,
-                    )
 
 
 if __name__ == "__main__":

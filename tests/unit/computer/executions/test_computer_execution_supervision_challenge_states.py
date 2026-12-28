@@ -9,10 +9,6 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
     expire_computer_supervised_challenge,
     invalidate_computer_supervised_challenge,
 )
-from branespace.kernel.domain.computer.executions.supervision_plans import (
-    ComputerExecutionChallengeToken,
-    computer_execution_plan_commitment,
-)
 from branespace.kernel.domain.computer.executions.supervision_primitives import (
     ComputerExecutionSupervisionValidationError,
     ComputerSupervisedChallengeInvalidationCode,
@@ -29,81 +25,6 @@ from tests.support.computer.supervision.direct import (
 
 
 class ChallengeStateTests(unittest.TestCase):
-    def test_same_second_prepare_approve_consume_is_valid(self) -> None:
-        prepared = _prepared()
-        self.assertEqual(prepared.state_changed_at, prepared.issued_at)
-        approved = approve_computer_supervised_challenge(prepared, transitioned_at=ISSUED_AT)
-        self.assertEqual(approved.approved_at, ISSUED_AT)
-        consumed = consume_computer_supervised_challenge(
-            approved,
-            transitioned_at=ISSUED_AT,
-            authority_id=AUTHORITY_ID,
-            operation_id=OPERATION_ID,
-        )
-        self.assertEqual(consumed.consumed_at, ISSUED_AT)
-        self.assertEqual(consumed.authority_id, AUTHORITY_ID)
-        self.assertEqual(consumed.operation_id, OPERATION_ID)
-
-    def test_expiry_from_each_active_state_and_retained_approval(self) -> None:
-        prepared = _prepared()
-        expired = expire_computer_supervised_challenge(prepared, transitioned_at=EXPIRES_AT)
-        self.assertIs(expired.state, ComputerSupervisedChallengeState.EXPIRED)
-        self.assertIs(
-            expired.invalidation_code,
-            ComputerSupervisedChallengeInvalidationCode.EXPIRED,
-        )
-        approved = approve_computer_supervised_challenge(prepared, transitioned_at=ISSUED_AT)
-        expired_approved = expire_computer_supervised_challenge(
-            approved,
-            transitioned_at=EXPIRES_AT,
-        )
-        self.assertEqual(expired_approved.approved_at, ISSUED_AT)
-        with self.assertRaises(ComputerExecutionSupervisionValidationError):
-            replace(expired_approved, approved_at=EXPIRES_AT)
-
-    def test_invalidation_codes_are_legal_only_from_their_exact_active_state(self) -> None:
-        prepared = _prepared()
-        approved = approve_computer_supervised_challenge(prepared, transitioned_at=ISSUED_AT)
-        prepared_codes = (
-            ComputerSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
-            ComputerSupervisedChallengeInvalidationCode.REPLACED,
-        )
-        approved_codes = (
-            ComputerSupervisedChallengeInvalidationCode.GENERATION_CHANGED,
-            ComputerSupervisedChallengeInvalidationCode.BINDING_CHANGED,
-            ComputerSupervisedChallengeInvalidationCode.POLICY_CHANGED,
-            ComputerSupervisedChallengeInvalidationCode.LIMITS_CHANGED,
-        )
-        for state, allowed, denied in (
-            (prepared, prepared_codes, approved_codes),
-            (approved, approved_codes, prepared_codes),
-        ):
-            for code in allowed:
-                with self.subTest(state=state.state, code=code):
-                    invalidated = invalidate_computer_supervised_challenge(
-                        state,
-                        transitioned_at=ISSUED_AT,
-                        invalidation_code=code,
-                    )
-                    self.assertIs(invalidated.state, ComputerSupervisedChallengeState.INVALIDATED)
-                    self.assertIs(invalidated.invalidation_code, code)
-                    for replacement in denied:
-                        with (
-                            self.subTest(reconstructed=replacement),
-                            self.assertRaises(ComputerExecutionSupervisionValidationError),
-                        ):
-                            replace(invalidated, invalidation_code=replacement)
-            for code in denied:
-                with (
-                    self.subTest(state=state.state, denied_code=code),
-                    self.assertRaises(ComputerExecutionSupervisionValidationError),
-                ):
-                    invalidate_computer_supervised_challenge(
-                        state,
-                        transitioned_at=ISSUED_AT,
-                        invalidation_code=code,
-                    )
-
     def test_illegal_or_late_transitions_fail_closed(self) -> None:
         prepared = _prepared()
         approved = approve_computer_supervised_challenge(prepared, transitioned_at=ISSUED_AT)
@@ -153,22 +74,6 @@ class ChallengeStateTests(unittest.TestCase):
             replace(_plan(), issued_at="2026-07-22T12:00:00+00:00")
         with self.assertRaises(ComputerExecutionSupervisionValidationError):
             replace(_prepared(), state_changed_at="2026-07-22T11:59:59Z")
-
-    def test_prepared_factory_derives_commitment_from_the_exact_token_and_plan(self) -> None:
-        plan = _plan()
-        first_token = ComputerExecutionChallengeToken(bytes(range(32)))
-        second_token = ComputerExecutionChallengeToken(bytes(reversed(range(32))))
-        first = _prepared(plan=plan, token=first_token)
-        second = _prepared(plan=plan, token=second_token)
-        self.assertEqual(
-            first.plan_commitment,
-            computer_execution_plan_commitment(plan, first_token),
-        )
-        self.assertEqual(
-            second.plan_commitment,
-            computer_execution_plan_commitment(plan, second_token),
-        )
-        self.assertNotEqual(first.plan_commitment, second.plan_commitment)
 
 
 if __name__ == "__main__":

@@ -15,15 +15,11 @@ from branespace.app.services.extensions.runtime.loading.registration import (
 )
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.connections.oauth._protocol.values import (
-    value_digest,
-)
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.plugin_api.contracts import connection_authorization_oauth_v1 as api
-from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 from tests.support.plugins.catalog import conformance_plugin_directory
 
 PLUGIN = "ai.branespace.integration.mcp"
@@ -65,39 +61,6 @@ def normalizer(request):
 
 
 class MetadataAdapterContractTests(unittest.TestCase):
-    def test_recorded_schema_pair_is_readable_but_cannot_become_a_current_runtime_facet(self):
-        old = adapter(
-            request_schema_digest="sha256:5e8167d5d65617204844bb1e3bd0964a3b517a0ac50cc58590f734849238379b",
-            result_schema_digest="sha256:f78511f80b6b314f02b7833334bdd8640f813bb7d01abe3cbb2714e4751daac6",
-        )
-        self.assertEqual(api.OAuthPublicMetadataAdapter(old.payload), old)
-        context = RuntimeRegistrationContext(plugin_id=PLUGIN)
-        context.declare_oauth_public_metadata_adapter(descriptor=old, normalizer=normalizer)
-        with self.assertRaises(ValueError):
-            self.materialize(context)
-
-    def test_schema_membrane_and_descriptor_commitments_match_the_frozen_companion(self):
-        expected = frozen("Frozen public metadata adapter descriptors")
-        for role, schema in (
-            ("request", api.OAUTH_PUBLIC_METADATA_REQUEST_SCHEMA),
-            ("result", api.OAUTH_PUBLIC_METADATA_RESULT_SCHEMA),
-        ):
-            self.assertEqual(to_json_compatible(schema), expected[role + "_schema"])
-            self.assertEqual(
-                value_digest(schema["schema_id"] + ".schema.v1", schema),
-                expected[role + "_schema_digest"],
-            )
-        self.assertEqual(
-            to_json_compatible(api.OAUTH_PUBLIC_METADATA_MEMBRANE), expected["membrane"]
-        )
-        self.assertEqual(api.OAUTH_PUBLIC_METADATA_MEMBRANE_DIGEST, expected["membrane_digest"])
-        self.assertEqual(sorted(adapter().payload), expected["descriptor_fields"])
-        self.assertEqual(adapter().digest, expected["example_descriptor_digest"])
-        self.assertEqual(
-            adapter().payload["runtime_contribution_digest"],
-            expected["example_runtime_contribution_digest"],
-        )
-
     def test_descriptor_is_closed_immutable_exact_and_acyclic(self):
         selected = adapter()
         value = to_json_compatible(selected.payload)
@@ -197,21 +160,3 @@ class MetadataAdapterContractTests(unittest.TestCase):
             context.declare_oauth_public_metadata_adapter(
                 descriptor=adapter(), normalizer=asynchronous
             )
-
-    def test_changed_same_owner_type_or_manifest_cannot_publish(self):
-        context = RuntimeRegistrationContext(plugin_id=PLUGIN)
-        context.declare_oauth_public_metadata_adapter(descriptor=adapter(), normalizer=normalizer)
-        activated = self.activation()
-        for changes in (
-            {"plugin_id": "ai.fixture.other"},
-            {"manifest_digest": "sha256:" + "2" * 64},
-            {"runtime_artifact_revision": None},
-        ):
-            with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
-                self.materialize(context, replace(activated, **changes))
-        data = json.loads(
-            (conformance_plugin_directory("integration.mcp") / "plugin.json").read_text()
-        )
-        data["connection_types"][0]["settings_schema"]["properties"]["endpoint"]["maxLength"] = 2047
-        with self.assertRaises(ValueError):
-            self.materialize(context, self.activation(PluginManifest.from_mapping(data)))

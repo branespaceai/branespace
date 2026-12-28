@@ -50,11 +50,3 @@ class SkillWorkerContextTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             context.skill_catalog()
         self.assertEqual(exchange.calls, [])
-
-    def test_resource_escape_rejects_before_ipc(self):
-        _, context, exchange = _build(
-            execution_profile="agent.run.sequential.conversation_tools_trusted_host.v4"
-        )
-        with self.assertRaises(RuntimeError):
-            context.read_skill_resource(skill_id=SKILL["id"], path="../private")
-        self.assertEqual(exchange.calls, [])

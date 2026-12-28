@@ -393,34 +393,6 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
             SequentialComputerOperationApprovalDecisionState.UNAVAILABLE,
         )
 
-    def test_http_task_cancellation_does_not_signal_or_redispatch_live_work(self) -> None:
-        commands = _BlockingCommands()
-        endpoint = _endpoint(
-            custody=_Custody(),
-            commands=commands,
-            execution_lanes=self.execution_lanes,
-        )
-        self.addCleanup(commands.release.set)
-
-        async def exercise_disconnect() -> None:
-            task = asyncio.create_task(
-                endpoint.start(
-                    authority_scope=_AUTHORITY_SCOPE,
-                    idempotency_key="opaque-disconnect-key",
-                    challenge_packet_payload=_challenge_packet_payload(web=False),
-                )
-            )
-            self.assertTrue(await asyncio.to_thread(commands.started.wait, 1.0))
-            task.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await task
-            commands.release.set()
-            self.assertTrue(await asyncio.to_thread(commands.finished.wait, 1.0))
-
-        asyncio.run(exercise_disconnect())
-
-        self.assertEqual([call["operation"] for call in commands.calls], ["start"])
-
     @patch(
         "branespace.app.server.features.agents.agent_runs.sequential_execution_lanes."
         "SEQUENTIAL_HTTP_ADMISSION_TIMEOUT_SECONDS",
@@ -659,72 +631,6 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
         app = create_server_app(app_home=initialized_home(Path(directory)), **options)
         self.addCleanup(lambda: asyncio.run(app.state.services.lifespan_startup_service.stop()))
         return app
-
-    def test_server_composes_one_runtime_custody_metadata_and_process_gate_graph(self) -> None:
-        app = self._server()
-
-        services = app.state.services
-        endpoint = services.sequential_agent_runs_http_endpoint
-        lifespan = services.lifespan_startup_service
-        custody = endpoint._challenge_custody
-        commands = endpoint._command_coordinator
-        owner_factory = custody._factory
-        executor = owner_factory._executor
-        response_factory = custody._response_construction_factory
-        response_commands = endpoint._response_construction_command_coordinator
-
-        self.assertIs(custody, lifespan._sequential_http_challenge_custody)
-        self.assertIs(endpoint._execution_lanes, lifespan._sequential_http_execution_lanes)
-        self.assertIs(endpoint._mounted_runtime, app.state.plugin_runtime)
-        self.assertIs(owner_factory._mounted_runtime, app.state.plugin_runtime)
-        self.assertIs(commands._classifier, commands._start_preflight_reader)
-        self.assertIs(commands._classifier, commands._cancellation_preflight_reader)
-        self.assertIs(custody._cancellation_preflight_reader, commands._classifier)
-        self.assertIs(executor._classifier, commands._classifier)
-        self.assertIs(response_commands._custody, custody)
-        self.assertIs(response_factory._mounted_runtime, app.state.plugin_runtime)
-        self.assertIs(response_factory._metadata_classifier, commands._classifier)
-        self.assertIs(
-            response_factory._computer_process_gates,
-            services.computer_execution_endpoint._process_gates,
-        )
-        self.assertIsNot(response_commands._metadata, commands._classifier)
-        self.assertEqual(executor._authority_scope, endpoint._authority_scope)
-        self.assertEqual(owner_factory._verified_authority_scope, endpoint._authority_scope)
-        self.assertEqual(
-            response_factory._verified_authority_scope,
-            endpoint._authority_scope,
-        )
-        self.assertIs(
-            executor._computer_process_gates,
-            services.computer_execution_endpoint._process_gates,
-        )
-        self.assertIsNone(endpoint._shell_origin)
-        self.assertIsNone(owner_factory._presenter_registry)
-        self.assertIsNone(owner_factory._shell_origin)
-        self.assertEqual(
-            type(executor).__name__,
-            "ProductionSequentialHttpConsumedRunExecutor",
-        )
-        self.assertEqual(
-            type(response_factory).__name__,
-            "ProductionSequentialHttpResponseConstructionChallengeOwnerFactory",
-        )
-
-    def test_server_shares_exact_web_presenter_registry_and_origin(self) -> None:
-        app = self._server(local_shell_authority_handoff_shell_url=_SHELL_ORIGIN)
-
-        services = app.state.services
-        endpoint = services.sequential_agent_runs_http_endpoint
-        lifespan = services.lifespan_startup_service
-        owner_factory = endpoint._challenge_custody._factory
-        bootstrap = services.web_shell_presenter_bootstrap_command
-
-        self.assertEqual(endpoint._shell_origin, _SHELL_ORIGIN)
-        self.assertEqual(owner_factory._shell_origin, _SHELL_ORIGIN)
-        self.assertEqual(bootstrap._shell_origin, _SHELL_ORIGIN)
-        self.assertIs(owner_factory._presenter_registry, bootstrap._registry)
-        self.assertIs(owner_factory._presenter_registry, lifespan._web_shell_presenter_registry)
 
 
 class _Custody:

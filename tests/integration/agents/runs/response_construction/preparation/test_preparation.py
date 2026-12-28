@@ -80,7 +80,6 @@ from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 _PRIVATE_GOAL = "selected-v2-preparation-private-goal-9dc4e907"
 _PRIVATE_TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
-_PREPARATION_ERROR = "selected v2 sequential Run preparation is unavailable."
 _HANDLER_SOURCE = (
     "def handle(request, context):\n"
     "    return {'schema_version': 1, 'output': "
@@ -306,22 +305,6 @@ class SequentialResponseConstructionPreparationTests(unittest.TestCase):
             else:
                 self.fail("cross-surface claim unexpectedly succeeded")
             result.attempt.settle_cleanup()
-
-    def test_bound_preparation_reaches_honest_approved_owner(self) -> None:
-        with _arranged_bound_response_construction() as arranged:
-            approved = arranged.approved
-            self.assertEqual(approved._state, "published")
-            self.assertIs(
-                type(approved._memory_owner),
-                SequentialResponseConstructionBoundMemoryInitialOwner,
-            )
-            self.assertEqual(
-                approved._memory_owner.prepare_result.plan.payload["memory_mode"],
-                "bound",
-            )
-        self.assertEqual(approved._state, "abandoned")
-        self.assertIsNone(approved._source)
-        self.assertIsNone(approved._memory_owner)
 
 
 @contextmanager

@@ -43,27 +43,6 @@ def public_runtime_fixture(
         yield fixture
 
 
-class _BoundDecisionTerminal:
-    def __init__(self, *, approved: bool) -> None:
-        self._approved = approved
-
-    def __enter__(self) -> _BoundDecisionTerminal:
-        return self
-
-    def __exit__(self, *_values: object) -> None:
-        return None
-
-    def present_and_confirm_prepared(
-        self,
-        *,
-        display_bytes: bytes,
-        expected_phrase: bytes,
-    ) -> bool:
-        if b"Memory: bound" not in display_bytes or not expected_phrase.startswith(b"run "):
-            raise AssertionError("bound-Memory initial Run plan was not presented exactly")
-        return self._approved
-
-
 class _InterruptingBoundTerminal:
     def __init__(self) -> None:
         self.restored = False

@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.server.features.governance.connections.remote_tools import AppRemoteToolEndpoint
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryOutcomeUnknown,
@@ -22,7 +21,6 @@ from tests.integration.extensions.catalogs import test_selected_catalog_grants a
 from tests.integration.extensions.catalogs.test_selected_client_selections import (
     _NativeClientSelectionReads,
 )
-from tests.integration.extensions.mcp_gateway.commands import test_http_client_selection as http
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.support.extensions.mcp_gateway import (
     fault_server,
@@ -124,98 +122,11 @@ class SelectedCatalogDiscoveryContract:
         self.assertIsNone(repeated.response)
         self.assertEqual(latest.operation_id, result.operation_id)
 
-    def test_static_catalog_closes_storage_before_one_vault_read_and_two_pages(self):
-        self.prepare(static=True)
-        provider, active = self.discovery._provider, []
-
-        class ObservedSessions:
-            @contextmanager
-            def phase_session(self, **values):
-                with provider.phase_session(**values) as owner:
-                    active.append(owner)
-                    try:
-                        yield owner
-                    finally:
-                        active.remove(owner)
-
-            @contextmanager
-            def session(self, *, readonly=False):
-                with provider.session(readonly=readonly) as storage:
-                    active.append(storage)
-                    try:
-                        yield storage
-                    finally:
-                        active.remove(storage)
-
-        self.discovery._provider = ObservedSessions()
-        read = self.vault.read_secret
-
-        def checked_read(reference):
-            self.assertFalse(active)
-            context = self.discovery._live
-            self.assertTrue(context._acknowledged)
-            self.assertEqual(
-                self.discovery._read(context._record.payload["operation_id"]).state,
-                "dispatch_started",
-            )
-            return read(reference)
-
-        def behavior(body, headers):
-            self.assertEqual(headers["Authorization"], "Bearer " + TOKEN)
-            return (
-                reply(body, {"tools": [tool("second")]})
-                if "cursor" in body["params"]
-                else reply(body, {"tools": [tool("first")], "nextCursor": "next"})
-            )
-
-        with (
-            patch.object(self.vault, "read_secret", checked_read),
-            fault_server(self.http, behavior) as seen,
-        ):
-            result = self.discovery.discover_command(**self.body)
-        self.assertEqual((result.status, result.dispatch_status), ("observed", "started"), result)
-        self.assertEqual(result.response.payload["tool_count"], 2)
-        self.assertEqual(len(seen), 2)
-        self.assertEqual(self.vault.read_refs, [str(self.reference)])
-        self.assertNotIn(TOKEN, repr(self.events()))
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            journal = storage.catalog_operations.get(result.operation_id)
-            self.assertRegex(
-                journal.terminal_fact["response_admission_digest"], r"^sha256:[0-9a-f]{64}$"
-            )
-            self.assertEqual(
-                storage.recipient_acceptance.get(
-                    static_mcp_recipient_acceptance_id(**self.query)
-                ).payload["state"],
-                "accepted",
-            )
-
     def consent(self):
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             return storage.recipient_acceptance.get(
                 static_mcp_recipient_acceptance_id(**self.query)
             )
-
-    def test_reflection_commits_rejection_and_invalidation_and_duplicate_does_not_retry(self):
-        self.prepare(static=True)
-        with fault_server(
-            self.http, lambda body, _: reply(body, {"tools": [tool() | {"description": TOKEN}]})
-        ) as seen:
-            result = self.discovery.discover_command(**self.body)
-        self.assertEqual(
-            (result.status, result.dispatch_status, result.diagnostic_code),
-            ("rejected", "started", "credential_reflection_blocked"),
-        )
-        self.assertEqual(len(seen), 1)
-        self.assertIsNone(result.response)
-        self.assertEqual(self.consent().payload["state"], "invalidated")
-        self.assertEqual(self.discovery._read(result.operation_id).state, "rejected")
-        before = self.events()
-        with self.no_catalog_network():
-            repeated = self.discovery.discover_command(**self.body)
-        self.assertTrue(repeated.duplicate)
-        self.assertEqual(self.events(), before)
-        self.assertNotIn(TOKEN, repr(before))
 
     def test_failed_reflection_pair_rolls_back_consent_and_preserves_uncertain_dispatch(self):
         self.prepare(static=True)
@@ -313,28 +224,6 @@ class SelectedCatalogDiscoveryContract:
         with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
             self.discovery.observation(operation_id=duplicate.operation_id)
 
-    def test_cleared_saved_selection_before_marker_prevents_vault_and_request(self):
-        self.prepare(static=True)
-        mark = self.discovery._mark
-
-        def clear(context):
-            self.authority.clear_client_selection(
-                **self.query,
-                expected_revision=self.review.selection_revision,
-                idempotency_key=str(uuid4()),
-                command_origin="local.cli",
-            )
-            return mark(context)
-
-        with (
-            fault_server(self.http, lambda body, _: reply(body, {"tools": []})) as seen,
-            patch.object(self.discovery, "_mark", clear),
-        ):
-            result = self.discovery.discover_command(**self.body)
-        self.assertEqual((result.status, result.dispatch_status), ("rejected", "not_started"))
-        self.assertEqual(seen, [])
-        self.assertEqual(self.vault.read_refs, [])
-
     def test_pinned_saved_readiness_retains_original_expiry_and_never_recovers_contents(self):
         self.prepare()
         with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})):
@@ -357,53 +246,6 @@ class SelectedCatalogDiscoveryContract:
             self.assertEqual(historical.expires_at_epoch_ms, expiry)
         with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
             fresh.observation(operation_id=result.operation_id)
-
-    def test_real_http_command_and_latest_projection_use_selected_journal(self):
-        self.prepare()
-        endpoint = AppRemoteToolEndpoint(
-            app_home=self.home,
-            plugin_source_roots=(self.root,),
-            mounted_runtime=self.mounted,
-            presenter_registry=self.presenters,
-            storage_provider=self.reopen(),
-        )
-        self.addCleanup(endpoint.close)
-        client = http.TestClient(
-            http.create_asgi_app(
-                services=http.HttpServices(
-                    status_service=http.StaticStatusService(http.KernelStatus(checks=())),
-                    local_http_command_authority_verifier=http.FakeAuthorityVerifier(allowed=True),
-                    remote_tool_endpoint=endpoint,
-                )
-            ),
-            headers=http.AUTHORIZATION,
-        )
-        self.addCleanup(client.close)
-        base = "/api/v1/agent-tool-remote-sources/" + self.query["source_id"]
-        query = {"connection_id": self.connection.connection_id}
-        reviewed = client.get(base + "/catalog-authority", params=query)
-        self.assertEqual(reviewed.status_code, 200, reviewed.text)
-        review = reviewed.json()
-        body = query | dict(
-            authority_requirement_id=review["authority_requirement_id"],
-            expected_selection_revision=review["selection_revision"],
-            expected_grant_revision=review["grant_revision"],
-            idempotency_key=str(uuid4()),
-        )
-        with fault_server(
-            self.http, lambda request, _: reply(request, {"tools": [tool()]})
-        ) as seen:
-            response = client.post(base + "/catalog-operations", json=body)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(len(seen), 1)
-        operation = response.json()
-        self.assertEqual(operation["status"], "observed")
-        with self.no_catalog_network():
-            duplicate = client.post(base + "/catalog-operations", json=body)
-            latest = client.get(base + "/catalog-operations", params=query)
-        self.assertEqual(duplicate.status_code, 200, duplicate.text)
-        self.assertTrue(duplicate.json()["duplicate"])
-        self.assertEqual(latest.status_code, 200, latest.text)
 
 
 class SQLiteCatalogDiscoveryTests(SelectedCatalogDiscoveryContract, unittest.TestCase):

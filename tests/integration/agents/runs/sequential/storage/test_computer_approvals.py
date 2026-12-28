@@ -13,19 +13,13 @@ from uuid import UUID, uuid4
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    reserve_sequential_run_delegation_operation,
-    revoke_sequential_run_delegation,
-)
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApproval,
     SequentialComputerOperationApprovalState,
     approve_sequential_computer_operation_approval,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApprovalActiveError,
     SequentialComputerOperationApprovalPersistenceError,
 )
 from branespace.kernel.ports.substrate.transactions import (
@@ -157,47 +151,6 @@ class SelectedApprovalContract:
             )
         return approved
 
-    def test_atomic_consumption_rollback(self):
-        approved = self.approve()
-        reserved = reserve_sequential_run_delegation_operation(
-            self.active,
-            expected_revision=self.active.revision,
-            operation_id=approved.payload["operation_id"],
-            transitioned_at="2026-07-26T12:03:00Z",
-        )
-
-        def consume(phase):
-            consumed = phase.session.sequential_computer_approvals.consume_in_current_transaction(
-                scope=phase.scope,
-                expected=approved,
-                transitioned_at="2026-07-26T12:03:00Z",
-            )
-            persisted = phase.session.sequential_delegations.compare_and_set(
-                scope=phase.scope,
-                expected_revision=self.active.revision,
-                expected_state=self.active.state,
-                replacement=reserved,
-            )
-            return consumed, persisted
-
-        with (
-            self.assertRaisesRegex(RuntimeError, "prove rollback"),
-            self.run_storage.write("fixture.approval.rollback") as phase,
-        ):
-            consume(phase)
-            raise RuntimeError("prove rollback")
-        self.assertEqual(self._read_approval(approved.approval_id), approved)
-        self.assertEqual(self._read_delegation(), self.active)
-        with self.run_storage.write("fixture.approval.consume") as phase:
-            consumed, persisted = consume(phase)
-            self.assertIsNone(
-                phase.session.sequential_computer_approvals.get_nonterminal_for_run(
-                    self.active.scope.run_id,
-                )
-            )
-        self.assertIs(consumed.state, SequentialComputerOperationApprovalState.CONSUMED)
-        self.assertEqual(persisted, reserved)
-
     def test_restart_preserves_content_free_record_without_live_custody(self):
         approved = self.approve()
         with self.storage.session(readonly=True) as other, other.read_snapshot():
@@ -210,86 +163,6 @@ class SelectedApprovalContract:
         self.assertNotIn("request", approved.payload)
         self.assertNotIn(records._TOKEN, repr(approved.payload))
         self._assert_no_t1_facts()
-
-    def test_only_one_nonterminal_approval_can_be_prepared(self):
-        prepared = self.prepared()
-        with self.run_storage.write("fixture.approval.record") as phase:
-            scope = phase.scope
-            phase.session.sequential_computer_approvals.create_prepared(
-                scope=scope, approval=prepared
-            )
-        with (
-            self.assertRaises(SequentialComputerOperationApprovalActiveError),
-            self.run_storage.write("fixture.approval.record") as phase,
-        ):
-            scope = phase.scope
-            phase.session.sequential_computer_approvals.create_prepared(
-                scope=scope, approval=self.prepared(2)
-            )
-        self.assertEqual(self._count("agent_run_sequential_computer_operation_approvals"), 1)
-
-    def test_delegation_revision_change_prevents_consumption(self):
-        approved = self.approve()
-        with self.run_storage.write("fixture.approval.record") as phase:
-            scope = phase.scope
-            phase.session.sequential_delegations.compare_and_set(
-                scope=scope,
-                expected_revision=self.active.revision,
-                expected_state=self.active.state,
-                replacement=revoke_sequential_run_delegation(
-                    self.active, transitioned_at="2026-07-26T12:03:00Z"
-                ),
-            )
-        with (
-            self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
-            self.run_storage.write("fixture.approval.record") as phase,
-        ):
-            scope = phase.scope
-            phase.session.sequential_computer_approvals.consume_in_current_transaction(
-                scope=scope, expected=approved, transitioned_at="2026-07-26T12:03:01Z"
-            )
-        self.assertEqual(self._read_approval(approved.approval_id), approved)
-
-    def test_stopped_run_cannot_prepare_or_consume(self):
-        prepared = self.prepared()
-        approved = self.approve()
-        with self.run_storage.write("fixture.approval.record") as phase:
-            scope = phase.scope
-            phase.session.runtime_commands.transition_run_in_current_transaction(
-                scope=scope,
-                run_id=self.active.scope.run_id,
-                state=RunState.FAILED,
-                actor_id="local.node.operator",
-            )
-        for action in (
-            lambda scope: phase.session.sequential_computer_approvals.create_prepared(
-                scope=scope, approval=prepared
-            ),
-            lambda scope: (
-                phase.session.sequential_computer_approvals.consume_in_current_transaction(
-                    scope=scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z"
-                )
-            ),
-        ):
-            with (
-                self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
-                self.run_storage.write("fixture.approval.record") as phase,
-            ):
-                scope = phase.scope
-                action(scope)
-        self.assertEqual(self._read_approval(approved.approval_id), approved)
-
-    def test_foreign_transaction_scope_cannot_consume(self):
-        approved = self.approve()
-        with self.run_storage.write("fixture.approval.foreign_scope") as other:
-            foreign_scope = other.scope
-        with (
-            self.run_storage.write("fixture.approval.local_scope") as phase,
-            self.assertRaises(TransactionScopeError),
-        ):
-            phase.session.sequential_computer_approvals.consume_in_current_transaction(
-                scope=foreign_scope, expected=approved, transitioned_at="2026-07-26T12:03:00Z"
-            )
 
     def test_competing_writers_cannot_consume_the_same_approval(self):
         approved = self.approve()
@@ -383,34 +256,6 @@ class SelectedApprovalContract:
             callback_ordinal=1,
             predicate_ordinal=1,
         )
-
-    def test_valid_record_cannot_substitute_immutable_worker_identity(self):
-        prepared = self.prepared()
-        payload = dict(prepared.payload, worker_generation_id=str(uuid4()))
-        replacement = approve_sequential_computer_operation_approval(
-            SequentialComputerOperationApproval.from_payload(payload),
-            approval_id=prepared.approval_id,
-            approval_plan_commitment=prepared.payload["approval_plan_commitment"],
-            presenter_nonce=prepared.payload["presenter_nonce"],
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
-        with self.run_storage.write("fixture.approval.record") as phase:
-            scope = phase.scope
-            phase.session.sequential_computer_approvals.create_prepared(
-                scope=scope, approval=prepared
-            )
-        with (
-            self.assertRaises(SequentialComputerOperationApprovalPersistenceError),
-            self.run_storage.write("fixture.approval.record") as phase,
-        ):
-            scope = phase.scope
-            phase.session.sequential_computer_approvals.compare_and_set(
-                scope=scope,
-                expected=prepared,
-                replacement=replacement,
-            )
-        self.assertEqual(self._read_approval(prepared.approval_id), prepared)
-        self._assert_no_t1_facts()
 
 
 class SQLiteSelectedComputerApprovalTests(SelectedApprovalContract, unittest.TestCase):

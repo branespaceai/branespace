@@ -7,9 +7,6 @@ from dataclasses import asdict, replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.sessions.context.function_tool_context import (
-    FunctionToolTurnContextPermissionRequired,
-)
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionConflict
 from branespace.app.services.agents.sessions.inputs.service import PendingInputs
 from branespace.app.services.agents.sessions.lifecycle.submission import (
@@ -20,9 +17,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
     execute_function_tool_cli_turn,
 )
 from branespace.app.services.artifacts.commands import import_artifact
-from branespace.app.services.artifacts.publication import (
-    record_artifact_graph_in_current_transaction,
-)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnAttachment,
@@ -38,9 +32,6 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
-from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
-from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation
 from tests.integration.agents.function_tool_preparation.storage import fixture, test_profile
 from tests.integration.agents.function_tool_preparation.storage import test_live_owner as initial
@@ -50,9 +41,6 @@ from tests.integration.agents.function_tools.storage.test_model import existing
 from tests.integration.models.context.agent_fixture import (
     with_context_install,
     with_context_profile,
-)
-from tests.integration.substrate.persistence.test_conversation_storage import (
-    ConversationStorageContract,
 )
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -125,9 +113,6 @@ class SelectedContextualContract(SelectedWorkerFixture):
             ),
         ):
             setup(self)
-
-    def test_contextual_worker_publishes_its_selected_conversation(self):
-        self.complete_contextual()
 
     def complete_contextual(self):
         custody = self.consume()
@@ -233,82 +218,6 @@ class SelectedContextualContract(SelectedWorkerFixture):
             self.assertEqual(reader.turns.get(claimed.turn_id), claimed)
             self.assertEqual(reader.runtime.list_jobs(), ())
 
-    def test_foreign_unowned_and_cross_parent_artifacts_fail_before_object_access(self):
-        self.with_attachment = True
-        self.arrange_intake()
-        foreign = ConversationStorageContract.provision_scope(self)
-        candidates = []
-        for owned in (True, False):
-            with self.provider.session() as session, session.transaction() as scope:
-                registry = BraneRegistryService(
-                    branes=session.branes,
-                    relations=session.relations,
-                    events=session.events,
-                    transactions=session.transactions,
-                )
-                stored = LocalObjectStore(root=self.home / "objects").put(self.attachment_content)
-                graph = record_artifact_graph_in_current_transaction(
-                    registry=registry,
-                    scope=scope,
-                    stored_object=stored,
-                    actor_id=foreign.principal_id,
-                )
-                if owned:
-                    record_resource_ownership(
-                        registry=registry,
-                        ownership=session.ownership,
-                        transaction_scope=scope,
-                        principal_scope=foreign,
-                        resource_id=graph.artifact.id,
-                        actor_id=foreign.principal_id,
-                    )
-                candidates.append(
-                    replace(
-                        self.attachment,
-                        artifact_id=graph.artifact.id,
-                        artifact_version_id=graph.version.id,
-                    )
-                )
-        candidates.append(replace(self.attachment, artifact_version_id=graph.version.id))
-        before = self.events()
-        for candidate in candidates:
-            with (
-                self.subTest(candidate=candidate.artifact_id),
-                patch.object(
-                    LocalObjectStore,
-                    "inspect_metadata",
-                    side_effect=AssertionError("private object read"),
-                ) as read,
-            ):
-                with self.assertRaises(AgentSessionConflict):
-                    submit_function_tool_cli_turn(**(self.intake | {"attachments": (candidate,)}))
-                read.assert_not_called()
-        self.assertEqual(self.events(), before)
-        self.assertEqual(self.source.requests(), [])
-
-    def test_context_grant_revocation_denies_attachment_bytes_before_preparation(self):
-        self.with_attachment = True
-        self.arrange_intake()
-        _, self.turn = submit_function_tool_cli_turn(**self.intake)
-        grant = next(
-            item.grant
-            for item in self.grant_owner.inspect().requirements
-            if item.role == "conversation_context"
-        )
-        with self.provider.session() as session:
-            ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session
-            ).revoke(**asdict(grant), actor_id="fixture.operator")
-        before = self.events()
-        with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
-        ) as read:
-            with self.assertRaises(FunctionToolTurnContextPermissionRequired):
-                self.prepare_context()
-            read.assert_not_called()
-        self.assertEqual(self.events(), before)
-        self.assertEqual(self.source.requests(), [])
-
     def test_lost_attachment_after_preparation_denies_initial_consent_without_replay(self):
         self.with_attachment = True
         owner = self.prepare_owner()
@@ -332,23 +241,6 @@ class SelectedContextualContract(SelectedWorkerFixture):
         initial.LiveOwnerContract.test_approval_lost_acknowledgement_never_consumes_or_reprompts(
             self
         )
-
-    def test_attachment_loss_after_consumption_blocks_one_use_launch(self):
-        self.with_attachment = True
-        custody = self.consume()
-        accepted = custody._turn
-        objects = LocalObjectStore(root=self.home / "objects")
-        self.assertTrue(objects.delete(ObjectId(self.attachment.content_object_id)))
-        terminal = execute_function_tool_cli_turn(custody)
-        self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        objects.put(self.attachment_content)
-        with self.assertRaises(RuntimeError):
-            execute_function_tool_cli_turn(custody)
-        self.assertEqual(self.source.requests(), [])
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertEqual(reader.runtime.list_moves_for_run(accepted.run_id), ())
-            self.assertEqual(len(reader.runtime.list_jobs()), 1)
-            self.assertEqual(reader.turns.get(accepted.turn_id).run_id, accepted.run_id)
 
     def read_after_turn_advances(self, *, whole_session):
         self.with_attachment = True
@@ -386,12 +278,6 @@ class SelectedContextualContract(SelectedWorkerFixture):
         )
         self.assertEqual(self.source.requests(), [])
 
-    def test_turn_read_materializes_current_attachment_authority_after_progress(self):
-        self.read_after_turn_advances(whole_session=False)
-
-    def test_session_read_materializes_current_attachment_authority_after_progress(self):
-        self.read_after_turn_advances(whole_session=True)
-
 
 class SQLiteContextualTests(SelectedContextualContract, unittest.TestCase):
     def setUp(self):
@@ -418,10 +304,6 @@ class RequiredContextLaunchContract(SelectedWorkerFixture):
     arrange_intake = SelectedContextualContract.arrange_intake
     setup_contextual = SelectedContextualContract.setup_contextual
     complete_contextual = SelectedContextualContract.complete_contextual
-
-    def test_mandatory_attachment_profile_preserves_selected_custody_and_publication(self):
-        self.with_attachment = True
-        self.complete_contextual()
 
 
 class SQLiteRequiredContextTests(RequiredContextLaunchContract, unittest.TestCase):

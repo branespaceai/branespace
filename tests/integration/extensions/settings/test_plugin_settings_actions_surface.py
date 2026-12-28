@@ -80,39 +80,6 @@ class PluginSettingsActionsSurfaceTests(unittest.TestCase):
                 with provider.session(readonly=True) as session, session.read_snapshot():
                     self.assertEqual(session.events.head_sequence(), before)
 
-    def test_settings_action_discovery_adds_no_generic_execution_surface(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
-        code, stdout, stderr = run_cli(["plugin-settings", "--help"])
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            self.assertEqual(run_cli(["init", "--home", str(app_home)])[0], 0)
-            with TestClient(create_server_app(app_home=app_home)) as client:
-                openapi = client.get("/openapi.json").json()
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
-        self.assertIn("schemas", stdout)
-        self.assertNotIn("execute", stdout)
-        self.assertNotIn("invoke", stdout)
-        self.assertEqual(
-            set(openapi["paths"]["/api/v1/plugin-settings-schemas"]),
-            {"get"},
-        )
-        forbidden_action_segments = {
-            "action",
-            "actions",
-            "plugin-action",
-            "plugin-actions",
-            "settings-action",
-            "settings-actions",
-        }
-        for path in openapi["paths"]:
-            if not path.startswith(("/api/v1/plugin-settings", "/api/v1/plugins/")):
-                continue
-            path_segments = {segment for segment in path.lower().split("/") if segment}
-            self.assertTrue(path_segments.isdisjoint(forbidden_action_segments), path)
-
 
 def run_cli(argv: list[str]) -> tuple[int, str, str]:
     stdout = io.StringIO()

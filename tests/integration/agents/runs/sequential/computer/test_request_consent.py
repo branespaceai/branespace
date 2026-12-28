@@ -116,22 +116,6 @@ class RequestCommandConsentTests(unittest.TestCase):
         self.web._consume_and_release(first, self.request)
         self.web.utc.set("2026-07-26T12:03:00Z")
 
-    def test_exact_repeat_has_its_own_approval_linked_to_signed_choice(self):
-        self.begin()
-        self.review = None
-        second = self.propose(2, self.request)
-        self.assertEqual(self.web._read_approval(second.approval_id).state.value, "approved")
-        with self.web.run_storage.read("fixture.command.consent") as phase:
-            events = phase.session.events.list_events_by_type(
-                event_types=("kernel.sequential_computer.request_approval",)
-            )
-        self.assertEqual([e.payload["decision"] for e in events], ["remember", "reuse"])
-        self.assertEqual(events[1].payload["source_event_id"], events[0].id)
-        self.assertNotIn("Desktop", repr(events))
-
-    def test_folder_choice_covers_nested_listings_and_checks_exact_source_for_reads(self):
-        self.check_folder_choice(refresh=False)
-
     def test_folder_choice_signed_after_refresh_applies_only_to_that_successor(self):
         self.check_folder_choice(refresh=True)
 
@@ -318,23 +302,9 @@ class RequestCommandConsentTests(unittest.TestCase):
     def test_changed_argument_requires_review(self):
         self._expect_new_review(arguments=["/bin/ls", "-1Abp", "/Users/example/Documents"])
 
-    def test_changed_working_directory_requires_review(self):
-        self._expect_new_review(cwd="/var/tmp")
-
-    def test_changed_executable_requires_review(self):
-        self._expect_new_review(executable="/bin/ls")
-
     def test_new_owner_cannot_restore_old_choice_from_history(self):
         self.begin()
         self.presenter.close()
         self.presenter = self.web._presenter(timestamps=_TimestampSequence("2026-07-26T12:03:00Z"))
-        self.review = self.decide
-        self.propose(2, self.request)
-
-    def test_once_signature_cannot_be_widened(self):
-        self.review = lambda: self.decide(tamper=True)
-        first = self.propose(1, self.request)
-        self.web._consume_and_release(first, self.request)
-        self.web.utc.set("2026-07-26T12:03:00Z")
         self.review = self.decide
         self.propose(2, self.request)

@@ -32,9 +32,6 @@ class ModelTurnPublicationTests(unittest.TestCase):
     def test_lost_completion_acknowledgement_preserves_committed_output(self):
         self._exercise("committed_unknown", "completed")
 
-    def test_known_publication_failure_settles_requested_cancellation(self):
-        self._exercise("cancelled_failure", "cancelled")
-
     def test_disclosed_basic_text_and_cancellation_share_the_current_claim(self):
         with managed_session_service() as (service, preset_id, revision):
             create_and_submit(

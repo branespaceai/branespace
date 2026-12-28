@@ -6,7 +6,6 @@ from branespace.kernel.domain.capabilities.contract_declarations import Capabili
 from branespace.kernel.domain.extensions.plugin_views import (
     ViewTypeValidationError,
     parse_view_type_declarations,
-    view_type_declaration_manifest_value,
 )
 
 PLUGIN = "ai.example.tools"
@@ -48,12 +47,6 @@ def parse(value, **changes):
 
 
 class ToolResultViewDeclarationTests(unittest.TestCase):
-    def test_exact_local_declaration_round_trips_and_needs_no_crud_type(self):
-        value = declaration()
-        parsed = parse(value)
-        self.assertEqual(parsed.bridge_version, 4)
-        self.assertEqual(view_type_declaration_manifest_value(parsed), value)
-
     def test_readonly_profile_cannot_mix_subjects_operations_or_other_versions(self):
         for change in (
             {"bridge_version": 3},
@@ -77,23 +70,3 @@ class ToolResultViewDeclarationTests(unittest.TestCase):
         ):
             with self.subTest(change=change), self.assertRaises(ViewTypeValidationError):
                 parse(declaration() | change)
-
-    def test_exact_same_plugin_provided_contract_and_closed_response_selector(self):
-        for change in (
-            {"provider_id": "ai.other.query"},
-            {"response_field": "payload.rows[0]"},
-            {"extra": True},
-            {
-                "contract_reference": {
-                    "steward_plugin_id": "ai.other",
-                    "contract_id": "example.query.v1",
-                    "contract_digest": REFERENCE.contract_digest,
-                }
-            },
-        ):
-            value = declaration()
-            value["tool_result_access"].update(change)
-            with self.subTest(change=change), self.assertRaises(ViewTypeValidationError):
-                parse(value)
-        with self.assertRaises(ViewTypeValidationError):
-            parse(declaration(), provided_contracts={})

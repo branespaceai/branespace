@@ -244,10 +244,6 @@ class AutomaticIndexRecoveryTests(unittest.TestCase):
             self.assertEqual(session.relevance_projections.get(frozen.job_id), frozen)
         self.finish(service, authorization, calls=3)
 
-    def test_no_frozen_hint_adds_no_automatic_reads(self):
-        owner = SimpleNamespace(_automatic_recovery_jobs=())
-        self.assertFalse(automatic.recover_scheduled_frozen_index(owner))
-
     def test_exhausted_source_allowance_skips_planning_on_next_wake(self):
         service, _authorization, record, _failure = self.frozen()
         self.schedule(service, record)

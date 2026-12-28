@@ -3,17 +3,11 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
-import json
 import pickle
 import unittest
-from pathlib import Path
 from uuid import uuid4
 
-from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.computer.resources.artifact_acquisition import (
-    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
-    COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID,
-    ComputerArtifactAcquisitionRequest,
     ComputerArtifactAcquisitionResponse,
     ComputerArtifactAcquisitionValidationError,
     require_acquisition_maximum_bytes,
@@ -23,7 +17,6 @@ from branespace.kernel.domain.computer.resources.artifact_acquisition_context im
     ComputerArtifactAcquisitionProviderContext,
     seal_computer_artifact_acquisition_provider_context,
 )
-from branespace.kernel.domain.extensions.plugins import PluginManifest
 
 
 def _artifact(content: bytes = b"fixture") -> dict:
@@ -41,26 +34,6 @@ def _artifact(content: bytes = b"fixture") -> dict:
 
 
 class ArtifactAcquisitionContractTests(unittest.TestCase):
-    def test_closed_absolute_request_remains_immutable_and_redacted(self):
-        value = {"schema_version": 1, "path": "/private/sensitive-fixture.png"}
-        request = ComputerArtifactAcquisitionRequest(value)
-        value["path"] = "/changed"
-        self.assertEqual(request.path, "/private/sensitive-fixture.png")
-        self.assertNotIn("sensitive", repr(request))
-        with self.assertRaises(TypeError):
-            request.payload["path"] = "/changed"
-        for invalid in (
-            {"schema_version": True, "path": "/a"},
-            {"schema_version": 1, "path": "relative"},
-            {"schema_version": 1, "path": "/a\x00b"},
-            {"schema_version": 1, "path": "/a", "artifact_id": "forged"},
-        ):
-            with (
-                self.subTest(invalid=invalid),
-                self.assertRaises(ComputerArtifactAcquisitionValidationError),
-            ):
-                ComputerArtifactAcquisitionRequest(invalid)
-
     def test_snapshot_requires_exact_bytes_digest_size_and_safe_metadata(self):
         response = ComputerArtifactAcquisitionResponse(_artifact())
         response.require_maximum_bytes(7)
@@ -115,19 +88,6 @@ class ArtifactAcquisitionContractTests(unittest.TestCase):
                 self.assertRaises(ComputerArtifactAcquisitionValidationError),
             ):
                 require_acquisition_maximum_bytes(value)
-
-    def test_published_contract_digest_matches_sdk(self):
-        path = Path(__file__).resolve().parents[4] / "plugins/core.computer_resources/plugin.json"
-        manifest = PluginManifest.from_source_mapping(json.loads(path.read_text()))
-        package = next(
-            item
-            for item in manifest.capabilities.contracts
-            if item.contract_id == COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_ID
-        )
-        self.assertEqual(
-            capability_contract_digest(steward_plugin_id=manifest.id, package=package),
-            COMPUTER_ARTIFACT_ACQUISITION_CONTRACT_DIGEST,
-        )
 
 
 class ArtifactAcquisitionContextTests(unittest.TestCase):

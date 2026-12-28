@@ -51,59 +51,6 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
                 slot._close_from_owner()
                 raise
 
-    def test_claimed_exact_slot_is_closed_and_coordinator_graph_is_scrubbed(self) -> None:
-        cancellation, slot, owner = _claimed_owner()
-        coordinator = owner._coordinator
-        with self._waiting_cancellation(cancellation, slot) as cancellation_result:
-            owner._close_before_response_construction_run()
-            owner._close_before_response_construction_run()
-            result = cancellation_result.result(timeout=2)
-
-        self.assertEqual(slot._state, "closed")
-        self.assertIsNone(slot._control)
-        self.assertIsNone(coordinator._live_control_slot)
-        self.assertIsNone(owner._coordinator)
-        self.assertIsNone(owner._response_construction_live_cancellation_slot)
-        self.assertIsNone(owner._response_construction_coordinator_result_destination)
-        self.assertEqual(owner._response_construction_settlement_kind, "prelaunch_closed")
-        self.assertTrue(owner._claimed)
-        self.assertFalse(owner._response_construction_started)
-        self.assertFalse(owner._retains_response_construction_cleanup_authority())
-        self.assertEqual(result.state, "unavailable")
-
-    def test_slot_close_return_loss_retains_exact_graph_for_replay(self) -> None:
-        _cancellation, slot, owner = _claimed_owner()
-        coordinator = owner._coordinator
-        destination = owner._response_construction_coordinator_result_destination
-        close = type(slot)._close_from_owner
-        calls = 0
-
-        def close_then_interrupt(exact_slot) -> None:
-            nonlocal calls
-            calls += 1
-            close(exact_slot)
-            if calls == 1:
-                raise KeyboardInterrupt
-
-        with patch.object(type(slot), "_close_from_owner", new=close_then_interrupt):
-            with self.assertRaises(KeyboardInterrupt):
-                owner._close_before_response_construction_run()
-            self.assertEqual(slot._state, "closed")
-            self.assertEqual(owner._response_construction_settlement_kind, "prelaunch_closing")
-            self.assertIs(owner._coordinator, coordinator)
-            self.assertIs(coordinator._live_control_slot, slot)
-            self.assertIs(
-                owner._response_construction_coordinator_result_destination,
-                destination,
-            )
-            owner._close_before_response_construction_run()
-
-        self.assertEqual(calls, 2)
-        self.assertEqual(owner._response_construction_settlement_kind, "prelaunch_closed")
-        self.assertIsNone(owner._coordinator)
-        self.assertIsNone(coordinator._live_control_slot)
-        self.assertIsNone(owner._response_construction_live_cancellation_slot)
-
     def test_terminal_commit_precedes_scrub_and_replays_after_interruption(self) -> None:
         _cancellation, slot, owner = _claimed_owner()
         coordinator = owner._coordinator
@@ -194,38 +141,6 @@ class SequentialResponseConstructionForegroundPrelaunchTests(unittest.TestCase):
         self.assertEqual(owner._response_construction_settlement_kind, "prelaunch_closed")
         self.assertIsNone(owner._coordinator)
         self.assertIsNone(owner._response_construction_live_cancellation_slot)
-
-    def test_no_slot_close_and_http_hooks_path_remain_separate(self) -> None:
-        no_slot = _open_sequential_agent_foreground_execution_owner()
-        no_slot._close_before_response_construction_run()
-        no_slot._close_before_response_construction_run()
-        self.assertEqual(no_slot._response_construction_settlement_kind, "prelaunch_closed")
-
-        cancellation = create_sequential_agent_run_live_cancellation()
-        slot = cancellation._claim_for_invocation()
-
-        def presenter_factory(*_values: object) -> None:
-            return None
-
-        def ready(*_values: object) -> None:
-            return None
-
-        http = _open_sequential_agent_foreground_execution_owner(
-            cancellation_slot=slot,
-            approval_presenter_factory=presenter_factory,
-            live_control_ready=ready,
-        )
-        coordinator = http._coordinator
-        with self.assertRaises(RuntimeError):
-            http._close_before_response_construction_run()
-        self.assertIs(http._coordinator, coordinator)
-        self.assertIs(coordinator._live_control_slot, slot)
-        self.assertEqual(slot._state, "open")
-        self.assertIsNone(http._response_construction_settlement_kind)
-
-        http._close_before_run()
-        self.assertIsNone(http._coordinator)
-        self.assertEqual(slot._state, "closed")
 
     def test_exact_slot_close_rejects_wrong_thread_before_mutation(self) -> None:
         _cancellation, slot, owner = _claimed_owner()

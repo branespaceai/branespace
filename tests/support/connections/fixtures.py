@@ -30,7 +30,6 @@ from tests.support.substrate.home import initialized_home as _pooled_initialized
 
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
-RAW_SECRET = "local-http-generated-delete-secret"
 LOCAL_HTTP_EVENT_ORIGIN = {"surface": "local_http", "authority": "trusted_local_command"}
 
 
@@ -50,10 +49,6 @@ def initialized_home(tmpdir: str | Path) -> Path:
 def read_events(app_home: Path):
     with closing(connect_database(database_path(app_home))) as connection:
         return SQLiteEventStore(connection).list_events()
-
-
-def read_events_after(app_home: Path, sequence: int) -> tuple[object, ...]:
-    return tuple(event for event in read_events(app_home) if event.sequence > sequence)
 
 
 def last_event_sequence(app_home: Path) -> int:

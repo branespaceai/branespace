@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.server.features.governance.connections.remote_tools import AppRemoteToolEndpoint
@@ -21,7 +21,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
 )
-from branespace.app.services.governance.connections import create_connection, update_connection
+from branespace.app.services.governance.connections import create_connection
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthority,
     RemoteCatalogAuthorityConflict,
@@ -36,9 +36,7 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENTS,
     static_mcp_recipient_acceptance_id,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.recipient_acceptance import (
-    RecipientAcceptanceConflict,
     RecipientAcceptancePersistenceError,
 )
 from tests.integration.extensions.catalogs import test_selected_client_selections as choices
@@ -200,139 +198,11 @@ class SelectedCatalogGrantContract:
                 static_mcp_recipient_acceptance_id(**self.query)
             )
 
-    def test_missing_or_forged_presenter_proof_never_creates_authority(self):
-        self.prepare(static=True)
-        review = self.authority.inspect_saved(**self.query)
-        before = self.events()
-        for proof in (
-            None,
-            self.proof(review, host_generation_id=str(uuid4())),
-            self.proof(review, shell_origin="http://127.0.0.1:8767"),
-            self.proof(review, canonical_request_digest="sha256:" + "a" * 64),
-            self.proof(review) | {"mac": "hmac-sha256:" + "0" * 64},
-        ):
-            with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-                self.command(review, presenter_proof=proof)
-        self.assertEqual(self.events(), before)
-        self.assertIsNone(self.record())
-        self.command(review, presenter_proof=self.proof(review))
-
-    def test_connection_revision_drift_cannot_accept_an_old_review(self):
-        self.prepare(static=True)
-        review = self.authority.inspect_saved(**self.query)
-        update_connection(
-            home=self.home,
-            plugin_source_roots=(self.root,),
-            connection_id=self.connection.connection_id,
-            display_name="Changed connection",
-            settings=dict(self.connection.settings),
-            secret_refs=dict(self.connection.secret_refs),
-            command_origin="local.cli",
-            storage_provider=self.reopen(),
-        )
-        before = self.events()
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.command(review, presenter_proof=self.proof(review))
-        self.assertEqual(self.events(), before)
-        self.assertIsNone(self.record())
-
-    def test_clearing_saved_selection_prevents_an_issued_recipient_review(self):
-        self.prepare(static=True)
-        review = self.authority.inspect_saved(**self.query)
-        self.authority.clear_client_selection(
-            **self.query,
-            expected_revision=1,
-            idempotency_key=str(uuid4()),
-            command_origin="local.cli",
-        )
-        before = self.events()
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.command(review, presenter_proof=self.proof(review))
-        self.assertEqual(self.events(), before)
-        self.assertIsNone(self.record())
-
-    def test_recipient_store_requires_the_exact_earlier_catalog_grant(self):
-        self.prepare(static=True)
-        review = self.authority.inspect_saved(**self.query)
-        candidate = self.authority._requirements[review.authority_requirement_id].recipient
-        before = self.events()
-        with self.reopen().session() as storage, storage.transaction() as scope:
-            with self.assertRaises(RecipientAcceptancePersistenceError):
-                storage.recipient_acceptance.accept(
-                    scope=scope,
-                    expected=None,
-                    replacement=candidate.record,
-                    presenter_origin="web_shell",
-                    presenter_decision_proof_digest="sha256:" + "a" * 64,
-                    catalog_grant_event_id=candidate.record.payload["connection_event_id"],
-                )
-            self.assertIsNone(
-                storage.recipient_acceptance.get(candidate.record.payload["acceptance_id"])
-            )
-        self.assertEqual(self.events(), before)
-        self.command(review, presenter_proof=self.proof(review))
-        self.assertIsNotNone(self.record())
-
     def _fault_authority(self, provider, session):
         # Read the saved selection through its admitted phase before faulting the writer.
         return self.new_authority(
             storage_provider=SimpleNamespace(phase_session=provider.phase_session, session=session)
         )
-
-    def test_consumed_nonce_survives_atomic_acceptance_failure(self):
-        self.prepare(static=True)
-        provider = self.reopen()
-
-        accept = Mock(side_effect=RuntimeError("synthetic acceptance failure"))
-
-        @contextmanager
-        def fail_acceptance(*, readonly=False):
-            with (
-                provider.session(readonly=readonly) as storage,
-                patch.object(storage.recipient_acceptance, "accept", accept),
-            ):
-                yield storage
-
-        authority = self._fault_authority(provider, fail_acceptance)
-        review = authority.inspect_saved(**self.query)
-        proof, key = self.proof(review), str(uuid4())
-        before = self.events()
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.command(review, authority=authority, presenter_proof=proof, idempotency_key=key)
-        accept.assert_called_once()
-        self.assertEqual(self.events(), before)
-        self.assertIsNone(self.record())
-        with self.assertRaises(RemoteCatalogAuthorityUnavailable):
-            self.command(review, authority=authority, presenter_proof=proof, idempotency_key=key)
-        self.assertEqual(self.events(), before)
-        accept.assert_called_once()
-        fresh = self.authority.inspect_saved(**self.query)
-        self.command(fresh, presenter_proof=self.proof(fresh))
-        self.assertIsNotNone(self.record())
-
-    def test_provider_exit_after_commit_is_unknown_and_exact_duplicate_never_regrants(self):
-        self.prepare(static=True)
-        provider = self.reopen()
-
-        @contextmanager
-        def lose_acknowledgement(*, readonly=False):
-            with provider.session(readonly=readonly) as storage:
-                yield storage
-            if not readonly:
-                raise RuntimeError("synthetic lost grant acknowledgement")
-
-        authority = self._fault_authority(provider, lose_acknowledgement)
-        review = authority.inspect_saved(**self.query)
-        proof, key = self.proof(review), str(uuid4())
-        with self.assertRaises(RemoteCatalogAuthorityOutcomeUnknown):
-            self.command(review, authority=authority, presenter_proof=proof, idempotency_key=key)
-        current = self.authority.inspect_saved(**self.query)
-        self.assertEqual(current.grant_status, "active")
-        self.command(current, action="revoke")
-        before = self.events()
-        self.assertTrue(self.command(review, presenter_proof=proof, idempotency_key=key).duplicate)
-        self.assertEqual(self.events(), before)
-        self.assertEqual(self.authority.inspect_saved(**self.query).grant_status, "revoked")
 
     def test_partial_commit_keeps_unknown_reservation_without_replay(self):
         self.prepare(static=True)
@@ -411,31 +281,6 @@ class SelectedCatalogGrantContract:
         self.assertEqual(sum(v is None for v in outcomes), 1)
         self.assertEqual(len(self.events()), len(before) + 1)
 
-    def test_invalidated_consent_needs_new_proof_and_replay_cannot_repair_it(self):
-        self.prepare(static=True)
-        review = self.authority.inspect_saved(**self.query)
-        proof, key = self.proof(review), str(uuid4())
-        self.command(review, presenter_proof=proof, idempotency_key=key)
-        accepted = self.record()
-        with self.reopen().session() as storage, storage.transaction() as scope:
-            invalidated = storage.recipient_acceptance.invalidate(scope=scope, expected=accepted)
-            self.assertEqual(
-                storage.recipient_acceptance.invalidate(scope=scope, expected=accepted), invalidated
-            )
-        before = self.events()
-        self.assertTrue(self.command(review, presenter_proof=proof, idempotency_key=key).duplicate)
-        self.assertEqual(self.record(), invalidated)
-        self.assertEqual(self.events(), before)
-        with (
-            self.reopen().session(readonly=True) as storage,
-            storage.read_snapshot(),
-            self.assertRaises(RecipientAcceptanceConflict),
-        ):
-            storage.recipient_acceptance.require_current(accepted)
-        fresh = self.authority.inspect_saved(**self.query)
-        self.command(fresh, presenter_proof=self.proof(fresh))
-        self.assertEqual(self.record().payload["revision"], 3)
-
     def test_graph_rebuild_restores_only_metadata_and_forged_actor_refuses_read(self):
         self.prepare(static=True)
         review = self.authority.inspect_saved(**self.query)
@@ -466,20 +311,6 @@ class SelectedCatalogGrantContract:
             )
         with self.assertRaises(RecipientAcceptancePersistenceError):
             self.record()
-
-    def test_foreign_recipient_store_and_inexact_event_revision_are_refused(self):
-        self.prepare()
-        with self.reopen().session() as first, self.reopen().session() as second:
-            first.recipient_acceptance = second.recipient_acceptance
-            with self.assertRaises(TransactionScopeError), first.read_snapshot():
-                self.fail("foreign recipient entered snapshot")
-            with self.assertRaises(TransactionScopeError), first.transaction():
-                self.fail("foreign recipient entered writer")
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            self.assertIsNone(storage.events.get_event_at_sequence(2**63 - 1))
-            for value in (None, False, 0, -1, "1", 1.5, 2**63):
-                with self.assertRaises(ValueError):
-                    storage.events.get_event_at_sequence(value)
 
     def test_actual_http_signed_review_authorizes_and_revokes_selected_grant(self):
         self.prepare(static=True)

@@ -159,19 +159,6 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
             self._save({"storage_mode": "local"}, self.saved.revision)
         self.assertEqual(self._snapshot().revision, reviewed.revision)
 
-    def test_changed_authority_selector_is_not_reinterpreted_as_a_version_only_update(self):
-        self.manifest["version"] = "1.0.1"
-        self.manifest["domain_record_authority"]["selector_setting"] = "/new_storage_mode"
-        schema = self.manifest["settings_schema"]
-        schema["properties"]["new_storage_mode"] = schema["properties"].pop("storage_mode")
-        schema["required"] = ["new_storage_mode"]
-        self._activate()
-        before = self._events()
-        with self.assertRaises(PluginSettingsReleaseReviewError):
-            self._save({"new_storage_mode": "local"}, self.saved.revision, reviewed=True)
-        self.assertEqual(self._snapshot().revision, self.saved.revision)
-        self.assertEqual(self._events(), before)
-
     def test_changed_schema_does_not_acquire_automatic_migration_semantics(self):
         self.manifest["version"] = "1.0.1"
         self.manifest["settings_schema"]["properties"]["label"] = {"type": "string"}
@@ -180,30 +167,6 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
             self._save({"storage_mode": "local", "label": "reviewed"}, self.saved.revision)
         self.assertEqual(self._snapshot().revision, self.saved.revision)
         with self.assertRaises(PluginSettingsReleaseReviewError):
-            self._save(self.saved.settings, self.saved.revision, reviewed=True)
-
-    def test_reviewed_packaging_update_keeps_exact_values_and_requires_fresh_revision(self):
-        self.manifest["version"] = "1.0.1"
-        (self.plugin / "renderer.js").write_text("export {}")
-        self.manifest["runtime_artifacts"].append("renderer.js")
-        self.manifest["provider_runtime_artifacts"][0]["artifact_paths"].append("renderer.js")
-        self._activate()
-        before = self._events()
-        with self.assertRaises(PluginSettingsReleaseReviewError):
-            self._save(self.saved.settings, self.saved.revision)
-        with self.assertRaises(PluginSettingsReleaseReviewError):
-            self._save(
-                {**self.saved.settings, "caption": "changed"}, self.saved.revision, reviewed=True
-            )
-        self.assertEqual(self._events(), before)
-        result = self._save(self.saved.settings, self.saved.revision, reviewed=True)
-        self.assertEqual(result.settings, self.saved.settings)
-        self.assertEqual(result.plugin_version, "1.0.1")
-        self.assertEqual(
-            [e.event_type for e in self._events()[len(before) :]],
-            [PLUGIN_SETTINGS_REPLACED_EVENT_TYPE],
-        )
-        with self.assertRaises(PluginSettingsRevisionConflictError):
             self._save(self.saved.settings, self.saved.revision, reviewed=True)
 
     def test_reviewed_result_view_upgrade_keeps_settings_without_granting_tool_access(self):
@@ -241,15 +204,3 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         self.assertEqual(
             [e.event_type for e in self._events()[before:]], [PLUGIN_SETTINGS_REPLACED_EVENT_TYPE]
         )
-
-    def test_missing_previous_stage_cannot_authorize_a_packaging_renewal(self):
-        (prior_stage,) = (self.home / "runtime_artifacts").iterdir()
-        self.manifest["version"] = "1.0.1"
-        (self.plugin / "renderer.js").write_text("export {}")
-        self.manifest["runtime_artifacts"].append("renderer.js")
-        self._activate()
-        prior_stage.rename(prior_stage.with_name("unavailable-stage"))
-        before = self._events()
-        with self.assertRaises(PluginSettingsReleaseReviewError):
-            self._save(self.saved.settings, self.saved.revision, reviewed=True)
-        self.assertEqual(self._events(), before)

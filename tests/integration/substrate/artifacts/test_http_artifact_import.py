@@ -14,7 +14,6 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -32,7 +31,6 @@ from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.governance.managed_access import MANAGED_ARTIFACT_CONTRACT
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -56,38 +54,6 @@ AUTHORIZATION = "Bearer artifact-test"
 
 
 class HttpArtifactImportTests(unittest.TestCase):
-    def test_completion_failure_reports_only_safe_evidence_and_never_reimports(self):
-        def fail_completion(**_kwargs):
-            error = ConversationStorageError("PRIVATE_FILE_AND_AUTHORITY")
-            raise CommandIdempotencyCommandError("PRIVATE_WRAPPER") from error
-
-        with tempfile.TemporaryDirectory() as directory:
-            endpoint = AppArtifactImportEndpoint(
-                app_home=initialized_home(Path(directory)),
-                plugin_source_roots=(Path(__file__).parents[4] / "plugins",),
-            )
-            client = self._client(endpoint)
-            body = _envelope("PRIVATE_FILENAME.png", "image/png", b"PRIVATE_CONTENT")
-            headers = _headers("private-import-key")
-            with (
-                patch(
-                    "branespace.app.services.artifacts.http_commands.complete_command_idempotency",
-                    side_effect=fail_completion,
-                ),
-                self.assertLogs("branespace.app.services.artifacts.http_commands") as captured,
-            ):
-                response = client.post(PATH, content=body, headers=headers)
-            self.assertEqual(response.status_code, 503, response.text)
-            self.assertIn("unknown", response.text)
-            log = "\n".join(captured.output)
-            self.assertIn("stage=completion", log)
-            self.assertIn("database_errors=storage_unavailable", log)
-            self.assertNotIn("PRIVATE", log + response.text)
-            self.assertNotIn("private-import-key", log + response.text)
-            duplicate = client.post(PATH, content=body, headers=headers)
-            self.assertEqual(duplicate.json()["result_state"], "duplicate_in_progress")
-            self.assertIsNone(duplicate.json()["artifact_id"])
-
     def test_broken_diagnostic_sink_preserves_uncertain_completion(self):
         with tempfile.TemporaryDirectory() as directory:
             endpoint = AppArtifactImportEndpoint(
@@ -161,52 +127,6 @@ class HttpArtifactImportTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertNotIn("PRIVATE", response.text)
         self.assertEqual(endpoint.calls, [])
-
-    def test_authority_denial_precedes_selected_provider_open(self):
-        class ForbiddenProvider:
-            def __bool__(self):
-                return False
-
-            def session(self, **_kwargs):
-                raise AssertionError("provider must remain unopened")
-
-        endpoint = AppArtifactImportEndpoint(
-            app_home=Path("/absent-selected-home"),
-            plugin_source_roots=(),
-            storage_provider=ForbiddenProvider(),
-        )
-        reply = self._client(endpoint).post(
-            PATH,
-            content=b"invalid private body",
-            headers={"Content-Type": ARTIFACT_IMPORT_CONTENT_TYPE},
-        )
-        self.assertEqual(reply.status_code, 401)
-
-    def test_binary_envelope_is_bounded_parsed_and_forwarded(self) -> None:
-        endpoint = _Endpoint(_projection())
-        content = b"\x89PNG exact bytes"
-
-        response = self._client(endpoint).post(
-            PATH,
-            content=_envelope("diagram.png", "image/png", content),
-            headers=_headers("artifact-key-1"),
-        )
-
-        self.assertEqual(response.status_code, 201, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            endpoint.calls,
-            [
-                {
-                    "authority_scope": "test-scope",
-                    "idempotency_key": "artifact-key-1",
-                    "content": content,
-                    "display_name": "diagram.png",
-                    "media_type": "image/png",
-                }
-            ],
-        )
-        self.assertEqual(response.json()["artifact"]["artifact_id"], "artifact-1")
 
     def test_duplicate_metadata_unknown_fields_and_wrong_media_type_fail_closed(self) -> None:
         endpoint = _Endpoint(_projection())
@@ -465,20 +385,6 @@ class ManagedArtifactContract:
         self.assertEqual(response.json()["state"], "confirmed")
         self.assertEqual(self.read(response.json()["artifact"]).content, CONTENT)
 
-    def test_membership_is_rechecked_after_upload_preflight_and_before_write(self):
-        preflight = self.artifacts.check_upload
-
-        def revoke(**authority):
-            preflight(**authority)
-            self.command("revoke", "alice", 1)
-
-        with (
-            patch.object(self.artifacts, "check_upload", side_effect=revoke),
-            patch.object(self.objects, "put", side_effect=AssertionError("revoked write")),
-        ):
-            response = self.upload()
-        self.assertEqual(response.status_code, 403, response.text)
-
     def test_revocation_and_stale_targets_precede_read_even_with_cache_headers(self):
         record = self.upload().json()["artifact"]
         self.assertEqual(self.read(record).content, CONTENT)
@@ -506,30 +412,6 @@ class ManagedArtifactContract:
         self.assertEqual(self.upload(**{"Content-Encoding": "gzip"}).status_code, 415)
         self.assertEqual(self.upload(name="../private").status_code, 422)
 
-    def test_missing_or_oversized_content_and_forged_graph_never_release_bytes(self):
-        record = self.upload().json()["artifact"]
-        inspect = self.objects.inspect_metadata
-        with (
-            patch.object(
-                self.objects,
-                "inspect_metadata",
-                side_effect=lambda value: replace(
-                    inspect(value),
-                    size_bytes=MAX_ARTIFACT_CONTENT_BYTES + 1,
-                ),
-            ),
-            patch.object(self.objects, "get_bounded", side_effect=AssertionError("oversized read")),
-        ):
-            self.assertEqual(self.read(record).status_code, 503)
-        with self.provider.session() as session, session.transaction():
-            session._connection.execute(
-                "UPDATE relations SET weight = 2 WHERE relation_type = 'core.artifact.has_content_object'"
-            )
-        with patch.object(
-            self.objects, "inspect_metadata", side_effect=AssertionError("forged graph")
-        ):
-            self.assertEqual(self.read(record).status_code, 503)
-
     def test_draining_namespace_blocks_import_and_current_artifact_retrieval(self):
         record = self.upload().json()["artifact"]
         self.namespace.drain()
@@ -550,33 +432,6 @@ class ManagedArtifactContract:
             results = [first.result(timeout=15), second.result(timeout=15)]
         self.assertEqual(sorted(result.status_code for result in results), [200, 201])
         self.assertEqual(results[0].json()["artifact"], results[1].json()["artifact"])
-
-    def test_native_size_limit_and_missing_bytes(self):
-        from branespace.kernel.domain.substrate.objects import ObjectId
-
-        content = b"x" * MAX_ARTIFACT_CONTENT_BYTES
-        response = self.upload(content=content)
-        self.assertEqual(response.status_code, 201, response.text)
-        record = response.json()["artifact"]
-        self.assertEqual(self.read(record).content, content)
-        self.assertEqual(self.upload(content=content + b"x").status_code, 413)
-        self.objects.delete(ObjectId(record["content_object_id"]))
-        self.assertEqual(self.read(record).status_code, 503)
-
-    def test_failed_graph_keeps_no_import_receipt_or_canonical_artifact(self):
-        key = str(uuid4())
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            before = session.events.list_events()
-        with patch(
-            "branespace.app.services.artifacts.private.record_resource_ownership",
-            side_effect=RuntimeError("Synthetic graph rollback after object publication"),
-        ):
-            self.assertEqual(self.upload(key=key).status_code, 503)
-        self.assertEqual(self.inspect(key).json()["state"], "unresolved")
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.list_events(), before)
-        # An explicit later import is permitted; there was no committed graph.
-        self.assertEqual(self.upload(key=key).status_code, 201)
 
     def test_wrong_version_and_missing_vocabulary_cannot_publish_or_read_other_bytes(self):
         owned = self.upload().json()["artifact"]

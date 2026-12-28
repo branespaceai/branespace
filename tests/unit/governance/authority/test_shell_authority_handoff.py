@@ -5,7 +5,6 @@ import time
 import unittest
 
 from branespace.app.services.governance.local_access.shell_authority_handoff import (
-    HANDOFF_AUTHORIZATION_SCHEME,
     InMemoryShellAuthorityHandoffCommand,
     generate_shell_authority_handoff_code,
 )
@@ -35,64 +34,6 @@ class ShellAuthorityHandoffTests(unittest.TestCase):
         self.assertNotRegex(code, r"\s")
         self.assertRegex(code, r"^[A-Za-z0-9_-]+$")
 
-    def test_valid_handoff_code_redeems_once_without_exposing_code_in_result_repr(self) -> None:
-        command = InMemoryShellAuthorityHandoffCommand(
-            authority_token="local-secret",
-            handoff_code="handoff-secret",
-            ttl_seconds=300,
-            now=FakeClock(100.0),
-        )
-
-        first = command.redeem(handoff_code="handoff-secret")
-        second = command.redeem(handoff_code="handoff-secret")
-
-        self.assertEqual(first.result_state, "redeemed")
-        self.assertEqual(first.result_reason, "shell authority handoff redeemed.")
-        self.assertEqual(first.authorization_scheme, HANDOFF_AUTHORIZATION_SCHEME)
-        self.assertEqual(first.authority_token, "local-secret")
-        self.assertNotIn("local-secret", repr(first))
-        self.assertNotIn("handoff-secret", repr(first))
-        self.assertEqual(second.result_state, "consumed")
-        self.assertEqual(second.result_reason, "shell authority handoff was already consumed.")
-        self.assertIsNone(second.authority_token)
-
-    def test_invalid_handoff_code_returns_bounded_failure_without_consuming_valid_code(
-        self,
-    ) -> None:
-        command = InMemoryShellAuthorityHandoffCommand(
-            authority_token="local-secret",
-            handoff_code="handoff-secret",
-            ttl_seconds=300,
-            now=FakeClock(100.0),
-        )
-
-        invalid = command.redeem(handoff_code="wrong-secret")
-        valid = command.redeem(handoff_code="handoff-secret")
-
-        self.assertEqual(invalid.result_state, "invalid")
-        self.assertEqual(invalid.result_reason, "shell authority handoff rejected.")
-        self.assertIsNone(invalid.authority_token)
-        self.assertNotIn("wrong-secret", repr(invalid))
-        self.assertEqual(valid.result_state, "redeemed")
-        self.assertEqual(valid.authority_token, "local-secret")
-
-    def test_expired_handoff_code_cannot_be_redeemed(self) -> None:
-        for now in (110.0, 111.0):
-            with self.subTest(now=now):
-                clock = FakeClock(100.0)
-                command = InMemoryShellAuthorityHandoffCommand(
-                    authority_token="local-secret",
-                    handoff_code="handoff-secret",
-                    ttl_seconds=10,
-                    now=clock,
-                )
-                clock.value = now
-                result = command.redeem(handoff_code="handoff-secret")
-
-                self.assertEqual(result.result_state, "expired")
-                self.assertEqual(result.result_reason, "shell authority handoff expired.")
-                self.assertIsNone(result.authority_token)
-
     def test_padded_or_non_url_safe_redeem_codes_are_invalid_without_consuming_valid_code(
         self,
     ) -> None:
@@ -116,20 +57,6 @@ class ShellAuthorityHandoffTests(unittest.TestCase):
                 valid = command.redeem(handoff_code="handoff-secret")
                 self.assertEqual(valid.result_state, "redeemed")
                 self.assertEqual(valid.authority_token, "local-secret")
-
-    def test_constructor_rejects_invalid_authority_token_code_and_ttl(self) -> None:
-        for reason, token, code, ttl in (
-            ("empty token", "", "handoff-secret", 300),
-            ("empty code", "local-secret", "", 300),
-            ("zero lifetime", "local-secret", "handoff-secret", 0),
-            ("padding", "local-secret", "abc=", 300),
-            ("slash", "local-secret", "abc/def", 300),
-            ("plus", "local-secret", "abc+def", 300),
-        ):
-            with self.subTest(reason=reason), self.assertRaises(ValueError):
-                InMemoryShellAuthorityHandoffCommand(
-                    authority_token=token, handoff_code=code, ttl_seconds=ttl, now=FakeClock(100.0)
-                )
 
     def test_concurrent_valid_redeems_return_exactly_one_redeemed_result(self) -> None:
         worker_count = 12

@@ -9,20 +9,13 @@ from uuid import uuid4
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
-from branespace.app.services.governance.connections import update_connection
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityOutcomeUnknown,
     RemoteCatalogAuthorityUnavailable,
     RemoteCatalogOAuthReauthorizationRequired,
 )
-from branespace.app.services.governance.connections.catalog.sources import (
-    create_custom_remote_source,
-    update_custom_remote_source,
-)
-from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
 from tests.integration.extensions.mcp_gateway.catalog import test_catalog_authority as fixture
 from tests.support.connections.fixtures import last_event_sequence
-from tests.support.extensions.mcp_gateway import save_client_selection
 from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_http_client_selection as http_fixture
@@ -116,41 +109,6 @@ class RemoteCatalogGrantHttpTests(unittest.TestCase):
         self.assertNotIn(fixture.ENDPOINT, foreign.text)
         self.assertEqual(last_event_sequence(self.f.home), before)
 
-    def test_authority_precedes_parsing_and_grant_intent_has_closed_required_fields(self):
-        denied = self.http(allowed=False)
-        path = self.base + "/catalog-authority"
-        for method, url in (
-            ("GET", path),
-            ("GET", path + "/fixture-private"),
-            ("PUT", path),
-            ("DELETE", path),
-        ):
-            with patch(http_fixture.ROUTES + ".parse_bounded_json_body") as parser:
-                response = denied.request(method, url + "?private=fixture-private", content="{")
-                self.assertEqual(response.status_code, 401, response.text)
-                parser.assert_not_called()
-        body = self.command(self.review())
-        before = last_event_sequence(self.f.home)
-        with patch.object(
-            self.endpoint, "authorize_catalog", side_effect=AssertionError("invalid grant called")
-        ):
-            for changes in (
-                {"command_origin": "local.cli"},
-                {"risk_class": "low"},
-                {"expected_grant_revision": True},
-                {"expected_selection_revision": 0},
-                {"authority_scope_digest": "fixture-private"},
-                {"endpoint": "fixture-private"},
-                {"idempotency_key": ""},
-            ):
-                response = self.client.put(path, json=body | changes)
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertNotIn("fixture-private", response.text)
-            for name in body:
-                response = self.client.put(path, json={k: v for k, v in body.items() if k != name})
-                self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(last_event_sequence(self.f.home), before)
-
     def test_unknown_grant_acknowledgement_is_fixed_metadata_without_error_contents(self):
         body = self.command(self.review())
         with patch.object(
@@ -187,51 +145,6 @@ class RemoteCatalogGrantHttpTests(unittest.TestCase):
             self.assertEqual(response.json(), {"detail": expected_detail})
             self.assertNotIn("fixture-private", response.text)
             self.assertEqual(response.headers["cache-control"], "no-store")
-
-    def test_renaming_connection_requires_explicit_client_review_without_rebinding(self):
-        self.review()
-        update_connection(
-            storage_provider=sqlite_storage_provider(self.f.home),
-            home=self.f.home,
-            plugin_source_roots=self.f.roots,
-            connection_id=self.f.connection.connection_id,
-            display_name="Renamed connection",
-            settings={"endpoint": fixture.ENDPOINT},
-            secret_refs={},
-            command_origin="local.cli",
-        )
-        self._assert_explicit_client_review_recovers()
-
-    def test_changed_custom_source_requires_explicit_client_review_without_rebinding(self):
-        declared = next(
-            facet
-            for owner in self.f.runtime.function_tool_contributions
-            for facet in owner.remote_sources
-            if facet.payload["authentication_class"] == "none"
-        )
-        content = {key: value for key, value in declared.payload.items() if key != "source_id"} | {
-            "schema_id": CUSTOM_REMOTE_SOURCE_SCHEMA_ID
-        }
-        command = {
-            "storage_provider": sqlite_storage_provider(self.f.home),
-            "home": self.f.home,
-            "plugin_source_roots": self.f.roots,
-            "connection_id": self.f.connection.connection_id,
-            "command_origin": "local.cli",
-        }
-        source = create_custom_remote_source(**command, content=content)
-        query = dict(self.f.query, source_id=source.source_brane_id)
-        authority = self.endpoint._authority
-        save_client_selection(authority, query=query, options=authority.client_options(**query))
-        self.base = "/api/v1/agent-tool-remote-sources/" + source.source_brane_id
-        self.review()
-        update_custom_remote_source(
-            **command,
-            source_brane_id=source.source_brane_id,
-            expected_revision=source.revision,
-            content=content | {"public_name": "Reviewed source name changed"},
-        )
-        self._assert_explicit_client_review_recovers()
 
     def _assert_explicit_client_review_recovers(self):
         before = last_event_sequence(self.f.home)

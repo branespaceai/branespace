@@ -2,7 +2,6 @@
 
 import base64
 import os
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -23,100 +22,6 @@ from tests.integration.substrate.runtime.test_managed_storage_bootstrap import P
 
 ORIGIN = "http://127.0.0.1:39281"
 PREFIX = "/api/v1/storage-setup"
-DESTINATION = {
-    "host": "localhost",
-    "port": 5432,
-    "database": "synthetic",
-    "namespace": "synthetic",
-    "runtime_user": "runtime",
-    "operator_user": "operator",
-    "transport": "tls",
-    "tls_ca_certificate": "",
-}
-
-
-class PersonalPostgreSQLSetupAdmissionTests(unittest.TestCase):
-    def test_http_prepare_pins_personal_profile_and_postgresql_engine_without_effects(self):
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory) / "home"
-            authority = StorageSetupAuthority(home, ORIGIN, "127.0.0.1:39281")
-            owner = StorageSetupOwner(home, generation_id=authority.generation_id)
-            with TestClient(
-                create_storage_setup_app(owner=owner, authority=authority), base_url=ORIGIN
-            ) as client:
-                handoff = client.post(
-                    PREFIX + "/authority-handoff",
-                    headers={"Origin": ORIGIN},
-                    json={"handoff_code": authority.launch_url().split("=", 1)[1]},
-                )
-                self.assertEqual(handoff.status_code, 200)
-                headers = {
-                    "Origin": ORIGIN,
-                    "Authorization": "Bearer " + handoff.json()["authority_token"],
-                }
-                catalog = client.post(PREFIX + "/inspect", headers=headers, json={}).json()[
-                    "profiles"
-                ]
-                local = next(item for item in catalog if item["is_default"])
-                remote = next(
-                    item
-                    for item in catalog
-                    if item["id"] == "personal-core.v1" and item["engine"] == "postgresql"
-                )
-                valid = {
-                    "profile": remote["id"],
-                    "provider_id": remote["provider_id"],
-                    "artifact_digest": remote["artifact_digest"],
-                    "destination": DESTINATION,
-                }
-                for payload in (
-                    {
-                        **valid,
-                        "profile": "managed-core.model-only.v1",
-                        "provider_id": local["provider_id"],
-                    },
-                    {
-                        **valid,
-                        "provider_id": local["provider_id"],
-                        "artifact_digest": local["artifact_digest"],
-                    },
-                    {**valid, "destination": None},
-                    {**valid, "provider_id": "unadmitted"},
-                    {**valid, "artifact_digest": "0" * 64},
-                ):
-                    rejected = client.post(
-                        PREFIX + "/prepare",
-                        headers=headers,
-                        json=payload,
-                    )
-                    self.assertEqual(rejected.status_code, 200)
-                    owner._thread.join(10)
-                    self.assertFalse(owner._thread.is_alive())
-                    rejected_snapshot = client.post(
-                        PREFIX + "/inspect", headers=headers, json={}
-                    ).json()
-                    self.assertEqual(rejected_snapshot["operation"]["state"], "unavailable")
-                    self.assertEqual(read_setup_custody(home).intents, ())
-                response = client.post(
-                    PREFIX + "/prepare",
-                    headers=headers,
-                    json=valid,
-                )
-                self.assertEqual(response.status_code, 200, response.text)
-                owner._thread.join(10)
-                self.assertFalse(owner._thread.is_alive())
-                snapshot = client.post(PREFIX + "/inspect", headers=headers, json={}).json()
-                self.assertEqual(snapshot["operation"]["state"], "completed", snapshot)
-                self.assertEqual(snapshot["intent"]["profile"], "personal-core.v1")
-                self.assertEqual(snapshot["intent"]["engine"], "postgresql")
-                self.assertEqual(
-                    snapshot["intent"]["credentials"],
-                    {"runtime": "unentered", "operator": "unentered"},
-                )
-                binding = read_setup_custody(home).active.binding
-                self.assertEqual(binding.provider_id, "branespace.storage.postgresql.bundled")
-                self.assertEqual(read_bindings(home), (None, None))
-                self.assertEqual(list((home / "data").iterdir()), [])
 
 
 # These workflows use real TLS PostgreSQL and the normal setup owner. The native

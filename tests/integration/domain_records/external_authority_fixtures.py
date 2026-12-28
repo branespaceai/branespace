@@ -79,21 +79,9 @@ RUNTIME_REVISION = "sha256:" + "2" * 64
 CONNECTION_TYPE_DIGEST = "sha256:" + "3" * 64
 SETTINGS_REVISION = "settings-revision-7"
 REQUEST_DIGEST = "sha256:" + "4" * 64
-CONTENT_DIGEST = (
-    "sha256:"
-    + hashlib.sha256(
-        canonical_json_bytes(
-            {
-                "record_schema_id": "fixture.alpha.schema.v1",
-                "value": {"title": "Alpha title"},
-            }
-        )
-    ).hexdigest()
-)
 ACTION_ID = "00000000-0000-4000-8000-000000000001"
 RECORD_ID = "00000000-0000-4000-8000-000000000002"
 VERSION_ID = "00000000-0000-4000-8000-000000000003"
-SECOND_RECORD_ID = "00000000-0000-4000-8000-000000000004"
 SECOND_VERSION_ID = "00000000-0000-4000-8000-000000000005"
 SECRET_REF = "fixture:remote_api_key"
 SECRET_VALUE = "fixture-remote-secret-value"
@@ -611,13 +599,4 @@ class _ExternalAuthorityInvocationFixture(unittest.TestCase):
                 replayed=False,
                 record=record,
             )
-        return payload
-
-    def _schema_invalid_response(
-        self,
-        request: DomainRecordExternalAuthorityRequest,
-        context: Any,
-    ) -> dict[str, Any]:
-        payload = self._valid_response(request, context)
-        payload["record"]["document_json"] = _canonical({"title": "Alpha title", "extra": True})
         return payload

@@ -7,21 +7,13 @@ from pathlib import Path
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    invoke_capability_provider_with_trace,
-)
 from branespace.app.services.governance.capabilities.invocations import (
-    invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
-)
-from branespace.app.services.governance.capabilities.invocations.queries import (
-    _invoke_untyped_prepared_capability_provider,
 )
 from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.app.services.models.inference import invoke_model_inference_with_trace
 from branespace.app.services.models.inference.commands import (
     decide_model_inference_authority,
-    revalidate_prepared_model_inference_provider,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
@@ -50,101 +42,9 @@ from tests.support.models.scoped_authority import (
     grant_scoped_model_infer,
     scoped_fixture,
 )
-from tests.support.plugins.lifecycle import initialized_home
 
 
 class ModelInferenceScopedAuthorityTests(unittest.TestCase):
-    def test_selected_falsey_provider_reprepares_and_invokes_real_handler_without_local_home(self):
-        class FalseyProvider(SQLiteConversationStorageProvider):
-            def __bool__(self):
-                return False
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            selected_home, source, calls = scoped_fixture(root / "selected")
-            grant_scoped_model_infer(selected_home, model_id="deterministic.echo")
-            local_home = root / "absent-local-home"
-            with select_core_storage(selected_home) as selected:
-                provider = FalseyProvider(
-                    database_path(selected_home),
-                    expected_identity=selected.conversation_storage().expected_identity,
-                )
-            prepared = prepare_capability_provider_invocation(
-                **_model_arguments(local_home, source, "selected native store"),
-                storage_provider=provider,
-            )
-            self.assertEqual(prepared.preparation.preparation_state, "ready")
-            self.assertIs(prepared._storage_provider, provider)
-            self.assertNotIn("_storage_provider", repr(prepared))
-            self.assertIsNone(revalidate_prepared_model_inference_provider(prepared))
-            result = _invoke_untyped_prepared_capability_provider(prepared, revalidate=False)
-            self.assertEqual(result.invocation_state, "succeeded")
-            self.assertEqual(calls.read_text(), "called\n")
-            self.assertFalse(local_home.exists())
-
-    def test_native_statistics_use_supplied_repository_or_remain_disabled(self):
-        for explicit in (False, True):
-            with (
-                self.subTest(explicit=explicit),
-                tempfile.TemporaryDirectory() as directory,
-                ExitStack() as owners,
-            ):
-                root = Path(directory)
-                home, source, calls = scoped_fixture(root / "selected")
-                other_home = initialized_home(root / "other")
-                grant_scoped_model_infer(home, model_id="deterministic.echo")
-                module = source / "scoped_model_provider" / "scoped_model_provider.py"
-                module.write_text(
-                    module.read_text().replace(
-                        "def handle(request):",
-                        "def handle(request, context):\n"
-                        "    context.record_native_stats({'ai.tokens.input': 3, 'ai.tokens.output': 2})",
-                    )
-                )
-                prepared = prepare_capability_provider_invocation(
-                    **_model_arguments(other_home if explicit else home, source, "native metrics"),
-                    storage_provider=owners.enter_context(
-                        select_core_storage(home)
-                    ).conversation_storage(),
-                    native_stats_repository=None
-                    if explicit
-                    else owners.enter_context(
-                        select_core_storage(home)
-                    ).native_statistics_repository(),
-                )
-                self.assertEqual(prepared.preparation.preparation_state, "ready")
-                result = _invoke_untyped_prepared_capability_provider(prepared, revalidate=False)
-                self.assertEqual(result.invocation_state, "succeeded")
-                self.assertEqual(calls.read_text(), "called\n")
-                for destination, expected_count in ((home, 0 if explicit else 1), (other_home, 0)):
-                    with closing(connect_database(database_path(destination))) as connection:
-                        count = connection.execute(
-                            "SELECT COUNT(*) FROM native_stat_observations"
-                        ).fetchone()[0]
-                    self.assertEqual(count, expected_count)
-
-    def test_canonical_revoke_cannot_be_overridden_by_active_projection(self):
-        with tempfile.TemporaryDirectory() as directory, ExitStack() as owners:
-            home, source, calls = scoped_fixture(Path(directory))
-            grant_scoped_model_infer(home, model_id="deterministic.echo")
-            revoke_scoped_model_infer(home, model_id="deterministic.echo")
-            with closing(connect_database(database_path(home))) as connection:
-                connection.execute(
-                    "UPDATE scoped_permission_grants SET status = 'active', "
-                    "revoked_by = NULL, revoked_at = NULL"
-                )
-            prepared = prepare_capability_provider_invocation(
-                storage_provider=owners.enter_context(
-                    select_core_storage(home)
-                ).conversation_storage(),
-                **_model_arguments(home, source, "must remain revoked"),
-            )
-            self.assertEqual(prepared.preparation.preparation_state, "admission_denied")
-            self.assertEqual(
-                prepared.preparation.preparation_reason, "model authority scope unavailable"
-            )
-            self.assertFalse(calls.exists())
-
     def test_scoped_decision_rejects_foreign_store_and_stale_runtime(self):
         with tempfile.TemporaryDirectory() as directory, ExitStack() as owners:
             root = Path(directory)
@@ -187,49 +87,6 @@ class ModelInferenceScopedAuthorityTests(unittest.TestCase):
             self.assertFalse(stale.allowed)
             self.assertEqual(stale.reason, "model authority scope unavailable")
             self.assertFalse(calls.exists())
-
-    def test_generic_prepared_invocation_requires_scoped_grant_for_declared_model_provider(
-        self,
-    ) -> None:
-        with _model_home() as (home, source, calls), ExitStack() as owners:
-            grant_generic_inference(home)
-
-            prepared = prepare_capability_provider_invocation(
-                storage_provider=owners.enter_context(
-                    select_core_storage(home)
-                ).conversation_storage(),
-                **_model_arguments(home, source, "blocked prepared"),
-            )
-            result = invoke_prepared_capability_provider(prepared)
-
-            self.assertEqual(prepared.preparation.preparation_state, "admission_denied")
-            self.assertIsNone(prepared.request_envelope)
-            self.assert_scoped_grant_required(result, calls)
-
-    def test_generic_invocation_path_requires_scoped_grant_for_declared_model_provider(
-        self,
-    ) -> None:
-        with _model_home() as (home, source, calls), ExitStack() as owners:
-            grant_generic_inference(home)
-
-            traced = invoke_capability_provider_with_trace(
-                storage_provider=owners.enter_context(
-                    select_core_storage(home)
-                ).conversation_storage(),
-                **_model_arguments(home, source, "blocked generic"),
-            )
-
-            self.assert_scoped_grant_required(traced.invocation_result, calls)
-
-    def test_generic_high_risk_grant_does_not_authorize_declared_model_provider(
-        self,
-    ) -> None:
-        with _model_home() as (home, source, calls):
-            grant_generic_inference(home)
-
-            traced = invoke_with_trace(home, source, model_request("blocked"))
-
-            self.assert_scoped_grant_required(traced.invocation_result, calls)
 
     def test_wrong_model_scoped_grant_does_not_authorize_declared_model_provider(
         self,

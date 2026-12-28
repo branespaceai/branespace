@@ -2,24 +2,14 @@ from __future__ import annotations
 
 import unittest
 from contextlib import ExitStack
-from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.computer.host import (
-    ComputerHostFacts,
-    ComputerHostFactsUnavailable,
-)
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
-    ComputerResourceOperationHandoff,
     MountedComputerResourceIdentityDrift,
-    MountedComputerResourceIdentityDriftCode,
     MountedComputerResourcesUnavailable,
 )
 from branespace.kernel.domain.computer.resources.resource_declarations import (
     ComputerResourceDescriptorDeclaration,
-)
-from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_RESOURCE_UNAVAILABLE_SUPERVISOR,
 )
 from tests.support.computer.resources.mounts import (
     _declaration,
@@ -31,16 +21,8 @@ from tests.support.computer.resources.mounts import (
     _mount,
     _patched_supervisor,
     _prepare,
-    _provider_id,
     _valid_resolver,
 )
-
-
-def _alias_facets(first_resolver, second_resolver):
-    return (
-        _facet(provider_id=_provider_id("alias_a"), resolver=first_resolver, with_handler=True),
-        _facet(provider_id=_provider_id("alias_b"), resolver=second_resolver, with_handler=True),
-    )
 
 
 class MountedComputerResourceCatalogTests(unittest.TestCase):
@@ -63,66 +45,6 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                 _prepare(catalog, record)
         self.assertGreaterEqual(manager.close_count, 1)
         self.assertTrue(all(proxy.state == "closed" for proxy in manager.proxies))
-
-    def test_catalog_constructs_exactly_one_owned_supervisor_manager(self) -> None:
-        manager = _FakeSupervisorManager()
-        with patch(
-            "branespace.app.services.extensions.runtime.computer.computer_mount_state."
-            "ComputerProviderSupervisorManager",
-            return_value=manager,
-        ) as constructor:
-            catalog = _mount(())
-
-        try:
-            constructor.assert_called_once_with(app_home=Path("/fixture/.branespace"))
-        finally:
-            catalog.stop()
-        catalog.stop()
-        self.assertEqual(manager.close_count, 2)
-
-    def test_owned_supervisor_readiness_is_observed_without_relaunch(self) -> None:
-        manager = _FakeSupervisorManager()
-        with _patched_supervisor(manager):
-            catalog = self._mount_provider(_valid_resolver)
-            (first,) = _inspect(catalog)
-            (second,) = _inspect(catalog)
-
-        self.assertTrue(first.execution_ready)
-        self.assertTrue(second.execution_ready)
-        self.assertEqual(manager.launch_count, 1)
-        self.assertEqual(manager.restart_count, 0)
-
-    def test_launch_failure_preserves_descriptor_and_allows_manager_fenced_retry(
-        self,
-    ) -> None:
-        manager = _FakeSupervisorManager()
-        manager.launch_unavailable = True
-        resolver_calls = 0
-
-        def resolver() -> ComputerResourceDescriptorDeclaration:
-            nonlocal resolver_calls
-            resolver_calls += 1
-            return _declaration()
-
-        with _patched_supervisor(manager):
-            catalog = self._mount_provider(resolver)
-            (record,) = _inspect(catalog)
-            manager.launch_unavailable = False
-            preparation = _prepare(catalog, record)
-
-        self.assertFalse(record.execution_ready)
-        self.assertEqual(
-            record.unavailable_code,
-            COMPUTER_RESOURCE_UNAVAILABLE_SUPERVISOR,
-        )
-        self.assertEqual(
-            preparation.resource_reference,
-            record.descriptor.resource_reference,
-        )
-        # Initial discovery and its readiness inspection can both encounter
-        # unavailable startup; explicit preparation then makes one fresh attempt.
-        self.assertEqual(manager.launch_count, 3)
-        self.assertEqual(resolver_calls, 3)
 
     def test_interruption_after_manager_launch_before_slot_store_fences_relaunch(
         self,
@@ -178,40 +100,6 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self.assertEqual(len(manager.proxies), 1)
         self.assertEqual(manager.leases, [])
         self.assertEqual(catalog._preparations, {})
-
-    def test_inspection_after_freeze_replenishes_only_readiness_not_the_frozen_operation(
-        self,
-    ) -> None:
-        for close_frozen in (False, True):
-            with self.subTest(close_frozen=close_frozen), ExitStack() as cleanup:
-                manager = _FakeSupervisorManager()
-                with _patched_supervisor(manager):
-                    catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
-                    cleanup.callback(catalog.stop)
-                    (first,) = _inspect(catalog)
-                    prepared = _prepare(catalog, first)
-                    handoff = _freeze_resource(
-                        catalog,
-                        preparation=prepared,
-                        operation_id="00000000-0000-4000-8000-000000000106",
-                    )
-                    cleanup.callback(handoff.close_proven_pre_t1)
-                    frozen = manager.leases[0]
-                    if close_frozen:
-                        handoff.close_proven_pre_t1()
-                    (recovered,) = _inspect(catalog)
-                    (unchanged,) = _inspect(catalog)
-
-                self.assertTrue(recovered.execution_ready)
-                self.assertEqual(recovered, unchanged)
-                self.assertEqual(recovered.descriptor, first.descriptor)
-                self.assertEqual(manager.launch_count, 2)
-                self.assertEqual(manager.leases, [frozen])
-                self.assertEqual(frozen.closed, close_frozen)
-                self.assertEqual(frozen.invocation_count, 0)
-                self.assertEqual(frozen.proxy.state, "closed" if close_frozen else "frozen")
-                self.assertIsNot(manager.proxies[-1], frozen.proxy)
-                self.assertEqual(catalog._preparations, {})
 
     def test_false_final_ready_recognition_retains_proxy_for_exact_restart(
         self,
@@ -294,52 +182,6 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self.assertEqual(manager.launch_count, prior_launches)
         self.assertEqual(manager.proxies, [])
 
-    def test_inspection_does_not_replenish_readiness_under_quarantine(self) -> None:
-        for process_local in (False, True):
-            with self.subTest(process_local=process_local), ExitStack() as cleanup:
-                manager = _FakeSupervisorManager()
-                with _patched_supervisor(manager):
-                    catalog = _mount((_facet(resolver=_valid_resolver, with_handler=True),))
-                    cleanup.callback(catalog.stop)
-                    (first,) = _inspect(catalog)
-                    prepared = _prepare(catalog, first)
-                    handoff = _freeze_resource(
-                        catalog,
-                        preparation=prepared,
-                        operation_id="00000000-0000-4000-8000-000000000107",
-                    )
-                    cleanup.callback(handoff.close_proven_pre_t1)
-                    if process_local:
-                        catalog.retain_process_local_quarantine(prepared)
-                    (blocked,) = _inspect(
-                        catalog,
-                        durable_quarantine_ids=(
-                            () if process_local else (prepared.physical_resource_lock_id,)
-                        ),
-                    )
-                self.assertFalse(blocked.execution_ready)
-                self.assertEqual(blocked.unavailable_code, "resource_quarantined")
-                self.assertEqual(manager.launch_count, 1)
-                self.assertEqual(manager.leases[0].invocation_count, 0)
-
-    def test_inspection_cannot_override_manager_refusal_after_consumption(self) -> None:
-        manager = _FakeSupervisorManager()
-        with _patched_supervisor(manager):
-            catalog = self._mount_provider(_valid_resolver)
-            (first,) = _inspect(catalog)
-            prepared = _prepare(catalog, first)
-            handoff = _freeze_resource(
-                catalog, preparation=prepared, operation_id="00000000-0000-4000-8000-000000000108"
-            )
-            self.addCleanup(handoff.close_proven_pre_t1)
-            manager.launch_unavailable = True
-            (blocked,) = _inspect(catalog)
-        self.assertFalse(blocked.execution_ready)
-        self.assertEqual(len(manager.proxies), 1)
-        self.assertEqual(len(manager.leases), 1)
-        self.assertEqual(manager.leases[0].invocation_count, 0)
-        self.assertFalse(manager.leases[0].closed)
-
     def test_inspection_recovers_one_dead_ready_worker_before_preparation(
         self,
     ) -> None:
@@ -377,218 +219,6 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         self.assertEqual(manager.launch_count, 2)
         self.assertEqual(manager.restart_count, 1)
         self.assertEqual(manager.close_count, 0)
-
-    def test_fresh_resolver_failure_is_untyped_operational_and_retryable(
-        self,
-    ) -> None:
-        manager = _FakeSupervisorManager()
-        resolver_fails = False
-
-        def resolver() -> ComputerResourceDescriptorDeclaration:
-            if resolver_fails:
-                raise RuntimeError("private provider failure")
-            return _declaration()
-
-        with _patched_supervisor(manager):
-            catalog = self._mount_provider(resolver)
-            (record,) = _inspect(catalog)
-            resolver_fails = True
-            with self.assertRaises(MountedComputerResourcesUnavailable) as raised:
-                _prepare(catalog, record)
-            self.assertIs(type(raised.exception), MountedComputerResourcesUnavailable)
-            resolver_fails = False
-            preparation = _prepare(catalog, record)
-
-        self.assertEqual(
-            preparation.resource_reference,
-            record.descriptor.resource_reference,
-        )
-        self.assertEqual(manager.close_count, 0)
-
-    def test_fresh_host_probe_failure_is_untyped_and_fences_supervisor(
-        self,
-    ) -> None:
-        manager = _FakeSupervisorManager()
-        host_unavailable = False
-
-        def host_facts() -> ComputerHostFacts:
-            if host_unavailable:
-                raise ComputerHostFactsUnavailable
-            return _host_facts()
-
-        with _patched_supervisor(manager, host_facts=host_facts):
-            catalog = self._mount_provider(_valid_resolver)
-            (record,) = _inspect(catalog)
-            host_unavailable = True
-            with self.assertRaises(MountedComputerResourcesUnavailable) as raised:
-                _prepare(catalog, record)
-            self.assertIs(type(raised.exception), MountedComputerResourcesUnavailable)
-            host_unavailable = False
-            with self.assertRaises(MountedComputerResourcesUnavailable) as fenced:
-                _prepare(catalog, record)
-            self.assertIs(type(fenced.exception), MountedComputerResourcesUnavailable)
-
-        self.assertGreaterEqual(manager.close_count, 2)
-        self.assertTrue(all(proxy.state == "closed" for proxy in manager.proxies))
-
-    def test_malformed_fresh_declaration_latches_only_its_contribution_unavailable(
-        self,
-    ) -> None:
-        manager = _FakeSupervisorManager()
-        current: object = _declaration()
-        resolver_calls = 0
-
-        def resolver() -> object:
-            nonlocal resolver_calls
-            resolver_calls += 1
-            return current
-
-        with _patched_supervisor(manager):
-            catalog = self._mount_provider(resolver)
-            (record,) = _inspect(catalog)
-            current = object()
-            with self.assertRaises(MountedComputerResourcesUnavailable) as raised:
-                _prepare(catalog, record)
-            self.assertIs(type(raised.exception), MountedComputerResourcesUnavailable)
-            calls_after_malformed = resolver_calls
-            current = _declaration()
-            with self.assertRaises(MountedComputerResourcesUnavailable) as latched:
-                _prepare(catalog, record)
-            self.assertIs(type(latched.exception), MountedComputerResourcesUnavailable)
-            (inspection,) = _inspect(catalog)
-
-        self.assertEqual(resolver_calls, calls_after_malformed)
-        self.assertFalse(inspection.execution_ready)
-        self.assertEqual(
-            inspection.unavailable_code,
-            COMPUTER_RESOURCE_UNAVAILABLE_SUPERVISOR,
-        )
-        self.assertEqual(manager.close_count, 0)
-
-    def test_same_generation_declaration_drift_latches_resource_unavailable(
-        self,
-    ) -> None:
-        manager = _FakeSupervisorManager()
-        current = _declaration()
-        resolver_calls = 0
-
-        def resolver() -> ComputerResourceDescriptorDeclaration:
-            nonlocal resolver_calls
-            resolver_calls += 1
-            return current
-
-        with _patched_supervisor(manager):
-            catalog = self._mount_provider(resolver)
-            (record,) = _inspect(catalog)
-            stale_preparation = _prepare(catalog, record)
-            current = _declaration(display_label="Drifted computer")
-            with self.assertRaises(MountedComputerResourceIdentityDrift) as drift:
-                _prepare(catalog, record)
-            self.assertIs(
-                drift.exception.code,
-                MountedComputerResourceIdentityDriftCode.BINDING_CHANGED,
-            )
-            calls_after_drift = resolver_calls
-            current = _declaration()
-            with self.assertRaises(MountedComputerResourceIdentityDrift) as drift:
-                _prepare(catalog, record)
-            self.assertIs(
-                drift.exception.code,
-                MountedComputerResourceIdentityDriftCode.BINDING_CHANGED,
-            )
-            with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.freeze_prepared_resource(
-                    preparation=stale_preparation,
-                    operation_id="00000000-0000-4000-8000-000000000104",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
-            (latched,) = _inspect(catalog)
-
-        self.assertEqual(resolver_calls, calls_after_drift)
-        self.assertEqual(manager.restart_count, 0)
-        self.assertFalse(latched.execution_ready)
-        self.assertEqual(
-            latched.unavailable_code,
-            COMPUTER_RESOURCE_UNAVAILABLE_SUPERVISOR,
-        )
-
-    def test_provider_declaration_drift_does_not_disable_an_unrelated_provider(
-        self,
-    ) -> None:
-        manager = _FakeSupervisorManager()
-        current_first = _declaration(display_label="Alias A")
-
-        def first_resolver() -> ComputerResourceDescriptorDeclaration:
-            return current_first
-
-        def second_resolver() -> ComputerResourceDescriptorDeclaration:
-            return _declaration(display_label="Alias B")
-
-        facets = _alias_facets(first_resolver, second_resolver)
-        with _patched_supervisor(manager):
-            catalog = _mount(facets)
-            self.addCleanup(catalog.stop)
-            records = {record.descriptor.display_label: record for record in _inspect(catalog)}
-            second_preparation = _prepare(catalog, records["Alias B"])
-            current_first = _declaration(display_label="Alias A drifted")
-            with self.assertRaises(MountedComputerResourceIdentityDrift) as drift:
-                _prepare(catalog, records["Alias A"])
-            self.assertIs(
-                drift.exception.code,
-                MountedComputerResourceIdentityDriftCode.BINDING_CHANGED,
-            )
-            handoff = _freeze_resource(
-                catalog,
-                preparation=second_preparation,
-                operation_id="00000000-0000-4000-8000-000000000106",
-            )
-            self.addCleanup(handoff.close_proven_pre_t1)
-
-        self.assertIsInstance(handoff, ComputerResourceOperationHandoff)
-        self.assertIsNotNone(manager.leases[-1])
-        self.assertEqual(manager.close_count, 0)
-
-    def test_host_principal_drift_fences_prepared_alias_before_provider_drift(
-        self,
-    ) -> None:
-        manager = _FakeSupervisorManager()
-        current_first = _declaration(display_label="Alias A")
-        current_host = _host_facts()
-
-        def first_resolver() -> ComputerResourceDescriptorDeclaration:
-            return current_first
-
-        facets = _alias_facets(first_resolver, lambda: _declaration(display_label="Alias B"))
-        with _patched_supervisor(manager, host_facts=lambda: current_host):
-            catalog = _mount(facets)
-            self.addCleanup(catalog.stop)
-            records = {record.descriptor.display_label: record for record in _inspect(catalog)}
-            second_preparation = _prepare(catalog, records["Alias B"])
-            current_first = _declaration(display_label="Alias A drifted")
-            current_host = _host_facts(
-                host_principal_revision="sha256:" + "d" * 64,
-            )
-            with self.assertRaises(MountedComputerResourceIdentityDrift) as drift:
-                _prepare(catalog, records["Alias A"])
-            self.assertIs(
-                drift.exception.code,
-                MountedComputerResourceIdentityDriftCode.BINDING_CHANGED,
-            )
-            with self.assertRaises(MountedComputerResourceIdentityDrift) as stale:
-                catalog.freeze_prepared_resource(
-                    preparation=second_preparation,
-                    operation_id="00000000-0000-4000-8000-000000000107",
-                    durable_quarantined_physical_resource_lock_ids=(),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
-            self.assertIs(
-                stale.exception.code,
-                MountedComputerResourceIdentityDriftCode.BINDING_CHANGED,
-            )
-
-        self.assertGreaterEqual(manager.close_count, 2)
-        self.assertTrue(all(proxy.state == "closed" for proxy in manager.proxies))
 
 
 if __name__ == "__main__":

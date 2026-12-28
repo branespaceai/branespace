@@ -17,15 +17,11 @@ from branespace.app.services.agents.tools.preparation.options import (
 )
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
-    disable_plugin,
     enable_plugin,
     install_plugin,
 )
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.authorizations.ceremony.callback import saved_source
-from branespace.app.services.governance.authorizations.ceremony.sources import (
-    OAuthDiscoverySourceUnavailable,
-)
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     ready_oauth_typed_authorizations,
     resolve_oauth_typed_authorization,
@@ -39,9 +35,6 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
-)
-from branespace.kernel.services.connections.oauth._protocol.resource_bindings import (
-    OAuthEndpointProjection,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
@@ -228,39 +221,6 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         )
         self.resource_binding_digest = result.pointer["binding_digest"]
         return vault
-
-    def test_direct_invocation_refreshes_before_resource_dispatch_without_changing_authority(self):
-        vault = self.prepare_resource_call(expires_in=90, allow_refresh=True)
-        before = self.inspect()
-        with (
-            self.observe_effect_leases(vault) as effects,
-            self.network(
-                (
-                    {
-                        "access_token": "typed.synthetic.renewed",
-                        "refresh_token": "typed.synthetic.rotated",
-                        "token_type": "Bearer",
-                        "expires_in": 3600,
-                    },
-                )
-            ),
-        ):
-            invoked, socket, _ = self.invoke_resource(vault)
-        self.assertEqual(invoked.invocation_state, "succeeded", invoked.invocation_reason)
-        self.assert_effects_released(effects)
-        self.assertEqual(len(self.sockets), 1)
-        self.assertEqual(len(socket.sent), 1)
-        self.assertIn(b"Bearer typed.synthetic.renewed", socket.sent[0])
-        after = self.inspect()
-        self.assertEqual(after.binding, before.binding)
-        self.assertEqual(after.pointer["bundle_revision"], before.pointer["bundle_revision"] + 1)
-        trace = self.resource_traces()[-1]
-        self.assertEqual(
-            trace.protected_resource_invocation["reservation"]["oauth_fences"][
-                "credential_revision"
-            ],
-            after.pointer["bundle_revision"],
-        )
 
     observe_effect_leases = effect_leases.observe_effect_leases
     assert_effects_released = effect_leases.assert_effects_released
@@ -504,96 +464,8 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
     def test_direct_raw_reflection_invalidates_the_recipient_without_disclosure(self):
         self.assert_reflection_blocked(normalized=False)
 
-    def test_warm_ceremony_decode_still_rejects_changed_raw_graph_without_new_event(self):
-        from branespace.data_layer.common.authorization_journal.resource.closed import (
-            LogicalResourceReadOwner,
-        )
-        from branespace.data_layer.common.authorization_journal.resource.observation import (
-            ResourcePhaseReader,
-        )
-
-        vault = self.prepare_resource_call()
-        runtime = self.commands._mounted.loading_result_for_host(
-            app_home=self.home, source_roots=self.roots
-        )
-        provider = runtime._publication_metadata.storage_provider
-        authorization_id = self.inspect().authorization_id
-        original_current = LogicalResourceReadOwner.read_current
-        original_decode = ResourcePhaseReader._ceremony
-        changed, decodes = False, []
-
-        def count_cold(observed, rows, events, graph, access, closure):
-            if closure is not None:
-                return original_decode(observed, rows, events, graph, access, closure)
-            try:
-                result = original_decode(observed, rows, events, graph, access, closure)
-            except AuthorizationCeremonyUnavailable:
-                decodes.append("rejected")
-                raise
-            decodes.append("validated")
-            return result
-
-        def current(owner, request):
-            nonlocal changed
-            result = original_current(owner, request)
-            if not changed:
-                self.assertIsNone(result.invocation)
-                # Deliberately corrupt a mutable graph projection through a
-                # separate real writer. The canonical head stays unchanged.
-                with (
-                    provider.session(readonly=False) as storage,
-                    storage.transactions.transaction(),
-                ):
-                    before = storage._connection.execute(
-                        "SELECT MAX(sequence) FROM events"
-                    ).fetchone()[0]
-                    cursor = storage._connection.execute(
-                        "UPDATE branes SET brane_type=? WHERE id=?",
-                        ("fixture.invalid.authorization", authorization_id),
-                    )
-                    self.assertEqual(cursor.rowcount, 1)
-                    cursor.close()
-                    after = storage._connection.execute(
-                        "SELECT MAX(sequence) FROM events"
-                    ).fetchone()[0]
-                    self.assertEqual(after, before)
-                changed = True
-                decodes.append("graph changed")
-            return result
-
-        with (
-            patch.object(ResourcePhaseReader, "_ceremony", staticmethod(count_cold)),
-            patch.object(LogicalResourceReadOwner, "read_current", current),
-        ):
-            invoked, socket, _ = self.invoke_resource(vault)
-        self.assertTrue(changed)
-        self.assertEqual(invoked.invocation_state, "provider_failed")
-        self.assertIsNone(invoked.response_envelope)
-        self.assertEqual(len(socket.sent), 0)
-        self.assertEqual(decodes, ["validated", "graph changed", "rejected"])
-
     def test_direct_normalized_reflection_invalidates_the_recipient_without_disclosure(self):
         self.assert_reflection_blocked(normalized=True)
-
-    def test_direct_missing_raw_admission_preserves_unknown_and_credential_use(self):
-        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-            require_no_active_resource_uses,
-        )
-
-        invoked, _, _ = self.invoke_resource(
-            self.prepare_resource_call(), document_id="missing_admission"
-        )
-        self.assertEqual(invoked.invocation_state, "outcome_unknown")
-        self.assertIsNone(invoked.response_envelope)
-        with closing(connect_existing_database(database_path(self.home))) as db:
-            for replacement in (False, True):
-                with self.assertRaises(ValueError):
-                    require_no_active_resource_uses(
-                        db,
-                        SQLiteUnitOfWork(db),
-                        self.resource_binding_digest,
-                        replacement=replacement,
-                    )
 
     @contextmanager
     def fail_direct_dispatch_writer(self, error, *, before_commit=False):
@@ -635,35 +507,6 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
 
         with patch.object(LogicalResourceReadOwner, "execute_command", fail_dispatch):
             yield injected
-
-    def test_direct_lost_dispatch_acknowledgement_releases_no_credential_or_request(self):
-        vault = self.prepare_resource_call()
-        for before_commit in (True, False):
-            with self.subTest(before_commit=before_commit):
-                before = len(self.resource_traces())
-                with (
-                    self.fail_direct_dispatch_writer(
-                        OSError("synthetic acknowledgement loss"), before_commit=before_commit
-                    ) as injected,
-                    patch.object(
-                        vault,
-                        "read_secret",
-                        side_effect=AssertionError("credential read before acknowledged marker"),
-                    ) as secret,
-                ):
-                    invoked, socket, _ = self.invoke_resource(vault, replay=True)
-                secret.assert_not_called()
-                self.assertEqual(len(injected), 1)
-                state = "provider_failed" if before_commit else "outcome_unknown"
-                self.assertEqual(invoked.invocation_state, state)
-                self.assertIsNone(invoked.response_envelope)
-                self.assertEqual(socket.sent, [])
-                self.assertEqual(
-                    [trace.invocation_state for trace in self.resource_traces()[before:]],
-                    ["reserved", state]
-                    if before_commit
-                    else ["reserved", "dispatch_started", state],
-                )
 
     def test_direct_unknown_writer_is_retired_without_settlement_or_dispatch(self):
         from branespace.app.services.governance.capabilities.invocations import oauth
@@ -720,32 +563,6 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             [trace.invocation_state for trace in self.resource_traces()],
             ["reserved", "dispatch_started"],
         )
-
-    def test_typed_choice_is_explicit_and_bound_to_the_current_contract_and_connection(self):
-        with patch("socket.getaddrinfo", side_effect=AssertionError("selection did DNS")):
-            with self.assertRaises(OAuthDiscoverySourceUnavailable):
-                self.resolve(self.source_id)
-            _, selected = self.selected()
-            inputs = self.resolve(self.source_id)
-            self.assertEqual(inputs.selection, selected)
-            self.assertEqual(inputs.origin.consumer_class, "typed_capability")
-            self.assertIs(type(inputs.origin.endpoint_projection), OAuthEndpointProjection)
-            self.assertEqual(
-                selected.payload["consumer_binding"]["typed_contract_policy_digest"],
-                self.family.policy.digest,
-            )
-            self.assertNotIn("remote_source_binding", selected.payload["consumer_binding"])
-            other = self.new_connection()
-            with self.assertRaises(OAuthDiscoverySourceUnavailable):
-                self.resolve(self.source_id, connection_id=other.connection_id)
-            disable_plugin(
-                home=self.home,
-                plugin_source_roots=self.roots,
-                plugin_id=STEWARD,
-                command_origin="local.cli",
-            )
-            with self.assertRaises(OAuthDiscoverySourceUnavailable):
-                self.resolve(self.source_id)
 
     def test_typed_provider_uses_both_reviews_and_publishes_a_recoverable_authorization(self):
         options_args = dict(

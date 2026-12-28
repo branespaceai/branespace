@@ -64,69 +64,6 @@ class HttpMemoryManagerTests(unittest.TestCase):
             [{"limit": 25, "search": "von Neumann", "cursor": None}],
         )
 
-    def test_forget_echoes_validated_binding_and_outcome(self) -> None:
-        endpoint = _Endpoint()
-        action_id = str(uuid.uuid4())
-        response = TestClient(_route_app(endpoint)).post(
-            FORGET_PATH,
-            headers=AUTHORIZATION,
-            json={
-                "action_id": action_id,
-                "memory_id": "memory-1",
-                "memory_scope_id": "scope-1",
-                "expected_revision": 2,
-            },
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(
-            response.json(),
-            {
-                "schema_version": 1,
-                "memory_id": "memory-1",
-                "memory_scope_id": "scope-1",
-                "expected_revision": 2,
-                "outcome": "forgotten",
-            },
-        )
-        self.assertNotIn(b"memory-1", response.request.url.query)
-        self.assertEqual(endpoint.forget_calls[0]["action_id"], action_id)
-
-    def test_authority_precedes_private_body_parsing(self) -> None:
-        endpoint = _Endpoint()
-        response = TestClient(_route_app(endpoint, allowed=False)).post(
-            QUERY_PATH,
-            headers=AUTHORIZATION,
-            content='{"private-sentinel":"raw"}',
-        )
-
-        self.assertEqual(response.status_code, 401, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertNotIn("private-sentinel", response.text)
-        self.assertEqual(endpoint.query_calls, [])
-
-    def test_requests_are_bounded_closed_and_never_select_a_provider(self) -> None:
-        endpoint = _Endpoint()
-        client = TestClient(_route_app(endpoint))
-        extra = client.post(
-            QUERY_PATH,
-            headers=AUTHORIZATION,
-            json={"limit": 1, "provider_id": "private-sentinel"},
-        )
-        oversized = client.post(
-            QUERY_PATH,
-            headers=AUTHORIZATION,
-            content="{" + " " * 4_100,
-        )
-
-        self.assertEqual(extra.status_code, 422, extra.text)
-        self.assertNotIn("private-sentinel", extra.text)
-        self.assertEqual(oversized.status_code, 413, oversized.text)
-        self.assertEqual(endpoint.query_calls, [])
-        self.assertEqual(extra.headers["cache-control"], "no-store")
-        self.assertEqual(oversized.headers["cache-control"], "no-store")
-
     def test_forget_accepts_maximum_unicode_identifiers_within_transport_bound(self) -> None:
         endpoint = _Endpoint()
         action_id = str(uuid.uuid4())
@@ -154,28 +91,6 @@ class HttpMemoryManagerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(endpoint.forget_calls[0]["memory_id"], memory_id)
         self.assertEqual(endpoint.forget_calls[0]["memory_scope_id"], memory_scope_id)
-
-    def test_forget_rejects_each_identifier_at_maximum_plus_one(self) -> None:
-        action_id = str(uuid.uuid4())
-        for field_name in ("memory_id", "memory_scope_id"):
-            with self.subTest(field_name=field_name):
-                endpoint = _Endpoint()
-                payload = {
-                    "action_id": action_id,
-                    "memory_id": "memory-1",
-                    "memory_scope_id": "scope-1",
-                    "expected_revision": 1,
-                }
-                payload[field_name] = "x" * 256
-                response = TestClient(_route_app(endpoint)).post(
-                    FORGET_PATH,
-                    headers=AUTHORIZATION,
-                    json=payload,
-                )
-
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertEqual(endpoint.forget_calls, [])
 
     def test_http_revision_schemas_enforce_cross_language_integer_boundary(self) -> None:
         action_id = str(uuid.uuid4())

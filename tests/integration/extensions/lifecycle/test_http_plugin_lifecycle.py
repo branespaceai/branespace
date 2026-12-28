@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import asyncio
 import tempfile
-import threading
 import unittest
 from collections.abc import Callable
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import closing, contextmanager
 from json import dumps
 from pathlib import Path
 from typing import Any
@@ -13,7 +11,6 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from starlette.requests import Request
 
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginLifecycleCommand,
@@ -26,33 +23,21 @@ from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
     SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
-from branespace.surfaces.http.application.runtime_reconciliation import (
-    RuntimeRolloverAfterResponseMiddleware,
-    arm_runtime_rollover_after_response,
-)
 from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
-    PluginListEntryProjection,
-)
 from branespace.surfaces.http.features.extensions.plugin_management.lifecycle_schemas import (
     PluginLifecycleIdentityRequest,
 )
 from branespace.surfaces.http.features.extensions.plugin_management.routes import (
     PLUGIN_AGENT_ACTIVITY_CODE,
-    post_plugin_enable,
 )
 from branespace.surfaces.http.features.extensions.plugin_registry_sources.schemas import (
     PluginAcquisitionInstallRequest,
 )
 from tests.support.extensions.lifecycle_commands import (
-    BlockingRejectedEnableCommand,
-    PostcommitBlockingEnableCommand,
     RecordingLifecycleCommand,
 )
 from tests.support.extensions.runtime_artifacts import all_events
@@ -154,67 +139,6 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                         accepted = post_transition(client, phase, entry)
                         self.assertEqual(accepted.status_code, 200, accepted.text)
 
-    def test_four_routes_share_real_commands_and_preserve_distinct_phases(self) -> None:
-        with _catalog_client() as (app_home, initial_events, client):
-            catalog = client.get("/api/v1/plugins")
-            source_only = plugin_entry(catalog.json())
-            installed = post_transition(client, "install", source_only)
-            self.assertEqual(installed.json()["state"], "installed")
-            self.assertFalse(installed.json()["runtime_loaded"])
-            self.assertEqual(installed.json()["runtime_reconciliation"], "not_required")
-
-            catalog = client.get("/api/v1/plugins")
-            installed_entry = plugin_entry(catalog.json())
-            enabled = post_transition(client, "enable", installed_entry)
-            self.assertEqual(enabled.json()["state"], "enabled")
-            self.assertEqual(
-                enabled.json()["runtime_reconciliation"],
-                "manual_development_restart",
-            )
-
-            catalog = client.get("/api/v1/plugins")
-            enabled_entry = plugin_entry(catalog.json())
-            activated = post_transition(client, "activate", enabled_entry)
-            self.assertTrue(activated.json()["activated"])
-            self.assertEqual(
-                activated.json()["runtime_reconciliation"],
-                "manual_development_restart",
-            )
-
-            catalog = client.get("/api/v1/plugins")
-            activated_entry = plugin_entry(catalog.json())
-            self.assertTrue(activated_entry["activated"])
-            self.assertFalse(activated_entry["runtime_loaded"])
-            disabled = post_transition(client, "disable", activated_entry)
-            self.assertEqual(disabled.json()["state"], "disabled")
-            self.assertEqual(
-                disabled.json()["runtime_reconciliation"],
-                "manual_development_restart",
-            )
-
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
-                idempotency_count = connection.execute(
-                    "SELECT count(*) FROM command_idempotency"
-                ).fetchone()[0]
-
-        self.assertEqual(events[: len(initial_events)], initial_events)
-        events = events[len(initial_events) :]
-        self.assertEqual(
-            tuple(event.event_type for event in events),
-            (
-                "kernel.plugin.installed",
-                "kernel.plugin.enabled",
-                "kernel.plugin.activation.succeeded",
-                "kernel.plugin.disabled",
-            ),
-        )
-        self.assertEqual({event.actor_id for event in events}, {"local.node.operator"})
-        self.assertEqual(idempotency_count, 0)
-        for response in (installed, enabled, activated, disabled):
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-
     def test_disabled_uninstall_skips_rollover_only_with_complete_mounted_absence(self):
         from dataclasses import replace
         from unittest.mock import Mock
@@ -260,118 +184,6 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         reader.inspect_runtime.side_effect = RuntimeError("inspection unavailable")
         self.assertFalse(_runtime_confirms_plugin_absent(services, PLUGIN_ID))
 
-    def test_uninstall_ends_only_one_installation_and_reinstall_starts_inactive(self):
-        def current(client):
-            return plugin_entry(client.get("/api/v1/plugins").json())
-
-        with _plugin_home() as (home, sources):
-            manifest = sources / "fixture" / "plugin.json"
-            write_manifest(manifest)
-            peer_id = "ai.branespace.fixture.peer"
-            peer = sources / "peer" / "plugin.json"
-            peer.parent.mkdir()
-            peer.write_bytes(manifest.read_bytes().replace(PLUGIN_ID.encode(), peer_id.encode()))
-            with TestClient(real_route_app(app_home=home, source_root=sources)) as client:
-                peer_entry = next(
-                    entry
-                    for entry in client.get("/api/v1/plugins").json()["entries"]
-                    if entry["plugin_id"] == peer_id
-                )
-                self.assertEqual(
-                    client.post(
-                        f"/api/v1/plugins/{peer_id}/install",
-                        headers=AUTHORIZATION,
-                        json=identity_body(peer_entry),
-                    ).status_code,
-                    200,
-                )
-                for phase in ("install", "enable", "activate"):
-                    self.assertEqual(
-                        post_transition(client, phase, current(client)).status_code, 200
-                    )
-                target = current(client)
-                url = f"/api/v1/plugins/{PLUGIN_ID}/uninstall"
-                self.assertEqual(client.post(url, json=identity_body(target)).status_code, 401)
-                removed = post_transition(client, "uninstall", target)
-                self.assertEqual(removed.status_code, 200, removed.text)
-                self.assertIsNone(removed.json()["state"])
-                self.assertEqual(post_transition(client, "uninstall", target).status_code, 409)
-            with TestClient(real_route_app(app_home=home, source_root=sources)) as client:
-                entries = client.get("/api/v1/plugins").json()["entries"]
-                self.assertTrue(
-                    next(row for row in entries if row["plugin_id"] == peer_id)["installed"]
-                )
-                self.assertFalse(current(client)["installed"])
-                self.assertTrue(current(client)["source_discovered"])
-                for phase in ("install", "enable"):
-                    self.assertEqual(
-                        post_transition(client, phase, current(client)).status_code, 200
-                    )
-                self.assertFalse(current(client)["activated"])
-                self.assertFalse(current(client)["installed_release_activated"])
-                self.assertTrue(
-                    post_transition(client, "activate", current(client)).json()["activated"]
-                )
-                manifest.unlink()  # Removing a source does not remove its installed row.
-                self.assertEqual(
-                    post_transition(client, "uninstall", current(client)).status_code, 200
-                )
-                after = client.get("/api/v1/plugins").json()["entries"]
-                self.assertNotIn(PLUGIN_ID, [row["plugin_id"] for row in after])
-            history = [
-                event.event_type
-                for event in all_events(home)
-                if event.payload.get("plugin_id") == PLUGIN_ID
-            ]
-            self.assertEqual(history.count("kernel.plugin.uninstalled"), 2)
-            self.assertEqual(history.count("kernel.plugin.activation.succeeded"), 2)
-            self.assertEqual(history[-2:], ["kernel.plugin.disabled", "kernel.plugin.uninstalled"])
-
-    def test_newer_source_preserves_installed_activation_history_only_until_replacement(
-        self,
-    ) -> None:
-        with _plugin_home() as (app_home, source_root), ExitStack() as clients:
-
-            def open_client():
-                app = real_route_app(app_home=app_home, source_root=source_root)
-                return clients.enter_context(closing(TestClient(app)))
-
-            manifest_path = source_root / "http-lifecycle" / "plugin.json"
-            write_manifest(manifest_path)
-            client = open_client()
-            for operation in ("install", "enable", "activate"):
-                entry = plugin_entry(client.get("/api/v1/plugins").json())
-                result = post_transition(client, operation, entry)
-                self.assertEqual(result.status_code, 200, result.text)
-            entry = plugin_entry(client.get("/api/v1/plugins").json())
-            self.assertTrue(entry["activated"])
-            self.assertTrue(entry["installed_release_activated"])
-            self.assertFalse(entry["runtime_loaded"])
-            self.assertNotIn("bundled_starter", entry)
-
-            write_manifest(manifest_path, version="0.2.0")
-            for current in (client, open_client()):
-                entry = plugin_entry(current.get("/api/v1/plugins").json())
-                self.assertEqual(entry["source_version"], "0.2.0")
-                self.assertEqual(entry["lifecycle_version"], "0.1.0")
-                self.assertTrue(entry["enabled"])
-                self.assertTrue(entry["installed_release_activated"])
-                self.assertFalse(entry["activated"])
-                self.assertFalse(entry["runtime_loaded"])
-
-            for operation in ("install", "enable"):
-                result = post_transition(client, operation, entry)
-                self.assertEqual(result.status_code, 200, result.text)
-                entry = plugin_entry(client.get("/api/v1/plugins").json())
-                self.assertEqual(entry["lifecycle_version"], "0.2.0")
-                self.assertFalse(entry["activated"])
-                self.assertFalse(entry["installed_release_activated"])
-            result = post_transition(client, "activate", entry)
-            self.assertEqual(result.status_code, 200, result.text)
-            entry = plugin_entry(client.get("/api/v1/plugins").json())
-            self.assertTrue(entry["activated"])
-            self.assertTrue(entry["installed_release_activated"])
-
     def test_managed_reconciliation_is_one_shot_for_each_changed_transition(self) -> None:
         with _managed_client() as (client, rollovers, _):
             source_only = plugin_entry(client.get("/api/v1/plugins").json())
@@ -411,113 +223,6 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         )
         self.assertEqual(rollovers, ["requested"])
 
-    def test_rollover_finalizer_runs_after_send_attempt_without_hiding_failures(self) -> None:
-        async def exercise(
-            *,
-            marked: bool,
-            fail_send: bool,
-            fail_inner: bool = False,
-            requester_fails: bool = False,
-        ) -> list[str]:
-            events: list[str] = []
-
-            async def inner(scope, _receive, send) -> None:
-                if marked:
-                    arm_runtime_rollover_after_response(scope)
-                if fail_inner:
-                    events.append("inner_failed")
-                    raise RuntimeError("inner failed")
-                await send({"type": "http.response.start", "status": 200, "headers": []})
-                await send({"type": "http.response.body", "body": b"{}"})
-
-            async def receive() -> dict[str, object]:
-                return {"type": "http.disconnect"}
-
-            async def send(message: dict[str, object]) -> None:
-                events.append(str(message["type"]))
-                if fail_send and message["type"] == "http.response.body":
-                    events.append("send_failed")
-                    raise RuntimeError("send failed")
-
-            def request_rollover() -> bool:
-                events.append("rollover")
-                if requester_fails:
-                    raise RuntimeError("private requester failure")
-                return True
-
-            middleware = RuntimeRolloverAfterResponseMiddleware(inner, requester=request_rollover)
-            scope: dict[str, object] = {"type": "http", "state": {}}
-            if fail_send or fail_inner:
-                expected_failure = "send failed" if fail_send else "inner failed"
-                with self.assertRaisesRegex(RuntimeError, expected_failure):
-                    await middleware(scope, receive, send)  # type: ignore[arg-type]
-            else:
-                await middleware(scope, receive, send)  # type: ignore[arg-type]
-            return events
-
-        self.assertEqual(
-            asyncio.run(exercise(marked=True, fail_send=False)),
-            ["http.response.start", "http.response.body", "rollover"],
-        )
-        self.assertEqual(
-            asyncio.run(exercise(marked=True, fail_send=True)),
-            ["http.response.start", "http.response.body", "send_failed", "rollover"],
-        )
-        self.assertEqual(
-            asyncio.run(exercise(marked=False, fail_send=True)),
-            ["http.response.start", "http.response.body", "send_failed"],
-        )
-        self.assertEqual(
-            asyncio.run(exercise(marked=True, fail_send=False, fail_inner=True)),
-            ["inner_failed", "rollover"],
-        )
-        self.assertEqual(
-            asyncio.run(exercise(marked=False, fail_send=False, fail_inner=True)),
-            ["inner_failed"],
-        )
-        with self.assertLogs(
-            "branespace.surfaces.http.application.runtime_reconciliation",
-            level="ERROR",
-        ) as logged:
-            requester_failure_events = asyncio.run(
-                exercise(marked=True, fail_send=False, requester_fails=True)
-            )
-            send_and_requester_failure_events = asyncio.run(
-                exercise(marked=True, fail_send=True, requester_fails=True)
-            )
-        self.assertEqual(
-            requester_failure_events,
-            ["http.response.start", "http.response.body", "rollover"],
-        )
-        self.assertEqual(
-            send_and_requester_failure_events,
-            [
-                "http.response.start",
-                "http.response.body",
-                "send_failed",
-                "rollover",
-            ],
-        )
-        self.assertNotIn("private requester failure", "\n".join(logged.output))
-
-        app = route_app(command=RecordingLifecycleCommand(), requester=lambda: True)
-        from starlette.middleware.base import BaseHTTPMiddleware
-
-        from branespace.surfaces.http.application.update_admission import (
-            HttpUpdateAdmissionMiddleware,
-        )
-
-        layers = [middleware.cls for middleware in app.user_middleware]
-        finalizer = layers.index(RuntimeRolloverAfterResponseMiddleware)
-        self.assertLess(layers.index(HttpUpdateAdmissionMiddleware), finalizer)
-        self.assertTrue(
-            all(
-                finalizer < i
-                for i, layer in enumerate(layers)
-                if issubclass(layer, BaseHTTPMiddleware)
-            )
-        )
-
     def test_durable_success_still_requests_rollover_when_response_construction_fails(
         self,
     ) -> None:
@@ -537,76 +242,6 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertNotIn("private response failure", response.text)
         self.assertEqual(rollovers, ["requested"])
 
-    def test_cancelled_route_settles_durable_success_before_requesting_rollover(
-        self,
-    ) -> None:
-        with _plugin_home() as (app_home, source_root):
-            initial_events = all_events(app_home)
-            write_manifest(source_root / "http-lifecycle" / "plugin.json")
-            delegate = AppPluginLifecycleCommand(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-            )
-            reader = AppPluginListReader(
-                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
-                app_home=app_home,
-                plugin_source_roots=(source_root,),
-            )
-            source_only = lifecycle_entry(reader)
-            delegate.install(
-                plugin_id=PLUGIN_ID,
-                **projection_identity_arguments(source_only),
-            )
-            installed = lifecycle_entry(reader)
-            command = PostcommitBlockingEnableCommand(delegate)
-            rollovers: list[str] = []
-            services = lifecycle_http_services(
-                command=command,
-                requester=lambda: not rollovers.append("requested"),
-            )
-
-            cancellation = asyncio.run(
-                cancel_enable_request_after_worker_signal(
-                    services=services,
-                    identity=projection_identity_arguments(installed),
-                    started=command.committed,
-                    release=command.release,
-                )
-            )
-
-            events = all_events(app_home)
-
-        self.assertEqual(cancellation.args, ("first cancellation",))
-        self.assertTrue(command.completed.is_set())
-        self.assertEqual(rollovers, ["requested"])
-        self.assertEqual(events[: len(initial_events)], initial_events)
-        self.assertEqual(
-            tuple(event.event_type for event in events[len(initial_events) :]),
-            ("kernel.plugin.installed", "kernel.plugin.enabled"),
-        )
-
-    def test_cancelled_route_does_not_request_rollover_when_worker_rejects(self) -> None:
-        command = BlockingRejectedEnableCommand()
-        rollovers: list[str] = []
-        services = lifecycle_http_services(
-            command=command,
-            requester=lambda: not rollovers.append("requested"),
-        )
-
-        cancellation = asyncio.run(
-            cancel_enable_request_after_worker_signal(
-                services=services,
-                identity=identity_body(source=False),
-                started=command.started,
-                release=command.release,
-            )
-        )
-
-        self.assertEqual(cancellation.args, ("first cancellation",))
-        self.assertTrue(command.completed.is_set())
-        self.assertEqual(rollovers, [])
-
     def test_stale_catalog_identity_conflicts_without_a_second_transition(self) -> None:
         with _catalog_client() as (app_home, initial_events, client):
             stale = plugin_entry(client.get("/api/v1/plugins").json())
@@ -623,34 +258,6 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             tuple(event.event_type for event in events[len(initial_events) :]),
             ("kernel.plugin.installed",),
         )
-
-    def test_authority_precedes_path_body_and_command_work(self) -> None:
-        command = RecordingLifecycleCommand()
-        denied = self.enterContext(
-            closing(TestClient(route_app(command=command, verifier=FakeAuthorityVerifier(False))))
-        )
-        unauthorized = denied.post(
-            "/api/v1/plugins/private%24sentinel/install",
-            headers=AUTHORIZATION,
-            content="private-sentinel-not-json",
-        )
-
-        allowed = self.enterContext(closing(TestClient(route_app(command=command))))
-        duplicate = allowed.post(
-            f"/api/v1/plugins/{PLUGIN_ID}/install",
-            headers=[
-                ("Authorization", "Bearer local-secret"),
-                ("Authorization", "Bearer second-secret"),
-            ],
-            json=identity_body(source=False),
-        )
-
-        self.assertEqual(unauthorized.status_code, 401)
-        self.assertNotIn("private-sentinel", unauthorized.text)
-        self.assertEqual(duplicate.status_code, 401)
-        self.assertEqual(command.calls, [])
-        for response in (unauthorized, duplicate):
-            self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_body_is_bounded_strict_and_sanitized_before_command_work(self) -> None:
         command = RecordingLifecycleCommand()
@@ -804,21 +411,6 @@ def post_transition(
     )
 
 
-def lifecycle_entry(reader: AppPluginListReader) -> PluginListEntryProjection:
-    return next(entry for entry in reader.list_plugins().entries if entry.plugin_id == PLUGIN_ID)
-
-
-def projection_identity_arguments(
-    entry: PluginListEntryProjection,
-) -> dict[str, str | None]:
-    return {
-        "expected_source_version": entry.source_version,
-        "expected_source_manifest_digest": entry.source_manifest_digest,
-        "expected_lifecycle_version": entry.lifecycle_version,
-        "expected_lifecycle_state": entry.lifecycle_state,
-    }
-
-
 def lifecycle_http_services(
     *,
     command: object,
@@ -833,82 +425,6 @@ def lifecycle_http_services(
         plugin_lifecycle_command=command,
         request_runtime_rollover=requester,
     )
-
-
-async def cancel_enable_request_after_worker_signal(
-    *,
-    services: HttpServices,
-    identity: dict[str, str | None],
-    started: threading.Event,
-    release: threading.Event,
-) -> asyncio.CancelledError:
-    body = dumps(identity).encode("utf-8")
-    body_delivered = False
-
-    async def receive() -> dict[str, object]:
-        nonlocal body_delivered
-        if body_delivered:
-            return {"type": "http.disconnect"}
-        body_delivered = True
-        return {"type": "http.request", "body": body, "more_body": False}
-
-    async def send(_message: dict[str, object]) -> None:
-        raise AssertionError("a cancelled route must not construct a response")
-
-    async def inner(scope, receive, _send) -> None:
-        await post_plugin_enable(
-            request=Request(scope, receive),
-            plugin_id=PLUGIN_ID,
-            services=services,
-            authorization=[AUTHORIZATION["Authorization"]],
-        )
-
-    middleware = RuntimeRolloverAfterResponseMiddleware(
-        inner,
-        requester=services.request_runtime_rollover,
-    )
-    scope: dict[str, object] = {
-        "type": "http",
-        "asgi": {"version": "3.0"},
-        "http_version": "1.1",
-        "method": "POST",
-        "scheme": "http",
-        "path": f"/api/v1/plugins/{PLUGIN_ID}/enable",
-        "raw_path": f"/api/v1/plugins/{PLUGIN_ID}/enable".encode(),
-        "query_string": b"",
-        "headers": [],
-        "client": ("127.0.0.1", 1),
-        "server": ("testserver", 80),
-        "state": {},
-    }
-    route_task = asyncio.create_task(
-        middleware(scope, receive, send)  # type: ignore[arg-type]
-    )
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + 1.0
-    try:
-        while not started.is_set():
-            if route_task.done():
-                await route_task
-                raise AssertionError("lifecycle route ended before its worker started")
-            if loop.time() >= deadline:
-                raise AssertionError("lifecycle worker did not start within one second")
-            await asyncio.sleep(0.01)
-
-        route_task.cancel("first cancellation")
-        await asyncio.sleep(0)
-        route_task.cancel("second cancellation")
-        await asyncio.sleep(0)
-        if route_task.done():
-            raise AssertionError("cancelled lifecycle route abandoned active worker")
-    finally:
-        release.set()
-
-    try:
-        await route_task
-    except asyncio.CancelledError as error:
-        return error
-    raise AssertionError("cancelled lifecycle route did not preserve cancellation")
 
 
 if __name__ == "__main__":

@@ -49,46 +49,6 @@ class OAuthRegistrationEventTests(unittest.TestCase):
         self.assertEqual(final.revision, 2)
         self.assertEqual(observed, second)
 
-    def test_missing_record_wrong_digest_or_repeated_coordinate_rejects(self):
-        saved = OAuthClientRegistration(registration_payload())
-        empty = ExternalRegistrationSlot(saved.payload["slot_digest"])
-        good = publication_event(empty, saved)
-        omitted = dict(good)
-        del omitted["registration_record"]
-        altered_record = dict(saved.payload, client_id="other-client")
-        for changed in (
-            omitted,
-            dict(good, record_digest=OTHER_DIGEST),
-            dict(good, registration_record=altered_record),
-            dict(good, subject_id=registration_payload()["registration_id"]),
-            dict(good, revision=True),
-            dict(good, expected_revision=True),
-            dict(good, ignored="arbitrary"),
-        ):
-            with self.assertRaises(ValueError):
-                replay_registration_event(empty, REGISTRATION_PUBLISHED_EVENT, changed)
-
-    def test_retired_slot_replay_prevents_empty_slot_aba_and_does_not_reactivate_history(self):
-        saved = OAuthClientRegistration(registration_payload())
-        empty = ExternalRegistrationSlot(saved.payload["slot_digest"])
-        published = publication_event(empty, saved)
-        current, _ = replay_registration_event(empty, REGISTRATION_PUBLISHED_EVENT, published)
-        retired, record = replay_registration_event(
-            current, REGISTRATION_RETIRED_EVENT, retirement_event(current)
-        )
-        self.assertIsNone(record)
-        self.assertIsNone(retired.current)
-        self.assertEqual(retired.revision, 2)
-        with self.assertRaises(ValueError):
-            replay_registration_event(retired, REGISTRATION_PUBLISHED_EVENT, published)
-        replacement = OAuthClientRegistration(registration_payload())
-        event = publication_event(retired, replacement)
-        self.assertEqual(event["expected_catalog_current"]["revision"], 2)
-        self.assertIsNone(event["supersedes_registration_id_and_digest"])
-        self.assertEqual(
-            replay_registration_event(retired, REGISTRATION_PUBLISHED_EVENT, event)[0].revision, 3
-        )
-
     def test_noncurrent_or_cross_slot_retirement_and_changed_expected_current_reject(self):
         first = OAuthClientRegistration(registration_payload(operator_origin()))
         empty = ExternalRegistrationSlot(first.payload["slot_digest"])

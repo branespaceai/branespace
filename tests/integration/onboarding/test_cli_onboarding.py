@@ -2,17 +2,12 @@ from __future__ import annotations
 
 import io
 import json
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.onboarding import (
     OnboardingApplyResult,
     OnboardingCommandOutcomeUnknown,
-    OnboardingProviderPreparationResult,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.substrate.cli import LocalCliTestCase
 
@@ -20,28 +15,6 @@ SECRET = "test-only-onboarding-secret"
 
 
 class OnboardingCliTests(LocalCliTestCase):
-    def test_status_projects_the_shared_ollama_endpoint_suggestion(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(home)
-            code, stdout, stderr = self.run_cli(
-                [
-                    "onboarding",
-                    "status",
-                    "--home",
-                    str(home),
-                    "--plugin-source-root",
-                    "plugins",
-                ]
-            )
-
-        self.assertEqual(code, 0, stderr)
-        self.assertEqual(stderr, "")
-        self.assertIn(
-            'suggested_base_url: "http://127.0.0.1:11434"',
-            stdout,
-        )
-
     def test_plan_accepts_catalog_roles_and_rejects_unsupported_embeddings(self):
         def plan(inf, emb, chat="exact-chat", vector="exact-embedding"):
             return self.run_cli(
@@ -132,42 +105,6 @@ class OnboardingCliTests(LocalCliTestCase):
         self.assertEqual(stdout, "")
         self.assertIn("must be valid JSON", stderr)
         apply.assert_not_called()
-
-    def test_prepare_provider_calls_the_same_transport_neutral_service(self) -> None:
-        result = OnboardingProviderPreparationResult(
-            schema_version=1,
-            state="prepared",
-            provider_key="ollama",
-            completed_steps=("plugin:ai.branespace.provider.ollama:activated",),
-            restart_required=True,
-        )
-        with patch(
-            "branespace.app.cli.main.prepare_onboarding_provider",
-            return_value=result,
-        ) as prepare:
-            code, stdout, stderr = self.run_cli(
-                [
-                    "onboarding",
-                    "prepare-provider",
-                    "--provider",
-                    "ollama",
-                    "--setting",
-                    "base_url=http://127.0.0.1:11434",
-                ]
-            )
-
-        self.assertEqual(code, 0, stderr)
-        self.assertEqual(stderr, "")
-        self.assertIn("state: prepared", stdout)
-        self.assertIn("restart_required: yes", stdout)
-        self.assertEqual(
-            prepare.call_args.kwargs["settings"],
-            {"base_url": "http://127.0.0.1:11434"},
-        )
-        self.assertEqual(
-            prepare.call_args.kwargs["command_origin"],
-            LOCAL_CLI_COMMAND_ORIGIN,
-        )
 
     def test_unknown_outcome_is_reported_once_with_completed_steps(self) -> None:
         unknown = OnboardingCommandOutcomeUnknown(

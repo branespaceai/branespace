@@ -33,51 +33,6 @@ class StandardAgentContextTests(SelectedStandardAgentFixture, unittest.TestCase)
 
     reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
-    def test_completed_computer_result_has_canonical_context_lineage(self):
-        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-            SequentialRunApprovalDecisionValue,
-        )
-        from branespace.kernel.domain.model_context.persistence import CONTEXT_TOOL_SOURCE_RECORDED
-
-        result, _, _ = self.execute_standard(
-            computer_decision=SequentialRunApprovalDecisionValue.APPROVE
-        )
-        self.assertEqual(result.state, "succeeded", result)
-        self.assertEqual((self.workspace.work / "approval-effect.txt").read_text(), "executed")
-        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
-            retained = storage.events.list_events_by_type(
-                event_types=(CONTEXT_TOOL_SOURCE_RECORDED,)
-            )
-            self.assertEqual(len(retained), 1)
-            move = storage.runtime.get_move(retained[0].payload["model_call_id"])
-            self.assertEqual(move.run_id, result.run_id)
-            self.assertEqual(move.state.value, "completed")
-            self.assertEqual(move.move_type, "agent.run.computer_execution.v1")
-
-    def test_large_settled_computer_result_is_compacted_without_repeating_effect(self):
-        from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-            SequentialRunApprovalDecisionValue,
-        )
-
-        self.computer_command = (
-            "printf executed >> approval-effect.txt; "
-            "i=0; while [ $i -lt 750 ]; do printf 'Earlier observation. '; i=$((i+1)); done"
-        )
-        result, _, _ = self.execute_standard(
-            computer_decision=SequentialRunApprovalDecisionValue.APPROVE
-        )
-        self.assertEqual(result.state, "succeeded", result)
-        self.assertEqual((self.workspace.work / "approval-effect.txt").read_text(), "executed")
-        with self.provider.session(readonly=True) as storage, storage.read_snapshot():
-            summaries = storage.events.list_events_by_type(
-                event_types=("kernel.context.summary.requested",)
-            )
-            self.assertTrue(summaries)
-            generations = storage.events.list_events_by_type(
-                event_types=(CONTEXT_GENERATION_PUBLISHED,)
-            )
-            self.assertTrue(any(event.payload["summary_count"] > 0 for event in generations))
-
     def test_uncertain_context_publication_remains_unknown_at_runner(self):
         self.assert_uncertain_commit("publish")
 

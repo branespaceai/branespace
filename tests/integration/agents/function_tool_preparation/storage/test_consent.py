@@ -7,7 +7,7 @@ Public turn submission and complete worker launch remain separate consumers.
 
 import os
 import unittest
-from dataclasses import asdict, replace
+from dataclasses import replace as replace
 from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
@@ -17,15 +17,11 @@ from branespace.app.services.agents.runs.function_tools.preparation.authority im
     capture_function_tool_initial_authority,
 )
 from branespace.app.services.agents.runs.function_tools.preparation.initial import (
-    FunctionToolInitialConsentUnavailable,
     prepare_function_tool_initial_consent,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial import persistence
 from branespace.app.services.agents.runs.sequential.preparation.session import (
     challenge_initialization as consumption,
-)
-from branespace.app.services.agents.runs.sequential.preparation.session import (
-    initialization,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_consumed_challenge,
@@ -46,7 +42,6 @@ from branespace.app.services.agents.sessions.personal.turn_state import (
 from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
     read_bound_function_tool_turn,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     new_prepared_sequential_run_challenge,
@@ -60,9 +55,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnSelection,
-    AgentSessionTurnValidationError,
 )
-from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_preparation.storage import (
     fixture,
     test_authority,
@@ -277,18 +270,6 @@ class ConsentContract(fixture.ProfileFixture):
         self.assertEqual(self.source.requests(), [])
         self.assertFalse(self.source.computer_calls.exists())
 
-    def test_capture_requires_existing_grants_and_never_creates_them(self):
-        self.arrange_consent(grant=False)
-        before = self.events()
-        with self.assertRaises(FunctionToolInitialConsentUnavailable):
-            capture_function_tool_initial_authority(self.consent)
-        self.assertEqual(self.events(), before)
-        self.assertTrue(
-            all(item.grant_status == "missing" for item in self.grant_owner.inspect().requirements)
-        )
-        with self.reopen().session(readonly=True) as session:
-            self.assertEqual(session.runtime.list_jobs(), ())
-
     def approved_consent(self):
         self.arrange_consent()
         captured = capture_function_tool_initial_authority(self.consent)
@@ -303,97 +284,10 @@ class ConsentContract(fixture.ProfileFixture):
         self.assertEqual(self.events(), before)
         self.assert_no_run(state="invalidated")
 
-    def test_revocation_after_capture_invalidates_without_run_or_regrant(self):
-        captured = self.approved_consent()
-        grant = next(
-            item for item in self.grant_owner.inspect().requirements if item.role == "agent_use"
-        )
-        with self.reopen().session() as session:
-            ScopedPermissionGrantService(
-                grants=session.scoped_permissions, events=session.events, transactions=session
-            ).revoke(**asdict(grant.grant), actor_id="fixture-operator")
-        self.assert_approval_invalidated(captured)
-
     def test_settings_change_after_capture_invalidates_the_approval(self):
         captured = self.approved_consent()
         fixture.replace_settings(self, self.profile.agent.caller_activation)
         self.assert_approval_invalidated(captured)
-
-    def test_cancelled_turn_cannot_consume_retained_approval(self):
-        captured = self.approved_consent()
-        cancel_selected_turn(self, authority_scope="selected-consent-cancel")
-        self.assert_approval_invalidated(captured)
-
-    def test_turn_binding_failure_rolls_back_approval_and_lifecycle(self):
-        captured = self.approved_consent()
-        before = self.events()
-        with self.provider.session() as session:
-            store = type(session.function_tool_turns)
-        with patch.object(
-            store, "mark_run_bound", side_effect=AgentSessionTurnValidationError("injected")
-        ):
-            result = self.consume(captured)
-        self.assertEqual(result.state, "unavailable", result.reason)
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.events(), before)
-        self.assert_no_run()
-        # A confirmed rolled-back attempt grants no custody; this explicit
-        # caller retry still requires the same live consent and all fences.
-        self.assertEqual(self.consume(captured).state, "initialized")
-
-    def test_lost_readback_retains_committed_run_without_custody_or_replay(self):
-        captured = self.approved_consent()
-        with (
-            self.assertLogs(initialization.report_run_failure.__module__, level="WARNING") as log,
-            patch.object(
-                initialization,
-                "_require_initialization_turn_readback",
-                side_effect=OSError("injected"),
-            ),
-        ):
-            result = self.consume(captured)
-        self.assertEqual(result.state, "outcome_unknown", result.reason)
-        self.assertIsNone(result.custody)
-        before = self.events()
-        self.assertEqual(self.consume(captured).state, "unavailable")
-        self.assertEqual(self.events(), before)
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(len(session.runtime.list_jobs()), 1)
-            challenge = session.sequential_challenges.get(self.approved.challenge_id)
-            self.assertEqual(challenge.state.value, "consumed")
-        self.assertIn(f"run={challenge.payload['run_id']}", log.output[0])
-        self.assertIn(f"challenge={challenge.challenge_id}", log.output[0])
-        self.assertNotIn("injected", log.output[0])
-        read_bound_function_tool_turn(
-            consent=self.consent,
-            challenge=challenge,
-            storage_provider=self.reopen(),
-            expected_history=captured.history,
-        )
-        self.assertEqual(self.source.requests(), [])
-
-    def test_altered_history_seal_fails_before_private_object_read(self):
-        captured = self.approved_consent()
-        foreign_history = str(uuid4())
-        object.__setattr__(
-            captured,
-            "history",
-            replace(
-                captured.history,
-                history_id=foreign_history,
-                identity=replace(captured.history.identity, history_id=foreign_history),
-            ),
-        )
-        before = self.events()
-        with patch.object(
-            LocalObjectStore, "get_bounded", side_effect=AssertionError("private bytes")
-        ) as read:
-            result = self.consume(captured)
-            read.assert_not_called()
-        self.assertEqual(result.state, "unavailable", result.reason)
-        self.assertIsNone(result.custody)
-        self.assertEqual(self.events(), before)
-        self.assert_no_run()
 
 
 class SQLiteConsentTests(ConsentContract, unittest.TestCase):

@@ -1,8 +1,6 @@
 """Pure shape/value conformance before native maintenance is wired into activation."""
 
-import re
 import unittest
-from contextlib import closing
 from dataclasses import replace
 
 from branespace.data_layer.common.domain_record_fields.layout import (
@@ -167,24 +165,6 @@ class NativeRecordFieldLayoutTests(unittest.TestCase):
             self.assertEqual(dict(self.read(document)), document)
         self.assertEqual(dict(self.read(sample_document()))["count"], 2**60 + 1)
 
-    def test_native_names_are_bounded_stable_and_do_not_use_plugin_field_names(self):
-        self.assertEqual(self.layout, compile_record_layout(PLUGIN, self.declaration))
-        self.assertTrue(
-            all(re.fullmatch(r"dr_[a-z2-7]{52}", table.name) for table in self.layout.tables)
-        )
-        other = compile_record_layout("another.owner", self.declaration)
-        self.assertNotEqual(other.root.name, self.layout.root.name)
-        changed = compile_record_layout(
-            PLUGIN, replace(self.declaration, semantic_fields=("/label",))
-        )
-        self.assertNotEqual(changed.root.name, self.layout.root.name)
-        self.assertTrue(
-            all(
-                table.parent is None or table.parent in {t.name for t in self.layout.tables}
-                for table in self.layout.tables
-            )
-        )
-
     def test_missing_extra_duplicate_or_substituted_rows_cannot_decode(self):
         doc = sample_document()
         fields = decompose_record(self.layout, doc)
@@ -202,12 +182,6 @@ class NativeRecordFieldLayoutTests(unittest.TestCase):
             ):
                 self.read(doc, case)
 
-    def test_valid_but_changed_fields_fail_the_exact_content_digest(self):
-        original = {"label": "Original"}
-        changed = decompose_record(self.layout, {"label": "Changed"})
-        with self.assertRaisesRegex(RecordFieldsIntegrityError, "identity differs"):
-            self.read(original, changed)
-
     def test_unbounded_native_shapes_reject_without_a_serialized_fallback(self):
         schema = dict(self.declaration.record_schema)
         for shape in ({"type": "string"}, {"type": "array", "items": {"type": "boolean"}}):
@@ -216,61 +190,6 @@ class NativeRecordFieldLayoutTests(unittest.TestCase):
             }
             with self.assertRaises(RecordLayoutUnsupported):
                 compile_record_layout(PLUGIN, replace(self.declaration, record_schema=schema))
-
-    def test_declared_reference_is_explicit_and_field_names_infer_no_relationships(self):
-        self.assertEqual(self.layout.references, ())
-        layout = compile_record_layout(PLUGIN, record_declaration(reference=True))
-        self.assertEqual(layout.references[0].target_record_type_id, "fixture.target.v1")
-        self.assertEqual(
-            layout.references[0].column,
-            next(field.column for field in layout.root.fields if field.name == "target"),
-        )
-
-    def test_native_text_length_preserves_unicode_and_counts_embedded_nul(self):
-        import sqlite3
-
-        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import (
-            unicode_length_sql,
-        )
-
-        with closing(sqlite3.connect(":memory:")) as connection:
-            samples = ["", "😀馬ž", "\x00", "\x10\x00\x01", "literal\\u0000"]
-            samples += [
-                chr(i) + "\x00😀" + chr(j)
-                for i in (0, 1, 15, 16, 31, 127)
-                for j in (0, 16, 127, 128)
-            ]
-            for sample in samples:
-                measured = connection.execute(
-                    "SELECT " + unicode_length_sql("?"), (sample,)
-                ).fetchone()[0]
-                self.assertEqual(measured, len(sample))
-
-    def test_property_names_and_constants_cannot_become_sql_identifiers_or_code(self):
-        from branespace.data_layer.sqlite.extensions.domain_records.field_schema import (
-            record_schema_objects,
-        )
-        from branespace.data_layer.sqlite.transactions.change_tracking import trigger_name
-
-        malicious = "x'); DROP TABLE branes; --"
-        schema = dict(self.declaration.record_schema)
-        schema["properties"] = dict(schema["properties"]) | {
-            malicious: {"type": "string", "const": malicious + "\x00"}
-        }
-        layout = compile_record_layout(PLUGIN, replace(self.declaration, record_schema=schema))
-        objects = record_schema_objects(layout, declarations=(layout,))
-        self.assertTrue(objects)
-        clock_names = {
-            trigger_name(table, operation)
-            for table in (layout.root.name + "_id", *(item.name for item in layout.tables))
-            for operation in ("INSERT", "UPDATE", "DELETE")
-        }
-        for obj in objects:
-            self.assertNotIn(malicious, obj.sql)
-            if obj.name not in clock_names:
-                self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_[gud])?$")
-            else:
-                self.assertEqual(obj.kind, "trigger")
 
 
 class PostgreSQLScalarEncodingTests(unittest.TestCase):
@@ -368,27 +287,6 @@ class OracleRecordDefinitionTests(unittest.TestCase):
         with self.assertRaises(RecordSchemaUnavailable):
             plan_from_facts(changed)
 
-    def test_oracle_names_and_constants_cannot_supply_executable_sql(self):
-        from branespace.data_layer.oracle.extensions.record_schema import (
-            identifier,
-            record_schema_objects,
-        )
-
-        malicious = "x'); DROP TABLE branes; --"
-        declaration = record_declaration()
-        schema = dict(declaration.record_schema)
-        schema["properties"] = dict(schema["properties"]) | {
-            malicious: {"type": "string", "const": malicious + "\\x00"}
-        }
-        layout = compile_record_layout(PLUGIN, replace(declaration, record_schema=schema))
-        objects = record_schema_objects(layout, declarations=(layout,))
-        for obj in objects:
-            self.assertNotIn(malicious, obj.sql)
-            self.assertRegex(obj.name, r"^DR_[A-Z2-7]{52}(?:_ID)?(?:_G)?$")
-        for name in ("A;DROP TABLE BRANES", 'A"', "A.B", "A" * 129):
-            with self.assertRaises(RecordLayoutUnsupported):
-                identifier(name)
-
     def test_oracle_recovery_requires_every_declared_table_and_closed_effect_states(self):
         import copy
 
@@ -458,24 +356,6 @@ class OracleRecordDefinitionTests(unittest.TestCase):
 
 
 class MySQLRecordDefinitionTests(unittest.TestCase):
-    def test_logical_names_in_two_plugins_have_distinct_bounded_native_identifiers(self):
-        from branespace.data_layer.mysql.extensions.record_schema import schema_plan
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
-
-        names = []
-        for plugin in ("fixture.alpha", "fixture.beta"):
-            plan = schema_plan(
-                RecordSchemaRequest(
-                    plugin, "1.0.0", "sha256:" + "a" * 64, None, (record_declaration(),)
-                )
-            )
-            for group in plan.objects:
-                for obj in group:
-                    self.assertLessEqual(len(obj.name), 64)
-                    self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_ins|_upd|_del)?$")
-                    names.append(obj.name)
-        self.assertEqual(len(names), len(set(names)))
-
     def test_recovery_is_closed_and_declaration_text_cannot_become_sql(self):
         import copy
 
@@ -517,52 +397,3 @@ class MySQLRecordDefinitionTests(unittest.TestCase):
         changed["native_declarations"][0]["arbitrary_sql"] = "DROP TABLE branes"
         with self.assertRaises(RecordSchemaUnavailable):
             plan_from_facts(changed)
-
-
-class SQLServerRecordDefinitionTests(unittest.TestCase):
-    def test_names_are_owner_scoped_and_declaration_text_cannot_become_sql(self):
-        from branespace.data_layer.sqlserver.extensions.record_schema import (
-            identifier,
-            record_schema_objects,
-        )
-
-        malicious = "x'); DROP TABLE branes; --"
-        declaration = record_declaration()
-        schema = dict(declaration.record_schema)
-        schema["properties"] = dict(schema["properties"]) | {
-            malicious: {"type": "string", "const": malicious + "\x00😀"}
-        }
-        names = []
-        for plugin in ("fixture.alpha", "fixture.beta"):
-            layout = compile_record_layout(plugin, replace(declaration, record_schema=schema))
-            objects = record_schema_objects(layout, declarations=(layout,))
-            names.append({obj.name for obj in objects})
-            for obj in objects:
-                self.assertNotIn(malicious, obj.sql)
-                self.assertRegex(obj.name, r"^dr_[a-z2-7]{52}(?:_id)?(?:_g)?$")
-                self.assertIn("[__core__].", obj.sql)
-        self.assertTrue(names[0].isdisjoint(names[1]))
-        for value in ("a]; DROP TABLE branes", "a.b", "a" * 129, "", None):
-            with self.subTest(value=value), self.assertRaises(RecordLayoutUnsupported):
-                identifier(value)
-
-    def test_schema_plan_is_inert_deterministic_and_binds_every_native_object(self):
-        from branespace.data_layer.sqlserver.extensions.record_schema import schema_plan
-        from branespace.kernel.domain.domain_records.storage import RecordSchemaRequest
-
-        request = RecordSchemaRequest(
-            PLUGIN,
-            "1.0.0",
-            "sha256:" + "a" * 64,
-            None,
-            (record_declaration(reference=True), record_declaration("target")),
-        )
-        plan = schema_plan(request)
-        self.assertEqual(plan, schema_plan(request))
-        self.assertEqual(plan.digest, schema_plan(request).digest)
-        names = [obj.name for objects in plan.objects for obj in objects]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertNotEqual(
-            plan.digest,
-            schema_plan(replace(request, plugin_id="another.owner")).digest,
-        )

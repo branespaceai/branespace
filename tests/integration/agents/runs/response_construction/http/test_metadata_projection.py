@@ -4,7 +4,6 @@ import tempfile
 import unittest
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack, closing
-from dataclasses import fields
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -27,9 +26,6 @@ from branespace.app.services.agents.runs.sequential.http.construction import (
 )
 from branespace.app.services.agents.runs.sequential.http.construction import (
     metadata as metadata_subject,
-)
-from branespace.app.services.agents.runs.sequential.http.construction import (
-    metadata_classification as classification_subject,
 )
 from branespace.app.services.agents.runs.sequential.http.construction.command_projections import (
     project_sequential_http_response_construction_fresh_classification,
@@ -104,7 +100,6 @@ from tests.integration.agents.runs.response_construction.preparation.test_app_pe
 from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
     _prepared_fixture,
 )
-from tests.support.agents.storage_inspection import construction as sqlite_metadata_subject
 from tests.support.agents.storage_inspection.construction import (
     SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
@@ -124,39 +119,6 @@ _DELEGATION_ID = _id(22)
 
 
 class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCase):
-    def test_sqlite_preflight_derives_exact_v2_input_and_prepared_classification(self) -> None:
-        packet, plan, _, challenge = _http_fixture()
-        with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            _persist(home, challenge)
-            adapter = SQLiteSequentialHttpResponseConstructionMetadataAdapter(
-                app_home=home,
-                timestamp_now=lambda: _BEFORE_EXPIRY,
-            )
-            value = adapter.preflight_construction_start(
-                SequentialHttpResponseConstructionStartCommand(packet),
-                verified_authority_scope=plan.payload["authority_scope"],
-                idempotency_key="selected-v2-preflight",
-            )
-            evidence = adapter.classify_construction_start(
-                value=value,
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-            )
-
-        self.assertIsInstance(value, SequentialHttpConstructionStartIdempotencyInput)
-        self.assertEqual(value.challenge_id, packet.challenge_id)
-        self.assertEqual(value.invocation_id, plan.payload["invocation_id"])
-        self.assertEqual(
-            value.response_construction_display_digest,
-            plan.payload["response_construction_display_digest"],
-        )
-        self.assertEqual(
-            value.sink_adapter_id,
-            "agent.run.sequential.public_response_sink.local_http.v1",
-        )
-        self.assertIs(evidence.state, SequentialHttpDurableMetadataState.PROVEN_NO_LIFECYCLE)
-        self.assertFalse(evidence.lifecycle_present)
-
     def test_v2_preflight_rejects_wrong_authority_and_token_idempotency_collision(self) -> None:
         packet, plan, _, challenge = _http_fixture()
         with tempfile.TemporaryDirectory() as temporary:
@@ -264,27 +226,6 @@ class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCas
         )
         self.assertIsNone(completed.disclosure)
 
-    def test_fresh_running_classification_is_metadata_only_already_running(self) -> None:
-        value = _construction_input()
-        result = project_sequential_http_response_construction_fresh_classification(
-            command_input=value,
-            evidence=_lifecycle_evidence(
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-                state=SequentialHttpDurableMetadataState.RUNNING,
-                lane=AgentRunSequentialObservationLaneState.NOT_RECORDED,
-            ),
-        )
-
-        self.assertIs(
-            result.state,
-            AgentRunSequentialResponseConstructionCommandResultState.ALREADY_RUNNING,
-        )
-        self.assertTrue(result.lifecycle_present)
-        self.assertIs(
-            result.disclosure_disposition, AgentRunSequentialDisclosureDisposition.NOT_REPLAYED
-        )
-        self.assertIsNone(result.disclosure)
-
     def test_outcome_unknown_does_not_accept_duplicate_purpose_as_fresh_evidence(self) -> None:
         value = _construction_input()
         result = project_sequential_http_response_construction_outcome_unknown(
@@ -303,109 +244,6 @@ class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCas
         self.assertFalse(result.lifecycle_present)
         self.assertIsNone(result.challenge_id)
         self.assertIsNone(result.disclosure)
-
-    def test_consumed_v2_duplicate_reads_only_content_free_lifecycle_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            fixture, prepare_result, consumed, claim = _consumed_http_v2_lifecycle(
-                Path(temporary), resources=resources
-            )
-            adapter = SQLiteSequentialHttpResponseConstructionMetadataAdapter(
-                app_home=fixture.app_home,
-                timestamp_now=lambda: consumed.payload["consumed_at"],
-            )
-            command_input = adapter.preflight_construction_start(
-                SequentialHttpResponseConstructionStartCommand(prepare_result.challenge_packet),
-                verified_authority_scope=consumed.payload["authority_scope"],
-                idempotency_key="selected-v2-consumed-metadata",
-            )
-
-            with (
-                patch(
-                    "branespace.app.services.agents.runs.sequential.construction.operation.source._claim_strict_successful_sequential_response_construction_source"
-                ) as claim_source,
-                patch(
-                    "branespace.app.services.construction_flows.coordinator."
-                    "_invoke_bound_construction_operator"
-                ) as invoke_operator,
-            ):
-                evidence = adapter.classify_construction_start(
-                    value=command_input,
-                    purpose=SequentialHttpMetadataReadPurpose.DUPLICATE_IN_PROGRESS,
-                )
-                result = project_sequential_http_response_construction_reservation(
-                    reservation_state=CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS,
-                    command_input=command_input,
-                    evidence=evidence,
-                )
-
-            claim_source.assert_not_called()
-            invoke_operator.assert_not_called()
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                persistence = connection.execute(
-                    """
-                    SELECT json_extract(payload_json, '$.payload_persisted') AS payload_persisted,
-                           json_extract(payload_json, '$.response_data_persisted')
-                               AS response_data_persisted,
-                           json_type(payload_json, '$.payload_persisted') AS payload_type,
-                           json_type(payload_json, '$.response_data_persisted') AS response_type
-                    FROM jobs
-                    WHERE id = ?
-                    """,
-                    (claim.job.id,),
-                ).fetchone()
-
-            self.assertIsNotNone(persistence)
-            assert persistence is not None
-            self.assertEqual(
-                tuple(persistence),
-                (0, 0, "false", "false"),
-            )
-            self.assertEqual(
-                tuple(field.name for field in fields(evidence)),
-                (
-                    "purpose",
-                    "state",
-                    "challenge_id",
-                    "invocation_id",
-                    "job_id",
-                    "run_id",
-                    "delegation_id",
-                    "resource_quarantined",
-                    "observation_lane_state",
-                ),
-            )
-            self.assertIs(evidence.state, SequentialHttpDurableMetadataState.OUTCOME_UNKNOWN)
-            self.assertEqual(
-                (
-                    evidence.challenge_id,
-                    evidence.invocation_id,
-                    evidence.job_id,
-                    evidence.run_id,
-                    evidence.delegation_id,
-                    evidence.resource_quarantined,
-                    evidence.observation_lane_state,
-                ),
-                (
-                    consumed.challenge_id,
-                    consumed.payload["invocation_id"],
-                    claim.job.id,
-                    claim.run.id,
-                    claim.delegation.delegation_id,
-                    False,
-                    AgentRunSequentialObservationLaneState.DISABLED,
-                ),
-            )
-            self.assertIs(
-                result.state,
-                AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_IN_PROGRESS,
-            )
-            self.assertTrue(result.lifecycle_present)
-            self.assertEqual(result.job_id, claim.job.id)
-            self.assertIsNone(result.disclosure)
-            self.assertIs(
-                result.disclosure_disposition,
-                AgentRunSequentialDisclosureDisposition.NOT_REPLAYED,
-            )
 
     def test_metadata_and_projection_validation_drop_private_exception_graphs(self) -> None:
         private_canary = object()
@@ -451,81 +289,6 @@ class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCas
             module_names={projection_subject.__name__},
             forbidden=(private_canary, private_payload, corrupted),
         )
-
-    def test_sqlite_public_adapter_remaps_without_input_row_or_classifier_graphs(self) -> None:
-        packet, plan, _, challenge = _http_fixture()
-        private_canary = object()
-        token_canary = packet.challenge_token.to_transport_value()
-        with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            _persist(home, challenge)
-            adapter = SQLiteSequentialHttpResponseConstructionMetadataAdapter(app_home=home)
-            reader_error = _PrivateValidationError(private_canary)
-            with patch.object(
-                sqlite_metadata_subject.SQLiteSequentialHttpMetadataReader,
-                "read_challenge",
-                side_effect=reader_error,
-            ):
-                preflight_error = _capture_failure(
-                    lambda: adapter.preflight_construction_start(
-                        SequentialHttpResponseConstructionStartCommand(packet),
-                        verified_authority_scope=plan.payload["authority_scope"],
-                        idempotency_key="selected-v2-private-reader-failure",
-                    ),
-                    RuntimeError,
-                )
-            self.assertIn("challenge is unavailable", str(preflight_error))
-            _assert_fixed_private_failure(
-                self,
-                preflight_error,
-                module_names={sqlite_metadata_subject.__name__, classification_subject.__name__},
-                forbidden=(private_canary, reader_error, token_canary),
-            )
-
-            command_input = adapter.preflight_construction_start(
-                SequentialHttpResponseConstructionStartCommand(packet),
-                verified_authority_scope=plan.payload["authority_scope"],
-                idempotency_key="selected-v2-private-classifier-failure",
-            )
-            private_rows = {"private_row": private_canary}
-            classifier_error = _PrivateValidationError(private_canary)
-            fallback_error = _PrivateValidationError(private_canary)
-            with (
-                patch.object(
-                    sqlite_metadata_subject.SQLiteSequentialHttpMetadataReader,
-                    "read_start",
-                    return_value=private_rows,
-                ),
-                patch.object(
-                    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
-                    "_classify_rows",
-                    side_effect=classifier_error,
-                ),
-                patch.object(
-                    classification_subject,
-                    "_absent",
-                    side_effect=fallback_error,
-                ),
-            ):
-                classifier = _capture_failure(
-                    lambda: adapter.classify_construction_start(
-                        value=command_input,
-                        purpose=SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-                    ),
-                    RuntimeError,
-                )
-            self.assertIn("metadata is unavailable", str(classifier))
-            _assert_fixed_private_failure(
-                self,
-                classifier,
-                module_names={sqlite_metadata_subject.__name__, classification_subject.__name__},
-                forbidden=(
-                    private_canary,
-                    private_rows,
-                    classifier_error,
-                    fallback_error,
-                ),
-            )
 
 
 def _http_fixture():

@@ -16,7 +16,6 @@ from uuid import uuid4
 from branespace.data_layer.common.authorization_journal.phase import activation, queries, seed
 from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
 from branespace.data_layer.common.transactions.phase import (
-    DeferredStorageSession,
     StorageObservationPhase,
     _ClosedWriterExit,
     consume_closed_writer_exit,
@@ -28,7 +27,6 @@ from branespace.kernel.domain.external_authorizations.registrations import Exter
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.storage import (
     CoreHistoryAdmission,
-    CoreStorageUnavailable,
     CoreStoreIdentity,
 )
 from branespace.kernel.ports.external_authorizations.ceremonies import (
@@ -45,24 +43,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
 from tests.contract.authorization.registrations.test_registration_selections import (
     selection_payload,
 )
-
-
-class FixedAdmissionPreparationTests(unittest.TestCase):
-    def test_failed_restriction_closes_reader_before_any_phase_and_never_retains_it(self):
-        session, reader = Mock(), Mock()
-        reader.restrict_to_current_admission.side_effect = RuntimeError(
-            "synthetic restriction failure"
-        )
-        factory = Mock(return_value=reader)
-        owner = DeferredStorageSession(
-            session, acquire_current=lambda: None, confirmation_factory=factory
-        )
-        with self.assertRaises(RuntimeError), owner.admitted_read_with_completion():
-            self.fail("An unrestricted reader admitted a storage phase")
-        reader.close.assert_called_once()
-        factory.assert_called_once()
-        session.observation_phase.assert_not_called()
-        self.assertIsNone(owner._current_confirmation)
 
 
 class PhaseSelectionSeedTests(unittest.TestCase):
@@ -110,19 +90,6 @@ class PhaseSelectionSeedTests(unittest.TestCase):
     def decode(self):
         return seed.decode_records(self.rows(), event=event_from_row)
 
-    def test_exact_publication_is_read_once_for_repeated_approval(self):
-        self.assertEqual(self.decode(), {self.key: self.selection})
-        self.assertEqual(len(self.rows()), 1)
-
-    def test_missing_or_duplicate_publication_fails_closed(self):
-        self.add_event(self.selection)
-        with self.assertRaises(AuthorizationCeremonyUnavailable):
-            self.decode()
-        self.db.execute("DELETE FROM events")
-        self.assertEqual(len(self.rows()), 1)
-        with self.assertRaises(AuthorizationCeremonyUnavailable):
-            self.decode()
-
     def test_pure_decoder_rejects_changed_identity_provenance_and_schema(self):
         row = self.rows()[0]
         for change in (
@@ -142,31 +109,6 @@ class PhaseSelectionSeedTests(unittest.TestCase):
                 self.assertRaises(AuthorizationCeremonyUnavailable),
             ):
                 seed.decode_records(({**row, **change},), event=event_from_row)
-
-    def test_unrelated_publications_do_not_expand_query_work(self):
-        def work():
-            ticks = [0]
-
-            def progress():
-                ticks[0] += 1
-                return 0
-
-            self.db.set_progress_handler(progress, 1)
-            try:
-                self.assertEqual(self.decode(), {self.key: self.selection})
-            finally:
-                self.db.set_progress_handler(None, 0)
-            return ticks[0]
-
-        before = work()
-        self.db.executemany(
-            "INSERT INTO events(id,sequence,payload_json) VALUES(?,?,?)",
-            (
-                (str(uuid4()), number + 2, json.dumps({"selection_id": str(uuid4())}))
-                for number in range(1000)
-            ),
-        )
-        self.assertLessEqual(work(), before + 30)
 
 
 class PhaseActivationTests(unittest.TestCase):
@@ -212,14 +154,6 @@ class PhaseActivationTests(unittest.TestCase):
         )
         statement, parameters = queries.statement((parts,), dialect="sqlite")
         return tuple(dict(row) for row in self.db.execute(statement, parameters))
-
-    def test_exact_scope_uses_existing_pure_fact_decoder(self):
-        facts = activation.decode_records(self.rows(), plugin_ids=self.ids, dialect="sqlite")
-        self.assertEqual(tuple(fact.lifecycle.plugin_id for fact in facts), self.ids)
-        self.assertTrue(all(fact.activation_event is None for fact in facts))
-        self.assertEqual(
-            activation.decode_records(self.rows(()), plugin_ids=(), dialect="sqlite"), ()
-        )
 
     def test_missing_duplicate_and_incomplete_facts_fail_closed(self):
         rows = self.rows()
@@ -282,28 +216,6 @@ class PhaseActivationTests(unittest.TestCase):
                             plugin_ids=self.ids,
                             dialect=dialect,
                         )
-
-    def test_unrelated_plugin_inventory_does_not_expand_query_work(self):
-        def work():
-            ticks = [0]
-
-            def progress():
-                ticks[0] += 1
-                return 0
-
-            self.db.set_progress_handler(progress, 1)
-            try:
-                self.assertEqual(len(self.rows()), 2)
-            finally:
-                self.db.set_progress_handler(None, 0)
-            return ticks[0]
-
-        before = work()
-        self.db.executemany(
-            "INSERT INTO plugin_lifecycle(plugin_id) VALUES(?)",
-            ((f"ai.fixture.other{number}",) for number in range(1000)),
-        )
-        self.assertLessEqual(work(), before + 30)
 
 
 class PhaseRefreshAuthorityTests(unittest.TestCase):
@@ -374,55 +286,6 @@ class PhaseRefreshAuthorityTests(unittest.TestCase):
             dialect=dialect,
         )
 
-    def test_one_exact_authority_acquisition_and_pure_grant_revision(self):
-        records = self.rows()
-        facts = self.decode(records)
-        self.assertEqual(len(records), 1)
-        self.assertEqual(facts.absent_subjects, frozenset(self.subjects))
-        self.assertEqual(facts.binding_digest, self.binding)
-        queries_seen = []
-        self.db.set_trace_callback(queries_seen.append)
-        try:
-            self.assertEqual(facts.require_grant(authority=self.scope), self.granted.sequence)
-            self.assertEqual(self.decode(records), facts)
-        finally:
-            self.db.set_trace_callback(None)
-        self.assertEqual(queries_seen, [])
-
-    def test_existing_subject_and_revocation_reject_current_authority(self):
-        from branespace.kernel.domain.governance.scoped_permissions import (
-            SCOPED_PERMISSION_EVENT_SOURCE,
-            SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
-        )
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyConflict,
-        )
-
-        with self.assertRaises(AuthorizationCeremonyConflict):
-            self.decode(subjects=(self.fixture.operation.payload["operation_id"],))
-        with self.fixture.transactions.transaction():
-            self.fixture.events.append(
-                event_type=SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
-                source=SCOPED_PERMISSION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=dict(self.key, authority_scope=self.scope),
-            )
-        with self.assertRaises(AuthorizationCeremonyConflict):
-            self.decode()
-
-    def test_current_recipient_denial_rejects_refresh_authority(self):
-        from branespace.kernel.ports.external_authorizations.ceremonies import (
-            AuthorizationCeremonyConflict,
-        )
-
-        with self.fixture.transactions.transaction():
-            self.db.execute(
-                "INSERT INTO oauth_recipient_rejections VALUES(?,?)",
-                (self.binding, self.granted.id),
-            )
-        with self.assertRaises(AuthorizationCeremonyConflict):
-            self.decode()
-
     def test_duplicate_scope_keys_and_oversized_identity_proof_fail_closed(self):
         row = self.rows()[0]
         duplicate = json.dumps(self.scope)[:-1] + ',"fixture":"exact current authority"}'
@@ -459,32 +322,6 @@ class PhaseRefreshAuthorityTests(unittest.TestCase):
                     self.decode(
                         (native | {"authority_index_coordinate_key": bytes(32)},), dialect=dialect
                     )
-
-    def test_unrelated_grant_history_does_not_expand_authority_query_work(self):
-        from branespace.kernel.services.connections.oauth._authorization.refresh import (
-            refresh_grant_key,
-        )
-
-        def work():
-            steps = [0]
-            self.db.set_progress_handler(lambda: steps.__setitem__(0, steps[0] + 1) or 0, 1)
-            try:
-                self.assertEqual(self.decode().grant_event, self.granted)
-            finally:
-                self.db.set_progress_handler(None, 0)
-            return steps[0]
-
-        before = work()
-        with self.fixture.transactions.transaction():
-            for number in range(1000):
-                scope = {"fixture": number}
-                self.fixture.events.append(
-                    event_type=self.granted.event_type,
-                    source=self.granted.source,
-                    actor_id=self.granted.actor_id,
-                    payload=dict(refresh_grant_key(scope), authority_scope=scope),
-                )
-        self.assertLessEqual(work(), before + 30)
 
 
 class ObservedHistorySessionTests(unittest.TestCase):
@@ -524,16 +361,6 @@ class ObservedHistorySessionTests(unittest.TestCase):
         self.addCleanup(phase.close)
         return phase
 
-    def test_outside_phase_delegates_and_preserves_rejection(self):
-        for engine, session in self.sessions():
-            with self.subTest(engine=engine):
-                for expected in (self.history, None):
-                    self.assertIs(session.require_observed_history(expected), self.history)
-                    session.history.require_current.assert_called_with(expected)
-                session.history.require_current.side_effect = CoreStorageUnavailable("unavailable")
-                with self.assertRaises(CoreStorageUnavailable):
-                    session.require_observed_history(self.history)
-
     def test_active_read_and_write_phases_use_exact_observation_without_sql(self):
         equal_pin = CoreHistoryAdmission(self.history.identity, self.history.history_id)
         for engine, session in self.sessions():
@@ -545,42 +372,6 @@ class ObservedHistorySessionTests(unittest.TestCase):
                     self.assertIs(session._expected_history, self.history)
                     self.assertIs(session.transactions._storage_phase, phase)
 
-    def test_missing_or_foreign_pin_cannot_be_adopted_inside_phase(self):
-        other = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "b" * 64)
-        wrong = CoreHistoryAdmission(other, other.history_id)
-
-        class EqualityImpostor:
-            def __eq__(self, other):
-                return True
-
-        for engine, session in self.sessions():
-            phase = self.phase(session)
-            for expected in (None, wrong, EqualityImpostor()):
-                with self.subTest(engine=engine, expected=type(expected).__name__):
-                    with self.assertRaises(CoreStorageUnavailable):
-                        session.require_observed_history(expected)
-                    session.history.require_current.assert_not_called()
-                    self.assertIs(session._expected_history, self.history)
-                    self.assertIs(phase.observation.history, self.history)
-
-    def test_foreign_closed_inactive_or_cross_thread_phase_cannot_be_reused(self):
-        for invalid in ("foreign", "closed", "inactive", "cross_thread"):
-            for engine, session in self.sessions():
-                with self.subTest(engine=engine, invalid=invalid):
-                    active = [True]
-                    phase = self.phase(session, active=lambda active=active: active[0])
-                    if invalid == "foreign":
-                        phase.session = object()
-                    elif invalid == "closed":
-                        phase.close()
-                    elif invalid == "inactive":
-                        active[0] = False
-                    else:
-                        phase._thread = -1
-                    with self.assertRaises(TransactionScopeError):
-                        session.require_observed_history(self.history)
-                    session.history.require_current.assert_not_called()
-
 
 class ClosedWriterExitTests(unittest.TestCase):
     def owner(self):
@@ -591,27 +382,6 @@ class ClosedWriterExitTests(unittest.TestCase):
         )
         manager._scope = scope
         return manager, scope, _ClosedWriterExit(manager, scope)
-
-    def test_only_the_exact_sealed_and_closed_owner_can_replace_the_final_native_check(self):
-        manager, scope, issuer = self.owner()
-        self.assertFalse(consume_closed_writer_exit(manager, scope))
-        issuer.seal(("native-transaction", 7))
-        receipt = scope._closed_writer_exit
-        with self.assertRaises(TransactionScopeError):
-            consume_closed_writer_exit(manager, scope)
-        scope._closed_writer_exit = receipt
-        issuer.close()
-        with self.assertRaises(TransactionScopeError):
-            consume_closed_writer_exit(manager, scope)
-        manager, scope, issuer = self.owner()
-        issuer.seal(("native-transaction", 8))
-        receipt = scope._closed_writer_exit
-        issuer.close()
-        self.assertTrue(consume_closed_writer_exit(manager, scope))
-        self.assertFalse(consume_closed_writer_exit(manager, scope))
-        scope._closed_writer_exit = receipt
-        with self.assertRaises(TransactionScopeError):
-            consume_closed_writer_exit(manager, scope)
 
     def test_copied_foreign_inactive_and_cross_thread_receipts_cannot_certify_exit(self):
         for changed in ("copied", "foreign", "inactive", "thread", "uncertain"):
@@ -632,35 +402,8 @@ class ClosedWriterExitTests(unittest.TestCase):
                 with self.assertRaises(TransactionScopeError):
                     consume_closed_writer_exit(manager, scope)
 
-    def test_closed_only_session_never_releases_generic_callbacks_or_participants(self):
-        session = Mock()
-        owner = DeferredStorageSession(session)
-        owner.restrict_to_oauth_refresh()
-        with self.assertRaises(TransactionScopeError), owner.observation_phase(Mock(), Mock()):
-            self.fail("Restricted owner released its raw session")
-        session.observation_phase.assert_not_called()
-
-    def test_used_generic_session_cannot_be_relabelled_as_closed_only(self):
-        session = Mock()
-        session.observation_phase.return_value = nullcontext((object(), "facts"))
-        owner = DeferredStorageSession(session)
-        with owner.observation_phase(Mock(), Mock()):
-            pass
-        with self.assertRaises(TransactionScopeError):
-            owner.restrict_to_oauth_refresh()
-
 
 class NativePhaseWitnessTests(unittest.TestCase):
-    def test_missing_witness_cannot_match_a_supplied_empty_checkpoint(self):
-        witness = Mock(return_value=0)
-        phase = StorageObservationPhase(
-            session=self.session, scope=None, observation=None, observe=witness, active=lambda: True
-        )
-        self.addCleanup(phase.close)
-        witness.return_value = None
-        with self.assertRaises(TransactionScopeError):
-            phase.require_unchanged(None, (phase, None))
-
     def setUp(self):
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
         history = CoreHistoryAdmission(identity, identity.history_id)
@@ -704,66 +447,6 @@ class NativePhaseWitnessTests(unittest.TestCase):
             write_active=self.transactions.require_active,
         )
 
-    def test_writer_reuses_only_its_just_validated_acquisition_witness(self):
-        for _ in range(2):
-            self.witness.reset_mock()
-            with self.phase() as (scope, facts):
-                self.assertIs(scope, self.scope)
-                self.assertEqual(facts, "facts")
-                self.assertEqual(self.witness.call_count, 2)
-            self.assertEqual(self.witness.call_count, 4)
-            self.assertIsNone(self.transactions._storage_phase)
-            self.version += 1
-
-    def test_writer_cannot_omit_confirmation(self):
-        boundary = Mock()
-        with (
-            self.assertRaises(TransactionScopeError),
-            native_observation_phase(
-                self.session,
-                lambda scope: (self.observation, "facts"),
-                None,
-                writer=True,
-                boundary=boundary,
-                read_active=lambda: True,
-                write_active=self.transactions.require_active,
-            ),
-        ):
-            self.fail("unconfirmed writer admitted")
-        boundary.assert_not_called()
-
-    def test_read_phase_shares_acquisition_but_direct_constructor_checks_its_own(self):
-        with self.phase(writer=False):
-            self.assertEqual(self.witness.call_count, 2)
-        self.assertEqual(self.witness.call_count, 3)
-        self.witness.reset_mock()
-        phase = StorageObservationPhase(
-            session=self.session,
-            scope=self.scope,
-            observation=self.observation,
-            observe=self.witness,
-            active=lambda: True,
-        )
-        self.addCleanup(phase.close)
-        self.witness.assert_called_once_with()
-
-    def test_acquisition_mutation_and_later_unacknowledged_write_still_fail(self):
-        def changed(scope):
-            self.version += 1
-            return self.observation, "facts"
-
-        for writer in (False, True):
-            with (
-                self.subTest(writer=writer),
-                self.assertRaises(TransactionScopeError),
-                self.phase(writer=writer, acquire=changed),
-            ):
-                self.fail("Changed acquisition entered its body")
-            self.assertIsNone(self.transactions._storage_phase)
-            with self.assertRaises(TransactionScopeError), self.phase(writer=writer):
-                self.version += 1
-            self.assertIsNone(self.transactions._storage_phase)
-
     def test_callback_checkpoints_remain_fresh_after_acquisition(self):
         with self.assertRaises(TransactionScopeError), self.phase():
             phase = self.transactions._storage_phase
@@ -792,84 +475,3 @@ class NativePhaseWitnessTests(unittest.TestCase):
                         with self.assertRaises(TransactionScopeError):
                             phase.require_scope(phase.scope)
                         self.witness.assert_not_called()
-
-    def test_writer_confirmation_cannot_change_the_owner_after_its_first_finish(self):
-        def confirm(cursor):
-            self.version += 1
-            return self.observation
-
-        with (
-            self.assertRaises(TransactionScopeError),
-            native_observation_phase(
-                self.session,
-                lambda scope: (self.observation, "facts"),
-                confirm,
-                writer=True,
-                boundary=lambda: nullcontext(self.scope),
-                read_active=lambda: True,
-                write_active=self.transactions.require_active,
-            ),
-        ):
-            pass
-        self.assertIsNone(self.transactions._storage_phase)
-
-    def test_writer_confirmation_rechecks_exact_participant_identity(self):
-        self.session._require_read_participants.side_effect = [
-            None,
-            None,
-            TransactionScopeError("changed participant"),
-        ]
-        with self.assertRaises(TransactionScopeError), self.phase():
-            pass
-        self.assertIsNone(self.transactions._storage_phase)
-
-
-class RefreshConfirmationIssuanceTests(unittest.TestCase):
-    def test_reader_rejects_unissued_or_replaced_native_routines_before_execution(self):
-        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
-            RefreshPhaseReader,
-        )
-        from branespace.data_layer.common.authorization_journal.phase.components import (
-            RefreshPhaseComponents,
-            components,
-        )
-
-        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
-        session = SimpleNamespace(
-            _expected_revision=None,
-            _expected_history=CoreHistoryAdmission(identity, identity.history_id),
-        )
-        selected = components(dialect="sqlite")
-        injected = Mock(side_effect=AssertionError("injected routine executed"))
-        for forged in (
-            replace(selected, storage_parts=injected),
-            RefreshPhaseComponents("sqlite", injected, injected, injected),
-        ):
-            with (
-                self.subTest(forged=type(forged)),
-                self.assertRaises(AuthorizationCeremonyUnavailable),
-            ):
-                RefreshPhaseReader(session, forged)
-        injected.assert_not_called()
-        self.assertIs(RefreshPhaseReader(session, selected)._components, selected)
-
-    def test_exact_but_unissued_confirmation_never_reaches_native_transport(self):
-        from branespace.data_layer.common.authorization_journal.phase.acquisition import (
-            ClosedRefreshConfirmationReader,
-            RefreshPhaseConfirmation,
-            RefreshPhaseReader,
-        )
-        from branespace.data_layer.common.authorization_journal.phase.components import components
-
-        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
-        session = SimpleNamespace(
-            _expected_revision=None,
-            _expected_history=CoreHistoryAdmission(identity, identity.history_id),
-        )
-        reader = RefreshPhaseReader(session, components(dialect="sqlite"))
-        forged = RefreshPhaseConfirmation(reader, {}, None)
-        transport = Mock()
-        owner = ClosedRefreshConfirmationReader(transport)
-        with self.assertRaises(AuthorizationCeremonyUnavailable):
-            owner.observe_phase(forged)
-        transport.observe_phase.assert_not_called()

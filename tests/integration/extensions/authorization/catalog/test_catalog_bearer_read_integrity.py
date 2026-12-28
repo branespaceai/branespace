@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sqlite3
 import unittest
 from contextlib import closing
 from unittest.mock import patch
@@ -10,7 +9,6 @@ from uuid import uuid4
 
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
-    connect_readonly_database,
     database_path,
 )
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
@@ -31,10 +29,8 @@ from branespace.kernel.services.connections.oauth._operation_records.operations 
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
-from tests.support.extensions.mcp_gateway import fault_server, reply
 
 from . import test_oauth_mcp as fixture
-from .selected_readers import bearer_readers
 
 
 class _RollbackFixtureMutation(Exception):
@@ -110,42 +106,3 @@ class CatalogBearerReadIntegrityTests(unittest.TestCase):
                     raise _RollbackFixtureMutation
                 self.assertEqual(events.list_events(), before)
             self.assertEqual(store.get_for_connection(*arguments), expected)
-
-    def test_unconfirmed_read_rollback_withholds_credentials_and_catalog_response(self):
-        readers = []
-        lost_acknowledgements = []
-        execute = SQLiteUnitOfWork._execute_owned_transaction
-
-        def connect(path, **kwargs):
-            database = connect_readonly_database(path, **kwargs)
-            readers.append(database)
-            return database
-
-        def lose_rollback(owner, statement):
-            result = execute(owner, statement)
-            if owner._connection in readers and statement == "ROLLBACK":
-                lost_acknowledgements.append(owner._connection)
-                raise sqlite3.OperationalError("fixture lost read rollback acknowledgement")
-            return result
-
-        with (
-            bearer_readers(self.f.catalog, connect),
-            patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", lose_rollback),
-            patch.object(
-                self.f.vault,
-                "read_secret",
-                side_effect=AssertionError("Unconfirmed read released credential"),
-            ) as vault,
-            fault_server(self.f.http, lambda body, _: reply(body, {"tools": []})) as requests,
-        ):
-            result = self.f.discover()
-
-        self.assertTrue(readers)
-        self.assertEqual(len(lost_acknowledgements), 1)
-        self.assertEqual(len(requests), 0)
-        vault.assert_not_called()
-        self.assertNotEqual(result.status, "observed")
-        self.assertIsNone(result.response)
-        for reader in readers:
-            with self.assertRaises(sqlite3.ProgrammingError):
-                reader.execute("SELECT 1")

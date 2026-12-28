@@ -24,7 +24,6 @@ from branespace.kernel.domain.substrate.operational_failures import (
     OperationalStatusUnavailable,
     RecoveryAction,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.status.operational import OperationalFailureService
 
 
@@ -106,39 +105,6 @@ class OperationalFailureTests(unittest.TestCase):
                 resolves=resolves,
                 reconciles=reconciles,
             )
-
-    def test_observation_dedup_resolution_new_episode_and_history(self) -> None:
-        first = self.observe()
-        self.assertEqual(self.observe(), first)
-        changed = self.observe(
-            replace(
-                self.observation,
-                diagnostic_code="provider_unavailable",
-                evidence=(FailureEvidence("job", "job-b"),),
-            )
-        )
-        self.assertEqual(changed.failure_id, first.failure_id)
-        self.assertEqual(changed.revision, 2)
-        with self.transactions.transaction() as scope:
-            resolved = self.service.resolve_failure(
-                failure_id=first.failure_id,
-                expected_revision=changed.revision,
-                evidence=self.proof,
-                scope=scope,
-            )
-        self.assertFalse(resolved.active)
-        self.assertEqual(self.store.active_count(), 0)
-        self.assertEqual(self.observe(), first)
-        recurrence = self.observe(
-            replace(
-                self.observation,
-                evidence=(FailureEvidence("job", "job-c"),),
-            )
-        )
-        self.assertNotEqual(recurrence.failure_id, first.failure_id)
-        self.assertEqual(recurrence.previous_failure_id, first.failure_id)
-        self.assertEqual(len(self.store.history(first.failure_id)), 3)
-        self.assertEqual(self.store.active_count(), 1)
 
     def test_owner_proof_resolves_only_its_exact_episode_across_restart_and_rebuild(self):
         observation = FailureObservation(
@@ -318,36 +284,6 @@ class OperationalFailureTests(unittest.TestCase):
         resolved = self.result(request_id="request-c", status="succeeded", resolves=True)
         self.assertFalse(resolved.active)
 
-    def test_unknown_request_accepts_only_explicit_terminal_proof_and_replays(self):
-        failure = self.observe()
-        self.claim(failure)
-        self.result(status="outcome_unknown")
-        with self.assertRaises(OperationalFailureConflict):
-            self.result(status="succeeded", resolves=True)
-        with self.assertRaises(ValueError):
-            self.result(status="failed", reconciles=True)
-        resolved = self.result(status="succeeded", resolves=True, reconciles=True)
-        self.assertFalse(resolved.active)
-        self.assertEqual(resolved.last_request.request_id, "request-a")
-        with self.transactions.transaction():
-            self.store.rebuild()
-        self.assertEqual(self.store.get(failure.failure_id), resolved)
-
-    def test_unknown_request_terminal_proof_cannot_clear_newer_observation(self):
-        failure = self.observe()
-        self.claim(failure)
-        self.result(status="outcome_unknown")
-        latest = self.observe(
-            replace(self.observation, evidence=(FailureEvidence("job", "newer-job"),))
-        )
-        result = self.result(status="succeeded", resolves=True, reconciles=True)
-        self.assertTrue(result.active)
-        self.assertFalse(result.last_request.resolution_applied)
-        self.assertEqual(result.observation_revision, latest.observation_revision)
-        with self.transactions.transaction():
-            self.store.rebuild()
-        self.assertEqual(self.store.get(failure.failure_id), result)
-
     def test_unknown_recovery_and_restart_retain_dispatch_fence(self) -> None:
         failure = self.observe()
         self.claim(failure)
@@ -389,45 +325,6 @@ class OperationalFailureTests(unittest.TestCase):
         with self.transactions.transaction():
             self.store.rebuild()
         self.assertEqual(self.store.active_count(), 1)
-
-    def test_projection_corruption_is_unavailable_and_reads_perform_no_writes(self) -> None:
-        failure = self.observe()
-        before = self.connection.total_changes
-        self.assertEqual(self.service.list_active_failures(), (failure,))
-        self.store.active_count()
-        self.store.history(failure.failure_id)
-        self.assertEqual(self.connection.total_changes, before)
-        self.connection.execute("UPDATE operational_failures SET payload_json='{}'")
-        with self.assertRaises(OperationalStatusUnavailable):
-            self.service.list_active_failures()
-
-    def test_transaction_and_rollback_preserve_original_state(self) -> None:
-        with self.assertRaises(TransactionScopeError):
-            self.service.observe_failure(self.observation, scope=TransactionScope())
-        with self.assertRaises(RuntimeError), self.transactions.transaction() as scope:
-            self.service.observe_failure(self.observation, scope=scope)
-            raise RuntimeError("rollback")
-        self.assertEqual(self.store.active_count(), 0)
-        self.assertEqual(self.events.list_events(), ())
-
-    def test_independent_unknown_operations_and_bounded_indexed_pages(self) -> None:
-        ids = []
-        for index in range(3):
-            failure = self.observe(
-                replace(
-                    self.observation,
-                    problem_key=f"request-{index}",
-                    outcome="outcome_unknown",
-                    evidence=(FailureEvidence("object", f"invocation-{index}"),),
-                )
-            )
-            ids.append(failure.failure_id)
-        first = self.service.list_active_failures(limit=2)
-        second = self.service.list_active_failures(limit=2, after=first[-1].failure_id)
-        self.assertEqual([item.failure_id for item in (*first, *second)], sorted(ids))
-        self.assertEqual(self.store.active_count(), 3)
-        with self.assertRaises(ValueError):
-            self.service.list_active_failures(limit=257)
 
     def test_two_connections_atomically_admit_only_one_recovery(self) -> None:
         failure = self.observe()

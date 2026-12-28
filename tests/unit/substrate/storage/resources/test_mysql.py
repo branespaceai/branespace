@@ -18,7 +18,6 @@ from branespace.data_layer.mysql.extensions.composition import MySQLPluginConfig
 from branespace.data_layer.mysql.transactions import connections
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 from .fixture import MySQLTestConnection
@@ -362,141 +361,6 @@ class MySQLResourceTests(unittest.TestCase):
                 with suppress(CoreStorageUnavailable):
                     resources.close()
 
-    def test_fact_retention_is_owned_by_the_shared_connection_owner(self):
-        self.assertIs(self.resources.fact_retention, self.resources._owner.fact_retention)
-        self.assertEqual(self.opened, [])
-        with patch.object(
-            self.resources.fact_retention, "close", wraps=self.resources.fact_retention.close
-        ) as close:
-            self.resources.close()
-            close.assert_called_once_with()
-
-    def test_replaced_facet_destination_cannot_borrow_original_owner(self):
-        for provider_type in (
-            MySQLConversationProofProvider,
-            MySQLPluginConfigurationProofProvider,
-        ):
-            for foreign in (
-                replace(self.destination, database="foreign_namespace"),
-                replace(self.destination, port=3307),
-                replace(self.destination, user="foreign_runtime"),
-            ):
-                with self.subTest(provider=provider_type.__name__, destination=foreign.database):
-                    provider = provider_type(
-                        self.destination, str(uuid4()), resources=self.resources
-                    )
-                    altered = replace(provider, destination=foreign)
-                    with (
-                        self.assertRaises(
-                            CoreStorageUnavailable
-                            if provider_type is MySQLConversationProofProvider
-                            else PluginConfigurationStorageError
-                        ),
-                        altered.session(readonly=True),
-                    ):
-                        self.fail("Foreign facet borrowed the original selected owner")
-        self.assertEqual(self.opened, [])
-        self.assertEqual(self.password_reads, 0)
-        self.reset.assert_not_called()
-
-    def test_replaced_facet_pins_cannot_borrow_configured_owner_before_secret_read(self):
-        from branespace.kernel.domain.substrate.storage import (
-            CoreHistoryAdmission,
-            CoreStorageRevision,
-            CoreStoreIdentity,
-        )
-
-        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
-        revision = CoreStorageRevision(identity, 1, "b" * 64, identity.bootstrap_digest)
-        history = CoreHistoryAdmission(identity, identity.history_id)
-        self.resources.close()
-        self.resources = connections.MySQLRuntimeConnections(
-            self.destination, expected_revision=revision, expected_history=history
-        )
-        foreign_identity = replace(identity, history_id=str(uuid4()))
-        foreign_history = CoreHistoryAdmission(foreign_identity, foreign_identity.history_id)
-        for provider_type in (
-            MySQLConversationProofProvider,
-            MySQLPluginConfigurationProofProvider,
-        ):
-            provider = provider_type(
-                self.destination,
-                identity.store_id,
-                expected_revision=revision,
-                expected_history=history,
-                resources=self.resources,
-            )
-            for replacement in (
-                {"expected_revision": None},
-                {"expected_revision": replace(revision, revision=2)},
-                {"expected_history": None},
-                {"expected_history": foreign_history},
-            ):
-                with self.subTest(provider=provider_type.__name__, replacement=tuple(replacement)):
-                    altered = replace(provider, **replacement)
-                    with (
-                        self.assertRaises(
-                            CoreStorageUnavailable
-                            if provider_type is MySQLConversationProofProvider
-                            else PluginConfigurationStorageError
-                        ),
-                        altered.session(readonly=True),
-                    ):
-                        self.fail("Altered facet borrowed configured storage")
-                    with (
-                        self.assertRaises(CoreStorageUnavailable),
-                        altered.preparation_reader()._open(),
-                    ):
-                        self.fail("Altered confirmation reader borrowed configured storage")
-        self.assertEqual(self.opened, [])
-        self.assertEqual(self.password_reads, 0)
-        self.reset.assert_not_called()
-        with connections.runtime_session(
-            self.destination,
-            resources=self.resources,
-            readonly=True,
-            expected_revision=revision,
-            expected_history=history,
-        ):
-            pass
-        self.assertEqual(len(self.opened), 1)
-        self.assertEqual(self.password_reads, 1)
-
-    def test_unbound_utility_owner_accepts_fresh_logical_pins(self):
-        for revision, history in ((object(), object()), (object(), object())):
-            with connections.runtime_session(
-                self.destination,
-                resources=self.resources,
-                readonly=True,
-                expected_revision=revision,
-                expected_history=history,
-            ):
-                pass
-        self.assertEqual(len(self.opened), 1)
-        self.assertEqual(self.password_reads, 2)
-
-    def test_lazy_owner_reuses_each_profile_with_fresh_bindings_and_guards(self):
-        self.assertEqual(self.password_reads, 0)
-        with self.resources.session(readonly=True) as (facade, guard):
-            first = facade.native_for_validation()
-        with self.resources.session(readonly=True) as (second, next_guard):
-            self.assertIs(first, second.native_for_validation())
-            self.assertIsNot(guard, next_guard)
-            with self.assertRaises(TransactionScopeError):
-                guard._require_idle()
-        self.assertEqual(len(self.opened), 1)
-        self.assertEqual(self.password_reads, 2)
-        with (
-            self.resources.session() as (writer, _),
-            self.resources.session(readonly=True, confirmation=True) as (confirmation, _),
-        ):
-            self.assertIsNot(writer, confirmation)
-        self.assertEqual(len(self.opened), 3)
-        self.assertEqual(self.resources._owner.state().active, 0)
-        self.resources.close()
-        self.assertTrue(all(item.close_calls.call_count == 1 for item in self.opened))
-        self.assertEqual(self.resources._owner.state().owned, 0)
-
     def test_credential_change_retires_previous_binding_without_caching_vault_read(self):
         with self.resources.session(readonly=True) as (facade, _):
             first = facade.native_for_validation()
@@ -570,50 +434,9 @@ class MySQLResourceTests(unittest.TestCase):
         with self.resources.session() as (next_connection, _):
             self.assertIsNot(connection, next_connection.native_for_validation())
 
-    def test_body_failure_preserves_identity_and_discards(self):
-        failure = ValueError("private body value")
-        with self.assertRaises(ValueError) as caught, self.resources.session() as (facade, _):
-            connection = facade.native_for_validation()
-            raise failure
-        self.assertIs(caught.exception, failure)
-        connection.close_calls.assert_called_once()
-        self.reset.assert_not_called()
-
     def test_driver_failure_keeps_the_existing_storage_error_boundary(self):
         with self.assertRaises(ConversationStorageError), self.resources.session():
             raise pymysql.OperationalError(2006, "private driver detail")
-        self.reset.assert_not_called()
-
-    def test_reset_failure_preserves_success_but_fences_admission_and_shutdown(self):
-        self.reset.side_effect = RuntimeError("private reset failure")
-        returned = False
-        with self.resources.session() as (facade, _):
-            connection = facade.native_for_validation()
-            returned = True
-        self.assertTrue(returned)
-        connection.close_calls.assert_called_once()
-        with self.assertRaises(CoreStorageUnavailable), self.resources.session():
-            self.fail("Failed cleanup admitted another borrower")
-        with self.assertRaises(CoreStorageUnavailable):
-            self.resources.close()
-
-    def test_close_failure_does_not_replace_body_failure_or_acknowledge_shutdown(self):
-        failure = ValueError("private body value")
-        with self.assertRaises(ValueError) as caught, self.resources.session() as (facade, _):
-            connection = facade.native_for_validation()
-            connection.close_calls.side_effect = RuntimeError("private close failure")
-            raise failure
-        self.assertIs(caught.exception, failure)
-        with self.assertRaises(CoreStorageUnavailable):
-            self.resources.close()
-        self.assertEqual(self.resources._owner.state().failed_closures, 1)
-
-    def test_one_shot_utility_path_does_not_create_a_private_pool(self):
-        for _ in range(2):
-            with connections.runtime_session(self.destination, readonly=True):
-                pass
-        self.assertEqual(len(self.opened), 2)
-        self.assertTrue(all(item.close_calls.call_count == 1 for item in self.opened))
         self.reset.assert_not_called()
 
     def test_old_repository_cannot_read_the_next_borrowers_native_handle(self):
@@ -638,30 +461,6 @@ class MySQLResourceTests(unittest.TestCase):
                 native_handle.cursor_calls.assert_not_called()
         self.assertEqual(len(self.opened), 1)
 
-    def test_captured_method_and_stepped_cursor_expire_before_native_reuse(self):
-        with self.resources.session(readonly=True) as (connection, _):
-            native = connection.native_for_validation()
-            raw_cursor = FakeCursor()
-            native.cursor_calls.side_effect = None
-            native.cursor_calls.return_value = raw_cursor
-            cursor = connection.cursor()
-            self.assertEqual(next(cursor), (1,))
-            fetch = cursor.fetchone
-            execute = cursor.execute
-            get_autocommit = connection.get_autocommit
-        with self.resources.session(readonly=True) as (next_connection, _):
-            self.assertIs(next_connection.native_for_validation(), native)
-            for action in (
-                lambda: next(cursor),
-                fetch,
-                lambda: execute("SELECT 1"),
-                get_autocommit,
-            ):
-                with self.assertRaises(TransactionScopeError):
-                    action()
-            raw_cursor.execute_calls.assert_not_called()
-        raw_cursor.close_calls.assert_called_once()
-
     def test_explicit_borrower_close_discards_once_without_closing_shared_owner(self):
         with self.resources.session(readonly=True) as (connection, _):
             native = connection.native_for_validation()
@@ -669,21 +468,6 @@ class MySQLResourceTests(unittest.TestCase):
         native.close_calls.assert_called_once()
         self.assertFalse(self.resources._owner.state().closing)
         self.reset.assert_not_called()
-
-    def test_caught_cursor_cleanup_failure_cannot_trigger_reset_or_reuse(self):
-        with self.resources.session(readonly=True) as (connection, _):
-            native = connection.native_for_validation()
-            raw_cursor = FakeCursor()
-            raw_cursor.close_calls.side_effect = RuntimeError("private cursor cleanup failure")
-            native.cursor_calls.side_effect = None
-            native.cursor_calls.return_value = raw_cursor
-            cursor = connection.cursor()
-            with self.assertRaises(RuntimeError):
-                cursor.close()
-        native.close_calls.assert_called_once()
-        self.reset.assert_not_called()
-        with self.assertRaises(CoreStorageUnavailable):
-            self.resources.close()
 
     def test_configuration_and_confirmation_share_runtime_without_retaining_leases(self):
         store_id = str(uuid4())
@@ -742,81 +526,6 @@ class MySQLResourceTests(unittest.TestCase):
         self.assertIs(self.resources._structural_profile_entry[1], profile)
         self.resources.close()
         self.assertIsNone(self.resources._structural_profile_entry)
-
-    def test_every_existing_discard_or_failed_cleanup_clears_key_and_writer_payload(self):
-        from branespace.data_layer.common.transactions.connections import ConnectionLease
-        from branespace.data_layer.mysql.database.change_tracking import MutationProfile
-
-        key = ("revision", "history", ("core", "runtime", "NONE"), (("revision", 1),))
-        profile = MutationProfile(key[2], 1, "grants", "layouts", "triggers")
-        for cause in (
-            "body",
-            "driver",
-            "close",
-            "discard",
-            "uncertain",
-            "retired",
-            "scope",
-            "reading",
-            "native_writer",
-            "autocommit",
-            "cursor",
-            "reset",
-            "ack",
-        ):
-            resources = connections.MySQLRuntimeConnections(self.destination)
-            resources._structural_profile = key, profile
-            self.reset.side_effect = None
-            try:
-                with self.subTest(cause=cause):
-                    original = ConnectionLease.mark_reusable
-
-                    def acknowledge(lease, cause=cause, original=original):
-                        if cause == "ack":
-                            raise OSError("synthetic reusable acknowledgement failure")
-                        original(lease)
-
-                    with (
-                        patch.object(ConnectionLease, "mark_reusable", acknowledge),
-                        suppress(ValueError, ConversationStorageError),
-                        resources.session() as (connection, unit),
-                    ):
-                        native = connection.native_for_validation()
-                        unit._structural_profile_candidate = key, profile
-                        if cause == "body":
-                            raise ValueError("synthetic body failure")
-                        if cause == "driver":
-                            raise pymysql.OperationalError(2006, "synthetic driver failure")
-                        if cause == "close":
-                            connection.close()
-                        elif cause == "discard":
-                            connection._lease.discard()
-                        elif cause == "uncertain":
-                            unit._uncertain = True
-                        elif cause == "retired":
-                            unit._observation_retired = True
-                        elif cause == "scope":
-                            unit._scope = object()
-                        elif cause == "reading":
-                            unit._reading = True
-                        elif cause == "native_writer":
-                            native.server_status = 3
-                        elif cause == "autocommit":
-                            native.get_autocommit = Mock(return_value=False)
-                        elif cause == "cursor":
-                            cursor = FakeCursor()
-                            cursor.close_calls.side_effect = OSError("synthetic cursor cleanup")
-                            native.cursor_calls.side_effect = None
-                            native.cursor_calls.return_value = cursor
-                            borrowed_cursor = connection.cursor()
-                            self.assertIsNotNone(borrowed_cursor)
-                        elif cause == "reset":
-                            self.reset.side_effect = OSError("synthetic reset failure")
-                    self.assertIsNone(resources._structural_profile)
-                    self.assertIsNone(resources._structural_profile_entry)
-            finally:
-                with suppress(CoreStorageUnavailable):
-                    resources.close()
 
 
 class MySQLNativeResetTests(unittest.TestCase):

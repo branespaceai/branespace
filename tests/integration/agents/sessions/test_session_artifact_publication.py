@@ -6,11 +6,9 @@ from contextlib import closing
 from unittest.mock import patch
 
 from branespace.app.services.agents.sessions import (
-    AgentSessionConflict,
     AgentSessionCreateResult,
     AgentSessionNotFound,
     AgentSessionService,
-    AgentSessionUnavailable,
 )
 from branespace.app.services.artifacts import ArtifactImportResult, import_artifact
 from branespace.app.services.artifacts.publication import (
@@ -22,15 +20,12 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
-    CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
     AgentSessionTurnAttachment,
     new_worker_generation_id,
 )
@@ -318,131 +313,6 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
         self.assertEqual(grouping_relations_after_delete, 0)
         self.assertEqual(artifact_relations_after_delete, 2)
         self.assertEqual(retained_content, pdf)
-
-    def test_contextual_turn_requires_confirmation_and_materializes_exact_local_artifact(
-        self,
-    ) -> None:
-        with restartable_session_service() as (service, preset_id, preset_revision, reopen):
-            content = b"exact private attachment bytes"
-            imported = _import_image(service, "evidence.png", content)
-            foreign = _import_image(service, "foreign.png", b"foreign private attachment bytes")
-            attachment = _imported_attachment(imported)
-            created = _create_session(service, "contextual-create")
-
-            def submit(*, confirmed: bool, key: str):
-                return service.submit_turn(
-                    session_id=created.session.session_id,
-                    preset_id=preset_id,
-                    preset_revision=preset_revision,
-                    model_id=None,
-                    text_blocks=("Inspect this evidence.",),
-                    attachments=(attachment,),
-                    attachment_egress_confirmed=confirmed,
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    authority_scope=AUTHORITY_SCOPE,
-                    idempotency_key=key,
-                )
-
-            with self.assertRaisesRegex(
-                AgentSessionConflict,
-                "confirmation must match the accepted attachments",
-            ):
-                submit(confirmed=False, key="contextual-unconfirmed")
-
-            submitted = submit(confirmed=True, key="contextual-confirmed")
-            generation_id = new_worker_generation_id()
-            claimed = service.claim_next_turn(generation_id=generation_id)
-            self.assertIsNotNone(claimed)
-            assert claimed is not None
-            request_blocks = service.read_submitted_request_blocks(
-                authority_revalidator=lambda session, scope: session.require_participants(scope),
-                claimed=claimed,
-                generation_id=generation_id,
-            )
-            reopened_service = reopen()
-            reopened = reopened_service.get_turn(
-                session_id=created.session.session_id,
-                turn_id=submitted.turn.turn_id,
-            )
-
-            def read_content(turn_id: str, version_id: str):
-                return reopened_service.read_artifact_content(
-                    session_id=created.session.session_id,
-                    turn_id=turn_id,
-                    artifact_version_id=version_id,
-                )
-
-            attachment_content = read_content(
-                submitted.turn.turn_id, attachment.artifact_version_id
-            )
-            with self.assertRaises(AgentSessionNotFound):
-                read_content(submitted.turn.turn_id, foreign.version_id)
-            other = _create_session(reopened_service, "contextual-foreign-session")
-            foreign_turn = reopened_service.submit_turn(
-                session_id=other.session.session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=None,
-                text_blocks=("A different session turn.",),
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="contextual-foreign-turn",
-            ).turn
-            with self.assertRaises(AgentSessionNotFound):
-                read_content(foreign_turn.turn_id, attachment.artifact_version_id)
-            with closing(connect_database(database_path(service.app_home))) as connection:
-                relations = SQLiteRelationStore(connection)
-                input_relations = relations.list_relations_for_target_by_types(
-                    target_type="brane",
-                    target_id=submitted.turn.turn_id,
-                    relation_types=(CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,),
-                    limit=2,
-                )
-                self.assertEqual(len(input_relations), 1)
-                with connection:
-                    connection.execute(
-                        """
-                        UPDATE relation_participants
-                        SET target_id = ?
-                        WHERE relation_id = ? AND role = 'artifact_version'
-                        """,
-                        (
-                            foreign.version_id,
-                            input_relations[0].id,
-                        ),
-                    )
-            with self.assertRaises(AgentSessionUnavailable) as drifted:
-                read_content(submitted.turn.turn_id, attachment.artifact_version_id)
-            reopened_service.archive_session(
-                session_id=created.session.session_id,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=AUTHORITY_SCOPE,
-                idempotency_key="contextual-content-archive",
-            )
-            with self.assertRaises(AgentSessionNotFound):
-                read_content(submitted.turn.turn_id, attachment.artifact_version_id)
-
-        self.assertEqual(
-            claimed.execution_profile,
-            AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
-        )
-        self.assertTrue(submitted.turn.attachment_egress_confirmed)
-        for projected in (submitted.turn.attachments[0], reopened.attachments[0]):
-            self.assertEqual(projected.position, attachment.position)
-            self.assertEqual(projected.artifact_id, attachment.artifact_id)
-            self.assertEqual(projected.artifact_version_id, attachment.artifact_version_id)
-            self.assertEqual(projected.content_object_id, attachment.content_object_id)
-            self.assertEqual(projected.display_name, attachment.display_name)
-            self.assertEqual(projected.media_type, attachment.media_type)
-            self.assertEqual(projected.size_bytes, attachment.size_bytes)
-        self.assertEqual(request_blocks[0], {"type": "text", "text": "Inspect this evidence."})
-        self.assertEqual(request_blocks[1]["type"], "artifact")
-        self.assertEqual(request_blocks[1]["artifact_version_id"], imported.version_id)
-        self.assertEqual(base64.b64decode(request_blocks[1]["data"]), content)
-        self.assertEqual(attachment_content.content, content)
-        self.assertEqual(attachment_content.display_name, "evidence.png")
-        self.assertEqual(attachment_content.media_type, "image/png")
-        self.assertNotIn(content.decode("ascii"), str(drifted.exception))
 
 
 if __name__ == "__main__":

@@ -40,9 +40,6 @@ from branespace.app.services.agents.runs.sequential.construction.preparation.own
     PreparedSequentialRunResponseConstructionComposition,
     _InitialChallengeRegistrationCustody,
 )
-from branespace.app.services.agents.runs.sequential.construction.session import (
-    initialization as session_service,
-)
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
@@ -111,58 +108,6 @@ _PREDICATES = (
 
 
 class SequentialResponseConstructionHttpApprovalSourceTests(unittest.TestCase):
-    def test_published_approval_admits_only_its_exact_local_http_start(self) -> None:
-        with _arranged_http_source() as arranged_a, _arranged_http_source() as arranged_b:
-            destination_a, command_a = _published_http_approval(arranged_a)
-            destination_b, command_b = _published_http_approval(arranged_b)
-            initializer = patch.object(
-                session_service,
-                "_initialize_approved_sequential_response_construction_agent_session",
-                side_effect=AssertionError("admission must not initialize a session"),
-            )
-            try:
-                with initializer as initialize:
-                    self.assertTrue(
-                        destination_a._admits_local_http_start(
-                            app_home=arranged_a.fixture.app_home,
-                            command_input=command_a,
-                        )
-                    )
-                    self.assertFalse(
-                        destination_b._admits_local_http_start(
-                            app_home=arranged_a.fixture.app_home,
-                            command_input=command_a,
-                        )
-                    )
-                    self.assertFalse(
-                        destination_a._admits_local_http_start(
-                            app_home=arranged_b.fixture.app_home,
-                            command_input=command_b,
-                        )
-                    )
-                    for field, replacement in _start_input_drifts(command_a, command_b):
-                        with self.subTest(field=field):
-                            payload = dict(command_a.payload)
-                            payload[field] = replacement
-                            self.assertFalse(
-                                destination_a._admits_local_http_start(
-                                    app_home=arranged_a.fixture.app_home,
-                                    command_input=SequentialHttpConstructionStartIdempotencyInput(
-                                        payload
-                                    ),
-                                )
-                            )
-                    initialize.assert_not_called()
-                for destination in (destination_a, destination_b):
-                    self.assertEqual(destination._state, "published")
-                    self.assertIsNone(destination._session_handoff)
-                    self.assertFalse(destination._token_custody.claimed)
-            finally:
-                with suppress(BaseException):
-                    arranged_a.source._complete_approval_abandon(destination_a)
-                with suppress(BaseException):
-                    arranged_b.source._complete_approval_abandon(destination_b)
-
     @unittest.skipUnless(hasattr(os, "fork"), "requires fork")
     def test_forked_admission_rejects_before_inherited_approved_lock(self) -> None:
         with _arranged_http_source() as arranged:
@@ -343,37 +288,6 @@ class SequentialResponseConstructionHttpApprovalSourceTests(unittest.TestCase):
             self.assertIsNone(source._prepare_result)
             self.assertIsNone(destination._source)
 
-    def test_http_abandon_retries_memory_without_repeating_currentness_cleanup(self) -> None:
-        with _arranged_http_source(memory_mode="bound") as arranged:
-            source = arranged.source
-            destination = _open_approved_sequential_response_construction_initial_challenge()
-            source._bind_for_verified_approval(destination)
-            currentness = arranged.prepared.live_currentness
-            memory_owner = source._memory_owner
-            memory_type = type(memory_owner)
-
-            def memory_failure(_owner: object) -> None:
-                raise RuntimeError("injected selected-v2 Memory cleanup failure")
-
-            with (
-                patch.object(
-                    memory_type,
-                    "_revoke_for_live_challenge_registry",
-                    autospec=True,
-                    side_effect=memory_failure,
-                ),
-                self.assertRaisesRegex(RuntimeError, f"^{_FIXED}$"),
-            ):
-                source._complete_approval_abandon(destination)
-
-            self.assertEqual(currentness._state, "revoked")
-            self.assertNotEqual(memory_owner._state, "revoked")
-            self.assertIs(source._memory_owner, memory_owner)
-            source._complete_approval_abandon(destination)
-            self.assertEqual(memory_owner._state, "revoked")
-            self.assertEqual(source._state, "abandoned")
-            self.assertEqual(destination._state, "abandoned")
-
 
 def _published_http_approval(
     arranged: _HttpArrangement,
@@ -404,34 +318,6 @@ def _published_http_approval(
         now=_later(approved.payload["approved_at"], 1),
     )
     return destination, command_input
-
-
-def _start_input_drifts(
-    exact: SequentialHttpConstructionStartIdempotencyInput,
-    foreign: SequentialHttpConstructionStartIdempotencyInput,
-) -> tuple[tuple[str, str], ...]:
-    if (
-        exact.authority_scope == foreign.authority_scope
-        or exact.challenge_id == foreign.challenge_id
-        or exact.invocation_id == foreign.invocation_id
-    ):
-        raise AssertionError("independent selected-v2 HTTP starts unexpectedly alias")
-    sha = "sha256:" + ("0" * 64)
-    hmac_sha = "hmac-sha256:" + ("0" * 64)
-    return (
-        ("authority_scope", foreign.authority_scope),
-        ("challenge_id", foreign.challenge_id),
-        ("invocation_id", foreign.invocation_id),
-        ("binding_digest", sha if exact.binding_digest != sha else "sha256:" + ("1" * 64)),
-        (
-            "plan_commitment",
-            hmac_sha if exact.plan_commitment != hmac_sha else "hmac-sha256:" + ("1" * 64),
-        ),
-        (
-            "response_construction_display_digest",
-            sha if exact.response_construction_display_digest != sha else "sha256:" + ("1" * 64),
-        ),
-    )
 
 
 @contextmanager

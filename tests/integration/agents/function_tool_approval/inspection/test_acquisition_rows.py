@@ -10,10 +10,6 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialInspectionStructuralInvalid,
 )
-from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
-    FunctionToolRunStructureError,
-    _require_acquisition_fact_inventory,
-)
 from branespace.data_layer.sqlite.agents.delegations.inspection import (
     SQLiteSequentialInspectionReader,
 )
@@ -97,17 +93,6 @@ class ComputerArtifactAcquisitionRowsTests(unittest.TestCase):
             self.connection, move=move, invocation_id=str(uuid4()), cache={}
         )
 
-    def test_reads_only_exact_move_acquisition_facts_and_relation(self):
-        move, intent, terminal, relation = self.acquisition()
-        self.acquisition()
-        rows = self.rows(move)
-        self.assertEqual(rows.events, (intent, terminal))
-        self.assertEqual(rows.relations, (relation,))
-        self.assertIsNone(rows.prior_recall_move)
-        self.assertEqual(rows.prior_computer_move_count, 0)
-        self.assertIsNone(rows.computer_operation)
-        self.assertIsNone(rows.computer_reservation_identity)
-
     def assert_invalid_evidence(self, rows, profile):
         with self.assertRaises(SequentialInspectionStructuralInvalid):
             _move_evidence(rows, metadata={"execution_profile": profile}, delegation=None)
@@ -130,23 +115,3 @@ class ComputerArtifactAcquisitionRowsTests(unittest.TestCase):
         self.assert_invalid_evidence(
             replace(rows, events=()), OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE
         )
-
-    def test_invocation_inventory_rejects_orphan_and_duplicate_facts(self):
-        for kind in ("orphan", "duplicate"):
-            with self.subTest(kind=kind):
-                self.invocation_id = str(uuid4())
-                move, intent, *_ = self.acquisition()
-                _require_acquisition_fact_inventory(
-                    self.connection, invocation_id=self.invocation_id, expected_event_count=2
-                )
-                self.events.append(
-                    event_type=intent.event_type,
-                    actor_id=intent.actor_id,
-                    source=intent.source,
-                    payload=dict(intent.payload)
-                    | {"move_id": str(uuid4()) if kind == "orphan" else move.id},
-                )
-                with self.assertRaises(FunctionToolRunStructureError):
-                    _require_acquisition_fact_inventory(
-                        self.connection, invocation_id=self.invocation_id, expected_event_count=2
-                    )

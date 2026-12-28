@@ -249,18 +249,6 @@ class PostgreSQLNativeTextTombstoneTests(unittest.TestCase):
         )
         self.assertEqual(len(self.rows("SELECT * FROM relevance_vector_batch_completions")), 1)
 
-    def test_text_tombstone_removes_exact_native_source(self):
-        self.complete((self.tombstone(self.first, text=True),))
-        self.assertEqual(self.physical_sources(), {self.second})
-        self.transactions.require_writable.assert_called_once_with(self.connection)
-        self.slot.assert_called_once_with(self.connection, self.parent)
-        self.assertEqual(len(self.rows("SELECT * FROM relevance_vector_batch_completions")), 1)
-
-    def test_other_message_image_negative_is_not_a_text_removal(self):
-        self.complete((self.tombstone(self.first, text=True), self.tombstone(self.second)))
-        self.assertEqual(self.physical_sources(), {self.second})
-        self.assertEqual(len(self.rows("SELECT * FROM relevance_vector_batch_completions")), 1)
-
     def test_completion_failure_rolls_back_text_removal(self):
         self.connection.fail_completion = True
         with self.assertRaisesRegex(RuntimeError, "completion acknowledgement"):

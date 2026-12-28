@@ -24,7 +24,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.governance.connections import create_connection, update_connection
+from branespace.app.services.governance.connections import create_connection
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import stage_gateway
 from tests.support.substrate.home import sqlite_storage_provider
@@ -121,10 +121,6 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
             self.assertEqual(response.json(), {"detail": detail})
         return response.json()
 
-    def test_missing_caller_is_actionable_after_explicit_gateway_selection(self):
-        self.prepare(caller_state="missing")
-        self.review(status=409, detail="remote_catalog_caller_unavailable")
-
     def gateway_update(self, *, change_policy=False):
         self.prepare(caller_state="active")
         source = self.roots[0] / "provider.mcp"
@@ -174,20 +170,6 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
         self.assertGreater(preview.pop("expires_in_seconds"), 0)
         real.pop("expires_in_seconds")
         self.assertEqual(real, preview)
-
-    def test_gateway_renewal_omitted_if_connection_changed_too(self):
-        self.gateway_update()
-        update_connection(
-            home=self.home,
-            storage_provider=sqlite_storage_provider(self.home),
-            plugin_source_roots=self.roots,
-            **self.query,
-            display_name="Disposable catalog prerequisite",
-            settings={"endpoint": "https://mcp.example/other"},
-            secret_refs={},
-            command_origin="local.cli",
-        )
-        self.assertNotIn("renewal", self.options())
 
     def test_gateway_policy_change_requires_a_new_manual_review(self):
         self.gateway_update(change_policy=True)

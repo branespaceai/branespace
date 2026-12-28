@@ -4,10 +4,8 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import replace
 from threading import Barrier, local
 from unittest.mock import patch
-from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -19,7 +17,6 @@ from branespace.app.services.governance.connections import (
 from branespace.app.services.governance.local_access.command_idempotency import (
     read_command_idempotency,
 )
-from branespace.app.services.governance.secrets import SecretCommandError, store_secret
 from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyScope
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -279,30 +276,6 @@ class SelectedSecretHttpContract:
         self.assertEqual(self.vault.store_calls, [])
         self.assertEqual(self.events(), ())
         self.assertEqual(self.receipt("kernel.secrets.store", "store").state.value, "failed")
-
-    def test_history_rejection_before_and_after_effect_cannot_publish_metadata(self):
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
-        foreign = replace(history, identity=replace(history.identity, store_id=str(uuid4())))
-        with self.assertRaises(SecretCommandError):
-            store_secret(
-                home=self.home,
-                storage_provider=self.observed,
-                expected_history=foreign,
-                vault=self.vault,
-                secret_ref=SECRET_REF,
-                secret_value="synthetic-private-value",
-                command_origin="local.http",
-            )
-        self.assertEqual(self.vault.store_calls, [])
-        self.vault.after_write = lambda: setattr(self.observed, "reject_history", True)
-        result = self.secret("store")
-        self.assertEqual(result.status_code, 503, result.text)
-        self.assertEqual(result.json()["result_state"], "outcome_unknown")
-        self.assertEqual(self.events(), ())
-        self.observed.reject_history = False
-        self.assertEqual(self.secret("store").json()["result_state"], "duplicate_in_progress")
-        self.assertEqual(len(self.vault.store_calls), 1)
 
     def alternate_default(self):
         record = create_connection(

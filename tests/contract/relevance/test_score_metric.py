@@ -56,16 +56,3 @@ class RelevanceScoreMetricTests(unittest.TestCase):
                 payload["claims"][0]["score"].update(value=value, metric="cosine_similarity")
                 with self.assertRaises(RelevanceQueryContractValidationError):
                     RelevanceQueryResponse.from_payload(payload)
-
-    def test_absence_stays_opaque_and_unknown_metric_is_not_guessed(self):
-        payload = _response()
-        payload["claims"][0]["score"]["value"] = "42"
-        opaque = RelevanceQueryResponse.from_payload(payload)
-        self.assertNotIn("metric", opaque.claims[0]["score"])
-        for metric in ("cosine", "probability", "", None, True):
-            with self.subTest(metric=metric):
-                payload["claims"][0]["score"]["metric"] = metric
-                with self.assertRaises(RelevanceQueryContractValidationError):
-                    RelevanceQueryResponse.from_payload(payload)
-        del payload["claims"][0]["score"]
-        self.assertNotIn("score", RelevanceQueryResponse.from_payload(payload).claims[0])

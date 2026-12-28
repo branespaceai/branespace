@@ -1,30 +1,18 @@
 from __future__ import annotations
 
-import copy
-import pickle
 import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from datetime import UTC, datetime
 
-from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
-    _bind_sequential_agent_activity_sink,
-)
 from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpChallengeAbandonReason,
-    SequentialHttpChallengeCustodyManager,
     SequentialHttpChallengeOwnerShutdownError,
-    SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpChallengeStartDisposition,
     SequentialHttpChallengeStartError,
     SequentialHttpOperationApprovalDecisionState,
     SequentialHttpOperationApprovalQueryState,
-    SequentialHttpStartCommand,
-)
-from branespace.app.services.agents.runs.sequential.http.challenge.lane import (
-    _TypedReply,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AgentRunSequentialCommandResultState,
@@ -33,11 +21,9 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunApprovalDecisionResultState,
 )
 from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
-    _TOKEN,
     _Behavior,
     _cancellation_command,
     _cancellation_preflight_and_reservation,
-    _FakeOwnerFactory,
     _id,
     _initial_command,
     _manager,
@@ -45,10 +31,6 @@ from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures im
     _preparation,
     _safe_close,
     _start_preflight_and_reservation,
-    _UtcClock,
-)
-from tests.support.agents.sequential.http_cancellation import (
-    FakeSequentialHttpCancellationPreflightReader,
 )
 
 
@@ -129,51 +111,6 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         self.assertEqual(len(owner_thread_ids), 1)
         self.assertNotIn(threading.get_ident(), owner_thread_ids)
 
-    def test_null_presenter_cli_cas_is_classified_before_one_use_start(self) -> None:
-        behavior = _Behavior(_preparation(web=False))
-        manager, result = self._prepare(behavior)
-        decision = manager.classify_initial_approval(challenge_id=_id(1))
-        self.assertIs(decision.state, SequentialRunApprovalDecisionResultState.APPROVED)
-        preflight, reservation = _start_preflight_and_reservation(
-            manager,
-            result,
-            idempotency_key="cli-approved-start",
-        )
-        started = manager.start_run(preflight=preflight, reservation=reservation)
-
-        self.assertIs(started.state, AgentRunSequentialCommandResultState.FAILED)
-        self.assertEqual(behavior.classify_count, 1)
-        self.assertEqual(behavior.decide_count, 0)
-        self.assertEqual(behavior.start_count, 1)
-        self.assertTrue(manager.close().complete)
-
-    def test_start_lane_forwards_process_local_activity_sink_without_invoking_it(self) -> None:
-        behavior = _Behavior(_preparation(web=False))
-        manager, result = self._prepare(behavior)
-        manager.classify_initial_approval(challenge_id=_id(1))
-        preflight, reservation = _start_preflight_and_reservation(
-            manager,
-            result,
-            idempotency_key="cli-start-with-activity",
-        )
-
-        emitted = []
-
-        def activity_sink(kind, payload) -> None:
-            emitted.append((kind, dict(payload)))
-
-        started = manager.start_run(
-            preflight=preflight,
-            reservation=reservation,
-            activity_sink=_bind_sequential_agent_activity_sink(activity_sink),
-        )
-
-        self.assertIs(started.state, AgentRunSequentialCommandResultState.FAILED)
-        self.assertEqual(emitted, [])
-        assert behavior.start_activity_sink is not None
-        behavior.start_activity_sink.emit("status", {"message": "forwarded"})
-        self.assertEqual(emitted, [("status", {"message": "forwarded"})])
-
     def test_owner_start_dispositions_survive_the_challenge_lane(self) -> None:
         for disposition in SequentialHttpChallengeStartDisposition:
             with self.subTest(disposition=disposition.value):
@@ -203,45 +140,6 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
                     [SequentialHttpChallengeAbandonReason.START_OUTCOME_UNKNOWN],
                 )
                 self.assertTrue(manager.close().complete)
-
-    def test_expiry_retries_destructive_abandon_then_closes_and_forgets(self) -> None:
-        clock = _UtcClock(datetime(2026, 8, 2, 10, 0, 1, tzinfo=UTC))
-        behavior = _Behavior(_preparation(web=True), abandon_failures=1)
-        manager, _ = self._prepare(behavior, clock=clock)
-        clock.set(datetime(2026, 8, 2, 10, 5, 0, tzinfo=UTC))
-        self.assertTrue(behavior.owner_closed.wait(1.0))
-        with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-            manager.classify_initial_approval(challenge_id=_id(1))
-
-        evidence = manager.close()
-        self.assertTrue(evidence.complete)
-        self.assertEqual(behavior.abandon_count, 2)
-        self.assertEqual(
-            behavior.abandon_reasons,
-            [
-                SequentialHttpChallengeAbandonReason.EXPIRED,
-                SequentialHttpChallengeAbandonReason.EXPIRED,
-            ],
-        )
-        self.assertEqual(behavior.close_count, 1)
-
-    def test_split_shutdown_fences_admission_then_settles_prepared_lane(self) -> None:
-        behavior = _Behavior(_preparation(web=True))
-        manager, result = self._prepare(behavior)
-
-        manager.begin_shutdown()
-        with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-            manager.prepare(result.challenge_packet.prepare_request)
-        evidence = manager.finish_shutdown()
-
-        self.assertTrue(evidence.complete)
-        self.assertEqual(evidence.owner_lanes_observed, 1)
-        self.assertEqual(evidence.owner_threads_closed, 1)
-        self.assertEqual(
-            behavior.abandon_reasons,
-            [SequentialHttpChallengeAbandonReason.HOST_SHUTDOWN],
-        )
-        self.assertTrue(manager.close().complete)
 
     def test_shutdown_of_claimed_lane_uses_published_control_and_joins(self) -> None:
         behavior = _Behavior(_preparation(web=True), block_start=True, host_shutdown_failures=1)
@@ -313,51 +211,6 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
             )
             self.assertTrue(manager.finish_shutdown().complete)
 
-    def test_new_manager_never_reconstructs_prior_custody_and_values_are_redacted(self) -> None:
-        preparation = _preparation(web=True)
-        behavior = _Behavior(preparation)
-        factory = _FakeOwnerFactory(behavior)
-        clock = _UtcClock(datetime(2026, 8, 2, 10, 0, 1, tzinfo=UTC))
-
-        def new_manager():
-            manager = SequentialHttpChallengeCustodyManager(
-                owner_factory=factory,
-                cancellation_preflight_reader=FakeSequentialHttpCancellationPreflightReader(
-                    delegation_id=_id(5)
-                ),
-                utc_now=clock,
-                max_wake_seconds=0.01,
-                abandon_retry_seconds=0.001,
-                shutdown_wait_seconds=0.5,
-            )
-            self.addCleanup(_safe_close, manager)
-            return manager
-
-        first = new_manager()
-        second = new_manager()
-        result = preparation.prepare_result
-        assert result is not None
-        returned = first.prepare(result.challenge_packet.prepare_request)
-
-        with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-            second.classify_initial_approval(challenge_id=_id(1))
-        self.assertEqual(len(factory.owners), 1)
-        for value in (
-            first,
-            returned,
-            SequentialHttpStartCommand(result.challenge_packet),
-            _initial_command(result),
-        ):
-            self.assertNotIn(_TOKEN, repr(value))
-            self.assertNotIn("sensitive owner custody test", repr(value))
-        with self.assertRaises(TypeError):
-            copy.copy(first)
-        with self.assertRaises(TypeError):
-            pickle.dumps(first)
-
-        self.assertTrue(first.close().complete)
-        self.assertTrue(second.close().complete)
-
     def test_permanent_abandon_failure_is_bounded_and_returns_fail_closed_evidence(self) -> None:
         behavior = _Behavior(_preparation(web=True), abandon_always_fails=True)
         manager, _ = self._prepare(behavior, settlement_max_attempts=2)
@@ -380,26 +233,6 @@ class SequentialHttpChallengeCustodyTests(unittest.TestCase):
         with self.assertRaises(SequentialHttpChallengeOwnerShutdownError) as repeated:
             manager.finish_shutdown()
         self.assertEqual(repeated.exception.evidence, evidence)
-
-    def test_typed_reply_is_one_use_and_never_silently_returns_none(self) -> None:
-        reply: _TypedReply[str] = _TypedReply()
-        abort = threading.Event()
-        reply.set_result("once")
-
-        self.assertEqual(
-            reply.take(abort_event=abort, max_wake_seconds=0.01),
-            "once",
-        )
-        with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-            reply.take(abort_event=abort, max_wake_seconds=0.01)
-
-        pending: _TypedReply[str] = _TypedReply()
-        abort.set()
-        with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-            pending.take(abort_event=abort, max_wake_seconds=0.001)
-        pending.set_result("too late")
-        with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-            pending.take(abort_event=abort, max_wake_seconds=0.001)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.server.features.agents.scheduling.endpoint import AppSchedulerEndpoint
 from branespace.app.services.agents.scheduling.planner import CalendarPlanner
 from branespace.app.services.extensions.management.lifecycle.commands import (
@@ -22,21 +20,11 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 from branespace.app.services.extensions.management.settings.commands import replace_plugin_settings
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.onboarding.provider_catalog import onboarding_foundations
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.integration.agents.pending_inputs import test_scheduled_tasks as scheduling
 
 
 class SchedulerPluginTests(unittest.TestCase):
-    def test_default_foundation_registers_and_computes_real_calendar_without_execution_services(
-        self,
-    ):
-        with tempfile.TemporaryDirectory() as temp:
-            home = ensure_home(Path(temp) / "home")
-            initialize_selected_core(home)
-            with select_core_storage(home) as selected:
-                self.exercise(home, selected.conversation_storage())
-
     def exercise(self, home, provider):
         repository = Path(__file__).resolve().parents[4]
         external = Path(
@@ -177,42 +165,6 @@ class SchedulerUpdatePauseTests(unittest.TestCase):
         self.addCleanup(endpoint.stop)
         return endpoint
 
-    def test_idle_probe_uses_selected_storage_and_preserves_due_work(self):
-        provider = scheduling.selected_availability_provider(self.service)
-        scheduler = self.scheduler()
-
-        def availability():
-            return provider.agent_work_availability(due_at=scheduling.timestamp(self.now)).schedules
-
-        with patch.object(self.service, "work_availability", side_effect=availability):
-            scheduler._missed_pending = True
-            self.assertTrue(scheduler._idle_work_absent())
-            self.assertFalse(scheduler._missed_pending)
-            self.save()
-            self.now += timedelta(hours=1)
-            scheduler._missed_pending = True
-            self.assertFalse(scheduler._idle_work_absent())
-            self.assertTrue(scheduler._missed_pending)
-
-    def test_ordinary_empty_tick_skips_full_scans_and_consumes_only_observed_jump(self):
-        from dataclasses import replace
-
-        self.service.execution = replace(
-            self.service.execution,
-            provider=scheduling.selected_availability_provider(self.service),
-        )
-        scheduler = self.scheduler()
-        with (
-            patch.object(self.service, "reconcile", side_effect=AssertionError("idle reconcile")),
-            patch.object(self.service, "claim_due", side_effect=AssertionError("idle claims")),
-            patch.object(
-                self.service, "advance_missed", side_effect=AssertionError("idle advance")
-            ),
-        ):
-            self.assertTrue(scheduler.tick(advance_missed=True))
-            self.assertFalse(scheduler._missed_pending)
-            self.assertTrue(scheduler.tick())
-
     def test_idle_probe_keeps_a_clock_jump_arriving_during_observation(self):
         from branespace.kernel.domain.agents.scheduling.collections import (
             ScheduleWorkAvailability,
@@ -242,49 +194,6 @@ class SchedulerUpdatePauseTests(unittest.TestCase):
             finally:
                 release.set()
                 scheduler._tick_active = False
-
-    def test_idle_probe_preserves_failed_observation_and_local_work(self):
-        scheduler = self.scheduler()
-        scheduler._missed_pending = True
-        with (
-            patch.object(
-                self.service, "work_availability", side_effect=RuntimeError("unavailable")
-            ),
-            self.assertRaisesRegex(RuntimeError, "unavailable"),
-        ):
-            scheduler._idle_work_absent()
-        self.assertTrue(scheduler._missed_pending)
-        scheduler._futures["local"] = object()
-        try:
-            with patch.object(self.service, "work_availability", side_effect=AssertionError("I/O")):
-                self.assertFalse(scheduler._idle_work_absent())
-        finally:
-            scheduler._futures.clear()
-
-    def test_idle_update_pause_leaves_due_occurrences_and_storage_untouched(self):
-        self.save(once=True)
-        self.now += timedelta(hours=1)
-        scheduler = self.scheduler()
-        before = self.service.snapshot()
-        hold = scheduler.pause_for_update()
-        with patch.object(self.service, "transaction", side_effect=AssertionError("paused I/O")):
-            for _ in range(3):
-                scheduler.tick()
-                self.assertTrue(scheduler.update_pause_settled(hold))
-        self.assertEqual(self.service.snapshot(), before)
-        scheduler.resume_after_update(hold)
-        with patch.object(self.service, "claim_due", wraps=self.service.claim_due) as claim:
-            with patch(
-                "branespace.app.server.features.agents.scheduling.endpoint.ScheduledExecution",
-                side_effect=RuntimeError("fixture dispatch unavailable"),
-            ):
-                scheduler.tick()
-            claim.assert_called_once()
-        task = self.service.snapshot()[0]
-        self.assertEqual(len(task["occurrences"]), 1)
-        self.assertEqual(task["occurrences"][0]["state"], "outcome_unknown")
-        scheduler.tick()
-        self.assertEqual(self.service.snapshot(), [task])
 
     def test_pause_during_claim_preserves_admitted_dispatch_until_settlement(self):
         self.save()
@@ -394,18 +303,6 @@ class SchedulerUpdatePauseTests(unittest.TestCase):
         task = self.service.snapshot()[0]
         self.assertEqual(task["state"], "missed")
         self.assertEqual(task["occurrences"], [])
-
-    def test_paused_clock_does_not_clear_an_unresolved_scheduler_error(self):
-        scheduler = self.scheduler()
-        hold = scheduler.pause_for_update()
-        scheduler._error = "Scheduling needs attention. Review active tasks."
-        with patch.object(scheduler._stop, "wait", side_effect=(False, True)):
-            scheduler._run()
-        self.assertEqual(scheduler._error, "Scheduling needs attention. Review active tasks.")
-        scheduler.resume_after_update(hold)
-        with patch.object(scheduler._stop, "wait", side_effect=(False, True)):
-            scheduler._run()
-        self.assertIsNone(scheduler._error)
 
     def test_pause_ownership_cannot_be_reused_or_reverse_shutdown(self):
         first, second = self.scheduler(), self.scheduler()

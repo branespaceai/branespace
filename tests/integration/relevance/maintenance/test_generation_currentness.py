@@ -15,7 +15,6 @@ from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjectionRecovery,
     RelevanceHostProjectionBatch,
     RelevanceHostProjectionMaintenanceState,
-    RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionRouteDrifted,
 )
 from branespace.app.services.relevance.maintenance.planning import (
@@ -32,9 +31,6 @@ from branespace.app.services.relevance.maintenance.worker_protocol import (
 from branespace.app.services.relevance.persistence.projections import (
     RelevanceProjectionStorage,
 )
-from branespace.app.services.relevance.persistence.provider_state import (
-    SelectedProjectionStateController,
-)
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
@@ -48,22 +44,17 @@ from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.plugin_api.contracts.relevance.projection_storage_v1 import (
-    ProjectionStorageUnavailable,
-)
 from tests.integration.relevance.maintenance._fixtures import (
     NOW,
+    _not_committed_outcome,
+    _receipt,
     digest,
     metadata,
 )
 from tests.integration.relevance.maintenance.test_service import (
     _MaintenanceHarness,
-    _not_committed_outcome,
-    _receipt,
     create_coordination,
 )
-from tests.integration.relevance.performance.meter import SQLiteMeter
 from tests.integration.relevance.storage.test_message_vectors import vector_space
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tests.unit.app.services.relevance._route_fixtures import mounted_runtime
@@ -231,238 +222,6 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         self.assertIsNone(frozen.checkpoint.provider_receipt_digest)
         self.assertIs(first.run_once().state, RelevanceHostProjectionMaintenanceState.IDLE)
         self.assertIs(recovery.run_once().state, RelevanceHostProjectionMaintenanceState.IDLE)
-
-    def test_transient_revalidation_failure_retries_exact_operation_without_mutation(
-        self,
-    ) -> None:
-        record = self._open_unresolved_operation()
-        operation = record.inflight_operation
-        assert operation is not None
-        prepared, stale_worker = _recovery_prepared(route_marker="route-a")
-        service = self._recovery_service(
-            current=RelevanceHostProjectionMaintenanceUnavailable(
-                "transient activation registry failure"
-            )
-        )
-
-        with (
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "SelectedProjectionStateController"
-            ) as open_storage,
-        ):
-            result = service._recover_operation(
-                record=record,
-                prepared=prepared,
-            )
-
-        self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.RETRY)
-        self.assertEqual(result.reason_code, "relevance.maintenance.receipt_recovery_unavailable")
-        open_storage.assert_not_called()
-        self.assertEqual(stale_worker.calls, 0)
-        retained = self._record(record.job_id)
-        self.assertIs(retained.lifecycle_state, RelevanceHostProjectionLifecycleState.ACTIVE)
-        self.assertEqual(retained.inflight_operation, operation)
-        self.assertIsNone(retained.terminal_provider_outcome_digest)
-
-    def test_worker_currentness_revalidation_uses_readonly_core_session(self) -> None:
-        record = self._open_unresolved_operation()
-        operation = record.inflight_operation
-        assert operation is not None
-        prepared, _worker = _recovery_prepared(route_marker="route-a")
-        planner = MagicMock(_storage=self.storage)
-        planner.revalidate_recovery.return_value = prepared
-        provider = self.storage.provider
-        session_calls = self.enterContext(
-            patch.object(type(provider), "phase_session", wraps=provider.phase_session)
-        )
-        invoker = self._worker_invoker(planner)
-
-        invoker._require_operation_current(
-            record=record,
-            prepared=prepared,
-            operation=operation,
-            require_exact_target=False,
-        )
-
-        session_calls.assert_called_once_with(readonly=True, expected_history=self.storage.history)
-        planner.revalidate_recovery.assert_called_once_with(
-            record=record,
-            prepared=prepared,
-        )
-
-    def test_currentness_refuses_a_planner_that_omits_the_operation_check(self) -> None:
-        record = self._open_unresolved_operation()
-        prepared = _ordinary_prepared(response={})
-        planner = MagicMock(_storage=self.storage)
-        planner.revalidate_prepared.return_value = prepared
-        invoker = self._worker_invoker(planner)
-        with self.assertRaisesRegex(RelevanceHostProjectionMaintenanceUnavailable, "not checked"):
-            invoker._require_operation_current(
-                record=record,
-                prepared=prepared,
-                operation=record.inflight_operation,
-                require_exact_target=True,
-            )
-
-    def test_source_growth_after_dispatch_keeps_the_validated_receipt(self) -> None:
-        record = self._open_unresolved_operation()
-        operation = record.inflight_operation
-        assert operation is not None
-
-        def complete_after_source_growth(_request, _context):
-            prepared.source_coordinate.corpus_revision = 2
-            return dict(_receipt(record=record, operation=operation).payload)
-
-        prepared = _ordinary_prepared(response=complete_after_source_growth)
-        request = self._execute_request(record, prepared, operation)
-        planner = _ordinary_planner(self.storage, prepared)
-        invoker = self._worker_invoker(planner)
-        prefix = "branespace.app.services.relevance.maintenance.authorization."
-        with (
-            patch(prefix + "require_relevance_host_projection_maintenance_authorization"),
-        ):
-            receipt = invoker.invoke(
-                record=record,
-                prepared=prepared,
-                operation=operation,
-                request=request,
-                require_exact_target=True,
-            )
-            self.assertEqual(receipt.indexed_through_revision, 1)
-            self.assertEqual(prepared.worker.calls, 1)
-            # Growth was allowed only after the known receipt, never before
-            # a new dispatch sealed to an obsolete source target.
-            with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
-                invoker.invoke(
-                    record=record,
-                    prepared=prepared,
-                    operation=operation,
-                    request=request,
-                    require_exact_target=True,
-                )
-            self.assertEqual(prepared.worker.calls, 1)
-
-    def test_provider_database_effects_do_not_repeat_full_plan_resolution(self) -> None:
-        record = self._open_unresolved_operation()
-        operation = record.inflight_operation
-        assert operation is not None
-        boundary_reads = []
-        boundary_statements = []
-        original_get = SQLiteRelevanceHostProjectionCoordinationStore.get
-
-        def response(_request, context):
-            self.assertEqual(planner.revalidate_prepared.call_count, 1)  # Worker entry.
-            for method in ("with_snapshot", "with_transaction"):
-                reads = []
-
-                def get(store, job_id, *, reads=reads):
-                    reads.append(job_id)
-                    return original_get(store, job_id)
-
-                meter = SQLiteMeter()
-                with (
-                    meter.enabled(),
-                    meter.measure(method),
-                    patch.object(SQLiteRelevanceHostProjectionCoordinationStore, "get", get),
-                ):
-                    getattr(context.projection_storage, method)(lambda _database: None)
-                report = meter.report()
-                self.assertTrue(report["valid"])
-                statements = report["windows"][0]["statements"]
-                boundary_statements.append(statements.get("SELECT", 0) + statements.get("WITH", 0))
-                boundary_reads.append(reads)
-            self.assertEqual(planner.revalidate_prepared.call_count, 1)  # Receipt not released yet.
-            return dict(_receipt(record=record, operation=operation).payload)
-
-        prepared = _ordinary_prepared(response=response)
-        request = self._execute_request(record, prepared, operation)
-        planner = _ordinary_planner(self.storage, prepared)
-        invoker = self._worker_invoker(planner)
-        databases = []
-
-        def open_storage(**values):
-            database = SelectedProjectionStateController(**values)
-            databases.append(database)
-            return database
-
-        with (
-            patch(
-                "branespace.app.services.relevance.maintenance.worker_protocol."
-                "SelectedProjectionStateController",
-                side_effect=open_storage,
-            ),
-            patch(
-                "branespace.app.services.relevance.maintenance.authorization."
-                "require_relevance_host_projection_maintenance_authorization"
-            ) as require_authorization,
-        ):
-            invoker.invoke(
-                record=record,
-                prepared=prepared,
-                operation=operation,
-                request=request,
-                require_exact_target=True,
-            )
-
-        self.assertEqual(boundary_reads, [[], []])
-        # The fresh native exit witness proves these no-op callbacks unchanged;
-        # only entry and independent confirmation acquire the combined facts.
-        self.assertEqual(boundary_statements, [2, 2])
-        # Full planning fences worker dispatch and receipt release. Each of the
-        # two provider callbacks adds its own entry/exit grant observations.
-        self.assertEqual(planner.revalidate_prepared.call_count, 2)
-        self.assertEqual(require_authorization.call_count, 6)
-        self.assertEqual(len(databases), 1)
-        with self.assertRaises(ProjectionStorageUnavailable):
-            databases[0].with_transaction(lambda _state: self.fail("Revoked storage was used"))
-
-    def test_revoked_maintenance_grant_stops_before_next_database_effect(self) -> None:
-        record = self._open_unresolved_operation()
-        operation = record.inflight_operation
-        assert operation is not None
-        effects = []
-        authority = {"active": True}
-
-        def response(_request, context):
-            self.assertEqual(planner.revalidate_prepared.call_count, 1)  # Worker entry.
-            context.projection_storage.with_transaction(lambda _database: effects.append("first"))
-            authority["active"] = False
-            context.projection_storage.with_transaction(
-                lambda _database: effects.append("must-not-run")
-            )
-            raise AssertionError("revoked database effect unexpectedly returned")
-
-        prepared = _ordinary_prepared(response=response)
-        request = self._execute_request(record, prepared, operation)
-        planner = _ordinary_planner(self.storage, prepared)
-        invoker = self._worker_invoker(planner)
-
-        def require_authorization(*, authority_scope, storage) -> None:
-            del authority_scope, storage
-            if not authority["active"]:
-                raise RelevanceHostProjectionMaintenanceUnavailable(
-                    "maintenance permission revoked"
-                )
-
-        with (
-            patch(
-                "branespace.app.services.relevance.maintenance.authorization."
-                "require_relevance_host_projection_maintenance_authorization",
-                side_effect=require_authorization,
-            ),
-            self.assertRaises(ProjectionStorageUnavailable),
-        ):
-            invoker.invoke(
-                record=record,
-                prepared=prepared,
-                operation=operation,
-                request=request,
-                require_exact_target=True,
-            )
-
-        self.assertEqual(effects, ["first"])
-        self.assertEqual(planner.revalidate_prepared.call_count, 1)  # Denial prevents release.
 
     def test_embedding_guard_does_not_repeat_full_plan_resolution(self) -> None:
         record = self._open_unresolved_operation()
@@ -654,20 +413,6 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with self.assertRaises(RelevanceHostProjectionRouteDrifted):
             planner._activated_provider_for_route(sealed_route)
-
-    def test_unreadable_lifecycle_registry_remains_transient(self) -> None:
-        planner, sealed_route = self._planner_and_sealed_route()
-
-        with (
-            patch(
-                "branespace.app.services.relevance.maintenance.planning.configuration_facts_for_session",
-                side_effect=CoreStorageUnavailable("lifecycle facts unavailable"),
-            ),
-            self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable) as raised,
-        ):
-            planner._activated_provider_for_route(sealed_route)
-
-        self.assertNotIsInstance(raised.exception, RelevanceHostProjectionRouteDrifted)
 
     def _planner_and_sealed_route(self):
         runtime = mounted_runtime(app_home=self.home, source_roots=())

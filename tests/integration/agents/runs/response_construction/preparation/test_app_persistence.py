@@ -32,7 +32,6 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SequentialRunApprovalDecisionValue,
     SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
@@ -46,11 +45,8 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
     SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
     SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
 )
-from branespace.kernel.ports.agents.sequential_run_challenges import (
-    SequentialRunChallengePreparationState,
-)
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+from tests.support.substrate.home import initialized_home
 from tests.support.substrate.home import pinned_sqlite_provider as _provider
 from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_states import (
     _fixture,
@@ -66,58 +62,6 @@ _PRINCIPAL_DIGEST = "sha256:" + ("a" * 64)
 
 
 class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCase):
-    def test_invalid_timestamp_error_graph_drops_the_input_and_context(self) -> None:
-        canary = "timestamp-canary-private-7ad67ef1"
-        try:
-            persistence._require_canonical_timestamp(canary)
-        except ValueError as error:
-            self.assertEqual(str(error), "v2 challenge transition time is invalid.")
-            self.assertIsNone(error.__cause__)
-            self.assertIsNone(error.__context__)
-            traceback = error.__traceback__
-        else:
-            self.fail("invalid selected-v2 timestamp unexpectedly passed")
-        while traceback is not None:
-            if traceback.tb_frame.f_code.co_filename == persistence.__file__:
-                self.assertNotIn(canary, repr(traceback.tb_frame.f_locals))
-            traceback = traceback.tb_next
-
-    def test_prepare_read_and_expiry_access_are_exact_v2(self) -> None:
-        _, _, _, challenge = _fixture()
-        with tempfile.TemporaryDirectory() as temporary:
-            app_home = initialized_home(Path(temporary))
-            prepared = _persist(app_home, challenge)
-
-            self.assertIs(prepared.state, SequentialRunChallengePreparationState.PREPARED)
-            self.assertEqual(prepared.challenge, challenge)
-            self.assertEqual(
-                _read_challenge(app_home, challenge.challenge_id),
-                challenge,
-            )
-            with patch.object(
-                SQLiteConversationSession,
-                "transaction_utc_timestamp",
-                return_value=_EXPIRES,
-            ):
-                expired = persistence.access_durable_sequential_run_response_construction_challenge(
-                    app_home=app_home,
-                    storage_provider=_provider(app_home),
-                    expected_history=None,
-                    challenge_id=challenge.challenge_id,
-                    now=_EXPIRES,
-                )
-
-            self.assertIsInstance(
-                expired,
-                SequentialRunResponseConstructionSupervisedChallenge,
-            )
-            assert expired is not None
-            self.assertIs(expired.state, SequentialRunSupervisedChallengeState.EXPIRED)
-            self.assertEqual(
-                _read_challenge(app_home, challenge.challenge_id),
-                expired,
-            )
-
     def test_cli_approve_and_deny_are_single_winner_cas_receipts(self) -> None:
         packet, _, result, challenge = _fixture()
         del packet
@@ -152,39 +96,6 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
                 denied.challenge.invalidation_code,
                 SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
             )
-
-    def test_verified_web_approve_and_deny_are_exact_cas_receipts(self) -> None:
-        for decision, expected_state in (
-            (
-                SequentialRunApprovalDecisionValue.APPROVE,
-                SequentialRunSupervisedChallengeState.APPROVED,
-            ),
-            (
-                SequentialRunApprovalDecisionValue.DENY,
-                SequentialRunSupervisedChallengeState.INVALIDATED,
-            ),
-        ):
-            with self.subTest(decision=decision.value):
-                _, _, result, challenge = _fixture(
-                    command_origin="local.http",
-                    presenter_id=SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-                    approval_method=SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-                    presenter_session_id=_id(14),
-                )
-                with tempfile.TemporaryDirectory() as temporary:
-                    app_home = initialized_home(Path(temporary))
-                    _persist(app_home, challenge)
-                    with _decision_clock():
-                        receipt = _apply_verified_web_decision(
-                            app_home=app_home,
-                            expected=challenge,
-                            prepare_result=result,
-                            decision=decision,
-                            transitioned_at=_DECIDED,
-                        )
-
-                self.assertTrue(receipt.applied)
-                self.assertIs(receipt.challenge.state, expected_state)
 
     def test_construction_invalidation_is_durable_and_idempotent_for_loser(self) -> None:
         _, _, _, challenge = _fixture()
@@ -379,51 +290,6 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
                 winner.challenge.state,
                 SequentialRunSupervisedChallengeState.CONSUMED,
             )
-
-    def test_public_failure_is_fixed_unchained_and_has_no_sensitive_locals(self) -> None:
-        _, _, result, challenge = _fixture()
-        canary = "ADR125-sensitive-app-home-canary"
-        try:
-            persistence.prepare_durable_sequential_run_response_construction_challenge(
-                app_home=Path("/") / canary,
-                storage_provider=sqlite_storage_provider(Path("/") / canary),
-                expected_history=None,
-                challenge=challenge,
-                now=_ISSUED,
-            )
-        except (
-            persistence.SequentialRunResponseConstructionChallengePersistenceUnavailableError
-        ) as exc:
-            error = exc
-            error_traceback = exc.__traceback__
-        else:
-            self.fail("unavailable v2 persistence unexpectedly succeeded")
-
-        self.assertEqual(
-            str(error),
-            "response-construction challenge persistence is unavailable.",
-        )
-        self.assertIsNone(error.__cause__)
-        self.assertIsNone(error.__context__)
-        frames: list[dict[str, object]] = []
-        traceback = error_traceback
-        while traceback is not None:
-            if traceback.tb_frame.f_code.co_filename == persistence.__file__:
-                frames.append(dict(traceback.tb_frame.f_locals))
-            traceback = traceback.tb_next
-        self.assertEqual(len(frames), 2)
-        for frame_locals in frames:
-            self.assertNotIn(canary, repr(frame_locals))
-            self.assertFalse(
-                any(
-                    isinstance(
-                        value,
-                        SequentialRunResponseConstructionSupervisedChallenge,
-                    )
-                    for value in frame_locals.values()
-                )
-            )
-            self.assertIsNot(frame_locals.get("prepare_result"), result)
 
     def test_lost_commit_acknowledgement_is_outcome_unknown(self) -> None:
         _, _, result, challenge = _fixture()

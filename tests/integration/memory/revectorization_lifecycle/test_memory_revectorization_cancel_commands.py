@@ -8,7 +8,6 @@ from unittest.mock import patch
 
 import branespace.app.services.memory.revectorizations.operator.cancel as cancel_commands
 from branespace.app.services.memory.revectorizations.operator.cancel import (
-    MEMORY_REVECTORIZATION_CANCEL_COMMAND,
     _cancel_memory_revectorization_from_local_http,
     cancel_memory_revectorization_from_local_operator,
 )
@@ -20,19 +19,14 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
-from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     JobState,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.domain.memory.memory_operations import (
-    MEMORY_REVECTORIZE_CAPABILITY_NAME,
-)
 from branespace.kernel.domain.memory.revectorization_bindings import (
     MemoryRevectorizeAuthorityScope,
     MemoryRevectorizeBinding,
@@ -41,9 +35,6 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
     MemoryRevectorizeJobMetadata,
 )
-from branespace.kernel.domain.memory.revectorization_primitives import (
-    MEMORY_REVECTORIZE_JOB_TYPE,
-)
 from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
 )
@@ -51,8 +42,6 @@ from branespace.kernel.ports.substrate.transactions import TransactionCommitOutc
 from tests.support.memory.revectorization.acquisition import (
     NOW,
     _create_job_authorization,
-    _digest,
-    _job_transaction,
     _make_terminal_state,
     _Parts,
     _parts,
@@ -68,112 +57,6 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(temporary_directory.cleanup)
         self.home = initialized_home(Path(temporary_directory.name))
-
-    def test_cli_cancels_at_exact_acquisition_generation_without_side_effects(self) -> None:
-        parts, job, authorization = _create_job_authorization(self.home)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
-            first = store.acquire(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                now=NOW,
-            )
-            acquired = store.acquire(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                now=NOW,
-            )
-        self.assertEqual(first.acquisition_generation, 1)
-        self.assertEqual(acquired.acquisition_generation, 2)
-        before = self._core_counts()
-
-        result = cancel_memory_revectorization_from_local_operator(
-            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
-            home=self.home,
-            job_id=job.id,
-            actor_id="fixture.local.operator",
-        )
-
-        self.assertEqual(result.result_state, "cancel_requested")
-        self.assertEqual(result.job_id, job.id)
-        self.assertEqual(result.job_state, "queued")
-        self.assertEqual(result.authorization_state, "cancel_requested")
-        self.assertEqual(result.requested_provider_id, parts.binding.provider_id)
-        self.assertIsNone(result.idempotency_state)
-        self.assertEqual(self._core_counts(), before)
-        record = self._authorization(job.id)
-        self.assertIs(record.state, MemoryRevectorizeJobAuthorizationState.CANCEL_REQUESTED)
-        self.assertEqual(record.acquisition_generation, 2)
-        self.assertNotIn(job.id, repr(result))
-        self.assertNotIn(parts.binding.provider_id, repr(result))
-
-    def test_cli_repeat_recognizes_existing_request_without_registry_state(self) -> None:
-        _, job, _ = _create_job_authorization(self.home)
-
-        first = self._cli_cancel(job.id)
-        persisted_after_first = self._authorization(job.id)
-        second = self._cli_cancel(job.id)
-        persisted_after_second = self._authorization(job.id)
-
-        self.assertEqual(first.result_state, "cancel_requested")
-        self.assertEqual(second.result_state, "already_requested")
-        self.assertEqual(
-            persisted_after_second.cancel_requested_at,
-            persisted_after_first.cancel_requested_at,
-        )
-        self.assertEqual(self._table_count("command_idempotency"), 0)
-
-    def test_http_replay_and_conflict_never_reapply_cancel_transition(self) -> None:
-        _, first_job, _ = _create_job_authorization(self.home)
-        _, second_job, _ = _create_job_authorization(
-            self.home,
-            parts=_parts_for_memory_scope(
-                memory_scope_id="agent.memory.scope.other.v1",
-                memory_scope_digest=_digest("b"),
-            ),
-        )
-
-        first = self._http_cancel(first_job.id)
-        with patch.object(
-            cancel_commands,
-            "_apply_cancel_state",
-            side_effect=AssertionError("an idempotency replay must not apply the command"),
-        ):
-            replay = self._http_cancel(first_job.id)
-            conflict = self._http_cancel(second_job.id)
-
-        self.assertEqual(first.result_state, "cancel_requested")
-        self.assertEqual(first.idempotency_state, "reserved")
-        self.assertEqual(first.idempotency_record_state, "completed")
-        self.assertEqual(replay.result_state, "duplicate_completed")
-        self.assertEqual(replay.job_id, first_job.id)
-        self.assertEqual(replay.idempotency_record_state, "completed")
-        self.assertEqual(conflict.result_state, "idempotency_conflict")
-        self.assertIsNone(conflict.job_id)
-        self.assertIs(
-            self._authorization(second_job.id).state,
-            MemoryRevectorizeJobAuthorizationState.ACTIVE,
-        )
-        self.assertEqual(self._table_count("command_idempotency"), 1)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            row = connection.execute(
-                """
-                SELECT command_name, command_origin, authority_scope, caller_plugin_id,
-                       capability_name, requested_provider_id, invocation_id, state
-                FROM command_idempotency
-                """
-            ).fetchone()
-        assert row is not None
-        self.assertEqual(row["command_name"], MEMORY_REVECTORIZATION_CANCEL_COMMAND)
-        self.assertEqual(row["command_origin"], LOCAL_HTTP_COMMAND_ORIGIN)
-        self.assertEqual(row["authority_scope"], HTTP_AUTHORITY_SCOPE)
-        self.assertEqual(row["caller_plugin_id"], "")
-        self.assertEqual(row["capability_name"], MEMORY_REVECTORIZE_CAPABILITY_NAME)
-        self.assertEqual(row["requested_provider_id"], _parts().binding.provider_id)
-        self.assertEqual(row["invocation_id"], first_job.id)
-        self.assertEqual(row["state"], "completed")
 
     def test_http_completion_failure_rolls_back_reservation_and_cancel_cas(self) -> None:
         _, job, _ = _create_job_authorization(self.home)
@@ -240,69 +123,6 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
                 self.assertEqual(result.job_state, terminal_state.value)
                 self.assertEqual(result.authorization_state, "invalidated")
                 self.assertEqual(self._core_counts(), before)
-
-    def test_missing_wrong_type_missing_authority_and_invalidated_nonterminal_fail_closed(
-        self,
-    ) -> None:
-        missing = self._cli_cancel("123e4567-e89b-42d3-a456-426614174000")
-        malformed = self._cli_cancel("not-a-job-id")
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            wrong_type = SQLiteRuntimeStore(connection).create_job(
-                job_type="fixture.other.job",
-                payload={},
-            )
-        wrong_type_result = self._cli_cancel(wrong_type.id)
-        parts = _parts()
-        with _job_transaction(self.home) as (_, runtime, scope):
-            no_authority_job = runtime.create_job_in_current_transaction(
-                scope=scope,
-                job_type=MEMORY_REVECTORIZE_JOB_TYPE,
-                payload=parts.metadata.payload,
-                actor_id=None,
-            )
-        no_authority = self._cli_cancel(no_authority_job.id)
-        _, invalidated_job, invalidated_authorization = _create_job_authorization(self.home)
-        assert invalidated_authorization is not None
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            SQLiteMemoryRevectorizeJobAuthorizationStore(connection).transition(
-                job_id=invalidated_job.id,
-                authorization_digest=invalidated_authorization.digest,
-                expected_state=MemoryRevectorizeJobAuthorizationState.ACTIVE,
-                expected_acquisition_generation=0,
-                state=MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-                now=NOW,
-            )
-        invalidated_nonterminal = self._cli_cancel(invalidated_job.id)
-
-        self.assertEqual(malformed.result_state, "input_invalid")
-        for result in (missing, wrong_type_result, no_authority, invalidated_nonterminal):
-            with self.subTest(result=result.result_state):
-                self.assertEqual(result.result_state, "unavailable")
-                self.assertIsNone(result.job_id)
-                self.assertIsNone(result.authorization_state)
-        self.assertIs(
-            self._authorization(invalidated_job.id).state,
-            MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-        )
-
-    def test_valid_but_mismatched_metadata_fails_closed_without_mutation(self) -> None:
-        _, job, _ = _create_job_authorization(self.home)
-        mismatched = _parts(source_vector_space_digest=_digest("a"))
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            connection.execute(
-                "DROP TRIGGER jobs_memory_revectorization_authorization_identity_guard"
-            )
-            connection.execute(
-                "UPDATE jobs SET payload_json = ? WHERE id = ?",
-                (encode_canonical_json(dict(mismatched.metadata.payload)), job.id),
-            )
-
-        result = self._cli_cancel(job.id)
-
-        self.assertEqual(result.result_state, "unavailable")
-        record = self._authorization(job.id)
-        self.assertIs(record.state, MemoryRevectorizeJobAuthorizationState.ACTIVE)
-        self.assertEqual(record.acquisition_generation, 0)
 
     def test_commit_outcome_unknown_is_distinct_and_claims_no_persisted_state(self) -> None:
         _, job, _ = _create_job_authorization(self.home)

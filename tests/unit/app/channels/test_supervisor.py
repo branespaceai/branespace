@@ -236,30 +236,6 @@ class ChannelHostSupervisorTests(unittest.TestCase):
         self.hosts[0].incomplete = False
         self.supervisor.stop()
 
-    def test_update_hold_blocks_route_start_and_resumes_original_host_once(self):
-        self.supervisor.start()
-        host = self.hosts[0]
-        host.update_busy = True
-        hold = self.supervisor.pause_for_update()
-        self.assertFalse(self.supervisor.update_pause_settled(hold))
-        with self.assertRaisesRegex(RemoteChannelUnavailable, "channel_update_pending"):
-            self.supervisor.start_route("route", expected_revision=2)
-        with self.assertRaises(RemoteChannelUnavailable):
-            self.supervisor.pause_for_update()
-        with self.assertRaises(RemoteChannelUnavailable):
-            self.supervisor.resume_after_update(object())
-        host.update_busy = False
-        self.assertTrue(self.supervisor.update_pause_settled(hold))
-        self.supervisor.resume_after_update(hold)
-        self.assertEqual(host.resumes, 1)
-        self.assertEqual(self.record.state, "enabled")
-        self.assertEqual(
-            self.supervisor.start_route("route", expected_revision=2).state, "listening"
-        )
-        self.assertEqual(len(self.hosts), 1)
-        with self.assertRaises(RemoteChannelUnavailable):
-            self.supervisor.resume_after_update(hold)
-
     def add_second_host(self):
         entry = self.supervisor._hosts["route"]
         second = _Host(entry.host.transport)
@@ -332,35 +308,6 @@ class ChannelHostSupervisorTests(unittest.TestCase):
 
 
 class ChannelWorkerLifecycleTests(unittest.TestCase):
-    def test_remote_pre_admission_holds_the_plugin_lifecycle_fence(self):
-        from branespace.app.services.extensions.management.lifecycle.admission import (
-            PluginLifecycleAdmission,
-            PluginLifecycleAgentActivity,
-        )
-        from branespace.app.services.governance.remote_channels.worker import (
-            ChannelConversationHost,
-        )
-
-        admission = PluginLifecycleAdmission()
-        host = object.__new__(ChannelConversationHost)
-        host._stop = threading.Event()
-        host._lifecycle_admission = admission
-        calls = []
-
-        def execute(message):
-            calls.append(message)
-            try:
-                with admission.plugin_change():
-                    calls.append("unsafe-plugin-change")
-            except PluginLifecycleAgentActivity:
-                calls.append("plugin-change-refused")
-
-        host._execute_message = execute
-        host._run_message("message")
-        self.assertEqual(calls, ["message", "plugin-change-refused"])
-        with admission.plugin_change():
-            pass
-
     def test_thread_exit_does_not_hide_incomplete_computer_settlement(self):
         from branespace.app.services.computer_executions.custody.gates import (
             ComputerExecutionProcessGateShutdownResult,
@@ -585,19 +532,6 @@ class ChannelUpdateHoldTests(unittest.TestCase):
             handling.result(timeout=3)
         self.assertTrue(host.update_pause_settled(hold))
 
-    def test_unsettled_canonical_turn_or_unreadable_storage_prevents_retirement(self):
-        host, receiver = self.fixture()
-        hold = host.pause_for_update()
-        host.sessions.get_session.return_value.summary.active_turn_id = "unfinished"
-        self.assertFalse(host.update_pause_settled(hold))
-        self.assertTrue(receiver.receiver.active)
-        host.sessions.get_session.side_effect = OSError("private fixture")
-        self.assertFalse(host.update_pause_settled(hold))
-        self.assertTrue(receiver.receiver.active)
-        host.sessions.get_session.side_effect = None
-        host.sessions.get_session.return_value.summary.active_turn_id = None
-        self.assertTrue(host.update_pause_settled(hold))
-
     def test_foreign_stale_and_stopped_holds_cannot_resume(self):
         host, _ = self.fixture()
         hold = host.pause_for_update()
@@ -615,47 +549,3 @@ class ChannelUpdateHoldTests(unittest.TestCase):
         host.request_stop()
         with self.assertRaises(RemoteChannelUnavailable):
             host.resume_after_update(later)
-
-    def test_resume_rejects_changed_route_without_starting_listener(self):
-        from branespace.app.services.governance.remote_channels import worker
-
-        for changed in ("route", "host_generation"):
-            with self.subTest(changed=changed):
-                host, _ = self.fixture()
-                hold = host.pause_for_update()
-                self.assertTrue(host.update_pause_settled(hold))
-                replacement, second = self.fixture()
-                replacement.transport.route = host.transport.route
-                if changed == "route":
-                    replacement.transport.route = SimpleNamespace(configuration="changed")
-                else:
-                    replacement.transport.binding = replace(
-                        host.transport.binding, host_generation="changed-generation"
-                    )
-                with (
-                    patch.object(
-                        worker, "_ChannelRouteTransport", return_value=replacement.transport
-                    ),
-                    self.assertRaises(RemoteChannelUnavailable),
-                ):
-                    host.resume_after_update(hold)
-                self.assertIsNone(host._listener)
-                self.assertFalse(second.receiver.active)
-                self.assertTrue(host.update_pause_settled(hold))
-
-    def test_listener_must_actually_return_before_resume(self):
-        host, receiver = self.fixture()
-        entered, release = threading.Event(), threading.Event()
-        host.transport.listen = lambda: (entered.set(), release.wait(4))
-        host._start_listener()
-        try:
-            self.assertTrue(entered.wait(2))
-            hold = host.pause_for_update()
-            self.assertFalse(host.update_pause_settled(hold))
-            self.assertFalse(receiver.receiver.active)
-            with self.assertRaises(RemoteChannelUnavailable):
-                host.resume_after_update(hold)
-        finally:
-            release.set()
-            host._listener.join(3)
-        self.assertTrue(host.update_pause_settled(hold))

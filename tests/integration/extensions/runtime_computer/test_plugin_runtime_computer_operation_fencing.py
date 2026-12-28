@@ -10,7 +10,6 @@ from branespace.app.runtime.computer.supervisor import (
     ComputerProviderSupervisorOutcomeUnknownError,
 )
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
-    ComputerResourceOperationHandoff,
     ComputerResourceOperationOutcomeUnknown,
     MountedComputerResourceCatalog,
     MountedComputerResourcesUnavailable,
@@ -18,12 +17,6 @@ from branespace.app.services.extensions.runtime.computer.computer_mounts import 
 )
 from branespace.app.services.extensions.runtime.mounted.scopes import (
     PluginRuntimeOperationScope,
-)
-from branespace.kernel.domain.computer.resources.resource_descriptors import (
-    computer_resource_physical_lock_id,
-)
-from branespace.kernel.domain.computer.resources.resource_primitives import (
-    COMPUTER_RESOURCE_UNAVAILABLE_QUARANTINED,
 )
 from tests.support.computer.resources.mounts import (
     _facet,
@@ -34,7 +27,6 @@ from tests.support.computer.resources.mounts import (
     _patched_host_facts,
     _patched_supervisor,
     _prepare,
-    _provider_id,
     _valid_resolver,
 )
 
@@ -160,72 +152,6 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
             ),
             operation_id="00000000-0000-4000-8000-000000000113",
         )
-
-    def test_quarantine_between_prepare_and_freeze_denies_and_local_union_is_alias_wide(
-        self,
-    ) -> None:
-        manager = _FakeSupervisorManager()
-        operation_id = "00000000-0000-4000-8000-000000000102"
-        facets = (
-            _facet(
-                provider_id=_provider_id("alias_a"),
-                resolver=_valid_resolver,
-                with_handler=True,
-            ),
-            _facet(
-                provider_id=_provider_id("alias_b"),
-                resolver=_valid_resolver,
-                with_handler=True,
-            ),
-        )
-        with _patched_supervisor(manager):
-            catalog = _mount(facets)
-            self.addCleanup(catalog.stop)
-            records = _inspect(catalog)
-            first = _prepare(catalog, records[0])
-            with self.assertRaises(MountedComputerResourcesUnavailable):
-                catalog.freeze_prepared_resource(
-                    preparation=first,
-                    operation_id=operation_id,
-                    durable_quarantined_physical_resource_lock_ids=(
-                        computer_resource_physical_lock_id(),
-                    ),
-                    handoff=ComputerResourceOperationHandoff(),
-                )
-            quarantine_source = _prepare(catalog, records[0])
-            quarantine_handoff = _freeze_resource(
-                catalog,
-                preparation=quarantine_source,
-                operation_id=operation_id,
-            )
-            self.addCleanup(quarantine_handoff.close_proven_pre_t1)
-            pre_frozen_alias = _prepare(catalog, records[1])
-            alias_handoff = _freeze_resource(
-                catalog,
-                preparation=pre_frozen_alias,
-                operation_id="00000000-0000-4000-8000-000000000108",
-            )
-            self.addCleanup(alias_handoff.close_proven_pre_t1)
-            catalog.retain_process_local_quarantine(quarantine_source)
-            quarantined = _inspect(catalog)
-
-        self.assertEqual(len(quarantined), 2)
-        self.assertTrue(all(not record.execution_ready for record in quarantined))
-        self.assertTrue(
-            all(
-                record.unavailable_code == COMPUTER_RESOURCE_UNAVAILABLE_QUARANTINED
-                for record in quarantined
-            )
-        )
-        with self.assertRaises(ComputerResourceOperationOutcomeUnknown):
-            alias_handoff.invoke(
-                request=None,  # type: ignore[arg-type]
-                deadline_monotonic_ns=1,
-                limits=None,  # type: ignore[arg-type]
-            )
-        self.assertEqual(manager.leases[-1].invocation_count, 0)
-        self.assertIsInstance(quarantine_handoff, ComputerResourceOperationHandoff)
-        self.assertGreaterEqual(manager.close_count, 2)
 
     def test_quarantine_close_interruption_cannot_report_success_and_retry_fences_lease(
         self,

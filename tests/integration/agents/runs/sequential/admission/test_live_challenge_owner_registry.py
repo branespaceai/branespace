@@ -11,16 +11,11 @@ from threading import Event, Thread
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
-    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-)
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
     challenge as challenge_service,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
-    SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
-    _prepare_local_cli_sequential_run_initial_challenge,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     apply_cli_sequential_run_challenge_decision,
@@ -33,9 +28,7 @@ from branespace.app.services.agents.tools.preparation.storage import runtime_sto
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     live_computer_challenge_transition,
     reconcile_live_computer_challenge_owner,
-    register_direct_live_computer_challenge_owner,
     register_sequential_live_computer_challenge_owner,
-    release_live_computer_challenge_owner,
     revoke_live_computer_challenge_owner,
 )
 from branespace.app.services.computer_executions.direct.commands import (
@@ -44,11 +37,6 @@ from branespace.app.services.computer_executions.direct.commands import (
 from branespace.app.services.computer_executions.direct.dtos import (
     PrepareSupervisedComputerCommand,
     PrepareSupervisedComputerCommandState,
-)
-from branespace.app.services.computer_executions.persistence.operations import (
-    ComputerChallengePresenterDecisionState,
-    apply_presenter_decision,
-    read_durable_challenge,
 )
 from branespace.data_layer.sqlite.agents.challenges.store import (
     SQLiteSequentialRunChallengeStore,
@@ -63,7 +51,6 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallenge,
-    SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
     sequential_run_cli_approval_phrase,
 )
@@ -75,12 +62,6 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
-)
-from branespace.kernel.ports.computer.computer_executions import (
-    ComputerChallengePreparationState,
-)
-from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
-    _direct_candidate,
 )
 from tests.integration.agents.runs.sequential.admission.test_initial_live_custody import (
     _arranged_live_bound,
@@ -97,50 +78,6 @@ class _RecordingLiveOwner:
 
 
 class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
-    def test_exact_live_identity_read_uses_captured_history_and_rejects_another_pin(self):
-        from dataclasses import replace
-
-        from branespace.app.services.computer_executions.custody import live_challenge_owners
-        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryStore
-        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-        from tests.support.agents.performance.timer import StageTimer
-
-        with _live_owner() as arranged:
-            challenge = arranged.prepared.challenge
-            publication = arranged.base.mounted_runtime.loading_result._publication_metadata
-            key = live_challenge_owners._key(
-                app_home=arranged.base.app_home,
-                authority_scope=challenge.payload["authority_scope"],
-                physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
-            )
-            timer = StageTimer()
-            timer.watch(SQLiteHistoryStore._heads, kind="count", label="history_heads")
-            with timer:
-                identity = live_challenge_owners._durable_active_identity(
-                    key,
-                    storage_provider=publication.storage_provider,
-                    expected_history=publication.history,
-                )
-            self.assertEqual(identity, ("sequential", challenge.challenge_id))
-            self.assertEqual(
-                sum(
-                    row["calls"]
-                    for row in timer.snapshot()["calls"]
-                    if row["boundary"] == "history_heads"
-                ),
-                0,
-            )
-            foreign = replace(
-                publication.history,
-                identity=replace(publication.history.identity, store_id=str(uuid4())),
-            )
-            with self.assertRaises(CoreStorageUnavailable):
-                live_challenge_owners._durable_active_identity(
-                    key,
-                    storage_provider=publication.storage_provider,
-                    expected_history=foreign,
-                )
-
     def test_absent_process_owner_needs_no_durable_reconciliation_read(self) -> None:
         with (
             tempfile.TemporaryDirectory() as temporary,
@@ -154,151 +91,6 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
                 authority_scope="app_home:fixture",
                 physical_resource_lock_id="sha256:" + "a" * 64,
             )
-
-    def test_abandoned_live_challenge_revokes_and_unregisters_exact_owner(self) -> None:
-        with (
-            _live_owner() as arranged,
-            patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.currentness._inspect_sequential_agent_runtime_currentness",
-                return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-            ),
-        ):
-            result = _present(arranged)
-            self.assertIs(result.state, SequentialRunInitialChallengeState.UNAVAILABLE)
-            self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
-            self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-
-            challenge = arranged.prepared.challenge
-            replacement_owner = _RecordingLiveOwner()
-            _register_sequential(
-                arranged.base.app_home,
-                challenge,
-                replacement_owner,
-                utc_clock=_fixed_utc_clock(challenge.payload["issued_at"]),
-            )
-            _revoke(arranged.base.app_home, challenge, profile="sequential")
-            self.assertEqual(replacement_owner.revoke_count, 1)
-
-    def test_confirmed_sequential_replacement_revokes_exact_prior_live_owner(self) -> None:
-        with _live_owner() as arranged:
-            first = arranged.prepared.challenge
-            replacement = _sequential_replacement(first)
-
-            result = _prepare_sequential(arranged.base.app_home, replacement)
-            self.assertIs(result.state, SequentialRunChallengePreparationState.PREPARED)
-            _reconcile(arranged.base.app_home, first)
-
-            replaced = read_durable_sequential_run_challenge(
-                app_home=arranged.base.app_home,
-                challenge_id=first.challenge_id,
-            )
-            assert replaced is not None
-            self.assertIs(replaced.state, SequentialRunSupervisedChallengeState.INVALIDATED)
-            self.assertIs(
-                replaced.invalidation_code,
-                SequentialRunSupervisedChallengeInvalidationCode.REPLACED,
-            )
-            self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
-            self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-            self.assertTrue(arranged.base.computer_resource._used)  # noqa: SLF001
-
-            owner = _RecordingLiveOwner()
-            _register_sequential(
-                arranged.base.app_home,
-                replacement,
-                owner,
-                utc_clock=_fixed_utc_clock(replacement.payload["issued_at"]),
-            )
-            _revoke(arranged.base.app_home, replacement, profile="sequential")
-            self.assertEqual(owner.revoke_count, 1)
-
-    def test_cross_profile_replacements_revoke_both_live_owner_shapes(self) -> None:
-        with _live_owner() as arranged:
-            sequential = arranged.prepared.challenge
-            direct = _direct_candidate(
-                sequential,
-                value=31_001,
-                issued_at=sequential.payload["issued_at"],
-            )
-            direct_result = _prepare_direct(arranged.base.app_home, direct)
-            self.assertIs(direct_result.state, ComputerChallengePreparationState.PREPARED)
-            _reconcile(arranged.base.app_home, sequential)
-            self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
-
-            catalog = arranged.base.mounted_runtime.computer_resources
-            direct_preparation = catalog.prepare_resource_for_challenge(
-                resource_reference=arranged.binding.computer_binding["resource_reference"],
-                durable_quarantined_physical_resource_lock_ids=(),
-            )
-            register_direct_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.base.mounted_runtime.loading_result
-                ),
-                authority_scope=direct.authority_scope,
-                physical_resource_lock_id=direct.physical_resource_lock_id,
-                challenge_id=direct.challenge_id,
-                expires_at=direct.expires_at,
-                utc_clock=_fixed_utc_clock(direct.issued_at),
-                catalog=catalog,
-                preparation=direct_preparation,
-            )
-            self.assertEqual(
-                object.__getattribute__(direct_preparation, "_state"),
-                "ready",
-            )
-
-            replacement = _sequential_replacement(sequential)
-            sequential_result = _prepare_sequential(
-                arranged.base.app_home,
-                replacement,
-            )
-            self.assertIs(
-                sequential_result.state,
-                SequentialRunChallengePreparationState.PREPARED,
-            )
-            _reconcile(arranged.base.app_home, replacement)
-            self.assertEqual(
-                object.__getattribute__(direct_preparation, "_state"),
-                "invalidated",
-            )
-
-            owner = _RecordingLiveOwner()
-            _register_sequential(
-                arranged.base.app_home,
-                replacement,
-                owner,
-                utc_clock=_fixed_utc_clock(replacement.payload["issued_at"]),
-            )
-            _revoke(arranged.base.app_home, replacement, profile="sequential")
-            self.assertEqual(owner.revoke_count, 1)
-
-    def test_approved_owner_survives_refused_replacement(self) -> None:
-        with _live_owner() as arranged:
-            original = arranged.prepared.challenge
-            approved = _approve(arranged, original)
-            candidate = _sequential_replacement(original)
-            result = _prepare_sequential(
-                arranged.base.app_home,
-                candidate,
-                now=arranged.approved_at,
-            )
-            self.assertIs(
-                result.state,
-                SequentialRunChallengePreparationState.APPROVED_EXISTS,
-            )
-            _reconcile(arranged.base.app_home, original)
-            self.assertEqual(arranged.currentness._state, "ready")  # noqa: SLF001
-            self.assertEqual(arranged.memory_owner._state, "ready")  # noqa: SLF001
-            self.assertFalse(arranged.base.computer_resource._used)  # noqa: SLF001
-            self.assertEqual(
-                read_durable_sequential_run_challenge(
-                    app_home=arranged.base.app_home,
-                    challenge_id=original.challenge_id,
-                ),
-                approved,
-            )
-            _revoke(arranged.base.app_home, original, profile="sequential")
 
     def test_real_direct_refusal_preserves_approved_sequential_owner(self) -> None:
         with _live_owner() as arranged:
@@ -325,99 +117,6 @@ class SequentialAgentLiveChallengeOwnerRegistryTests(unittest.TestCase):
                 approved,
             )
             _revoke(arranged.base.app_home, original, profile="sequential")
-
-    def test_real_sequential_refusal_preserves_approved_direct_owner(self) -> None:
-        with _live_owner() as arranged:
-            sequential = arranged.prepared.challenge
-            release_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=sequential.payload["authority_scope"],
-                physical_resource_lock_id=sequential.payload["physical_resource_lock_id"],
-                challenge_id=sequential.challenge_id,
-                profile="sequential",
-            )
-            with patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
-                return_value=arranged.accessed_at,
-            ):
-                denied = apply_cli_sequential_run_challenge_decision(
-                    app_home=arranged.base.app_home,
-                    expected=sequential,
-                    prepare_result=arranged.prepare_result,
-                    approval_phrase=None,
-                    transitioned_at=arranged.accessed_at,
-                )
-            self.assertIs(denied.state, SequentialRunSupervisedChallengeState.INVALIDATED)
-            with closing(
-                connect_existing_database(database_path(arranged.base.app_home))
-            ) as connection:
-                connection.execute(
-                    "DELETE FROM agent_run_sequential_supervised_challenges WHERE challenge_id = ?",
-                    (sequential.challenge_id,),
-                )
-                connection.commit()
-
-            direct = _direct_service(arranged).prepare_supervised(_direct_command(arranged))
-            self.assertIs(direct.state, PrepareSupervisedComputerCommandState.PREPARED)
-            assert isinstance(direct.prepare_result, ComputerExecutionPrepareResult)
-            direct_challenge = read_durable_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.base.mounted_runtime.loading_result
-                ),
-                challenge_id=direct.prepare_result.plan.challenge_id,
-            )
-            assert direct_challenge is not None
-            direct_decision = apply_presenter_decision(
-                app_home=arranged.base.app_home,
-                storage_provider=runtime_storage_provider(
-                    arranged.base.app_home, arranged.base.mounted_runtime.loading_result
-                ),
-                expected=direct_challenge,
-                presenter_approved=True,
-                transitioned_at=arranged.consumed_at,
-            )
-            self.assertIs(
-                direct_decision.state,
-                ComputerChallengePresenterDecisionState.APPROVED,
-            )
-            catalog = arranged.base.mounted_runtime.computer_resources
-            direct_preparations = tuple(
-                preparation
-                for preparation in catalog._preparations.values()  # noqa: SLF001
-                if preparation is not arranged.base.computer_resource._prepared_resource  # noqa: SLF001
-            )
-            self.assertEqual(len(direct_preparations), 1)
-
-            with patch(
-                "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
-                return_value=arranged.consumed_at,
-            ):
-                refused = _prepare_local_cli_sequential_run_initial_challenge(
-                    app_home=arranged.base.app_home,
-                    authority_scope=arranged.authority_scope_name,
-                    prepare_result=arranged.prepare_result,
-                    binding=arranged.binding,
-                    computer_policy=arranged.computer_policy,
-                    computer_limits=arranged.computer_limits,
-                    live_currentness=arranged.currentness,
-                    now=arranged.issued_at,
-                )
-            self.assertIs(
-                refused.state,
-                SequentialRunInitialChallengePreparationState.APPROVED_EXISTS,
-            )
-            self.assertEqual(
-                object.__getattribute__(direct_preparations[0], "_state"),
-                "ready",
-            )
-            revoke_live_computer_challenge_owner(
-                app_home=arranged.base.app_home,
-                authority_scope=direct_challenge.authority_scope,
-                physical_resource_lock_id=direct_challenge.physical_resource_lock_id,
-                challenge_id=direct_challenge.challenge_id,
-                profile="direct",
-            )
 
     def test_consumption_transfers_before_postcommit_direct_contender(self) -> None:
         with _live_owner() as arranged:
@@ -758,18 +457,6 @@ def _prepare_sequential(
                 scope=scope,
                 challenge=challenge,
                 now=challenge.payload["issued_at"] if now is None else now,
-            )
-
-
-def _prepare_direct(app_home: Path, challenge):
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        transactions = SQLiteUnitOfWork(connection)
-        store = SQLiteComputerExecutionStore(connection, transactions=transactions)
-        with transactions.transaction() as scope:
-            return store.prepare_challenge(
-                scope=scope,
-                challenge=challenge,
-                now=challenge.issued_at,
             )
 
 

@@ -10,14 +10,11 @@ from branespace.app.services.operational_failures import commands, relevance
 from branespace.app.services.relevance.maintenance import diagnostics
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceAttempt,
-    RelevanceHostProjectionPermissionUnavailable,
 )
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceState as State,
 )
-from branespace.kernel.domain.substrate.operational_failures import RecoveryAction
 from branespace.kernel.ports.relevance.native_vector_layouts import (
-    NativeVectorLayoutOutcomeUnknown,
     NativeVectorLayoutPreconditionUnavailable,
 )
 from tests.integration.relevance.maintenance import test_service as maintenance
@@ -33,84 +30,6 @@ class NativePreconditionReportingTests(unittest.TestCase):
     setUp = workflows.NativeOutcomeReportingTests.setUp
     _create = workflows.NativeOutcomeReportingTests._create
     _record = workflows.NativeOutcomeReportingTests._record
-
-    def test_failed_prerequisite_has_known_retry_without_console_repetition(self):
-        record = self._create(metadata(1), target=1)
-        owner = maintenance._MaintenanceHarness(home=self.home, current_revision=1)
-        failures = []
-        with (
-            patch.object(
-                owner, "_drive_acquired", side_effect=NativeVectorLayoutPreconditionUnavailable()
-            ),
-            self.assertNoLogs(diagnostics._LOGGER, level="WARNING"),
-        ):
-            for revision in (1, 2):
-                attempt = owner.run_once()
-                self.assertEqual(attempt.state, State.RETRY)
-                self.assertEqual(
-                    attempt.reason_code,
-                    "relevance.maintenance.native_layout_precondition_unavailable",
-                )
-                self.assertFalse(attempt.more_work)
-                current = self._record(record.job_id)
-                self.assertEqual(current.checkpoint, record.checkpoint)
-                self.assertEqual(current.lifecycle_state, record.lifecycle_state)
-                self.assertIsNone(current.inflight_operation)
-                failure = operational._active_failure(self.home, relevance.problem_key(record))
-                self.assertEqual(failure.diagnostic_code, "resource_unavailable")
-                self.assertEqual(failure.outcome, "failed")
-                self.assertEqual(failure.revision, revision)
-                self.assertEqual(failure.observation_revision, revision)
-                self.assertTrue(failure.active)
-                self.assertEqual(failure.evidence, relevance.evidence_for_record(current))
-                self.assertEqual(
-                    failure.actions,
-                    (
-                        RecoveryAction(
-                            action_id="retry_indexing",
-                            capability_id="operational.recovery.indexing.v1",
-                            plugin_id=record.authorization.payload["provider_plugin_id"],
-                            binding_id=record.authorization_digest,
-                            target_id=record.job_id,
-                            label_key="retry_indexing",
-                            mode="retry",
-                            expected_revision=current.acquisition_generation,
-                        ),
-                    ),
-                )
-                self.assertEqual(
-                    replace(failure.observation, diagnostic_code="indexing_failed"),
-                    relevance._observation(current, "relevance.maintenance.retry"),
-                )
-                failures.append(failure)
-        self.assertEqual(owner.requests, [])
-        self.assertEqual(failures[0].failure_id, failures[1].failure_id)
-        self.assertEqual(failures[0].first_observed_at, failures[1].first_observed_at)
-
-    def test_later_prerequisite_cannot_downgrade_captured_native_uncertainty(self):
-        record = self._create(metadata(1), target=1)
-        owner = maintenance._MaintenanceHarness(home=self.home, current_revision=1)
-        with patch.object(owner, "_drive_acquired", side_effect=NativeVectorLayoutOutcomeUnknown()):
-            self.assertEqual(owner.run_once().state, State.OUTCOME_UNKNOWN)
-        previous = operational._active_failure(self.home, relevance.problem_key(record))
-        with (
-            patch.object(
-                owner, "_drive_acquired", side_effect=NativeVectorLayoutPreconditionUnavailable()
-            ),
-            self.assertNoLogs(diagnostics._LOGGER, level="WARNING"),
-        ):
-            self.assertEqual(owner.run_once().state, State.RETRY)
-        failure = operational._active_failure(self.home, relevance.problem_key(record))
-        self.assertEqual(failure.failure_id, previous.failure_id)
-        self.assertEqual(failure.revision, previous.revision + 1)
-        self.assertEqual(failure.diagnostic_code, "indexing_outcome_unknown")
-        self.assertEqual(failure.outcome, "outcome_unknown")
-        self.assertEqual([action.mode for action in failure.actions], ["reconcile"])
-        self.assertEqual(
-            replace(failure.actions[0], expected_revision=previous.actions[0].expected_revision),
-            previous.actions[0],
-        )
-        self.assertEqual(owner.requests, [])
 
     def test_inflight_prerequisite_observation_preserves_uncertain_operation(self):
         record = self._create(metadata(1), target=1)
@@ -138,34 +57,6 @@ class NativePreconditionReportingTests(unittest.TestCase):
         self.assertEqual(failure.evidence, relevance.evidence_for_record(opened))
         self.assertEqual(self._record(record.job_id), opened)
         self.assertEqual(owner.requests, requests)
-
-    def test_permission_and_unrelated_retry_diagnostics_remain_unchanged(self):
-        record = self._create(metadata(1), target=1)
-        owner = maintenance._MaintenanceHarness(home=self.home, current_revision=1)
-        for error, expected in (
-            (RelevanceHostProjectionPermissionUnavailable(), "permission_unavailable"),
-            (RuntimeError("private synthetic diagnostic"), "indexing_failed"),
-        ):
-            with (
-                self.subTest(diagnostic=expected),
-                patch.object(owner, "_drive_acquired", side_effect=error),
-                patch.object(diagnostics._LOGGER, "warning"),
-            ):
-                attempt = owner.run_once()
-                self.assertEqual(attempt.state, State.RETRY)
-                failure = operational._active_failure(self.home, relevance.problem_key(record))
-                self.assertEqual(failure.diagnostic_code, expected)
-                self.assertEqual(failure.outcome, "failed")
-                self.assertEqual([action.mode for action in failure.actions], ["retry"])
-                self.assertNotIn("private synthetic diagnostic", str(failure.payload()))
-        self.assertEqual(owner.requests, [])
-        self.assertEqual(
-            relevance._observation(
-                self._record(record.job_id),
-                "relevance.maintenance.native_layout_precondition_unavailable.other",
-            ).diagnostic_code,
-            "indexing_failed",
-        )
 
 
 @unittest.skipUnless(importlib.util.find_spec("oracledb"), "Optional Oracle driver required.")

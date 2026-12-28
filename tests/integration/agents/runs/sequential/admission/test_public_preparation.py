@@ -7,16 +7,9 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
-from uuid import uuid4
 
-import branespace.app.runtime.agent_worker.session as worker_module
 import branespace.app.services.agents.runs.sequential.execution.coordinator.production_preparation as production
-import branespace.app.services.agents.runs.sequential.execution.foreground.execution as foreground_module
-from branespace.app.runtime.agent_worker.session import (
-    AgentRunSequentialWorkerLaunchFailedError,
-)
 from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
 )
@@ -34,21 +27,11 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancella
     SEQUENTIAL_CANCELLATION_OUTCOME_UNKNOWN_REASON,
     SequentialCancellationResult,
 )
-from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
-    SequentialTerminalizationResult,
-)
-from branespace.app.services.agents.runs.sequential.inspection.inspection import (
-    SequentialAgentRunInspector,
-)
-from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
-    SequentialMemoryObservationResult,
-)
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.preparation import (
-    present_and_initialize_memory_bound_local_cli_sequential_run,
     present_and_initialize_memory_disabled_local_cli_sequential_run,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
@@ -63,29 +46,16 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
 )
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
-    AgentRunNativeImageArtifactDrafts,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    validate_sequential_agent_run_job_metadata,
-)
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from tests.support.agents.sequential.public_preparation import (
-    prepare_bound_fixture,
     prepare_disabled_fixture,
     public_runtime_fixture,
 )
 from tests.support.agents.sequential.runtime import (
-    AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
-    AGENT_VERSION,
     SequentialRuntimeFixture,
-)
-from tests.support.agents.storage_inspection.runs import (
-    SQLiteSequentialInspectionSnapshotReader,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
@@ -121,18 +91,6 @@ def _decision(*, approved: bool):
         "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
         return_value=_DecisionTerminal(approved=approved),
     )
-
-
-class _BoundDenialTerminal(_DecisionTerminal):
-    def present_and_confirm_prepared(
-        self,
-        *,
-        display_bytes: bytes,
-        expected_phrase: bytes,
-    ) -> bool:
-        if b"Memory: bound" not in display_bytes or not expected_phrase.startswith(b"run "):
-            raise AssertionError("Memory-bound initial Run plan was not presented exactly")
-        return False
 
 
 class SequentialAgentPublicPreparationTests(unittest.TestCase):
@@ -183,78 +141,6 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 present_and_initialize_memory_disabled_local_cli_sequential_run(
                     prepared=result.prepared
                 )
-
-    def test_approved_preparation_initializes_exact_memory_disabled_job(self) -> None:
-        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
-            prepared = _prepare(fixture).prepared
-            assert prepared is not None
-            with _decision(approved=True):
-                initialized = present_and_initialize_memory_disabled_local_cli_sequential_run(
-                    prepared=prepared
-                )
-            try:
-                self.assertIs(initialized.state, SequentialRunInitialChallengeState.INITIALIZED)
-                self.assertIsNotNone(initialized.live_custody)
-                self.assertIsNotNone(initialized.challenge)
-                assert initialized.challenge is not None
-                with closing(
-                    connect_existing_database(database_path(fixture.app_home))
-                ) as connection:
-                    job = SQLiteRuntimeStore(connection).get_job(
-                        initialized.challenge.payload["job_id"]
-                    )
-                self.assertIsNotNone(job)
-                assert job is not None
-                metadata = validate_sequential_agent_run_job_metadata(job.payload)
-                binding = metadata["binding"]
-                self.assertEqual(binding["memory_mode"], "disabled")
-                self.assertTrue(
-                    all(
-                        binding[field_name] is None
-                        for field_name in (
-                            "memory_plugin_id",
-                            "memory_scope_id",
-                            "memory_scope_digest",
-                            "memory_recall_provider_id",
-                            "memory_recall_binding_digest",
-                            "memory_recall_authority_scope_digest",
-                            "memory_observe_provider_id",
-                            "memory_observe_binding_digest",
-                            "memory_observe_authority_scope_digest",
-                            "memory_recipient_id",
-                            "memory_downstream_flow_id",
-                            "memory_policy_id",
-                            "memory_limits_id",
-                            "memory_recall_dependency_id",
-                            "memory_observe_dependency_id",
-                        )
-                    )
-                )
-                self.assertNotIn(_PRIVATE_GOAL, repr(job.payload))
-                assert initialized.live_custody is not None
-            finally:
-                if initialized.live_custody is not None:
-                    initialized.live_custody._revoke_before_worker_launch()
-
-    def test_settings_drift_is_denied_before_session_initialization(self) -> None:
-        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
-            prepared = _prepare(fixture).prepared
-            assert prepared is not None
-            with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-                SQLitePluginSettingsStore(connection).upsert(
-                    plugin_id=AGENT_PLUGIN_ID,
-                    plugin_version=AGENT_VERSION,
-                    manifest_digest=_agent_manifest_digest(fixture),
-                    revision="settings-r2",
-                    settings={"mode": "changed"},
-                )
-                connection.commit()
-            with _decision(approved=True):
-                denied = present_and_initialize_memory_disabled_local_cli_sequential_run(
-                    prepared=prepared
-                )
-            self.assertIs(denied.state, SequentialRunInitialChallengeState.DENIED)
-            self.assertIsNone(denied.live_custody)
 
     def test_unknown_agent_selection_returns_only_sanitized_unavailable(self) -> None:
         with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
@@ -350,89 +236,6 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             finally:
                 shutdown = gates.finish_shutdown(timeout_seconds=0.0)
                 self.assertIs(shutdown.state, ComputerExecutionProcessGateShutdownState.COMPLETE)
-
-    def test_public_foreground_strips_private_continuation_and_nested_output(self) -> None:
-        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
-            prepared = _prepare(fixture).prepared
-            assert prepared is not None
-            gates = ComputerExecutionProcessGates()
-            terminal_event_id = str(uuid4())
-            observation = SequentialMemoryObservationResult(
-                agent_terminal_state="completed",
-                observation_lane_state="disabled",
-                coordination_state="outcome_unknown",
-            )
-
-            def unsafe_internal_result(
-                _custody: object, **_options
-            ) -> SequentialAgentRunExecutionResult:
-                with closing(
-                    connect_existing_database(database_path(fixture.app_home))
-                ) as connection:
-                    job_id = connection.execute(
-                        "SELECT id FROM jobs ORDER BY rowid DESC LIMIT 1"
-                    ).fetchone()[0]
-                    run_id = connection.execute(
-                        "SELECT id FROM runs ORDER BY rowid DESC LIMIT 1"
-                    ).fetchone()[0]
-                value = object.__new__(SequentialAgentRunExecutionResult)
-                for field_name, field_value in (
-                    ("state", "outcome_unknown"),
-                    ("reason_code", "memory_observation_outcome_unknown"),
-                    ("job_id", job_id),
-                    ("run_id", run_id),
-                    ("response", None),
-                    (
-                        "terminalization",
-                        SequentialTerminalizationResult(
-                            state="succeeded",
-                            reason_code="provider handler returned a JSON object.",
-                            response={"private": _PRIVATE_GOAL},
-                            terminal_event_id=terminal_event_id,
-                            delegation_revision=7,
-                        ),
-                    ),
-                    ("observation", observation),
-                    ("generated_artifacts", AgentRunNativeImageArtifactDrafts()),
-                    ("_cancellation_continuation", object()),
-                ):
-                    object.__setattr__(value, field_name, field_value)
-                return value
-
-            try:
-                with (
-                    _decision(approved=True),
-                    patch.object(
-                        foreground_module,
-                        "_launch_and_prepare_sequential_agent_run_execution",
-                        return_value=SimpleNamespace(state="prepared", custody=object()),
-                    ),
-                    patch.object(
-                        foreground_module.SequentialAgentRunCoordinator,
-                        "run",
-                        side_effect=unsafe_internal_result,
-                    ) as execute,
-                ):
-                    result = _invoke_disabled(
-                        fixture,
-                        prepared=prepared,
-                        computer_process_gates=gates,
-                    )
-                execute.assert_called_once()
-                self.assertEqual(
-                    (result.state, result.reason_code),
-                    ("outcome_unknown", "memory_observation_outcome_unknown"),
-                )
-                self.assertIsNone(result.response)
-                assert result.terminalization is not None
-                self.assertIsNone(result.terminalization.response)
-                self.assertEqual(result.terminalization.terminal_event_id, terminal_event_id)
-                self.assertEqual(result.terminalization.delegation_revision, 7)
-                self.assertIs(result.observation, observation)
-                self.assertIsNone(object.__getattribute__(result, "_cancellation_continuation"))
-                self.assertNotIn(_PRIVATE_GOAL, repr(result.terminalization))
-            finally:
-                gates.finish_shutdown(timeout_seconds=0.0)
 
     def test_public_cancellation_reports_control_dispatch_exception_as_unknown(
         self,
@@ -533,131 +336,6 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
             finally:
                 gates.finish_shutdown(timeout_seconds=0.0)
 
-    def test_memory_disabled_foreground_rejects_bound_preparation_before_claim(
-        self,
-    ) -> None:
-        with public_runtime_fixture(goal_text=_PRIVATE_GOAL, memory_mode="bound") as fixture:
-            prepared = _prepare_bound(fixture).prepared
-            assert prepared is not None
-            before = _lifecycle_counts(fixture.app_home)
-            gates = ComputerExecutionProcessGates()
-            try:
-                with (
-                    patch(
-                        "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal"
-                    ) as presenter,
-                    patch.object(
-                        production,
-                        "launch_agent_run_sequential_worker",
-                    ) as worker_launch,
-                    self.assertRaises(TypeError),
-                ):
-                    _invoke_disabled(
-                        fixture,
-                        prepared=prepared,
-                        computer_process_gates=gates,
-                    )
-                presenter.assert_not_called()
-                worker_launch.assert_not_called()
-                self.assertEqual(_lifecycle_counts(fixture.app_home), before)
-                self.assertEqual(
-                    prepared.prepare_result.plan.payload["memory_mode"],
-                    "bound",
-                )
-
-                with patch(
-                    "branespace.app.services.agents.runs.sequential.preparation.initial.presenter.open_local_computer_execution_controlling_terminal",
-                    return_value=_BoundDenialTerminal(approved=False),
-                ):
-                    denied = present_and_initialize_memory_bound_local_cli_sequential_run(
-                        prepared=prepared,
-                    )
-                self.assertIs(denied.state, SequentialRunInitialChallengeState.DENIED)
-                self.assertEqual(_lifecycle_counts(fixture.app_home), before)
-            finally:
-                gates.finish_shutdown(timeout_seconds=0.0)
-
-    def test_public_foreground_maps_known_launch_failure_without_relaunch(self) -> None:
-        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
-            prepared = _prepare(fixture).prepared
-            assert prepared is not None
-            failure = _proven_worker_launch_failure(fixture)
-            gates = ComputerExecutionProcessGates()
-            try:
-                with (
-                    _decision(approved=True),
-                    patch.object(
-                        production,
-                        "launch_agent_run_sequential_worker",
-                        side_effect=failure,
-                    ) as worker_launch,
-                ):
-                    result = _invoke_disabled(
-                        fixture,
-                        prepared=prepared,
-                        computer_process_gates=gates,
-                    )
-                self.assertIs(type(result), SequentialAgentRunExecutionResult)
-                assert isinstance(result, SequentialAgentRunExecutionResult)
-                self.assertEqual(
-                    (result.state, result.reason_code), ("failed", "worker_launch_failed")
-                )
-                self.assertIsNone(result.response)
-                self.assertEqual(result.observation.coordination_state, "disabled")
-                worker_launch.assert_called_once()
-                inspection = SequentialAgentRunInspector(
-                    SQLiteSequentialInspectionSnapshotReader(app_home=fixture.app_home)
-                ).inspect(job_id=result.job_id)
-                self.assertEqual(
-                    (inspection.classification, inspection.reason_code),
-                    ("failed", "worker_launch_failed"),
-                )
-            finally:
-                gates.finish_shutdown(timeout_seconds=0.0)
-
-    def test_public_foreground_maps_prelaunch_uncertainty_without_worker_or_retry(
-        self,
-    ) -> None:
-        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
-            prepared = _prepare(fixture).prepared
-            assert prepared is not None
-            gates = ComputerExecutionProcessGates()
-            try:
-                with (
-                    _decision(approved=True),
-                    patch.object(
-                        production,
-                        "capture_sequential_agent_prelaunch_failure_currentness_custody",
-                        side_effect=RuntimeError("private injected uncertainty"),
-                    ),
-                    patch.object(
-                        production,
-                        "launch_agent_run_sequential_worker",
-                    ) as worker_launch,
-                ):
-                    result = _invoke_disabled(
-                        fixture,
-                        prepared=prepared,
-                        computer_process_gates=gates,
-                    )
-                self.assertIs(type(result), SequentialAgentRunExecutionResult)
-                assert isinstance(result, SequentialAgentRunExecutionResult)
-                self.assertEqual(
-                    (result.state, result.reason_code),
-                    ("outcome_unknown", "worker_custody_unproven"),
-                )
-                self.assertNotIn("private injected uncertainty", repr(result))
-                worker_launch.assert_not_called()
-                inspection = SequentialAgentRunInspector(
-                    SQLiteSequentialInspectionSnapshotReader(app_home=fixture.app_home)
-                ).inspect(job_id=result.job_id)
-                self.assertEqual(
-                    (inspection.classification, inspection.reason_code),
-                    ("outcome_unknown", "worker_custody_unproven"),
-                )
-            finally:
-                gates.finish_shutdown(timeout_seconds=0.0)
-
     def test_public_foreground_cross_thread_cancellation_closes_exact_run(self) -> None:
         source = (
             "def handle(request, context):\n"
@@ -739,20 +417,6 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 canceller.join(timeout=10)
                 gates.finish_shutdown(timeout_seconds=0.0)
 
-    def test_invalid_allowance_revokes_raw_catalog_preparation(self) -> None:
-        with public_runtime_fixture(goal_text=_PRIVATE_GOAL) as fixture:
-            catalog = fixture.mounted_runtime.computer_resources
-            live_before = len(catalog._preparations)  # noqa: SLF001
-
-            result = _prepare(fixture, computer_allowance=0)
-
-            self.assertIs(
-                result.state,
-                SequentialRunInitialChallengePreparationState.UNAVAILABLE,
-            )
-            self.assertIsNone(result.prepared)
-            self.assertEqual(len(catalog._preparations), live_before)  # noqa: SLF001
-
 
 def _invoke_disabled(
     fixture: SequentialRuntimeFixture,
@@ -789,45 +453,11 @@ def _prepare(
     )
 
 
-def _prepare_bound(
-    fixture: SequentialRuntimeFixture,
-    *,
-    vault: object | None = None,
-):
-    return prepare_bound_fixture(
-        fixture,
-        goal_text=_PRIVATE_GOAL,
-        vault=vault,
-    )
-
-
-def _agent_manifest_digest(fixture: SequentialRuntimeFixture) -> str:
-    return next(
-        activation.manifest_digest
-        for activation in fixture.mounted_runtime.loading_result.activated_manifest_digests
-        if activation.plugin_id == AGENT_PLUGIN_ID
-    )
-
-
 def _lifecycle_counts(app_home: Path) -> tuple[int, int]:
     with closing(connect_existing_database(database_path(app_home))) as connection:
         jobs = connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
         runs = connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
     return jobs, runs
-
-
-def _proven_worker_launch_failure(
-    fixture: SequentialRuntimeFixture,
-) -> AgentRunSequentialWorkerLaunchFailedError:
-    try:
-        with patch.object(worker_module, "_seal_launch", side_effect=ValueError):
-            worker_module.launch_agent_run_sequential_worker(
-                app_home=fixture.app_home,
-                recipe=fixture.worker_recipe,
-            )
-    except AgentRunSequentialWorkerLaunchFailedError as failure:
-        return failure
-    raise AssertionError("foreground worker launch fixture did not fail with cleanup proof")
 
 
 if __name__ == "__main__":

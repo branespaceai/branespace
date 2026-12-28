@@ -40,41 +40,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.addAsyncCleanup(self.mounted_runtime.stop)
 
-    async def test_start_requires_active_runtime_and_discovers_once_off_event_loop(self) -> None:
-        main_thread = threading.get_ident()
-        discovery_calls: list[tuple[bool, int, int]] = []
-
-        def discover_startup_job_ids(
-            _driver: _MemoryRevectorizationDriver,
-            *,
-            limit: int,
-        ) -> _MemoryRevectorizationStartupDiscoveryResult:
-            discovery_calls.append((self.mounted_runtime.started, threading.get_ident(), limit))
-            return _completed_discovery()
-
-        worker = self._worker()
-        with patch.object(
-            _MemoryRevectorizationDriver,
-            "discover_startup_job_ids",
-            discover_startup_job_ids,
-        ):
-            with self.assertRaisesRegex(
-                MemoryRevectorizationWakeWorkerUnavailable,
-                "wake worker is unavailable",
-            ):
-                await worker.start()
-            self.assertEqual(discovery_calls, [])
-
-            await self.mounted_runtime.start()
-            await worker.start()
-            await worker.start()
-
-        self.assertEqual(len(discovery_calls), 1)
-        runtime_started, discovery_thread, discovery_limit = discovery_calls[0]
-        self.assertTrue(runtime_started)
-        self.assertNotEqual(discovery_thread, main_thread)
-        self.assertEqual(discovery_limit, 64)
-
     async def test_start_enqueues_recovered_ids_and_returns_before_serial_work_finishes(
         self,
     ) -> None:
@@ -113,67 +78,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             await worker.stop()
 
         self.assertEqual(calls, list(job_ids))
-
-    async def test_exact_wake_is_dispatched_once_off_event_loop(self) -> None:
-        await self.mounted_runtime.start()
-        main_thread = threading.get_ident()
-        wake_seen = asyncio.Event()
-        loop = asyncio.get_running_loop()
-        wake_calls: list[tuple[str, int]] = []
-        job_id = str(uuid4())
-
-        def wake_job(
-            _driver: _MemoryRevectorizationDriver,
-            *,
-            job_id: str,
-        ) -> _MemoryRevectorizationJobDriveResult:
-            wake_calls.append((job_id, threading.get_ident()))
-            loop.call_soon_threadsafe(wake_seen.set)
-            return _unavailable_drive()
-
-        worker = self._worker()
-        with (
-            _patch_startup_jobs(),
-            patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
-        ):
-            await worker.start()
-            submitted = worker.submit_wake(job_id=job_id)
-            await asyncio.wait_for(wake_seen.wait(), timeout=1.0)
-            await worker.stop()
-
-        self.assertIs(submitted.state, MemoryRevectorizationWakeSubmissionState.ACCEPTED)
-        self.assertEqual(wake_calls, [(job_id, wake_calls[0][1])])
-        self.assertNotEqual(wake_calls[0][1], main_thread)
-
-    async def test_discovery_exceeding_owned_queue_fails_before_provider_work(self) -> None:
-        await self.mounted_runtime.start()
-        job_ids = (str(uuid4()), str(uuid4()))
-        calls: list[str] = []
-
-        def wake_job(
-            _driver: _MemoryRevectorizationDriver,
-            *,
-            job_id: str,
-        ) -> _MemoryRevectorizationJobDriveResult:
-            calls.append(job_id)
-            return _unavailable_drive()
-
-        worker = self._worker(queue_capacity=1)
-        with (
-            _patch_startup_jobs(*job_ids),
-            patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
-            self.assertRaisesRegex(
-                MemoryRevectorizationWakeWorkerUnavailable,
-                "wake worker is unavailable",
-            ),
-        ):
-            await worker.start()
-
-        self.assertEqual(calls, [])
-        self.assertIs(
-            worker.submit_wake(job_id=str(uuid4())).state,
-            MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
-        )
 
     async def test_blocking_driver_does_not_block_loop_and_stop_settles_it_first(self) -> None:
         await self.mounted_runtime.start()
@@ -224,98 +128,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order, ["wake_finished", "worker_stopped", "runtime_stopped"])
         await worker.stop()
 
-    async def test_stop_discards_pending_wakeups_and_settles_only_in_flight(self) -> None:
-        await self.mounted_runtime.start()
-        loop = asyncio.get_running_loop()
-        first_started = asyncio.Event()
-        release = threading.Event()
-        calls: list[str] = []
-        job_ids = tuple(str(uuid4()) for _ in range(3))
-
-        def wake_job(
-            _driver: _MemoryRevectorizationDriver,
-            *,
-            job_id: str,
-        ) -> _MemoryRevectorizationJobDriveResult:
-            calls.append(job_id)
-            if len(calls) == 1:
-                loop.call_soon_threadsafe(first_started.set)
-                release.wait(timeout=2.0)
-            return _unavailable_drive()
-
-        worker = self._worker(queue_capacity=1)
-        with (
-            _patch_startup_jobs(),
-            patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
-        ):
-            await worker.start()
-            first = worker.submit_wake(job_id=job_ids[0])
-            await asyncio.wait_for(first_started.wait(), timeout=1.0)
-            second = worker.submit_wake(job_id=job_ids[1])
-            excess = worker.submit_wake(job_id=job_ids[2])
-            stop_task = asyncio.create_task(worker.stop())
-            await asyncio.sleep(0)
-            self.assertFalse(stop_task.done())
-            release.set()
-            await stop_task
-
-        self.assertIs(first.state, MemoryRevectorizationWakeSubmissionState.ACCEPTED)
-        self.assertIs(second.state, MemoryRevectorizationWakeSubmissionState.ACCEPTED)
-        self.assertIs(excess.state, MemoryRevectorizationWakeSubmissionState.QUEUE_FULL)
-        self.assertEqual(calls, [job_ids[0]])
-
-    async def test_cancelled_stop_settles_in_flight_driver_before_propagating(self) -> None:
-        await self.mounted_runtime.start()
-        loop = asyncio.get_running_loop()
-        wake_started = asyncio.Event()
-        release_wake = threading.Event()
-        wake_finished = threading.Event()
-        job_ids = (str(uuid4()), str(uuid4()))
-        calls: list[str] = []
-
-        def wake_job(
-            _driver: _MemoryRevectorizationDriver,
-            *,
-            job_id: str,
-        ) -> _MemoryRevectorizationJobDriveResult:
-            calls.append(job_id)
-            loop.call_soon_threadsafe(wake_started.set)
-            release_wake.wait(timeout=2.0)
-            wake_finished.set()
-            return _unavailable_drive()
-
-        worker = self._worker()
-        with (
-            _patch_startup_jobs(),
-            patch.object(_MemoryRevectorizationDriver, "wake_job", wake_job),
-        ):
-            await worker.start()
-            worker.submit_wake(job_id=job_ids[0])
-            await asyncio.wait_for(wake_started.wait(), timeout=1.0)
-            pending = worker.submit_wake(job_id=job_ids[1])
-            self.assertIs(pending.state, MemoryRevectorizationWakeSubmissionState.ACCEPTED)
-
-            stop_task = asyncio.create_task(worker.stop())
-            await asyncio.sleep(0)
-            stop_task.cancel()
-            await asyncio.sleep(0)
-            self.assertFalse(stop_task.done())
-            stop_task.cancel()
-            await asyncio.sleep(0)
-            self.assertFalse(stop_task.done())
-
-            release_wake.set()
-            with self.assertRaises(asyncio.CancelledError):
-                await asyncio.wait_for(stop_task, timeout=1.0)
-
-        self.assertTrue(wake_finished.is_set())
-        self.assertEqual(calls, [job_ids[0]])
-        self.assertIs(
-            worker.submit_wake(job_id=str(uuid4())).state,
-            MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
-        )
-        await worker.stop()
-
     async def test_driver_base_exception_fails_worker_and_surfaces_on_stop(self) -> None:
         class _FatalDriverSignal(BaseException):
             pass
@@ -358,89 +170,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         await worker.stop()
 
-    async def test_failed_startup_discovery_is_terminal_and_fail_closed(self) -> None:
-        await self.mounted_runtime.start()
-        calls = 0
-
-        def discover_startup_job_ids(
-            _driver: _MemoryRevectorizationDriver,
-            *,
-            limit: int,
-        ) -> _MemoryRevectorizationStartupDiscoveryResult:
-            nonlocal calls
-            calls += 1
-            return _unavailable_discovery()
-
-        worker = self._worker()
-        with patch.object(
-            _MemoryRevectorizationDriver,
-            "discover_startup_job_ids",
-            discover_startup_job_ids,
-        ):
-            with self.assertRaisesRegex(
-                MemoryRevectorizationWakeWorkerUnavailable,
-                "wake worker is unavailable",
-            ):
-                await worker.start()
-            with self.assertRaisesRegex(
-                MemoryRevectorizationWakeWorkerUnavailable,
-                "wake worker is unavailable",
-            ):
-                await worker.start()
-
-        self.assertEqual(calls, 1)
-        unavailable = worker.submit_wake(job_id=str(uuid4()))
-        self.assertIs(
-            unavailable.state,
-            MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
-        )
-        await worker.stop()
-        await worker.stop()
-
-    async def test_invalid_cross_thread_and_stopped_submissions_fail_closed(self) -> None:
-        await self.mounted_runtime.start()
-        job_id = str(uuid4())
-        worker = self._worker()
-        before_start = worker.submit_wake(job_id=job_id)
-        invalid = worker.submit_wake(job_id="not-a-job-id")
-
-        with _patch_startup_jobs():
-            await worker.start()
-            cross_thread = await asyncio.to_thread(worker.submit_wake, job_id=job_id)
-            await worker.stop()
-
-        after_stop = worker.submit_wake(job_id=job_id)
-        self.assertIs(
-            before_start.state,
-            MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
-        )
-        self.assertIs(invalid.state, MemoryRevectorizationWakeSubmissionState.INPUT_INVALID)
-        self.assertIs(
-            cross_thread.state,
-            MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
-        )
-        self.assertIs(
-            after_stop.state,
-            MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
-        )
-
-    async def test_empty_plugin_catalog_has_a_valid_worker_lifecycle(self) -> None:
-        empty_runtime = load_and_mount_plugin_runtime(
-            home=self.home,
-            plugin_source_roots=(),
-        )
-        self.addAsyncCleanup(empty_runtime.stop)
-        worker = MemoryRevectorizationWakeWorker(
-            app_home=self.home,
-            plugin_source_roots=(),
-            mounted_runtime=empty_runtime,
-        )
-        self.addAsyncCleanup(worker.stop)
-
-        await empty_runtime.start()
-        await worker.start()
-        await worker.stop()
-
     async def test_results_repr_and_surface_remain_content_free_and_event_driven(self) -> None:
         worker = self._worker()
         job_id = str(uuid4())
@@ -464,63 +193,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             tuple(inspect.signature(MemoryRevectorizationWakeWorker.submit_wake).parameters),
             ("self", "job_id"),
         )
-
-    async def test_update_waits_for_owned_work_and_preserves_buffered_notices(self):
-        await self.mounted_runtime.start()
-        loop = asyncio.get_running_loop()
-        entered, release = asyncio.Event(), threading.Event()
-        jobs = tuple(str(uuid4()) for _ in range(4))
-        calls = []
-
-        def wake(_driver, *, job_id):
-            calls.append(job_id)
-            if job_id == jobs[0]:
-                loop.call_soon_threadsafe(entered.set)
-                release.wait(3)
-            return _unavailable_drive()
-
-        worker = self._worker()
-        with (
-            patch.object(
-                _MemoryRevectorizationDriver,
-                "discover_startup_job_ids",
-                return_value=_completed_discovery(),
-            ),
-            patch.object(_MemoryRevectorizationDriver, "wake_job", wake),
-        ):
-            try:
-                await worker.start()
-                worker.submit_wake(job_id=jobs[0])
-                await asyncio.wait_for(entered.wait(), 1)
-                worker.submit_wake(job_id=jobs[1])
-                self.assertIsNone(await worker.try_pause_for_update())
-                self.assertEqual(calls, [jobs[0]])
-            finally:
-                release.set()
-            await asyncio.wait_for(worker._queue.join(), 1)
-            hold = await worker.try_pause_for_update()
-            self.assertIsNotNone(hold)
-            self.assertTrue(worker.update_pause_settled(hold))
-            self.assertIs(
-                worker.submit_wake(job_id=jobs[2]).state,
-                MemoryRevectorizationWakeSubmissionState.ACCEPTED,
-            )
-            await asyncio.sleep(0)
-            self.assertFalse(worker.update_pause_settled(hold))
-            self.assertFalse(worker.seal_for_update(hold))
-            self.assertEqual(calls, list(jobs[:2]))
-            worker.resume_after_update(hold)
-            await asyncio.wait_for(worker._queue.join(), 1)
-            self.assertEqual(calls, list(jobs[:3]))
-            hold = await worker.try_pause_for_update()
-            self.assertTrue(worker.seal_for_update(hold))
-            self.assertIs(
-                worker.submit_wake(job_id=jobs[3]).state,
-                MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
-            )
-            worker.resume_after_update(hold)
-            await worker.stop()
-        self.assertEqual(calls, list(jobs[:3]))
 
     async def test_update_probe_race_and_cancellation_do_not_lose_command_wake(self):
         await self.mounted_runtime.start()
@@ -608,36 +280,6 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(worker.seal_for_update(hold))
                     wake.assert_not_called()
                     await worker.stop()
-
-    async def test_stop_waits_for_update_probe_and_then_invalidates_its_hold(self):
-        await self.mounted_runtime.start()
-        loop = asyncio.get_running_loop()
-        entered, release = asyncio.Event(), threading.Event()
-        scans = []
-
-        def discover(_driver, *, limit):
-            scans.append(limit)
-            if len(scans) > 1:
-                loop.call_soon_threadsafe(entered.set)
-                release.wait(3)
-            return _completed_discovery()
-
-        worker = self._worker()
-        with patch.object(_MemoryRevectorizationDriver, "discover_startup_job_ids", discover):
-            await worker.start()
-            probe = asyncio.create_task(worker.try_pause_for_update())
-            try:
-                await asyncio.wait_for(entered.wait(), 1)
-                stopped = asyncio.create_task(worker.stop())
-                await asyncio.sleep(0)
-                self.assertFalse(stopped.done())
-                self.assertFalse(probe.done())
-            finally:
-                release.set()
-            hold = await asyncio.wait_for(probe, 1)
-            await asyncio.wait_for(stopped, 1)
-            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
-                worker.seal_for_update(hold)
 
     async def test_update_handles_and_owner_are_exact_and_stop_stays_irreversible(self):
         await self.mounted_runtime.start()

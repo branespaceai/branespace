@@ -1,39 +1,19 @@
 from __future__ import annotations
 
-import tempfile
 import unittest
-from contextlib import contextmanager
 from pathlib import Path
 
-from branespace.app.services.extensions.runtime import (
-    ProviderHandlerReference,
-)
-from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
-    CapabilityInvocationEnvelopePreparationResult,
-)
 from branespace.app.services.governance.capabilities.invocation_traces import (
     list_capability_invocation_traces,
 )
-from branespace.app.services.governance.capabilities.invocations.queries import (
-    invoke_provider_handler,
-)
 from branespace.app.services.models.inference import (
     invoke_model_inference_with_trace,
-    prepare_model_inference_provider_invocation,
 )
 from branespace.app.services.models.inference.invocation_event_queries import (
     read_model_invocation_terminal_event_after,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.capabilities.capability_invocations import (
-    CapabilityInvocationRequestEnvelope,
-)
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.models.model_inference import (
-    MODEL_INFER_CAPABILITY_NAME,
-)
 from branespace.kernel.domain.substrate.branes import (
     RELATION_CREATED_EVENT_TYPE,
     RELATION_EVENT_SOURCE,
@@ -43,24 +23,11 @@ from branespace.kernel.domain.substrate.branes import (
     relation_participants_payload,
 )
 from tests.support.models.inference_provider import (
-    FIXTURE_MODEL_CONNECTION_TYPE_ID,
-    FIXTURE_MODEL_DATA_EGRESS_CLASS,
-    FIXTURE_MODEL_PROVIDER_CLASS,
-    MODEL_CALLER_PLUGIN_ID,
-    MODEL_PROVIDER_ID,
     MODEL_PROVIDER_PLUGIN_ID,
     delegated_model_inputs,
     delegating_model_home,
     grant_model_infer,
-    model_request,
 )
-from tests.support.models.scoped_authority import (
-    SCOPED_MODEL_CALLER_PLUGIN_ID,
-    SCOPED_MODEL_PROVIDER_ID,
-    grant_scoped_model_infer,
-    scoped_fixture,
-)
-from tests.support.plugins.lifecycle import write_manifest
 from tests.support.substrate.home import sqlite_storage_provider
 
 
@@ -92,23 +59,6 @@ def create_model_provenance_relation(
     )
 
 
-@contextmanager
-def prepared_scoped_invocation():
-    with tempfile.TemporaryDirectory() as tmpdir:
-        app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
-        grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-        prepared = prepare_model_inference_provider_invocation(
-            home=app_home,
-            caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            payload=model_request("hello"),
-            provider_id=SCOPED_MODEL_PROVIDER_ID,
-            plugin_source_roots=(plugin_source_root,),
-        )
-        with prepared.runtime_loading_result:
-            yield app_home, prepared
-
-
 def delegated_model_relation_fixture(
     root: Path,
     *,
@@ -134,106 +84,6 @@ def delegated_model_relation_fixture(
     ).traces
     child_trace = traces[-2]
     return app_home, parent_terminal.event_id, child_trace.event_id
-
-
-def invoke_context_handler_for_scope_test(
-    *,
-    app_home: Path,
-    handler,
-    bound_model_inference_invoker,
-):
-    request_envelope = CapabilityInvocationRequestEnvelope(
-        invocation_id="scope-test-invocation",
-        command_name="test model inference",
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
-        capability_name=MODEL_INFER_CAPABILITY_NAME,
-        requested_provider_id=MODEL_PROVIDER_ID,
-        selected_provider_id=MODEL_PROVIDER_ID,
-        selected_provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-        selected_capability_name=MODEL_INFER_CAPABILITY_NAME,
-        selected_risk_class=RiskClass.HIGH.value,
-        payload={"scope": "parent"},
-    )
-    preparation = CapabilityInvocationEnvelopePreparationResult(
-        app_home=app_home,
-        command_name=request_envelope.command_name,
-        command_origin=request_envelope.command_origin,
-        command_allowed=True,
-        command_reason="test command allowed",
-        caller_plugin_id=request_envelope.caller_plugin_id,
-        capability_name=request_envelope.capability_name,
-        requested_provider_id=request_envelope.requested_provider_id,
-        preparation_state="ready",
-        preparation_reason="test invocation ready",
-        payload_error=None,
-        preflight=None,
-        request_envelope=request_envelope,
-    )
-    return invoke_provider_handler(
-        preparation=preparation,
-        request_envelope=request_envelope,
-        handler_ref=ProviderHandlerReference(
-            provider_id=MODEL_PROVIDER_ID,
-            provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-            handler=handler,
-        ),
-        plugin_source_roots=(),
-        vault=None,
-        bound_model_inference_invoker=bound_model_inference_invoker,
-    )
-
-
-def write_many_model_provider_fixture(
-    source_root: Path,
-    *,
-    provider_count: int,
-) -> tuple[str, ...]:
-    plugin_dir = source_root / "model_provider"
-    module_name = "model_provider"
-    provider_ids = tuple(
-        f"{MODEL_PROVIDER_PLUGIN_ID}.provider_{index:03d}" for index in range(provider_count)
-    )
-    write_manifest(
-        plugin_dir,
-        plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-        entrypoint=f"{module_name}:register",
-        provides=[{"name": MODEL_INFER_CAPABILITY_NAME, "risk_class": "high"}],
-        requires=[],
-    )
-    registration_lines: list[str] = []
-    for provider_id in provider_ids:
-        registration_lines.extend(
-            (
-                "    context.provide_capability(",
-                f"        provider_id={provider_id!r},",
-                f"        capability_name={MODEL_INFER_CAPABILITY_NAME!r},",
-                "        risk_class='high',",
-                "        handler=handle,",
-                "    )",
-                "    context.declare_model_inference_authority(",
-                f"        provider_id={provider_id!r},",
-                f"        provider_class={FIXTURE_MODEL_PROVIDER_CLASS!r},",
-                f"        data_egress_class={FIXTURE_MODEL_DATA_EGRESS_CLASS!r},",
-                f"        connection_type_id={FIXTURE_MODEL_CONNECTION_TYPE_ID!r},",
-                "    )",
-            )
-        )
-    (plugin_dir / f"{module_name}.py").write_text(
-        "\n".join(
-            (
-                "def handle(_request):",
-                "    return {'schema_version': 1, 'output': []}",
-                "",
-                "def register(context):",
-                *registration_lines,
-                "",
-            )
-        ),
-        encoding="utf-8",
-    )
-    return provider_ids
 
 
 def assert_delegation_relation_participants(

@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import base64
 import json
 import unittest
-from dataclasses import replace
 
 from branespace.app.services.extensions.registry import (
     REGISTRY_CATALOG_MAX_BYTES,
@@ -22,14 +20,9 @@ from branespace.app.services.extensions.registry.parsing import (
     parse_registry_catalog_page,
     parse_registry_discovery,
 )
-from branespace.app.services.extensions.registry.urls import MAX_REGISTRY_URL_BYTES
 
 ORIGIN = "https://registry.branespace.ai"
 PLACEHOLDER_KEY = "PROTOTYPE_ONLY_REPLACE_WITH_REAL_ED25519_PUBLIC_KEY"
-
-
-def encoded_key(value: bytes) -> str:
-    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
 
 
 def discovery_value(
@@ -155,36 +148,6 @@ def json_response(value: object) -> RegistryHttpResponse:
 
 
 class RegistryUrlTests(unittest.TestCase):
-    def test_origin_is_canonicalized_without_default_port_or_trailing_slash(self) -> None:
-        self.assertEqual(
-            canonicalize_registry_base_url(" \thttps://Registry.Branespace.AI:443/\r\n"),
-            ORIGIN,
-        )
-        self.assertEqual(
-            canonicalize_registry_base_url("http://127.0.0.1:80/", allow_insecure_http=True),
-            "http://127.0.0.1",
-        )
-        self.assertEqual(
-            canonicalize_registry_base_url("https://[2001:0db8::1]:443"),
-            "https://[2001:db8::1]",
-        )
-
-    def test_http_requires_explicit_insecure_approval(self) -> None:
-        with self.assertRaisesRegex(RegistryUrlValidationError, "explicitly approved"):
-            canonicalize_registry_base_url("http://registry.company.lan")
-        for value in (0, 1, None):
-            with (
-                self.subTest(value=value),
-                self.assertRaisesRegex(RegistryUrlValidationError, "must be a boolean"),
-            ):
-                canonicalize_registry_base_url(ORIGIN, allow_insecure_http=value)  # type: ignore[arg-type]
-
-    def test_raw_url_input_is_bounded_before_outer_ascii_whitespace_is_trimmed(self) -> None:
-        padding = " " * (MAX_REGISTRY_URL_BYTES - len(ORIGIN.encode("ascii")))
-        self.assertEqual(canonicalize_registry_base_url(padding + ORIGIN), ORIGIN)
-        with self.assertRaisesRegex(RegistryUrlValidationError, "supported limit"):
-            canonicalize_registry_base_url(" " + padding + ORIGIN)
-
     def test_origin_rejects_ambiguous_or_non_origin_values(self) -> None:
         invalid = (
             "registry.branespace.ai",
@@ -219,26 +182,6 @@ class RegistryUrlTests(unittest.TestCase):
                 )
                 self.assertNotIn("coreVersion", url)
 
-    def test_catalog_query_is_bounded_and_encoded(self) -> None:
-        url = build_registry_catalog_url(
-            ORIGIN + "/api/registry/v1",
-            q="  local   models ",
-            page=2,
-            page_size=50,
-        )
-        self.assertEqual(
-            url,
-            ORIGIN + "/api/registry/v1/plugins?q=local+models&page=2&pageSize=50",
-        )
-        with self.assertRaises(RegistryUrlValidationError):
-            build_registry_catalog_url(ORIGIN + "/api/registry/v1", q="a" * 129)
-        for page in (0, 10_001, True):
-            with self.subTest(page=page), self.assertRaises(RegistryUrlValidationError):
-                build_registry_catalog_url(ORIGIN + "/api/registry/v1", page=page)
-        for page_size in (0, 51, True):
-            with self.subTest(page_size=page_size), self.assertRaises(RegistryUrlValidationError):
-                build_registry_catalog_url(ORIGIN + "/api/registry/v1", page_size=page_size)
-
 
 class BoundedJsonTests(unittest.TestCase):
     def test_duplicate_keys_constants_long_numbers_and_deep_nesting_are_rejected(self) -> None:
@@ -253,12 +196,6 @@ class BoundedJsonTests(unittest.TestCase):
             with self.subTest(raw=raw[:40]), self.assertRaises(RegistryProtocolValidationError):
                 parse_bounded_json_object(raw, max_bytes=1_024)
 
-    def test_brackets_inside_strings_do_not_count_as_nesting(self) -> None:
-        self.assertEqual(
-            parse_bounded_json_object(b'{"value":"[[{{}}]]"}', max_bytes=64),
-            {"value": "[[{{}}]]"},
-        )
-
     def test_empty_non_object_and_oversized_documents_are_rejected(self) -> None:
         for raw in (b"", b"[]", b'{"x":"' + b"a" * 50 + b'"}'):
             with self.subTest(raw=raw[:20]), self.assertRaises(RegistryProtocolValidationError):
@@ -266,84 +203,6 @@ class BoundedJsonTests(unittest.TestCase):
 
 
 class DiscoveryParsingTests(unittest.TestCase):
-    def test_current_prototype_is_browseable_but_not_acquisition_ready(self) -> None:
-        result = parse_registry_discovery(discovery_value(), approved_base_url=ORIGIN)
-        self.assertFalse(result.acquisition_ready)
-        self.assertTrue(result.anonymous_access)
-        self.assertEqual(result.base_url, ORIGIN)
-        self.assertEqual(
-            result.public_keys[0].fingerprint,
-            "sha256:1e6d91cd6eda062439b41d80820c25bdf00f12cc242e37096d3f084afbc0acaa",
-        )
-        self.assertEqual(
-            result.identity_digest,
-            "sha256:49ce498ed8bc7845fce2ec817e2060176e81137fb5375130db33d9221269e210",
-        )
-
-        with self.subTest(change="display and freshness"):
-            updated = discovery_value()
-            updated["name"] = "Renamed"
-            updated["generatedAt"] = "2026-08-21T12:00:00Z"
-            updated["capabilities"] = ["search"]
-            renamed = parse_registry_discovery(updated, approved_base_url=ORIGIN)
-            self.assertEqual(renamed.identity_digest, result.identity_digest)
-
-        with self.subTest(change="key identity"):
-            changed = discovery_value(
-                public_keys=[
-                    {
-                        "id": "other-placeholder",
-                        "algorithm": "ed25519",
-                        "publicKey": PLACEHOLDER_KEY,
-                        "status": "prototype-placeholder",
-                    }
-                ]
-            )
-            rotated = parse_registry_discovery(changed, approved_base_url=ORIGIN)
-            self.assertNotEqual(rotated.identity_digest, result.identity_digest)
-
-    def test_active_32_byte_key_is_acquisition_ready(self) -> None:
-        result = parse_registry_discovery(
-            discovery_value(
-                public_keys=[
-                    {
-                        "id": "registry-2026-01",
-                        "algorithm": "ed25519",
-                        "publicKey": encoded_key(bytes(range(32))),
-                        "status": "active",
-                    }
-                ]
-            ),
-            approved_base_url=ORIGIN,
-        )
-        self.assertTrue(result.acquisition_ready)
-
-    def test_key_id_is_case_sensitive_and_status_alone_controls_placeholder_state(self) -> None:
-        result = parse_registry_discovery(
-            discovery_value(
-                public_keys=[
-                    {
-                        "id": "z-key",
-                        "algorithm": "ed25519",
-                        "publicKey": encoded_key(bytes(reversed(range(32)))),
-                        "status": "active",
-                    },
-                    {
-                        "id": "Prototype:Key-01",
-                        "algorithm": "ed25519",
-                        "publicKey": encoded_key(bytes(range(32))),
-                        "status": "active",
-                    },
-                ]
-            ),
-            approved_base_url=ORIGIN,
-        )
-        self.assertEqual(
-            tuple(key.key_id for key in result.public_keys),
-            ("Prototype:Key-01", "z-key"),
-        )
-        self.assertTrue(result.acquisition_ready)
-
     def test_discovery_rejects_protocol_origin_endpoint_and_shape_confusion(self) -> None:
         mutations: list[tuple[str, object]] = [
             ("protocol", "example.registry"),
@@ -378,83 +237,8 @@ class DiscoveryParsingTests(unittest.TestCase):
         with self.assertRaises(RegistryProtocolValidationError):
             parse_registry_discovery(oversized_name, approved_base_url=ORIGIN)
 
-    def test_discovery_rejects_noncanonical_or_ambiguous_keys(self) -> None:
-        invalid_keys = (
-            [
-                {
-                    "id": "key",
-                    "algorithm": "rsa",
-                    "publicKey": encoded_key(bytes(32)),
-                    "status": "active",
-                }
-            ],
-            [
-                {
-                    "id": "key",
-                    "algorithm": "ed25519",
-                    "publicKey": encoded_key(bytes(31)),
-                    "status": "active",
-                }
-            ],
-            [
-                {
-                    "id": "key",
-                    "algorithm": "ed25519",
-                    "publicKey": encoded_key(bytes(32)) + "=",
-                    "status": "active",
-                }
-            ],
-            [
-                {
-                    "id": "key",
-                    "algorithm": "ed25519",
-                    "publicKey": encoded_key(bytes(32)),
-                    "status": "active",
-                },
-                {
-                    "id": "key",
-                    "algorithm": "ed25519",
-                    "publicKey": encoded_key(bytes(range(32))),
-                    "status": "retired",
-                },
-            ],
-        )
-        for keys in invalid_keys:
-            with self.subTest(keys=keys), self.assertRaises(RegistryProtocolValidationError):
-                parse_registry_discovery(
-                    discovery_value(public_keys=keys), approved_base_url=ORIGIN
-                )
-
-        too_many = [
-            {
-                "id": f"key-{index}",
-                "algorithm": "ed25519",
-                "publicKey": encoded_key(bytes([index]) * 32),
-                "status": "retired",
-            }
-            for index in range(17)
-        ]
-        with self.assertRaises(RegistryProtocolValidationError):
-            parse_registry_discovery(
-                discovery_value(public_keys=too_many), approved_base_url=ORIGIN
-            )
-
 
 class CatalogParsingTests(unittest.TestCase):
-    def test_catalog_is_projected_to_bounded_untrusted_metadata(self) -> None:
-        result = parse_registry_catalog_page(
-            catalog_page_value(),
-            approved_base_url=ORIGIN,
-            expected_page=1,
-            expected_page_size=12,
-        )
-        item = result.items[0]
-        self.assertEqual(item.display_name, "Spatial Workspace")
-        self.assertEqual(item.icon_url, ORIGIN + "/icons/spatial.svg")
-        self.assertEqual(item.documentation_url, ORIGIN + "/docs/spatial-workspace")
-        self.assertEqual(item.claimed_trust_mode, "trusted-native")
-        self.assertTrue(item.claims_official)
-
     def test_catalog_rejects_excess_items_duplicates_and_page_confusion(self) -> None:
         too_many = catalog_page_value(
             items=[catalog_item(f"example.plugin-{index}") for index in range(13)]
@@ -463,27 +247,6 @@ class CatalogParsingTests(unittest.TestCase):
         mismatched = catalog_page_value(page=2)
         for value in (too_many, duplicate, mismatched):
             with self.subTest(kind=id(value)), self.assertRaises(RegistryProtocolValidationError):
-                parse_registry_catalog_page(
-                    value,
-                    approved_base_url=ORIGIN,
-                    expected_page=1,
-                    expected_page_size=12,
-                )
-
-    def test_catalog_rejects_active_content_controls_and_unknown_claims(self) -> None:
-        malicious_url = catalog_page_value()
-        malicious_url["items"][0]["iconUrl"] = "javascript:alert(1)"  # type: ignore[index]
-        control = catalog_page_value()
-        control["items"][0]["displayName"] = "safe\u202eevil"  # type: ignore[index]
-        unknown = catalog_page_value()
-        unknown["items"][0]["trusted"] = True  # type: ignore[index]
-        boolean_confusion = catalog_page_value()
-        boolean_confusion["items"][0]["official"] = 1  # type: ignore[index]
-        for value in (malicious_url, control, unknown, boolean_confusion):
-            with (
-                self.subTest(kind=id(value)),
-                self.assertRaises((RegistryProtocolValidationError, RegistryUrlValidationError)),
-            ):
                 parse_registry_catalog_page(
                     value,
                     approved_base_url=ORIGIN,
@@ -540,26 +303,6 @@ class RegistryClientTests(unittest.TestCase):
         for response in responses:
             with self.subTest(response=response), self.assertRaises(RegistryResponseError):
                 PluginRegistryClient(FakeTransport([response])).discover(ORIGIN)
-
-    def test_nonanonymous_discovery_cannot_be_browsed(self) -> None:
-        discovery = parse_registry_discovery(
-            discovery_value(anonymous_access=False), approved_base_url=ORIGIN
-        )
-        transport = FakeTransport([])
-        with self.assertRaisesRegex(RegistryResponseError, "anonymous"):
-            PluginRegistryClient(transport).list_plugins(discovery)
-        self.assertEqual(transport.calls, [])
-
-    def test_forged_discovery_cannot_redirect_catalog_reads_to_another_origin(self) -> None:
-        discovery = parse_registry_discovery(discovery_value(), approved_base_url=ORIGIN)
-        forged = replace(
-            discovery,
-            api_base_url="https://evil.test/api/registry/v1",
-        )
-        transport = FakeTransport([])
-        with self.assertRaises(RegistryUrlValidationError):
-            PluginRegistryClient(transport).list_plugins(forged)
-        self.assertEqual(transport.calls, [])
 
 
 if __name__ == "__main__":

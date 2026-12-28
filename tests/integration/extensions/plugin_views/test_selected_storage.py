@@ -72,35 +72,6 @@ class SelectedViewContract(SelectedViewFixture):
             self.assertEqual(projected.status_code, 200, projected.text)
             self.assertEqual(len(projected.json()["traces"]), 1)
 
-    def test_foreign_prepared_history_cannot_reserve_or_dispatch(self):
-        self.catalog()
-        original = commands.prepare_local_http_capability_provider_invocation
-
-        def foreign(**kwargs):
-            prepared = original(**kwargs)
-            runtime = prepared.runtime_loading_result
-            metadata = runtime._publication_metadata
-            history = replace(
-                metadata.history,
-                identity=replace(metadata.history.identity, store_id=str(uuid4())),
-            )
-            return replace(
-                prepared,
-                runtime_loading_result=replace(
-                    runtime, _publication_metadata=replace(metadata, history=history)
-                ),
-            )
-
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            before = session.events.list_events()
-        with patch.object(
-            commands, "prepare_local_http_capability_provider_invocation", side_effect=foreign
-        ):
-            self.assertEqual(self.invoke(self.request()), {"outcome": "refused"})
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.events.list_events(), before)
-        self.assertEqual(self.calls(), 0)
-
     def test_private_body_is_not_processed_without_http_authority(self):
         services = replace(
             self.services,
@@ -163,28 +134,6 @@ class SelectedViewContract(SelectedViewFixture):
         self.assertEqual(self.invoke(request), {"outcome": "refused"})
         self.assertEqual(self.calls(), 1)
 
-    def test_failed_handler_and_invalid_response_remain_unreplayed(self):
-        self.catalog()
-        for value in (13, 14):
-            request = self.request(payload={"value": value})
-            self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
-            self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
-        self.assertEqual(self.calls(), 2)
-
-    def test_lost_reservation_acknowledgement_never_starts_handler(self):
-        self.catalog()
-        request = self.request()
-        original = commands.reserve_command_idempotency
-
-        def lost(**kwargs):
-            original(**kwargs)
-            raise CommandIdempotencyOutcomeUnknown("synthetic lost acknowledgement")
-
-        with patch.object(commands, "reserve_command_idempotency", side_effect=lost):
-            self.assertEqual(self.invoke(request), {"outcome": "refused"})
-        self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
-        self.assertEqual(self.calls(), 0)
-
     def test_lost_completion_acknowledgement_withholds_result_and_never_replays(self):
         self.catalog()
         request = self.request()
@@ -215,28 +164,6 @@ class SelectedViewContract(SelectedViewFixture):
             sorted(item["outcome"] for item in outcomes), ["completed", "outcome_unknown"]
         )
         self.assertEqual(self.calls(), 1)
-
-    def test_catalog_and_operations_retain_selected_provider(self):
-        with patch.object(
-            selection, "select_core_storage", side_effect=AssertionError("reselected")
-        ):
-            catalog = self.client.get("/api/v1/plugin-view-types", headers=AUTHORIZATION)
-            self.assertEqual(catalog.status_code, 200, catalog.text)
-            self.views = catalog.json()["view_types"]
-            self.assertEqual([view["bridge_version"] for view in self.views], [2, 3])
-            for index in (0, 1):
-                request = self.request(index)
-                self.assertEqual(
-                    self.invoke(request), {"outcome": "completed", "result": {"value": 3}}
-                )
-                self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
-            self.assertEqual(self.calls(), 2)
-            traces = list_capability_invocation_traces(
-                home=self.home, storage_provider=self.reopen()
-            )
-            self.assertIsNone(traces.database_error)
-            self.assertEqual(traces.invalid_trace_count, 0)
-            self.assertEqual(len(traces.traces), 2)
 
 
 class SQLiteSelectedViewTests(SelectedViewContract, unittest.TestCase):

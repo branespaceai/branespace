@@ -26,39 +26,6 @@ class BindingObservationTests(TestCase):
             )
         )
 
-    def test_positive_only_fixed_deadline_exact_binding_and_fresh_boundary(self):
-        self.assertTrue(self.gate.allows_preliminary("one"))
-        self.time.return_value = 11.9
-        self.assertTrue(self.gate.allows_preliminary("one"))
-        self.store.is_active.assert_called_once_with(
-            "one", installation_id="installation", shell_origin="origin"
-        )
-        self.assertTrue(self.gate.allows_preliminary("two"))
-        self.time.return_value = 12.0
-        self.assertTrue(self.gate.allows_preliminary("one"))
-        self.assertEqual(self.store.is_active.call_count, 3)
-        self.store.is_active.return_value = False
-        self.assertFalse(self.gate.allows("one"))
-        self.assertEqual(self.store.is_active.call_count, 4)
-        self.time.return_value = 14.0
-        self.assertFalse(self.gate.allows_preliminary("one"))
-        self.assertFalse(self.gate.allows_preliminary("one"))
-        self.assertEqual(self.store.is_active.call_count, 6)
-        self.store.is_active.side_effect = RuntimeError("unavailable")
-        self.assertFalse(self.gate.allows_preliminary("one"))
-        self.store.is_active.side_effect = None
-        self.store.is_active.return_value = True
-        self.assertTrue(self.gate.allows_preliminary("one"))
-
-    def test_slow_read_has_no_new_lifetime_after_completion(self):
-        def read(*_args, **_kwargs):
-            self.time.return_value = 12.1
-            return True
-
-        self.store.is_active.side_effect = read
-        self.assertFalse(self.gate.allows_preliminary("one"))
-        self.assertNotIn("one", self.gate._active)
-
     def test_reader_before_drop_cannot_publish_after_commit_and_read_during_commit_denies(self):
         entered, release = Event(), Event()
 

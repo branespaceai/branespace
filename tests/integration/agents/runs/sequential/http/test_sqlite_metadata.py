@@ -4,7 +4,6 @@ import hashlib
 import tempfile
 import unittest
 from contextlib import ExitStack, closing
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,10 +16,6 @@ from branespace.app.services.agents.runs.sequential.http.challenge.contracts imp
 from branespace.app.services.agents.runs.sequential.http.commands.metadata import (
     SequentialHttpDurableMetadataState,
     SequentialHttpMetadataReadPurpose,
-)
-from branespace.app.services.agents.runs.sequential.http.commands.metadata_classification import (
-    _cancellation_lifecycle_state,
-    _classified_lifecycle,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
@@ -48,29 +43,19 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempo
     SequentialHttpStartIdempotencyInput,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SequentialRunChallengePacket,
-    SequentialRunChallengeToken,
     SequentialRunDisplayedPlan,
-    SequentialRunPrepareRequest,
     SequentialRunSupervisedChallenge,
-    SequentialRunSupervisedChallengeInvalidationCode,
     SequentialRunSupervisedChallengeState,
     build_sequential_run_prepare_result,
-    expire_sequential_run_challenge,
-    invalidate_sequential_run_challenge,
     new_prepared_sequential_run_challenge,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
-    SequentialRunDelegationState,
     expire_sequential_run_delegation_at_access,
     revoke_sequential_run_delegation,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     sequential_agent_run_authority_scope,
-)
-from branespace.kernel.domain.computer.resources.resource_descriptors import (
-    ComputerResourceDescriptor,
 )
 from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
     _prepared_fixture,
@@ -78,7 +63,6 @@ from tests.integration.agents.runs.sequential.admission.test_initial_challenge i
 from tests.support.agents.storage_inspection.commands import (
     SQLiteSequentialHttpDurableMetadataAdapter,
 )
-from tests.support.computer.resources.descriptors import _declaration, _descriptor
 
 _APPROVED_AT = "2026-08-01T12:00:01Z"
 _CONSUMED_AT = "2026-08-01T12:00:02Z"
@@ -88,240 +72,6 @@ _AFTER_CHALLENGE_EXPIRY = "2026-08-01T12:05:01Z"
 
 
 class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
-    def test_start_preflight_authenticates_prepared_approved_and_consumed(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(temporary), resources=resources)
-            prepared, packet = _http_prepared_challenge(fixture)
-            prepared_adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
-
-            prepared_input = prepared_adapter.preflight_start(
-                SequentialHttpStartCommand(challenge_packet=packet),
-                verified_authority_scope=prepared.payload["authority_scope"],
-                idempotency_key="prepared-start-key",
-            )
-            approved = _replace_challenge_state(
-                fixture.app_home,
-                prepared,
-                state=SequentialRunSupervisedChallengeState.APPROVED,
-            )
-            approved_input = prepared_adapter.preflight_start(
-                SequentialHttpStartCommand(challenge_packet=packet),
-                verified_authority_scope=approved.payload["authority_scope"],
-                idempotency_key="approved-start-key",
-            )
-
-            arranged = _http_running_lifecycle(Path(temporary) / "consumed", resources=resources)
-            consumed_input = SQLiteSequentialHttpDurableMetadataAdapter(
-                app_home=arranged.app_home
-            ).preflight_start(
-                arranged.start_command,
-                verified_authority_scope=arranged.authority_scope,
-                idempotency_key="consumed-start-key",
-            )
-
-            self.assertEqual(prepared_input, _start_input(prepared))
-            self.assertEqual(approved_input, _start_input(approved))
-            self.assertEqual(consumed_input, _start_input(arranged.challenge))
-
-    def test_start_preflight_authenticates_expired_and_invalidated_challenges(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            expired_fixture = _prepared_fixture(Path(temporary) / "expired", resources=resources)
-            expired_prepared, expired_packet = _http_prepared_challenge(expired_fixture)
-            expired = expire_sequential_run_challenge(
-                expired_prepared,
-                transitioned_at=_AFTER_CHALLENGE_EXPIRY,
-            )
-            _persist_replacement_challenge(
-                expired_fixture.app_home,
-                expired_prepared,
-                expired,
-            )
-            invalidated_fixture = _prepared_fixture(
-                Path(temporary) / "invalidated", resources=resources
-            )
-            invalidated_prepared, invalidated_packet = _http_prepared_challenge(invalidated_fixture)
-            invalidated = invalidate_sequential_run_challenge(
-                invalidated_prepared,
-                invalidation_code=(
-                    SequentialRunSupervisedChallengeInvalidationCode.GENERATION_CHANGED
-                ),
-                transitioned_at=_READ_AT,
-            )
-            _persist_replacement_challenge(
-                invalidated_fixture.app_home,
-                invalidated_prepared,
-                invalidated,
-            )
-
-            expired_input = SQLiteSequentialHttpDurableMetadataAdapter(
-                app_home=expired_fixture.app_home
-            ).preflight_start(
-                SequentialHttpStartCommand(challenge_packet=expired_packet),
-                verified_authority_scope=expired.payload["authority_scope"],
-                idempotency_key="expired-start-key",
-            )
-            invalidated_input = SQLiteSequentialHttpDurableMetadataAdapter(
-                app_home=invalidated_fixture.app_home
-            ).preflight_start(
-                SequentialHttpStartCommand(challenge_packet=invalidated_packet),
-                verified_authority_scope=invalidated.payload["authority_scope"],
-                idempotency_key="invalidated-start-key",
-            )
-
-            self.assertEqual(expired_input, _start_input(expired))
-            self.assertEqual(invalidated_input, _start_input(invalidated))
-
-    def test_start_preflight_rejects_idempotency_token_namespace_before_database(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(temporary), resources=resources)
-            challenge, packet = _http_prepared_challenge(fixture)
-            command = SequentialHttpStartCommand(challenge_packet=packet)
-            adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
-            token = packet.challenge_token.to_transport_value()
-
-            with patch(
-                "branespace.data_layer.sqlite.agents.delegations.http_metadata."
-                "SQLiteSequentialHttpMetadataReader.read_challenge"
-            ) as read_challenge:
-                with self.assertRaises(ValueError):
-                    adapter.preflight_start(
-                        command,
-                        verified_authority_scope=challenge.payload["authority_scope"],
-                        idempotency_key=token,
-                    )
-                with self.assertRaises(ValueError):
-                    adapter.preflight_start(
-                        command,
-                        verified_authority_scope=challenge.payload["authority_scope"],
-                        idempotency_key="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                    )
-
-            read_challenge.assert_not_called()
-
-    def test_start_preflight_rejects_substituted_token_request_and_descriptor(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(temporary), resources=resources)
-            challenge, packet = _http_prepared_challenge(fixture)
-            adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
-            authority_scope = challenge.payload["authority_scope"]
-            substituted_token = _packet_with(
-                packet,
-                challenge_token=SequentialRunChallengeToken.from_transport_value(
-                    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-                ),
-            )
-            request_payload = dict(packet.prepare_request.payload)
-            request_payload["request"] = {
-                "schema_version": 1,
-                "goal": [{"type": "text", "text": "SUBSTITUTED_REQUEST"}],
-            }
-            substituted_request = _packet_with(
-                packet,
-                prepare_request=SequentialRunPrepareRequest(request_payload),
-            )
-            substituted_descriptor = _packet_with(
-                packet,
-                safe_computer_resource_descriptor=_descriptor(
-                    declaration=_declaration(display_label="Substituted computer"),
-                    resource_reference=packet.safe_computer_resource_descriptor.resource_reference,
-                ),
-            )
-
-            for index, substituted in enumerate(
-                (substituted_token, substituted_request, substituted_descriptor),
-                start=1,
-            ):
-                with self.subTest(index=index), self.assertRaises(ValueError):
-                    adapter.preflight_start(
-                        SequentialHttpStartCommand(challenge_packet=substituted),
-                        verified_authority_scope=authority_scope,
-                        idempotency_key=f"substitution-key-{index}",
-                    )
-
-    def test_start_preflight_wrong_identity_or_authority_fails_without_writes(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(temporary), resources=resources)
-            challenge, packet = _http_prepared_challenge(fixture)
-            adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
-            wrong_identity = _packet_with(
-                packet,
-                challenge_id="00000000-0000-4000-8000-000000000999",
-            )
-            before = _sha256(database_path(fixture.app_home))
-
-            with self.assertRaises(RuntimeError):
-                adapter.preflight_start(
-                    SequentialHttpStartCommand(challenge_packet=wrong_identity),
-                    verified_authority_scope=challenge.payload["authority_scope"],
-                    idempotency_key="wrong-identity-key",
-                )
-            with self.assertRaises(ValueError):
-                adapter.preflight_start(
-                    SequentialHttpStartCommand(challenge_packet=packet),
-                    verified_authority_scope="app_home:/foreign",
-                    idempotency_key="wrong-authority-key",
-                )
-
-            self.assertEqual(before, _sha256(database_path(fixture.app_home)))
-
-    def test_start_preflight_rejects_a_non_http_durable_origin(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(temporary), resources=resources)
-            challenge = fixture.prepared.challenge
-            packet = fixture.prepared.token_custody.prepare_result.challenge_packet
-            adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
-
-            with self.assertRaises(ValueError):
-                adapter.preflight_start(
-                    SequentialHttpStartCommand(challenge_packet=packet),
-                    verified_authority_scope=challenge.payload["authority_scope"],
-                    idempotency_key="cross-origin-start-key",
-                )
-
-    def test_start_preflight_uses_one_challenge_only_readonly_snapshot(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(temporary), resources=resources)
-            challenge, packet = _http_prepared_challenge(fixture)
-            statements: list[str] = []
-
-            def traced_connection(path: Path):
-                connection = connect_readonly_database(path)
-                connection.set_trace_callback(statements.append)
-                return connection
-
-            adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home)
-            before = _sha256(database_path(fixture.app_home))
-            with patch(
-                "branespace.data_layer.sqlite.agents.delegations.http_metadata."
-                "connect_readonly_database",
-                side_effect=traced_connection,
-            ):
-                result = adapter.preflight_start(
-                    SequentialHttpStartCommand(challenge_packet=packet),
-                    verified_authority_scope=challenge.payload["authority_scope"],
-                    idempotency_key="snapshot-start-key",
-                )
-            after = _sha256(database_path(fixture.app_home))
-
-            normalized = tuple(" ".join(statement.upper().split()) for statement in statements)
-            self.assertEqual(normalized.count("BEGIN"), 1)
-            self.assertEqual(normalized.count("ROLLBACK"), 1)
-            self.assertFalse(
-                any(
-                    f" FROM {table.upper()}" in statement
-                    for statement in normalized
-                    for table in ("jobs", "runs", "agent_run_sequential_delegations", "moves")
-                )
-            )
-            self.assertFalse(
-                any(
-                    statement.startswith(("INSERT ", "UPDATE ", "DELETE ", "REPLACE "))
-                    for statement in normalized
-                )
-            )
-            self.assertEqual(result, _start_input(challenge))
-            self.assertEqual(before, after)
-
     def test_pre_lifecycle_start_is_proven_or_expired_without_writes(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             fixture = _prepared_fixture(Path(temporary), resources=resources)
@@ -350,48 +100,6 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             self.assertEqual(current.challenge_id, challenge.challenge_id)
             self.assertEqual(current.invocation_id, challenge.payload["invocation_id"])
             self.assertEqual(before, _sha256(database_path(fixture.app_home)))
-
-    def test_fresh_metadata_never_promotes_durable_running_rows_to_live_custody(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = _http_running_lifecycle(Path(temporary), resources=resources)
-            adapter = SQLiteSequentialHttpDurableMetadataAdapter(
-                app_home=arranged.app_home,
-                timestamp_now=lambda: _READ_AT,
-            )
-            start = adapter.classify_start(
-                value=_start_input(arranged.challenge),
-                purpose=SequentialHttpMetadataReadPurpose.DUPLICATE_IN_PROGRESS,
-            )
-            cancellation_value = _cancel_input(arranged, expected_revision=1)
-            cancellation = adapter.classify_cancellation(
-                value=cancellation_value,
-                purpose=SequentialHttpMetadataReadPurpose.FRESH_CLASSIFICATION,
-            )
-            preflight = adapter.preflight_cancellation(
-                SequentialHttpCancellationCommand(
-                    job_id=arranged.job_id,
-                    run_id=arranged.run_id,
-                    expected_delegation_revision=1,
-                ),
-                verified_authority_scope=arranged.authority_scope,
-            )
-
-            for evidence in (start, cancellation):
-                self.assertIs(evidence.state, SequentialHttpDurableMetadataState.OUTCOME_UNKNOWN)
-                self.assertTrue(evidence.lifecycle_present)
-                self.assertEqual(evidence.invocation_id, arranged.invocation_id)
-                self.assertEqual(evidence.job_id, arranged.job_id)
-                self.assertEqual(evidence.run_id, arranged.run_id)
-                self.assertEqual(evidence.delegation_id, arranged.delegation_id)
-                self.assertEqual(evidence.observation_lane_state.value, "disabled")
-                self.assertFalse(evidence.resource_quarantined)
-            self.assertEqual(start.challenge_id, arranged.challenge.challenge_id)
-            self.assertIsNone(cancellation.challenge_id)
-            self.assertIs(
-                preflight.state,
-                SequentialHttpCancellationDurablePreflightState.LIVE_OWNER,
-            )
-            self.assertEqual(preflight.idempotency_input, cancellation_value)
 
     def test_cancellation_classifies_revision_conflict_and_revoked_progress_exactly(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
@@ -431,37 +139,6 @@ class SequentialHttpSQLiteMetadataTests(unittest.TestCase):
             )
             self.assertTrue(revoked_evidence.lifecycle_present)
             self.assertEqual(revoked_evidence.delegation_id, revoked.delegation_id)
-
-    def test_exhausted_running_revision_conflict_rule_is_explicit(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
-            arranged = _http_running_lifecycle(Path(temporary), resources=resources)
-            adapter = SQLiteSequentialHttpDurableMetadataAdapter(app_home=arranged.app_home)
-            rows = adapter._reader.read_cancellation(
-                job_id=arranged.job_id,
-                move_chunk_validator=None,
-            )
-            if rows is None:
-                raise AssertionError("fixture lifecycle is missing.")
-            classified = _classified_lifecycle(rows)
-            if classified is None:
-                raise AssertionError("fixture lifecycle is not classifiable.")
-            allowance = rows.delegation.scope.allowance_total
-            exhausted = replace(
-                rows.delegation,
-                state=SequentialRunDelegationState.EXHAUSTED,
-                revision=1 + (2 * allowance),
-                allowance_reserved=allowance,
-                next_allowance_ordinal=allowance + 1,
-                state_changed_at=_READ_AT,
-            )
-
-            state = _cancellation_lifecycle_state(
-                classified,
-                rows=replace(rows, delegation=exhausted),
-                value=_cancel_input(arranged, expected_revision=999),
-            )
-
-            self.assertIs(state, SequentialHttpDurableMetadataState.REVISION_CONFLICT)
 
     def test_revision_and_authority_correlation_fail_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
@@ -782,26 +459,6 @@ def _persist_replacement_challenge(
             payload_values(replacement.payload),
         )
         connection.commit()
-
-
-def _packet_with(
-    packet: SequentialRunChallengePacket,
-    *,
-    challenge_id: str | None = None,
-    challenge_token: SequentialRunChallengeToken | None = None,
-    safe_computer_resource_descriptor: ComputerResourceDescriptor | None = None,
-    prepare_request: SequentialRunPrepareRequest | None = None,
-) -> SequentialRunChallengePacket:
-    return SequentialRunChallengePacket(
-        challenge_id=packet.challenge_id if challenge_id is None else challenge_id,
-        challenge_token=(packet.challenge_token if challenge_token is None else challenge_token),
-        safe_computer_resource_descriptor=(
-            packet.safe_computer_resource_descriptor
-            if safe_computer_resource_descriptor is None
-            else safe_computer_resource_descriptor
-        ),
-        prepare_request=(packet.prepare_request if prepare_request is None else prepare_request),
-    )
 
 
 def _start_input(

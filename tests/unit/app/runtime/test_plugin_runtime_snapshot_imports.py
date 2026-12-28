@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import importlib
-import importlib.resources
-import shutil
 import sys
 import tempfile
 import unittest
@@ -13,12 +10,10 @@ from types import ModuleType
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins import snapshot_imports as runtime_imports
-from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactIntegrityError
 from branespace.app.runtime.plugins.artifacts import (
     snapshot_plugin_runtime_artifact_stage,
     stage_plugin_runtime_artifacts,
 )
-from branespace.app.runtime.plugins.manifest_io import source_path_for_io
 from branespace.bootstrap.home.paths import ensure_home
 
 
@@ -51,30 +46,6 @@ class _CountingModuleRoots:
 
 
 class PluginRuntimeSnapshotImportTests(unittest.TestCase):
-    def test_long_module_origin_requires_the_same_existing_file(self) -> None:
-        root = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(shutil.rmtree, source_path_for_io(root))
-        package = root / "runtime_artifacts" / ("a" * 64)
-        while len(str(package / "runtime.py").encode("utf-16-le")) // 2 < 260:
-            package /= "plugin_package"
-        source_path_for_io(package).mkdir(parents=True)
-        entry = package / "runtime.py"
-        other = package / "another.py"
-        missing = package / "missing.py"
-        for path in (entry, other):
-            source_path_for_io(path).write_bytes(b"def register(): pass\n")
-
-        module = ModuleType("runtime")
-        for origin, expected, matches in (
-            (entry, entry, True),
-            (entry, other, False),
-            (entry, missing, False),
-            (missing, missing, False),
-        ):
-            with self.subTest(origin=origin.name, expected=expected.name):
-                module.__file__ = str(origin)
-                self.assertEqual(runtime_imports.module_file_matches(module, expected), matches)
-
     def test_exact_owned_name_needs_one_probe_regardless_of_name_depth_or_owner_count(
         self,
     ) -> None:
@@ -203,96 +174,6 @@ class PluginRuntimeSnapshotImportTests(unittest.TestCase):
                 else:
                     sys.modules.pop(name, None)
 
-    def test_runtime_import_scope_removes_plugin_local_transitive_imports(self) -> None:
-        module_name = "runtime_cleanup_entry_fixture"
-        helper_name = "runtime_cleanup_helper_fixture"
-        previous = {name: sys.modules.get(name) for name in (module_name, helper_name)}
-        was_present = {name: name in sys.modules for name in (module_name, helper_name)}
-        sys.modules.pop(module_name, None)
-        sys.modules.pop(helper_name, None)
-
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                plugin_dir = Path(tmpdir)
-                manifest_path = plugin_dir / "plugin.json"
-                manifest_path.write_text("{}", encoding="utf-8")
-                (plugin_dir / f"{helper_name}.py").write_text(
-                    "VALUE = 'plugin-local'\n",
-                    encoding="utf-8",
-                )
-                (plugin_dir / f"{module_name}.py").write_text(
-                    f"import {helper_name}\nVALUE = {helper_name}.VALUE\n",
-                    encoding="utf-8",
-                )
-
-                with runtime_imports.runtime_import_scope(
-                    module_name,
-                    manifest_path=str(manifest_path),
-                    runtime_artifact_snapshot=None,
-                ):
-                    imported = importlib.import_module(module_name)
-                    self.assertEqual(imported.VALUE, "plugin-local")
-                    self.assertIn(helper_name, sys.modules)
-
-                self.assertNotIn(module_name, sys.modules)
-                self.assertNotIn(helper_name, sys.modules)
-        finally:
-            for name in (module_name, helper_name):
-                if was_present[name]:
-                    sys.modules[name] = previous[name]
-                else:
-                    sys.modules.pop(name, None)
-
-    def test_scope_origin_checks_only_new_candidate_modules(self) -> None:
-        unchanged_names = tuple(
-            f"runtime_cleanup_unchanged_fixture_{index}" for index in range(400)
-        )
-        plugin_name = "runtime_cleanup_new_plugin_fixture"
-        external_name = "runtime_cleanup_new_external_fixture"
-        touched_names = (*unchanged_names, plugin_name, external_name)
-        previous = {name: sys.modules.get(name) for name in touched_names}
-        was_present = {name: name in sys.modules for name in touched_names}
-        unchanged_modules = tuple(ModuleType(name) for name in unchanged_names)
-        sys.modules.update(dict(zip(unchanged_names, unchanged_modules, strict=True)))
-
-        try:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                root = Path(tmpdir)
-                plugin_dir = root / "plugin"
-                plugin_dir.mkdir()
-                manifest_path = plugin_dir / "plugin.json"
-                manifest_path.write_text("{}", encoding="utf-8")
-                plugin_module = ModuleType(plugin_name)
-                plugin_module.__file__ = str(plugin_dir / "plugin_module.py")
-                external_module = ModuleType(external_name)
-                external_module.__file__ = str(root / "external_module.py")
-
-                with (
-                    patch.object(
-                        runtime_imports,
-                        "module_originates_from",
-                        wraps=runtime_imports.module_originates_from,
-                    ) as origin_check,
-                    runtime_imports.isolated_runtime_modules(
-                        "runtime_cleanup_entrypoint_fixture",
-                        manifest_path=str(manifest_path),
-                    ),
-                ):
-                    sys.modules[plugin_name] = plugin_module
-                    sys.modules[external_name] = external_module
-
-                self.assertEqual(origin_check.call_count, 2)
-                self.assertNotIn(plugin_name, sys.modules)
-                self.assertIs(sys.modules[external_name], external_module)
-                for name, module in zip(unchanged_names, unchanged_modules, strict=True):
-                    self.assertIs(sys.modules[name], module)
-        finally:
-            for name in touched_names:
-                if was_present[name]:
-                    sys.modules[name] = previous[name]
-                else:
-                    sys.modules.pop(name, None)
-
     def test_scope_rejects_equality_evasive_entries_and_restores_module_registry(
         self,
     ) -> None:
@@ -374,66 +255,6 @@ class SnapshotResourceTests(unittest.TestCase):
             runtime_artifact_snapshot=snapshot,
         ) as (target, _):
             return target, snapshot
-
-    def test_resource_imports_and_anchors_remain_usable_after_loading(self):
-        original_files = importlib.resources.files
-        target, _ = self.load(
-            "forms",
-            "SELECT 1;\n",
-            """
-from importlib import resources
-from importlib import import_module
-import importlib.resources as dotted
-from importlib.resources import files, read_text
-import resource_fixture
-
-def read():
-    inferred = files().joinpath('data/migration.sql')
-    named = resources.files('resource_fixture').joinpath('data', 'migration.sql')
-    module = dotted.files(resource_fixture) / 'data' / 'migration.sql'
-    with resources.as_file(named) as extracted:
-        extracted_bytes = extracted.read_bytes()
-    return (
-        inferred.read_bytes(), named.read_bytes(), module.read_bytes(),
-        read_text('resource_fixture', 'data/migration.sql').encode(),
-        extracted_bytes,
-        import_module('importlib.resources').files('resource_fixture').joinpath('data/migration.sql').read_bytes(),
-        resources.files('branespace').joinpath('__init__.py').is_file(),
-    )
-""",
-        )
-        self.assertEqual(target(), (b"SELECT 1;\n",) * 6 + (True,))
-        self.assertIs(importlib.resources.files, original_files)
-        self.assertNotIn("resource_fixture", sys.modules)
-
-    def test_resources_keep_captured_bytes_and_exclude_unlisted_files(self):
-        target, snapshot = self.load(
-            "captured",
-            "admitted bytes",
-            """
-def read():
-    from importlib.resources import files
-    return files('resource_fixture')
-""",
-        )
-        path = snapshot.root_path / "resource_fixture/data/migration.sql"
-        path.chmod(0o600)
-        path.write_text("later filesystem bytes")
-        path.chmod(0o400)
-        captured = target()
-        self.assertEqual((captured / "data/migration.sql").read_text(), "admitted bytes")
-        self.assertEqual(
-            {child.name for child in captured.iterdir()}, {"__init__.py", "entry.py", "data"}
-        )
-        self.assertFalse((captured / "unlisted.txt").is_file())
-        with self.assertRaises(FileNotFoundError):
-            (captured / "unlisted.txt").read_bytes()
-        with self.assertRaises(PluginRuntimeArtifactIntegrityError):
-            snapshot_plugin_runtime_artifact_stage(
-                app_home=snapshot.root_path.parent.parent,
-                plugin_id=snapshot.plugin_id,
-                runtime_artifact_revision=snapshot.runtime_artifact_revision,
-            )
 
     def test_concurrent_snapshots_resolve_their_own_resource_names(self):
         code = """

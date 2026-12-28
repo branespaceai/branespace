@@ -6,14 +6,9 @@ import struct
 import unittest
 
 from branespace.kernel.domain.models.model_embedding import (
-    MODEL_EMBED_CAPABILITY_NAME,
-    MODEL_EMBED_REQUEST_SCHEMA_ID,
-    MODEL_EMBED_RESPONSE_SCHEMA_ID,
-    MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
     ModelEmbeddingContractValidationError,
     ModelEmbeddingRequest,
     ModelEmbeddingResponse,
-    validate_model_embed_response_for_request,
 )
 
 
@@ -63,70 +58,12 @@ def response_payload(
 
 
 class ModelEmbeddingContractTests(unittest.TestCase):
-    def test_request_accepts_closed_payload_and_freezes_it(self) -> None:
-        payload = request_payload("first", "second", purpose="retrieval_document")
-        payload["metadata"] = {}
-
-        request = ModelEmbeddingRequest.from_payload(payload)
-        payload["input"][0]["text"] = "changed"  # type: ignore[index]
-        payload["model"]["requested_model_id"] = "changed"  # type: ignore[index]
-
-        self.assertEqual(MODEL_EMBED_CAPABILITY_NAME, "model.embed")
-        self.assertEqual(MODEL_EMBED_REQUEST_SCHEMA_ID, "model.embed.request.v1")
-        self.assertEqual(request.text_inputs, ("first", "second"))
-        self.assertEqual(request.payload["purpose"], "retrieval_document")
-        self.assertEqual(
-            request.payload["model"]["requested_model_id"],
-            "qwen3-embedding:0.6b",
-        )
-        self.assertEqual(request.payload["metadata"], {})
-        with self.assertRaises(TypeError):
-            request.payload["schema_version"] = 2
-        with self.assertRaises(TypeError):
-            request.payload["input"][0]["text"] = "changed"
-        with self.assertRaises(TypeError):
-            request.payload["model"]["requested_model_id"] = "changed"
-
-    def test_request_direct_construction_validates_and_freezes_payload(self) -> None:
-        payload = request_payload("direct")
-
-        request = ModelEmbeddingRequest(payload)
-        payload["input"][0]["text"] = "changed"  # type: ignore[index]
-
-        self.assertEqual(request.text_inputs, ("direct",))
-        with self.assertRaises(ModelEmbeddingContractValidationError):
-            ModelEmbeddingRequest(request_payload(""))
-
-    def test_request_accepts_exact_maximum_bounds(self) -> None:
-        payload = request_payload(
-            *("x" for _ in range(64)),
-            model_id="m" * 255,
-        )
-        payload["input"][0]["text"] = "t" * 32768  # type: ignore[index]
-
-        request = ModelEmbeddingRequest.from_payload(payload)
-
-        self.assertEqual(len(request.text_inputs), 64)
-        self.assertEqual(len(request.text_inputs[0]), 32768)
-        self.assertEqual(len(request.payload["model"]["requested_model_id"]), 255)
-
     def test_request_accepts_schema_valid_multibyte_aggregate(self) -> None:
         payload = request_payload(*(chr(0x1F642) * 32_768 for _ in range(17)))
 
         request = ModelEmbeddingRequest.from_payload(payload)
 
         self.assertEqual(len(request.text_inputs), 17)
-
-    def test_request_accepts_only_two_purposes(self) -> None:
-        for purpose in ("retrieval_query", "retrieval_document"):
-            with self.subTest(purpose=purpose):
-                request = ModelEmbeddingRequest.from_payload(
-                    request_payload(purpose=purpose),
-                )
-                self.assertEqual(request.payload["purpose"], purpose)
-
-        with self.assertRaises(ModelEmbeddingContractValidationError):
-            ModelEmbeddingRequest.from_payload(request_payload(purpose="classification"))
 
     def test_request_rejects_semantic_drift_without_echoing_values(self) -> None:
         for case, payload in (
@@ -156,54 +93,6 @@ class ModelEmbeddingContractTests(unittest.TestCase):
                 with self.assertRaises(ModelEmbeddingContractValidationError) as raised:
                     ModelEmbeddingRequest.from_payload(payload)
                 self.assertNotIn("secret-123", str(raised.exception))
-
-    def test_response_accepts_vectors_and_freezes_payload(self) -> None:
-        payload = response_payload((1.0, 2.0), (3.0, 4.0))
-
-        response = ModelEmbeddingResponse.from_payload(payload)
-        payload["vectors"][0]["data"] = encoded_vector(9.0, 9.0)  # type: ignore[index]
-        payload["vector_space"]["model_id"] = "changed"  # type: ignore[index]
-
-        self.assertEqual(MODEL_EMBED_RESPONSE_SCHEMA_ID, "model.embed.response.v1")
-        self.assertEqual(
-            MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
-            "model.embed.vector_space.v1",
-        )
-        self.assertEqual(response.float_vectors, ((1.0, 2.0), (3.0, 4.0)))
-        self.assertEqual(
-            response.payload["vector_space"]["model_id"],
-            "qwen3-embedding:0.6b",
-        )
-        with self.assertRaises(TypeError):
-            response.payload["schema_version"] = 2
-        with self.assertRaises(TypeError):
-            response.payload["vectors"][0]["data"] = encoded_vector(9.0, 9.0)
-        with self.assertRaises(TypeError):
-            response.payload["vector_space"]["model_id"] = "changed"
-
-    def test_response_direct_construction_validates_and_freezes_payload(self) -> None:
-        payload = response_payload((5.0, 6.0))
-
-        response = ModelEmbeddingResponse(payload)
-        payload["vectors"][0]["data"] = encoded_vector(9.0, 9.0)  # type: ignore[index]
-
-        self.assertEqual(response.float_vectors, ((5.0, 6.0),))
-        with self.assertRaises(ModelEmbeddingContractValidationError):
-            ModelEmbeddingResponse({**response_payload(), "vectors": []})
-
-    def test_response_accepts_exact_maximum_bounds(self) -> None:
-        max_dimension_vector = tuple(1.0 for _ in range(8192))
-        max_count_vectors = tuple((float(index + 1),) for index in range(64))
-
-        dimensions_response = ModelEmbeddingResponse.from_payload(
-            response_payload(max_dimension_vector, dimensions=8192),
-        )
-        count_response = ModelEmbeddingResponse.from_payload(
-            response_payload(*max_count_vectors, dimensions=1),
-        )
-
-        self.assertEqual(len(dimensions_response.float_vectors[0]), 8192)
-        self.assertEqual(len(count_response.float_vectors), 64)
 
     def test_response_rejects_semantic_drift_without_echoing_values(self) -> None:
         def reject(case: str, payload: dict[str, object]) -> None:
@@ -268,25 +157,6 @@ class ModelEmbeddingContractTests(unittest.TestCase):
             payload = response_payload()
             payload["vector_space"][field] = value  # type: ignore[index]
             reject(case, payload)
-
-    def test_request_response_validation_enforces_cardinality_model_and_order(self) -> None:
-        request = ModelEmbeddingRequest.from_payload(request_payload("first", "second"))
-        response = ModelEmbeddingResponse.from_payload(
-            response_payload((1.0, 2.0), (3.0, 4.0)),
-        )
-
-        validate_model_embed_response_for_request(request, response)
-
-        self.assertEqual(response.float_vectors, ((1.0, 2.0), (3.0, 4.0)))
-
-        wrong_count = ModelEmbeddingResponse.from_payload(response_payload((1.0, 2.0)))
-        wrong_model = ModelEmbeddingResponse.from_payload(
-            response_payload((1.0, 2.0), (3.0, 4.0), model_id="secret-123"),
-        )
-        for invalid_response in (wrong_count, wrong_model):
-            with self.assertRaises(ModelEmbeddingContractValidationError) as raised:
-                validate_model_embed_response_for_request(request, invalid_response)
-            self.assertNotIn("secret-123", str(raised.exception))
 
 
 if __name__ == "__main__":

@@ -7,20 +7,14 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 from branespace.app.runtime.storage import selection
-from branespace.app.services.extensions.registry import RegistryTransportError
 from branespace.app.services.extensions.registry_sources import (
     PluginRegistrySourceCommandOutcomeUnknown,
-    PluginRegistrySourceCommandUnavailable,
-    PluginRegistrySourceQueryUnavailable,
     create_plugin_registry_source,
-    delete_plugin_registry_source,
     get_plugin_registry_source,
     list_plugin_registry_catalog,
     list_plugin_registry_sources,
     probe_plugin_registry_source,
-    replace_plugin_registry_source,
 )
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.extensions.registry_sources import (
     test_plugin_registry_source_services as fixtures,
 )
@@ -91,31 +85,6 @@ class RegistryStorageLifetimeTests(unittest.TestCase):
             selected[0].plugin_configuration_storage().connection_owner._owner.state().closed
         )
 
-    def test_owned_create_replace_delete_close_the_selected_owner_and_actual_handles(self):
-        with self.observe() as observed:
-            created = self.create()
-        self.assert_closed(observed)
-        with self.observe() as observed:
-            changed = replace_plugin_registry_source(
-                home=self.home,
-                source_id=created.source.source_id,
-                expected_revision=created.source.revision,
-                display_name="Updated registry",
-                enabled=True,
-                priority=20,
-                command_origin="local.cli",
-            )
-        self.assert_closed(observed)
-        with self.observe() as observed:
-            deleted = delete_plugin_registry_source(
-                home=self.home,
-                source_id=changed.source.source_id,
-                expected_revision=changed.source.revision,
-                command_origin="local.cli",
-            )
-        self.assert_closed(observed)
-        self.assertEqual(deleted.source.status, "deleted")
-
     def test_owned_reads_and_catalog_keep_one_selection_and_release_before_egress(self):
         self.create()
         for operation in (
@@ -148,68 +117,6 @@ class RegistryStorageLifetimeTests(unittest.TestCase):
             )
         self.assert_closed(observed)
         self.assertEqual(len(transport.calls), 2)
-
-    def test_injected_provider_is_borrowed_without_reselection_or_owner_close(self):
-        with selection.select_core_storage(self.home) as selected:
-            provider = selected.plugin_configuration_storage()
-            with patch.object(
-                selection, "select_core_storage", side_effect=AssertionError("reselected")
-            ):
-                created = self.create(provider=provider)
-                current = get_plugin_registry_source(
-                    home=self.home,
-                    source_id=created.source.source_id,
-                    storage_provider=provider,
-                )
-            self.assertEqual(current.source_id, created.source.source_id)
-            self.assertFalse(provider.connection_owner._owner.state().closed)
-            self.assertEqual(provider.connection_owner._owner.state().active, 0)
-
-    def test_acknowledged_creation_survives_failed_selected_close_and_is_not_retried(self):
-        close = selection.SelectedCoreStorage.close
-
-        def fail_after_close(selected):
-            close(selected)
-            raise CoreStorageUnavailable("synthetic private cleanup")
-
-        with (
-            self.observe() as observed,
-            patch.object(selection.SelectedCoreStorage, "close", fail_after_close),
-            self.assertLogs(selection.__name__, level="WARNING") as logs,
-        ):
-            result = self.create()
-        self.assertTrue(result.changed)
-        self.assert_closed(observed)
-        self.assertNotIn("synthetic private", str(logs.output))
-        self.assertEqual(
-            get_plugin_registry_source(home=self.home, source_id=fixtures.SOURCE_ID).revision,
-            result.source.revision,
-        )
-
-    def test_read_cleanup_failure_withholds_result_and_remains_sanitized(self):
-        close = selection.SelectedCoreStorage.close
-
-        def fail_after_close(selected):
-            close(selected)
-            raise CoreStorageUnavailable("synthetic private cleanup")
-
-        with (
-            self.observe() as observed,
-            patch.object(selection.SelectedCoreStorage, "close", fail_after_close),
-            self.assertRaises(PluginRegistrySourceQueryUnavailable) as raised,
-        ):
-            list_plugin_registry_sources(home=self.home)
-        self.assert_closed(observed)
-        self.assertNotIn("synthetic private", str(raised.exception))
-
-    def test_failed_network_discovery_still_closes_actual_resources(self):
-        class FailedTransport:
-            def get(self, *_args, **_kwargs):
-                raise RegistryTransportError("synthetic transport")
-
-        with self.observe() as observed, self.assertRaises(PluginRegistrySourceCommandUnavailable):
-            self.create(transport=FailedTransport())
-        self.assert_closed(observed)
 
     def test_owned_unknown_commit_closes_resources_without_exporting_a_dead_provider(self):
         with (

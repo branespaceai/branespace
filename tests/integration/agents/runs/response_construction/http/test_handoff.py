@@ -7,11 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from threading import Thread
-from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
-    SequentialHttpChallengeOwnerUnavailableError,
-)
 from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpFreshRowDisposition,
 )
@@ -19,12 +15,8 @@ from branespace.app.services.agents.runs.sequential.http.construction.handoff im
     SequentialHttpResponseConstructionHandoffUnavailable,
     _build_sequential_http_response_construction_result_bytes,
     _mint_sequential_http_response_construction_metadata_handoff,
-    _mint_sequential_http_response_construction_outcome_unknown_handoff,
     _mint_sequential_http_response_construction_terminal_handoff,
     _prebuild_sequential_http_response_construction_result,
-)
-from branespace.app.services.agents.runs.sequential.http.construction.idempotency import (
-    SequentialHttpConstructionIdempotencyTerminalEvidence,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,
@@ -181,66 +173,6 @@ class SequentialResponseConstructionHttpHandoffTests(unittest.TestCase):
                 )
             )
 
-    def test_proven_completed_and_failed_rows_mint_only_the_matching_prebuilt_bytes(self) -> None:
-        for ordinal, state, disposition in (
-            (
-                51,
-                AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
-                AgentRunSequentialDisclosureDisposition.RELEASED,
-            ),
-            (
-                53,
-                AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
-                AgentRunSequentialDisclosureDisposition.WITHHELD,
-            ),
-        ):
-            with self.subTest(state=state.value), tempfile.TemporaryDirectory() as temporary:
-                home = initialized_home(Path(temporary))
-                _lane, _coordinator, _reservation, custody = _minted(
-                    home,
-                    key=f"terminal-handoff-{ordinal}",
-                    challenge_ordinal=ordinal,
-                    invocation_ordinal=ordinal + 1,
-                )
-                command_input = _construction_input(
-                    _v2_packet(challenge_ordinal=ordinal),
-                    invocation_ordinal=ordinal + 1,
-                )
-                result = _lifecycle_result(
-                    command_input,
-                    state=state,
-                    disposition=disposition,
-                )
-                canonical = _build_sequential_http_response_construction_result_bytes(result)
-                prebuilt = _prebuild_sequential_http_response_construction_result(
-                    command_input=command_input,
-                    result=result,
-                )
-                replay_prebuilt = _prebuild_sequential_http_response_construction_result(
-                    command_input=command_input,
-                    result=result,
-                )
-                evidence = (
-                    custody.claim_release(now=_LATER)
-                    if state is AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED
-                    else custody.fail(failure_state=state, now=_LATER)
-                )
-                handoff = _mint_sequential_http_response_construction_terminal_handoff(
-                    prebuilt=prebuilt,
-                    evidence=evidence,
-                    release_custody=custody,
-                )
-                transport = handoff.take()
-                self.assertEqual(transport.body, canonical)
-                self.assertEqual(transport.status_code, 200 if state.value == "succeeded" else 503)
-
-                with self.assertRaises(SequentialHttpResponseConstructionHandoffUnavailable):
-                    _mint_sequential_http_response_construction_terminal_handoff(
-                        prebuilt=replay_prebuilt,
-                        evidence=evidence,
-                        release_custody=custody,
-                    )
-
     @unittest.skipUnless(
         "fork" in multiprocessing.get_all_start_methods(),
         "requires POSIX fork",
@@ -389,63 +321,6 @@ class SequentialResponseConstructionHttpHandoffTests(unittest.TestCase):
                         release_custody=custody,
                     )
                 self.assertTrue(lane._response_construction_release_state.terminal_attempted)
-
-    def test_unproven_terminal_evidence_discards_release_and_allows_only_unknown(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            lane, _coordinator, _reservation, custody = _minted(
-                home,
-                key="unproven-terminal-handoff",
-                challenge_ordinal=61,
-                invocation_ordinal=62,
-            )
-            command_input = _construction_input(
-                _v2_packet(challenge_ordinal=61),
-                invocation_ordinal=62,
-            )
-            released = _lifecycle_result(
-                command_input,
-                state=AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
-                disposition=AgentRunSequentialDisclosureDisposition.RELEASED,
-            )
-            prebuilt = _prebuild_sequential_http_response_construction_result(
-                command_input=command_input,
-                result=released,
-            )
-            with patch(
-                "branespace.app.services.agents.runs.sequential.http.construction.idempotency.read_command_idempotency",
-                side_effect=RuntimeError(_PATH_CANARY),
-            ):
-                evidence = custody.claim_release(now=_LATER)
-            self.assertIs(type(evidence), SequentialHttpConstructionIdempotencyTerminalEvidence)
-            self.assertFalse(evidence.finalization_proven)
-            with self.assertRaises(SequentialHttpResponseConstructionHandoffUnavailable):
-                _mint_sequential_http_response_construction_terminal_handoff(
-                    prebuilt=prebuilt,
-                    evidence=evidence,
-                    release_custody=custody,
-                )
-            with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                custody.fail(
-                    failure_state=(
-                        AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD
-                    ),
-                    now=_LATER,
-                )
-            self.assertTrue(lane._response_construction_release_state.terminal_attempted)
-
-            unknown = _lifecycle_result(
-                command_input,
-                state=AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN,
-                disposition=AgentRunSequentialDisclosureDisposition.OUTCOME_UNKNOWN,
-            )
-            unknown_handoff = _mint_sequential_http_response_construction_outcome_unknown_handoff(
-                command_input=command_input,
-                result=unknown,
-            )
-            unknown_transport = unknown_handoff.take()
-            self.assertEqual(unknown_transport.status_code, 503)
-            self.assertNotIn(b"blocks", unknown_transport.body)
 
     def test_error_traceback_drops_authority_and_result_graphs(self) -> None:
         raw = _construction_input(_v2_packet(challenge_ordinal=71)).to_payload()

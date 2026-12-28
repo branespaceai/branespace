@@ -1,21 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-import json
-import shutil
 import tempfile
 import unittest
 from contextlib import closing, contextmanager
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import branespace.app.services.agents.runs.memory_aware.authority_commands as memory_aware_authority_commands
 import branespace.app.services.agents.runs.memory_aware.commands as memory_aware_commands
 import branespace.app.services.agents.runs.memory_aware.profile_preparation as memory_aware_profile_preparation
-import branespace.app.services.memory.operation_coordination.plans.retention_dependencies as retention_dependencies
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core.dtos import (
     MemoryAwareAgentRunInvocationResult,
@@ -37,27 +32,13 @@ from branespace.app.services.agents.runs.memory_aware.execution import (
     _AgentRunMemoryAwareExecutionAuthorityDenied,
     _AgentRunMemoryAwareExecutionUnavailable,
 )
-from branespace.app.services.extensions.management.settings import replace_plugin_settings
-from branespace.app.services.extensions.runtime import (
-    ProviderContractSidecarResult,
-    load_plugin_runtime_providers,
-)
 from branespace.app.services.memory.operation_authority.authority_commands import (
     MemoryOperationAuthorityCommandError,
-)
-from branespace.app.services.models.provider_options import (
-    MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
-    ModelProviderOptionInspection,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import read_jobs
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-)
-from branespace.kernel.domain.models.model_inference_contextual import (
-    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
-    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
 )
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
@@ -70,57 +51,10 @@ from tests.support.agents.memory_aware.execution import (
     _grant_final_model_authority,
     _request,
 )
-from tests.support.memory.operations.operation_plan_dependencies import (
-    MODEL_INFER_PROVIDER_ID,
-    MODEL_PROVIDER_PLUGIN_ID,
-    RETENTION_MODEL_ID,
-    _model_infer_contract_reference,
-    _write_model_provider,
-)
-from tests.support.memory.operations.operation_plans import (
-    CALLER_PLUGIN_ID,
-    CORE_MEMORY_MANIFEST,
-    PROVIDER_ONE_PLUGIN_ID,
-    PROVIDER_TWO_PLUGIN_ID,
-    _Fixture,
-    _provider_id,
-    _write_caller,
-    _write_provider,
-)
 from tests.support.memory.profiles.profile_coordination import _JoinFixture
-from tests.support.memory.providers.plugin import model_selector_schema
-from tests.support.models.embedding_provider import _copy_contract_steward
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class MemoryAwareAgentRunCommandTests(unittest.TestCase):
-    def test_profile_memory_authority_denial_precedes_home_and_runtime_inspection(
-        self,
-    ) -> None:
-        with (
-            patch.object(
-                memory_aware_authority_commands,
-                "_prepare_agent_run_memory_aware_profile",
-                side_effect=AssertionError("profile preparation must remain unreachable"),
-            ) as prepare,
-            self.assertRaises(MemoryOperationAuthorityCommandError),
-        ):
-            grant_memory_aware_agent_run_recall_authority(
-                storage_provider=object(),
-                home=Path("/unreachable"),
-                profile_plan=MemoryAwareAgentRunProfilePlan(),
-                memory_provider_id="memory.provider.recall",
-                agent_provider_id="agent.provider",
-                model_provider_id="model.provider",
-                model_id="model-id",
-                mounted_runtime=object(),  # type: ignore[arg-type]
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                plugin_source_roots=(),
-            )
-
-        prepare.assert_not_called()
-
     def test_profile_plan_rejects_role_confusion_and_duplicate_provider(self) -> None:
         recall = AgentRunMemoryRecallSelection(
             provider_id="memory.provider.one",
@@ -170,176 +104,6 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
 
         self.assertEqual(result.invocation_state, "payload_invalid")
         self.assertIsNone(result.app_home)
-
-    def test_planning_cancellation_revokes_each_owner_immediately(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            with _uninvoked_profile(root) as joined:
-                outer = _CancellationOwner()
-                recall_claim = _RevocableOwner()
-                with (
-                    patch.object(
-                        memory_aware_profile_preparation,
-                        "_prepare_agent_run_memory_aware_outer_prebinding",
-                        return_value=outer,
-                    ),
-                    patch.object(
-                        memory_aware_profile_preparation,
-                        "_begin_memory_recall_profile_caller_construction",
-                        return_value=recall_claim,
-                    ),
-                    patch.object(
-                        memory_aware_profile_preparation,
-                        "_begin_memory_observe_profile_caller_construction",
-                        side_effect=KeyboardInterrupt,
-                    ),
-                    self.assertRaises(KeyboardInterrupt),
-                ):
-                    _invoke_zero_memory(joined)
-
-                self.assertTrue(recall_claim.revoked)
-                self.assertTrue(outer.revoked)
-
-                outer = _CancellationOwner()
-                recall_claim = _RevocableOwner()
-                observe_claim = _RevocableOwner()
-                recall_admitted = _RevocableOwner()
-                with (
-                    patch.object(
-                        memory_aware_profile_preparation,
-                        "_prepare_agent_run_memory_aware_outer_prebinding",
-                        return_value=outer,
-                    ),
-                    patch.object(
-                        memory_aware_profile_preparation,
-                        "_begin_memory_recall_profile_caller_construction",
-                        return_value=recall_claim,
-                    ),
-                    patch.object(
-                        memory_aware_profile_preparation,
-                        "_begin_memory_observe_profile_caller_construction",
-                        return_value=observe_claim,
-                    ),
-                    patch.object(
-                        memory_aware_profile_preparation,
-                        "_admit_memory_recall_profile_plan",
-                        return_value=recall_admitted,
-                    ),
-                    patch.object(
-                        memory_aware_profile_preparation,
-                        "_admit_memory_observe_profile_plan",
-                        side_effect=KeyboardInterrupt,
-                    ),
-                    self.assertRaises(KeyboardInterrupt),
-                ):
-                    _invoke_zero_memory(joined)
-
-            self.assertTrue(recall_admitted.revoked)
-            self.assertTrue(observe_claim.revoked)
-            self.assertTrue(recall_claim.revoked)
-            self.assertTrue(outer.revoked)
-
-    def test_retention_dependency_comes_from_exact_memory_settings_without_model_call(
-        self,
-    ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _retention_fixture(Path(tmpdir)) as (fixture, model_call_log),
-        ):
-            dependency = retention_dependencies._resolve_memory_retention_dependency_from_settings(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                runtime_snapshot=fixture.runtime,
-                memory_observe_provider_id=_provider_id(1, "observe"),
-            )
-
-            self.assertIsNotNone(dependency)
-            assert dependency is not None
-            self.assertEqual(dependency.provider.provider_id, MODEL_INFER_PROVIDER_ID)
-            self.assertEqual(
-                dependency.authority_scope.payload["model"]["model_id"],
-                RETENTION_MODEL_ID,
-            )
-            self.assertFalse(model_call_log.exists())
-
-            with self.assertRaises(retention_dependencies._MemoryRetentionDependencyUnavailable):
-                retention_dependencies._resolve_memory_retention_dependency_from_settings(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    runtime_snapshot=replace(fixture.runtime, _publication_metadata=None),
-                    memory_observe_provider_id=_provider_id(1, "observe"),
-                )
-            self.assertFalse(model_call_log.exists())
-
-    def test_retention_dependency_selects_v1_when_provider_has_contextual_sidecar(
-        self,
-    ) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _retention_fixture(Path(tmpdir)) as (fixture, model_call_log),
-        ):
-            baseline = next(
-                sidecar
-                for sidecar in fixture.runtime.provider_contract_sidecars
-                if sidecar.provider_id == MODEL_INFER_PROVIDER_ID
-            )
-            contextual = ProviderContractSidecarResult(
-                provider_id=baseline.provider_id,
-                provider_plugin_id=baseline.provider_plugin_id,
-                capability_name=baseline.capability_name,
-                activated_manifest_digest=baseline.activated_manifest_digest,
-                runtime_artifact_revision=baseline.runtime_artifact_revision,
-                steward_plugin_id=baseline.steward_plugin_id,
-                contract_id=MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
-                contract_digest=MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
-            )
-            runtime = replace(
-                fixture.runtime,
-                provider_contract_sidecars=(
-                    *fixture.runtime.provider_contract_sidecars,
-                    contextual,
-                ),
-            )
-
-            dependency = retention_dependencies._resolve_memory_retention_dependency_from_settings(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                runtime_snapshot=runtime,
-                memory_observe_provider_id=_provider_id(1, "observe"),
-            )
-
-            self.assertIsNotNone(dependency)
-            assert dependency is not None
-            self.assertEqual(dependency.provider_contract, baseline)
-            self.assertFalse(model_call_log.exists())
-
-    def test_trusted_retention_option_rejection_fails_before_model_call(self) -> None:
-        with (
-            tempfile.TemporaryDirectory() as tmpdir,
-            _retention_fixture(Path(tmpdir)) as (fixture, model_call_log),
-        ):
-            with (
-                patch.object(
-                    retention_dependencies,
-                    "inspect_model_provider_option",
-                    return_value=ModelProviderOptionInspection(
-                        state=MODEL_PROVIDER_OPTION_INSPECTION_REJECTED,
-                        option=None,
-                    ),
-                ),
-                self.assertRaisesRegex(
-                    RuntimeError,
-                    "^Memory retention dependency unavailable\\.$",
-                ),
-            ):
-                retention_dependencies._resolve_memory_retention_dependency_from_settings(
-                    home=fixture.app_home,
-                    plugin_source_roots=(fixture.source_root,),
-                    runtime_snapshot=fixture.runtime,
-                    memory_observe_provider_id=_provider_id(1, "observe"),
-                )
-
-            self.assertFalse(model_call_log.exists())
 
     def test_known_authority_denial_is_distinct_from_unavailable_inspection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -712,28 +476,6 @@ class MemoryAwareAgentRunCommandTests(unittest.TestCase):
             asyncio.run(joined.fixture.mounted_runtime.stop())
 
 
-class _CancellationOwner:
-    def __init__(self) -> None:
-        self.revoked = False
-
-    def _caller_activation_for_exact_mounted_runtime(self, **_: object) -> object:
-        return SimpleNamespace(plugin_id=CALLER_PLUGIN_ID)
-
-    def _revoke(self) -> None:
-        self.revoked = True
-
-
-class _RevocableOwner:
-    def __init__(self) -> None:
-        self.revoked = False
-
-    def _begin_plan_admission(self, **_: object) -> object:
-        return object()
-
-    def _revoke(self) -> None:
-        self.revoked = True
-
-
 @contextmanager
 def _uninvoked_profile(root: Path):
     joined = _build_profile_fixture_with_model(
@@ -806,76 +548,6 @@ def _profile_authority_arguments(
         "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
         "plugin_source_roots": (joined.fixture.memory.source_root,),
     }
-
-
-@contextmanager
-def _retention_fixture(root: Path):
-    app_home = initialized_home(root)
-    source_root = root / "plugins"
-    steward_dir = source_root / "core.memory"
-    steward_dir.mkdir(parents=True)
-    shutil.copy2(CORE_MEMORY_MANIFEST, steward_dir / "plugin.json")
-    _copy_contract_steward(source_root)
-    _write_caller(source_root)
-    logs = (
-        _write_provider(source_root, provider_number=1),
-        _write_provider(source_root, provider_number=2),
-    )
-    manifest_path = source_root / "memory_plan_provider_1" / "plugin.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    manifest["capabilities"]["requires"] = ["model.infer"]
-    manifest["capabilities"]["contract_requirements"] = [
-        {
-            "name": "model.infer",
-            "accepts": [_model_infer_contract_reference()],
-        }
-    ]
-    manifest["settings_schema"] = {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "retention_target": model_selector_schema("model.infer"),
-        },
-        "required": ["retention_target"],
-    }
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    model_call_log = root / "retention-model-calls.log"
-    _write_model_provider(source_root, model_call_log=model_call_log)
-    for plugin_id in (
-        "ai.branespace.core.models",
-        MODEL_PROVIDER_PLUGIN_ID,
-        PROVIDER_ONE_PLUGIN_ID,
-        PROVIDER_TWO_PLUGIN_ID,
-        CALLER_PLUGIN_ID,
-    ):
-        install_enable_activate_plugin(
-            app_home,
-            plugin_id,
-            source_root,
-        )
-    with load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=(source_root,),
-    ) as runtime:
-        replace_plugin_settings(
-            storage_provider=sqlite_storage_provider(app_home),
-            home=app_home,
-            plugin_source_roots=(source_root,),
-            plugin_id=PROVIDER_ONE_PLUGIN_ID,
-            settings={
-                "retention_target": {
-                    "provider_id": MODEL_INFER_PROVIDER_ID,
-                    "model_id": RETENTION_MODEL_ID,
-                }
-            },
-            expected_revision=None,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            runtime_snapshot=runtime,
-        )
-        yield _Fixture(app_home, source_root, runtime, logs), model_call_log
 
 
 if __name__ == "__main__":

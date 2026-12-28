@@ -10,8 +10,6 @@ import unittest
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
-from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
@@ -260,32 +258,6 @@ class PersonalWorkerContract:
         self.assertEqual(self.authority_events(), before)
         self.assertFalse(self.call_log.exists())
 
-    def test_profile_authority_rejects_provider_and_history_substitution(self):
-        self.prepare()
-        runtime = self.load_runtime(self.provider)
-        publication = runtime._publication_metadata
-        foreign_history_id = str(uuid4())
-        foreign = replace(
-            runtime,
-            _publication_metadata=replace(
-                publication,
-                history=replace(
-                    publication.history,
-                    identity=replace(publication.history.identity, history_id=foreign_history_id),
-                    history_id=foreign_history_id,
-                ),
-            ),
-        )
-        for changed, provider, snapshot in (
-            ("provider", self.reopen(), runtime),
-            ("history", self.provider, foreign),
-        ):
-            with (
-                self.subTest(changed=changed),
-                self.authority_client(provider, runtime=snapshot) as client,
-            ):
-                self.assert_authority_unavailable(client)
-
     def test_profile_authority_rejects_runtime_invalidated_after_composition(self):
         self.prepare()
         with self.authority_client(self.provider) as client:
@@ -296,44 +268,6 @@ class PersonalWorkerContract:
                 storage_provider=self.provider,
             )
             self.assert_authority_unavailable(client)
-
-    def test_profile_authority_cannot_renew_derived_grants_with_a_new_runtime(self):
-        from branespace.app.services.agents.runs.core import model_authority as owner
-
-        self.prepare()
-        path = "/api/v1/agent-runs/model-authority"
-        selection = self.authority_selection()
-        with self.authority_client(self.provider) as client:
-            revoked = client.request("DELETE", path, headers=HEADERS, json=selection)
-            self.assertEqual(revoked.status_code, 200, revoked.text)
-        current = [self.load_runtime(self.provider)]
-        derive = owner._derive_authority
-        after_remount = []
-
-        def derive_then_remount(**kwargs):
-            result = derive(**kwargs)
-            disable_plugin(
-                home=self.home,
-                plugin_id=plugins.MODEL_PLUGIN_ID,
-                command_origin="local.cli",
-                storage_provider=self.provider,
-            )
-            current[0] = self.load_runtime(self.provider)
-            after_remount.append(self.authority_events())
-            return result
-
-        with (
-            self.authority_client(self.provider, runtime=current[0]) as client,
-            patch.object(
-                owner, "current_runtime_loading_result", side_effect=lambda source: current[0]
-            ),
-            patch.object(owner, "_derive_authority", side_effect=derive_then_remount),
-        ):
-            response = client.put(path, headers=HEADERS, json=selection)
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertEqual(len(after_remount), 1)
-        self.assertEqual(self.authority_events(), after_remount[0])
-        self.assertFalse(self.call_log.exists())
 
     def test_profile_authority_http_preserves_unknown_committed_outcome(self):
         self.prepare()

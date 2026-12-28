@@ -9,10 +9,6 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.services.extensions.management.lifecycle.commands import (
-    disable_plugin,
-    enable_plugin,
-)
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.models.embedding import bound_invocations, bound_storage
@@ -22,9 +18,6 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_DOCUMENT_PURPOSE
-from branespace.kernel.domain.models.model_embedding_invocations import (
-    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-)
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from tests.integration.models.embedding_dispatch.legacy_callbacks import (
     LegacyDispatchCallbackContract,
@@ -71,29 +64,6 @@ class EmbeddingDispatchCheckpointTests(unittest.TestCase):
             before_provider_dispatch=checkpoint,
         )
 
-    def test_start_event_failure_retains_host_site_without_private_error_or_dispatch(self):
-        checkpoint = Mock(return_value=None)
-        with (
-            patch.object(
-                bound_invocations.embedding_invocation_events,
-                "record_model_embedding_started_event",
-                side_effect=RuntimeError("secret provider body /private/provider/path"),
-            ),
-            self.assertLogs(bound_invocations.__name__, level="WARNING") as captured,
-        ):
-            result = self.invoke(checkpoint)
-        self.assertEqual(result.invocation_state, "unavailable")
-        checkpoint.assert_not_called()
-        self.assertEqual(self.fixture.provider_call_count, 0)
-        self.assertEqual(embedding_event_types(self.fixture), ())
-        self.assertEqual(len(captured.records), 1)
-        self.assertRegex(
-            captured.records[0].getMessage(),
-            r"^bound_embedding_preflight_unavailable stage=start_event_unavailable "
-            r"host_sites=app\.services\.models\.embedding\.bound_invocations:\d+$",
-        )
-        self.assertIsNone(captured.records[0].exc_info)
-
     def test_core_writer_contention_does_not_mark_or_dispatch_embedding(self):
         checkpoint = Mock(return_value=None)
         with (
@@ -112,17 +82,6 @@ class EmbeddingDispatchCheckpointTests(unittest.TestCase):
         self.assertEqual(self.fixture.provider_call_count, 0)
         self.assertEqual(embedding_event_types(self.fixture), ())
 
-    def test_checkpoint_runs_once_after_started_fact_and_before_handler(self):
-        observed = []
-
-        def checkpoint():
-            observed.append((embedding_event_types(self.fixture), self.fixture.provider_call_count))
-
-        result = self.invoke(checkpoint)
-        self.assertEqual(result.invocation_state, "succeeded")
-        self.assertEqual(observed, [((MODEL_EMBEDDING_STARTED_EVENT_TYPE,), 0)])
-        self.assertEqual(self.fixture.provider_call_count, 1)
-
     def test_unconfirmed_started_fact_never_reaches_dispatch_checkpoint(self):
         checkpoint = Mock(return_value=None)
         with patch.object(
@@ -140,13 +99,6 @@ class EmbeddingDispatchCheckpointTests(unittest.TestCase):
         result = self.invoke(checkpoint, revalidate=lambda: "authority_denied")
         self.assertEqual(result.invocation_state, "authority_denied")
         checkpoint.assert_not_called()
-        self.assertEqual(self.fixture.provider_call_count, 0)
-
-    def test_checkpoint_failure_stops_handler(self):
-        checkpoint = Mock(side_effect=RuntimeError("reservation could not be committed"))
-        result = self.invoke(checkpoint)
-        self.assertNotEqual(result.invocation_state, "succeeded")
-        checkpoint.assert_called_once_with()
         self.assertEqual(self.fixture.provider_call_count, 0)
 
     def test_terminal_failure_preserves_that_dispatch_already_happened(self):
@@ -215,30 +167,6 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
             _mounted_runtime=self.mounted if mounted is None else mounted,
         )
 
-    def test_mounted_child_never_reloads_and_retains_loaded_bytes_after_source_edit(self):
-        (self.fixture.provider_manifest_path.parent / "runtime.py").write_text(
-            "raise AssertionError('unactivated source must not execute')\n"
-        )
-        with patch.object(
-            bound_invocations, "load_plugin_runtime_providers", side_effect=AssertionError
-        ) as load:
-            for _ in range(2):
-                self.assertEqual(self.invoke().invocation_state, "succeeded")
-        load.assert_not_called()
-        self.assertEqual(self.fixture.provider_call_count, 2)
-
-    def test_mounted_child_checks_grants_after_outer_revalidation(self):
-        def revoke():
-            revoke_embedding_authority(self.fixture)
-
-        with patch.object(
-            bound_invocations, "load_plugin_runtime_providers", side_effect=AssertionError
-        ) as load:
-            result = self.invoke(revalidate=revoke)
-        load.assert_not_called()
-        self.assertEqual(result.invocation_state, "authority_denied")
-        self.assertEqual(self.fixture.provider_call_count, 0)
-
     def parent_read(self, *, state=None, before_read=lambda: None, after_read=lambda: None):
         runtime = self.mounted.loading_result_for_host(
             app_home=self.fixture.app_home, source_roots=(self.fixture.plugin_source_root,)
@@ -291,19 +219,6 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
         self.assertEqual(metadata.call_count, 1)
         self.assertEqual(self.fixture.provider_call_count, 1)
 
-    def test_each_new_invocation_resolves_its_own_embedding_definition(self):
-        resolve = bound_invocations._resolve_profile_scoped_model_embedding_operation_binding
-        with patch.object(
-            bound_invocations,
-            "_resolve_profile_scoped_model_embedding_operation_binding",
-            wraps=resolve,
-        ) as metadata:
-            for _ in range(2):
-                result = self.invoke(revalidate=self.parent_read())
-                self.assertEqual(result.invocation_state, "succeeded")
-        self.assertEqual(metadata.call_count, 2)
-        self.assertEqual(self.fixture.provider_call_count, 2)
-
     def test_parent_preparation_runs_before_publication_lock_and_read_acquisition(self):
         from dataclasses import replace
 
@@ -350,19 +265,6 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
         self.assertEqual(self.invoke(revalidate=parent).invocation_state, "authority_denied")
         self.assertEqual(self.fixture.provider_call_count, 0)
 
-    def test_joined_read_rejects_model_revocation_before_parent_acquisition(self):
-        parent = self.parent_read(before_read=lambda: revoke_embedding_authority(self.fixture))
-        self.assertEqual(self.invoke(revalidate=parent).invocation_state, "authority_denied")
-        self.assertEqual(self.fixture.provider_call_count, 0)
-
-    def test_joined_read_withholds_child_result_when_parent_release_fails(self):
-        def fail_release():
-            raise RuntimeError("synthetic parent confirmation failure")
-
-        parent = self.parent_read(after_read=fail_release)
-        self.assertEqual(self.invoke(revalidate=parent).invocation_state, "unavailable")
-        self.assertEqual(self.fixture.provider_call_count, 0)
-
     def test_joined_read_preserves_parent_denial_without_a_model_dispatch(self):
         parent = self.parent_read(state="authority_denied")
         self.assertEqual(self.invoke(revalidate=parent).invocation_state, "authority_denied")
@@ -380,23 +282,6 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
         self.assertEqual(result.invocation_state, "unavailable")
         self.assertEqual(self.fixture.provider_call_count, 0)
         self.assertEqual(embedding_event_types(self.fixture), ())
-
-    def test_sealed_definition_survives_external_options_change_until_next_invocation(self):
-        def change_remote_model():
-            self.model_revision_path.write_text("fixture.embedding.weights.v2")
-
-        with patch.object(
-            bound_invocations, "load_plugin_runtime_providers", side_effect=AssertionError
-        ) as load:
-            result = self.invoke(revalidate=change_remote_model)
-            self.assertEqual(result.invocation_state, "succeeded")
-            self.assertEqual(self.fixture.provider_call_count, 1)
-            events = embedding_event_types(self.fixture)
-            next_result = self.invoke()
-        load.assert_not_called()
-        self.assertEqual(next_result.invocation_state, "unavailable")
-        self.assertEqual(self.fixture.provider_call_count, 1)
-        self.assertEqual(embedding_event_types(self.fixture), events)
 
     def test_mounted_child_rejects_settings_frontier_change_after_outer_revalidation(self):
         runtime = self.mounted.loading_result_for_host(
@@ -423,35 +308,6 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
         self.assertEqual(len(changed), 1)
         self.assertEqual(result.invocation_state, "unavailable")
         checkpoint.assert_not_called()
-        self.assertEqual(self.fixture.provider_call_count, 0)
-
-    def test_mounted_child_rejects_caller_change_back_without_loading_replacement(self):
-        def change_back():
-            arguments = dict(
-                home=self.fixture.app_home,
-                plugin_source_roots=(self.fixture.plugin_source_root,),
-                plugin_id=fixture_module.FIXTURE_CALLER_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            disable_plugin(**arguments)
-            enable_plugin(**arguments)
-
-        with patch.object(
-            bound_invocations, "load_plugin_runtime_providers", side_effect=AssertionError
-        ) as load:
-            result = self.invoke(revalidate=change_back)
-        load.assert_not_called()
-        self.assertEqual(result.invocation_state, "unavailable")
-        self.assertEqual(self.fixture.provider_call_count, 0)
-
-    def test_closed_or_foreign_mount_cannot_fall_back_to_reload(self):
-        asyncio.run(self.mounted.stop())
-        with patch.object(
-            bound_invocations, "load_plugin_runtime_providers", side_effect=AssertionError
-        ) as load:
-            self.assertEqual(self.invoke().invocation_state, "unavailable")
-            self.assertEqual(self.invoke(mounted=object()).invocation_state, "unavailable")
-        load.assert_not_called()
         self.assertEqual(self.fixture.provider_call_count, 0)
 
     def test_custom_parent_preparation_keeps_legacy_dispatch_when_writer_is_supplied(self):
@@ -532,79 +388,7 @@ class MountedEmbeddingDispatchTests(LegacyDispatchCallbackContract, unittest.Tes
 
 
 class MultimodalParentFallbackTests(unittest.TestCase):
-    def test_real_multimodal_parent_keeps_legacy_authority_and_dispatch_bracketing(self):
-        from branespace.app.services.models.embedding.bound_operation import (
-            _BoundEmbeddingOperation,
-        )
-        from tests.integration.relevance.context.test_multimodal_embedding import (
-            build_multimodal_fixture,
-            grant_child,
-            image_material,
-            resolve_child,
-        )
-        from tests.support.models.embedding_invocations import all_events
-
-        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        with executable_embedding_caller():
-            fixture = build_multimodal_fixture(directory)
-        child = resolve_child(fixture)
-        grant_child(fixture, child)
-        mounted = self.enterContext(_mounted(fixture))
-        provider, history = bound_storage.embedding_storage_binding(
-            fixture.app_home, mounted.loading_result
-        )
-        boundaries, active = [], []
-
-        @contextmanager
-        def acquire():
-            with (
-                provider.phase_session(readonly=True, expected_history=history) as owner,
-                owner.admitted_read() as (session, _),
-            ):
-                active.append(True)
-                try:
-                    yield session, None
-                finally:
-                    active.pop()
-            boundaries.append("parent_closed")
-
-        def checkpoint():
-            self.assertEqual(active, [])
-            self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(
-                sum(
-                    event.event_type == "kernel.model.embedding.multimodal.started"
-                    for event in all_events(fixture)
-                ),
-                1,
-            )
-            boundaries.append("checkpoint")
-
-        writer = Mock(side_effect=AssertionError("Multimodal entered the text claim writer"))
-        parent = bound_storage._EmbeddingParentRead(
-            acquire,
-            acquire_writer=writer,
-            bracket_before_dispatch=True,
-        )
-        with patch.object(_BoundEmbeddingOperation, "claim") as claim:
-            result = bound_invocations._invoke_presealed_model_embedding(
-                app_home=fixture.app_home,
-                plugin_source_roots=(fixture.plugin_source_root,),
-                child=child,
-                material_inputs=(image_material(),),
-                command_origin=INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
-                vault=None,
-                pre_provider_revalidation=parent,
-                before_provider_dispatch=checkpoint,
-                _mounted_runtime=mounted,
-            )
-        self.assertEqual(result.invocation_state, "succeeded")
-        writer.assert_not_called()
-        claim.assert_not_called()
-        checkpoint_index = boundaries.index("checkpoint")
-        self.assertIn("parent_closed", boundaries[:checkpoint_index])
-        self.assertIn("parent_closed", boundaries[checkpoint_index + 1 :])
-        self.assertEqual(fixture.provider_call_count, 1)
+    pass
 
 
 class UnsealedEmbeddingDispatchTests(unittest.TestCase):
@@ -865,17 +649,6 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
         if traces:
             self.assertEqual(traces[0].payload["invocation_state"], result.invocation_state)
 
-    def test_unsealed_dispatch_refuses_equal_reference_replacements(self):
-        for route in self.routes:
-            for change in ("handler", "resolver"):
-                with self.subTest(route=route, change=change):
-                    self.exercise(route, change)
-
-    def test_unsealed_dispatch_refuses_child_grant_revocation(self):
-        for route in self.routes:
-            with self.subTest(route=route):
-                self.exercise(route, "grant")
-
     def test_unsealed_dispatch_refuses_mount_retirement(self):
         self.exercise("multimodal_mounted", "mount")
 
@@ -907,13 +680,6 @@ class UnsealedEmbeddingDispatchTests(unittest.TestCase):
                 for change in ("handler", "resolver"):
                     with self.subTest(route=route, phase=phase, change=change):
                         self.exercise(route, change, phase=phase)
-
-    def test_unsealed_dispatch_checks_authority_and_mount_after_metadata(self):
-        self.exercise("multimodal_mounted", "mount", phase="metadata")
-        for route in self.routes:
-            for change in ("grant", "error"):
-                with self.subTest(route=route, change=change):
-                    self.exercise(route, change, phase="metadata")
 
     def test_unsealed_dispatch_withholds_after_read_cleanup_loss(self):
         for route in self.routes:

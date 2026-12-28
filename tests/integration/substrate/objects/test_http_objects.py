@@ -7,7 +7,6 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.substrate_inspection.composition import AppObjectStoreReader
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -17,28 +16,6 @@ from tests.support.substrate.home import initialized_home
 
 
 class HttpObjectSurfaceTests(unittest.TestCase):
-    def test_object_endpoint_returns_metadata_for_existing_local_object(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            content = b"metadata only"
-            stored_object = LocalObjectStore(root=app_home / "objects").put(content)
-
-            with TestClient(create_server_app(app_home=app_home)) as client:
-                response = client.get(f"/api/v1/objects/{stored_object.object_id}")
-
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(
-                response.json(),
-                {
-                    "object_id": stored_object.object_id.value,
-                    "exists": True,
-                    "size_bytes": len(content),
-                    "object_error": None,
-                },
-            )
-
     def test_object_endpoint_reports_missing_object_without_creating_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"

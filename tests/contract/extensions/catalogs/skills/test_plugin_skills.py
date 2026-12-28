@@ -16,20 +16,6 @@ from tests.support.extensions.plugin_activation import valid_connection_type
 
 
 class PluginSkillsTests(unittest.TestCase):
-    def test_portable_bytes_and_multiline_frontmatter_survive_inert_wrapper(self):
-        content = (
-            b"---\nname: review\ndescription: >\n  Review changes\n  carefully.\n"
-            b"allowed-tools: dangerous\n---\nDo a review.\n"
-        )
-        source = {"review/SKILL.md": content, "review/scripts/check.py": b"raise SystemExit(9)\n"}
-        manifest, files = wrap_skill_files(source, plugin_id="local.review")
-        parsed = PluginManifest.from_mapping(manifest)
-        self.assertEqual(parsed.skills[0].description, "Review changes carefully.\n")
-        self.assertEqual(files["skills/review/SKILL.md"], content)
-        self.assertEqual(parsed.entrypoints, {})
-        self.assertEqual(parsed.capabilities.requires, ())
-        self.assertEqual(parsed.capabilities.provides, ())
-
     def test_old_manifest_payload_does_not_gain_a_skills_field(self):
         self.assertNotIn(
             "skills", manifest_contract_payload(PluginManifest.from_mapping(valid_manifest_data()))

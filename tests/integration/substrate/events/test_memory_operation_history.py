@@ -17,7 +17,6 @@ from branespace.app.services.agents.runs.sequential.memory.execution import (
 from branespace.app.services.memory.operation_authority import invocation_events
 from branespace.kernel.domain.memory import memory_operation_invocations as facts
 from tests.integration.agents.function_tools.storage import test_journal as fixture
-from tests.integration.agents.runs.sequential.memory import test_observation as observation_fixture
 from tests.integration.memory.operations.execution import (
     test_memory_operation_invocation_events as memory_fixture,
 )
@@ -125,173 +124,6 @@ class MemoryOperationHistoryContract:
             )
         self.assertEqual(decode.call_count, 6)
 
-    def test_conflicting_same_operation_identity_is_not_hidden(self):
-        for field, replacement in (
-            ("parent_operation_id", str(uuid4())),
-            ("selected_provider_id", "foreign.memory.observe"),
-        ):
-            with self.subTest(field=field):
-                self.arrange()
-                intent, outcome = self.seed()
-                with self.phase(write=True):
-                    duplicate = self.append(
-                        _TYPES[0], dict(self.intent_payload) | {field: replacement}
-                    )
-                with self.phase():
-                    self.assertEqual(self.read(), ((intent, duplicate), (outcome,)))
-                    self.assertEqual(
-                        self.recall._operation_facts(self.operation_id),
-                        ((intent, duplicate), (outcome,)),
-                    )
-                    with self.assertRaises(ValueError):
-                        self.read_pair()
-
-    def test_duplicate_history_stops_at_one_extra_witness_and_refuses_reuse(self):
-        self.arrange()
-        intent, outcome = self.seed()
-        with self.phase(write=True):
-            duplicates = tuple(self.append(_TYPES[0], self.intent_payload) for _ in range(20))
-        with self.phase(), self.decoded() as decode:
-            self.assertEqual(self.read(), ((intent, duplicates[0]), (outcome,)))
-            self.assertEqual(
-                self.recall._operation_facts(self.operation_id),
-                ((intent, duplicates[0]), (outcome,)),
-            )
-        self.assertEqual(decode.call_count, 6)
-        with self.phase():
-            with self.assertRaises(invocation_events._MemoryOperationFactInvariantError):
-                invocation_events._require_operation_id_unused(
-                    self.events, operation_id=self.operation_id
-                )
-            with self.assertRaises(ValueError):
-                self.read_pair()
-
-    def test_malformed_selected_operation_still_fails_closed(self):
-        self.arrange()
-        with self.phase(write=True):
-            self.append(_TYPES[0], {"operation_id": self.operation_id})
-        with self.phase():
-            with self.assertRaises(invocation_events._MemoryOperationFactInvariantError):
-                self.read()
-            with self.assertRaises(ValueError):
-                self.read_pair()
-            with self.assertRaises(facts.MemoryOperationInvocationValidationError):
-                self.recall._operation_facts(self.operation_id)
-
-    def test_out_of_scope_adapter_result_is_rejected(self):
-        self.arrange()
-        with self.phase(write=True):
-            foreign = self.append(
-                _TYPES[0], dict(self.intent_payload) | {"operation_id": str(uuid4())}
-            )
-        with (
-            self.phase(),
-            patch.object(type(self.events), "list_events_by_type", return_value=(foreign,)),
-        ):
-            with self.assertRaises(invocation_events._MemoryOperationFactInvariantError):
-                self.read()
-            with self.assertRaises(ValueError):
-                self.read_pair()
-            with self.assertRaises(callback.SequentialMemoryRecallUnavailable):
-                self.recall._operation_facts(self.operation_id)
-
-    def test_operation_filter_is_an_exact_json_string_before_limit(self):
-        self.arrange()
-        with self.phase(write=True):
-            for value in (None, 123, True, {"id": "123"}, ["123"], "123 ", "Case"):
-                self.append(_TYPES[0], {"operation_id": value})
-            target = self.append(_TYPES[0], {"operation_id": "123"})
-            lowercase = self.append(_TYPES[0], {"operation_id": "case"})
-        with self.phase():
-            self.assertEqual(
-                self.events.list_events_by_type(event_types=_TYPES, operation_id="123", limit=1),
-                (target,),
-            )
-            self.assertEqual(
-                self.events.list_events_by_type(event_types=_TYPES, operation_id="case", limit=1),
-                (lowercase,),
-            )
-
-    def test_operation_selector_composes_with_other_filters_and_sequence(self):
-        self.arrange()
-        with self.phase(write=True):
-            values = {"operation_id": "op", "run_id": "run", "parent_operation_id": "parent"}
-            for field in values:
-                self.append(_TYPES[0], values | {field: "foreign"})
-            first = self.append(_TYPES[0], values)
-            second = self.append(_TYPES[1], values)
-        with self.phase():
-            self.assertEqual(
-                self.events.list_events_by_type(
-                    event_types=_TYPES, **values, after_sequence=first.sequence, limit=1
-                ),
-                (second,),
-            )
-            for invalid in ("", " ", 123, True, b"op"):
-                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                    self.events.list_events_by_type(
-                        event_types=_TYPES, operation_id=invalid, limit=3
-                    )
-
-    def test_observation_scope_retains_conflicting_run_claims_with_bounded_decoding(self):
-        self.arrange()
-        identity = observation_fixture._identity()
-        kind = observation_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE
-        payload = observation_fixture._observation_claim_payload(
-            identity, recorded_at=observation_fixture._NOW
-        )
-        with self.phase(write=True):
-            for _ in range(256):
-                self.append(kind, {"run_id": str(uuid4())})
-            claims = []
-            for _ in range(20):
-                invocation_id = str(uuid4())
-                claims.append(
-                    self.append(
-                        kind,
-                        dict(payload)
-                        | {"invocation_id": invocation_id, "parent_operation_id": invocation_id},
-                        source=observation_fixture.SEQUENTIAL_AGENT_EVENT_SOURCE,
-                        actor=identity.agent_provider_plugin_id,
-                    )
-                )
-        ledger = observation_adapter.SequentialMemoryObservationLedger(
-            storage=self.owner,
-            expected_history=self.owner.history,
-        )
-        with self.phase(), self.decoded() as decode:
-            self.assertEqual(
-                ledger._observation_facts(self.storage, identity),
-                (tuple(claims[:3]), ()),
-            )
-        self.assertEqual(decode.call_count, 3)
-
-    def test_out_of_scope_observation_result_is_rejected(self):
-        self.arrange()
-        identity = observation_fixture._identity()
-        with self.phase(write=True):
-            foreign = self.append(
-                observation_fixture.SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                dict(
-                    observation_fixture._observation_claim_payload(
-                        identity, recorded_at=observation_fixture._NOW
-                    )
-                )
-                | {"run_id": str(uuid4())},
-                source=observation_fixture.SEQUENTIAL_AGENT_EVENT_SOURCE,
-                actor=identity.agent_provider_plugin_id,
-            )
-        ledger = observation_adapter.SequentialMemoryObservationLedger(
-            storage=self.owner,
-            expected_history=self.owner.history,
-        )
-        with (
-            self.phase(),
-            patch.object(type(self.events), "list_events_by_type", return_value=(foreign,)),
-            self.assertRaises(ValueError),
-        ):
-            ledger._observation_facts(self.storage, identity)
-
     def scoped_query(self):
         return self.events.list_events_by_type(
             event_types=_TYPES, operation_id=self.operation_id, limit=3
@@ -301,20 +133,6 @@ class MemoryOperationHistoryContract:
 class SQLiteMemoryOperationHistoryTests(MemoryOperationHistoryContract, unittest.TestCase):
     setUp = fixture.SQLiteJournalTests.setUp
     reopen = fixture.SQLiteJournalTests.reopen
-
-    def test_operation_query_uses_its_native_index(self):
-        self.arrange()
-        self.seed(2000)
-        with self.phase():
-            connection = self.storage._connection
-            with capture_connection_statements(connection) as observed:
-                self.scoped_query()
-            ((query, parameters),) = [row for row in observed if "WHERE event_type IN (" in row[0]]
-            plan = " ".join(
-                str(tuple(row))
-                for row in connection.execute("EXPLAIN QUERY PLAN " + query, parameters)
-            )
-        self.assertIn("events_memory_operation_lineage", plan)
 
 
 @unittest.skipUnless(

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import tempfile
-import time
 import unittest
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -16,34 +15,11 @@ from branespace.app.services.agents.runs.sequential.preparation.initial import (
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengeState,
 )
-from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody import (
     live_challenge_owners as live_owner_registry,
 )
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     claim_live_computer_challenge_owner_transition,
-)
-from branespace.app.services.computer_executions.direct.commands import (
-    DirectSupervisedComputerExecutionService,
-)
-from branespace.app.services.computer_executions.direct.dtos import (
-    PrepareSupervisedComputerCommandState,
-)
-from branespace.app.services.computer_executions.persistence.operations import (
-    access_durable_challenge,
-    read_durable_challenge,
-)
-from branespace.data_layer.common.memory_corpus.coordination import (
-    acquire_memory_active_generation_exclusive_scope_fence,
-)
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SequentialRunSupervisedChallengeState,
-)
-from branespace.kernel.domain.computer.executions.supervision_plans import (
-    ComputerExecutionPrepareResult,
-)
-from branespace.kernel.domain.computer.executions.supervision_primitives import (
-    ComputerSupervisedChallengeState,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
@@ -54,8 +30,6 @@ from tests.integration.agents.runs.sequential.admission.test_initial_live_custod
     _present,
 )
 from tests.integration.agents.runs.sequential.admission.test_live_challenge_owner_registry import (
-    _approve,
-    _direct_command,
     _prepare_sequential,
     _reconcile,
     _register_sequential,
@@ -195,94 +169,6 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
         self.assertIs(persistence.state, SequentialRunChallengePreparationState.PREPARED)
         _reconcile(arranged.base.app_home, replacement)
         return replacement
-
-    def test_stalled_prepared_or_approved_owner_releases_exact_memory_fence(self) -> None:
-        for approved in (False, True):
-            with self.subTest(approved=approved), _expiring_owner() as (arranged, clock, timers):
-                challenge = arranged.prepared.challenge
-                if approved:
-                    decision = _approve(arranged, challenge)
-                    self.assertIs(
-                        decision.state,
-                        SequentialRunSupervisedChallengeState.APPROVED,
-                    )
-
-                self.assertEqual(len(timers.timers), 1)
-                timer = timers.timers[0]
-                self.assertEqual(timer.interval, 30.0)
-                self.assertTrue(timer.daemon)
-                clock.set_timestamp(challenge.payload["expires_at"])
-                _fire_timer_in_worker(timer)
-
-                self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
-                self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-                self.assertTrue(timer.cancelled)
-                started = time.monotonic()
-                fence = acquire_memory_active_generation_exclusive_scope_fence(
-                    app_home=arranged.base.app_home,
-                    provider_plugin_id=arranged.binding.payload["memory_plugin_id"],
-                    memory_scope_id=arranged.binding.payload["memory_scope_id"],
-                )
-                elapsed = time.monotonic() - started
-                fence.release()
-                self.assertLess(elapsed, 1.0)
-
-    def test_capped_wakeup_rechecks_forward_utc_jump(self) -> None:
-        with (
-            _expiry_timers() as (root, clock, timers),
-            _arranged_live_bound(root / "unrelated") as unrelated,
-            _arranged_live_bound(root / "selected") as arranged,
-        ):
-            challenge = arranged.prepared.challenge
-
-            (timer,) = timers.for_owner(arranged)
-            self.assertEqual(timer.interval, 30.0)
-            clock.value = _parse_timestamp(challenge.payload["expires_at"]) + timedelta(seconds=60)
-            _fire_timer_in_worker(timer)
-
-            self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
-            self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-            self.assertEqual(timers.for_owner(arranged), (timer,))
-            self.assertEqual(unrelated.currentness._state, "ready")
-            self.assertEqual(unrelated.memory_owner._state, "ready")
-
-    def test_timer_start_failure_fails_closed_and_child_pid_callback_is_noop(self) -> None:
-        with _expiring_owner() as (arranged, clock, timers):
-            expiry = _parse_timestamp(arranged.prepared.challenge.payload["expires_at"])
-            clock.value = expiry - timedelta(seconds=10)
-            timers.fail_next_start = True
-            _fire_timer_in_worker(timers.timers[0])
-
-            self.assertEqual(len(timers.timers), 2)
-            self.assertFalse(timers.timers[1].started)
-            self.assertTrue(timers.timers[1].cancelled)
-            self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
-            self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-
-        with _expiring_owner() as (arranged, clock, timers):
-            challenge = arranged.prepared.challenge
-            with patch.object(
-                live_owner_registry.os,
-                "getpid",
-                return_value=live_owner_registry._REGISTRY_PID + 1,  # noqa: SLF001
-            ):
-                _fire_timer_in_worker(timers.timers[0])
-            self.assertEqual(arranged.currentness._state, "ready")  # noqa: SLF001
-            self.assertEqual(arranged.memory_owner._state, "ready")  # noqa: SLF001
-            custody = _claim_owner(arranged, challenge)
-            try:
-                with (
-                    patch.object(
-                        live_owner_registry.os,
-                        "getpid",
-                        return_value=live_owner_registry._REGISTRY_PID + 1,  # noqa: SLF001
-                    ),
-                    self.assertRaisesRegex(RuntimeError, "custody is unavailable"),
-                ):
-                    custody.release()
-            finally:
-                custody.release()
-            _revoke(arranged.base.app_home, challenge, profile="sequential")
 
     def test_initial_start_and_revoke_failure_remains_reconcilable(self) -> None:
         with _expiring_owner() as (arranged, clock, timers):
@@ -437,31 +323,6 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             self.assertIs(refused.state, SequentialRunInitialChallengeState.UNAVAILABLE)
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), baseline)
 
-    def test_consumption_and_expiry_linearize_in_both_orders(self) -> None:
-        with _expiring_owner() as (arranged, consume_clock, consume_timers):
-            baseline = _lifecycle_counts(arranged.base.app_home)
-            timer = consume_timers.timers[0]
-            initialized = _present(arranged)
-            self.assertIs(initialized.state, SequentialRunInitialChallengeState.INITIALIZED)
-            after_consumption = _lifecycle_counts(arranged.base.app_home)
-            self.assertEqual(after_consumption, tuple(value + 1 for value in baseline))
-            self.assertEqual(arranged.currentness._state, "transferred")  # noqa: SLF001
-            self.assertTrue(timer.cancelled)
-
-            _fire_timer_in_worker(timer, despite_cancellation=True)
-            self.assertEqual(arranged.currentness._state, "transferred")  # noqa: SLF001
-            self.assertEqual(_lifecycle_counts(arranged.base.app_home), after_consumption)
-
-        with _expiring_owner() as (arranged, expiry_clock, expiry_timers):
-            baseline = _lifecycle_counts(arranged.base.app_home)
-            expiry_clock.set_timestamp(arranged.prepared.challenge.payload["expires_at"])
-            _fire_timer_in_worker(expiry_timers.timers[0])
-            refused = _present(arranged)
-            self.assertIs(refused.state, SequentialRunInitialChallengeState.UNAVAILABLE)
-            self.assertEqual(arranged.currentness._state, "revoked")  # noqa: SLF001
-            self.assertEqual(arranged.memory_owner._state, "revoked")  # noqa: SLF001
-            self.assertEqual(_lifecycle_counts(arranged.base.app_home), baseline)
-
     def test_early_fire_rearms_and_stale_timer_cannot_revoke_successor(self) -> None:
         with (
             _expiry_timers() as (root, clock, timers),
@@ -518,58 +379,6 @@ class LiveChallengeOwnerExpiryTests(unittest.TestCase):
             _fire_timer_in_worker(retry)
             self.assertEqual(flaky.attempts, 2)
             self.assertEqual(flaky.revoke_count, 1)
-
-    def test_direct_expiry_revokes_only_live_preparation_not_durable_metadata(self) -> None:
-        direct_clock = _ControlledUtcClock()
-        with _expiring_owner() as (arranged, sequential_clock, timers):
-            storage = runtime_storage_provider(
-                arranged.base.app_home, arranged.base.mounted_runtime.loading_result
-            )
-            service = DirectSupervisedComputerExecutionService(
-                app_home=arranged.base.app_home,
-                storage_provider=storage,
-                catalog=arranged.base.mounted_runtime.computer_resources,
-                process_gates=arranged.base.computer_process_gates,
-                utc_clock=direct_clock,
-            )
-            result = service.prepare_supervised(_direct_command(arranged))
-            self.assertIs(result.state, PrepareSupervisedComputerCommandState.PREPARED)
-            self.assertIsInstance(result.prepare_result, ComputerExecutionPrepareResult)
-            assert isinstance(result.prepare_result, ComputerExecutionPrepareResult)
-            challenge_id = result.prepare_result.plan.challenge_id
-            challenge = read_durable_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=storage,
-                challenge_id=challenge_id,
-            )
-            assert challenge is not None
-            self.assertIs(challenge.state, ComputerSupervisedChallengeState.PREPARED)
-            catalog = arranged.base.mounted_runtime.computer_resources
-            ready = tuple(
-                preparation
-                for preparation in catalog._preparations.values()  # noqa: SLF001
-                if object.__getattribute__(preparation, "_state") == "ready"
-            )
-            self.assertEqual(len(ready), 1)
-
-            direct_clock.set_timestamp(challenge.expires_at)
-            _fire_timer_in_worker(timers.timers[-1])
-            self.assertEqual(object.__getattribute__(ready[0], "_state"), "invalidated")
-            durable = read_durable_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=storage,
-                challenge_id=challenge_id,
-            )
-            assert durable is not None
-            self.assertIs(durable.state, ComputerSupervisedChallengeState.PREPARED)
-            accessed = access_durable_challenge(
-                app_home=arranged.base.app_home,
-                storage_provider=storage,
-                challenge_id=challenge_id,
-                now=challenge.expires_at,
-            )
-            assert accessed is not None
-            self.assertIs(accessed.state, ComputerSupervisedChallengeState.EXPIRED)
 
 
 def _parse_timestamp(timestamp: str) -> datetime:

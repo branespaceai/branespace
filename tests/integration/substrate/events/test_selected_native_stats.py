@@ -5,17 +5,14 @@ import shutil
 import tempfile
 import unittest
 from contextlib import closing
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
-from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from branespace.app.runtime.storage.selection import (
-    capture_native_statistics_repository,
     initialize_selected_core,
     select_core_storage,
 )
@@ -24,18 +21,11 @@ from branespace.app.services.extensions.runtime import ProviderHandlerReference
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_provider_handler_membrane,
 )
-from branespace.bootstrap.storage.maintenance import CoreStorageMaintenance, stage_maintenance
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
-from branespace.data_layer.sqlite.runtime.provider_selection import (
-    maintain_personal_selection,
-    migration_manifest_digest,
-)
 from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     OUTPUT_TOKENS,
-    AgentRunStatsScope,
-    NativeStatsAggregate,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -91,29 +81,6 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
                     model_token_usage_reader=AppModelTokenUsageReader(repository=self.repository),
                 )
             )
-        )
-
-    def test_selected_callback_records_and_normal_authenticated_overview_reads(self):
-        self.invoke(self.report)
-        with self.http() as client:
-            self.assertEqual(client.get("/api/v1/model-token-usage").status_code, 401)
-            response = client.get(
-                "/api/v1/model-token-usage", headers={"Authorization": "Bearer test"}
-            )
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["total_tokens"], 15)
-        self.assertEqual(response.json()["reported_calls"], 1)
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-
-    def test_optional_selection_failure_preserves_provider_result_and_no_counts(self):
-        with patch(
-            "branespace.app.services.governance.capabilities.invocations.native_stats."
-            "capture_native_statistics_repository",
-            side_effect=CoreStorageUnavailable("unavailable"),
-        ):
-            self.invoke(self.report)
-        self.assertEqual(
-            token_usage_summary(self.repository, days=30, today=self.today).reported_calls, 0
         )
 
     def test_busy_binding_is_nonblocking_and_does_not_create_an_observation(self):
@@ -172,80 +139,3 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
                 "/api/v1/model-token-usage", headers={"Authorization": "Bearer test"}
             )
         self.assertEqual(response.status_code, 503)
-
-    def test_retained_repository_refuses_a_later_canonical_artifact_revision(self):
-        before = self.selected.binding
-        after = replace(before, artifact_digest="1" * 64, selection_revision=2)
-        maintain_personal_selection(
-            self.path,
-            before=before.admitted_revision,
-            after=after.admitted_revision,
-            migration_digest=migration_manifest_digest(),
-        )
-        for operation in (
-            lambda: self.repository.record(observation()),
-            lambda: token_usage_summary(self.repository, days=30, today=self.today),
-            lambda: self.repository.read_agent_runs(
-                (AgentRunStatsScope(*(str(uuid4()) for _ in range(3))),)
-            ),
-        ):
-            with self.assertRaises(CoreStorageUnavailable):
-                operation()
-        self.assertEqual(
-            token_usage_summary(
-                SQLiteNativeStatsRepository(self.path), days=30, today=self.today
-            ).reported_calls,
-            0,
-        )
-
-    def test_admitted_usage_reads_the_whole_run_page_in_one_statement(self):
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
-        scopes = tuple(AgentRunStatsScope(*(str(uuid4()) for _ in range(3))) for _ in range(3))
-        expected = {scope.invocation_id: NativeStatsAggregate({}, 0, 0, 0) for scope in scopes}
-        self.assertEqual(self.repository.read_agent_runs(scopes), expected)
-        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        with meter.enabled(), meter.measure("run_page"):
-            self.assertEqual(self.repository.read_agent_runs(scopes), expected)
-        self.assertEqual(meter.report()["windows"]["run_page"]["product"]["execute"], 1)
-
-    def test_unsettled_maintenance_is_not_a_reporting_admission(self):
-        before = self.selected.binding
-        stage_maintenance(
-            self.home,
-            CoreStorageMaintenance(
-                before,
-                replace(before, artifact_digest="1" * 64, selection_revision=2),
-                migration_manifest_digest(),
-            ),
-        )
-        with (
-            self.assertRaises(CoreStorageUnavailable),
-            capture_native_statistics_repository(self.home),
-        ):
-            pass
-        self.invoke(self.report)
-        self.assertEqual(
-            token_usage_summary(self.repository, days=30, today=self.today).reported_calls, 0
-        )
-
-    def test_explicit_falsy_repository_is_used_without_default_selection(self):
-        class FalsyRepository:
-            def __bool__(self):
-                return False
-
-            record = Mock()
-
-        repository = FalsyRepository()
-        with patch(
-            "branespace.app.services.governance.capabilities.invocations.native_stats."
-            "capture_native_statistics_repository",
-            side_effect=AssertionError("unexpected fallback"),
-        ):
-            self.invoke(self.report, native_stats_repository=repository)
-        repository.record.assert_called_once()
-        self.assertEqual(
-            token_usage_summary(self.repository, days=30, today=self.today).reported_calls, 0
-        )

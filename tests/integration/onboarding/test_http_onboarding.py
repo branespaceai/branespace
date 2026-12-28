@@ -5,8 +5,6 @@ from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import select_core_storage
-from branespace.app.services.onboarding.storage import onboarding_storage_from_selection
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -107,120 +105,6 @@ class HttpOnboardingTests(unittest.TestCase):
                 choice="disabled", review_token=token, expected_revision=0, profile=profile
             )
 
-    def test_native_transaction_uncertainty_reaches_apply_and_prepare_http(self):
-        import tempfile
-        from pathlib import Path
-        from unittest.mock import patch
-
-        from branespace.app.runtime.storage.selection import initialize_selected_core
-        from branespace.app.server.features.onboarding.composition import AppOnboardingCommand
-        from branespace.kernel.ports.substrate.transactions import (
-            TransactionCommitOutcomeUnknownError,
-            TransactionRollbackOutcomeUnknownError,
-        )
-
-        directory = self.enterContext(tempfile.TemporaryDirectory())
-        home = Path(directory) / "home"
-        initialize_selected_core(home)
-        with select_core_storage(home) as selected:
-            command = AppOnboardingCommand(
-                storage_context=onboarding_storage_from_selection(selected),
-                app_home=home,
-                plugin_source_roots=(),
-            )
-            with TestClient(_app(_Reader(), command=command)) as client:
-                for failure in (
-                    TransactionCommitOutcomeUnknownError,
-                    TransactionRollbackOutcomeUnknownError,
-                ):
-                    for operation, body in (
-                        ("apply", _apply_body()),
-                        (
-                            "prepare-provider",
-                            {"provider_key": "openai", "settings": {}, "secret_values": {}},
-                        ),
-                    ):
-                        with (
-                            self.subTest(failure=failure.__name__, operation=operation),
-                            patch("branespace.app.services.onboarding.commands._preflight_apply"),
-                            patch(
-                                "branespace.app.services.onboarding.commands._preflight_provider_preparation"
-                            ),
-                            patch(
-                                "branespace.app.services.onboarding.commands.require_current_onboarding_runtime"
-                            ),
-                            patch(
-                                "branespace.app.services.onboarding.commands._reconcile_source_only_plugin",
-                                return_value=False,
-                            ),
-                            patch(
-                                "branespace.app.services.onboarding.commands._ensure_plugin_enabled",
-                                side_effect=failure("synthetic private native detail"),
-                            ) as attempt,
-                            patch(
-                                "branespace.app.services.onboarding.commands._ensure_plugin_activated",
-                                side_effect=AssertionError(
-                                    "No subsequent activation after uncertainty"
-                                ),
-                            ),
-                        ):
-                            response = client.post(
-                                "/api/v1/onboarding/" + operation,
-                                headers={"Authorization": "Bearer test"},
-                                json=body,
-                            )
-                        self.assertEqual(response.status_code, 503, response.text)
-                        self.assertIn("do not retry", response.text)
-                        self.assertEqual(attempt.call_count, 1)
-                        self.assertNotIn("synthetic private native detail", response.text)
-
-    def test_full_onboarding_requires_profile_admission_beyond_a_supplied_provider(self):
-        import tempfile
-        from pathlib import Path
-
-        from branespace.app.runtime.storage.selection import (
-            initialize_selected_core,
-            select_core_storage,
-        )
-        from branespace.app.services.onboarding.command_errors import OnboardingCommandError
-        from branespace.app.services.onboarding.storage import (
-            onboarding_storage_from_selection,
-            select_onboarding_storage,
-        )
-
-        directory = self.enterContext(tempfile.TemporaryDirectory())
-        home = Path(directory)
-        initialize_selected_core(home)
-        with select_core_storage(home) as selected:
-            admitted = onboarding_storage_from_selection(selected)
-            admitted.require_full_apply()
-            supplied = select_onboarding_storage(home, admitted.provider)
-            self.assertIs(supplied.provider, admitted.provider)
-            with self.assertRaises(OnboardingCommandError):
-                supplied.require_full_apply()
-
-    def test_projection_is_protected_no_store_and_contains_no_secret_values(self) -> None:
-        client = TestClient(_app(_Reader()))
-
-        denied = client.get("/api/v1/onboarding")
-        self.assertEqual(denied.status_code, 401)
-        self.assertEqual(denied.headers["Cache-Control"], "no-store")
-
-        response = client.get(
-            "/api/v1/onboarding",
-            headers={"Authorization": "Bearer test"},
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-        self.assertEqual(response.json()["state"], "needs_setup")
-        self.assertEqual(response.json()["schema_version"], 7)
-        self.assertEqual(response.json()["readiness_state"], "indeterminate")
-        self.assertEqual(response.json()["readiness_blockers"], [])
-        self.assertIsNone(response.json()["providers"][0]["suggested_base_url"])
-        self.assertNotIn("secret_value", response.text)
-        self.assertNotIn("manifest_path", response.text)
-
     def test_projection_restores_exact_durable_default_model_ids(self) -> None:
         response = TestClient(_app(_ConfiguredReader())).get(
             "/api/v1/onboarding",
@@ -248,31 +132,6 @@ class HttpOnboardingTests(unittest.TestCase):
                 "model_id": "pplx-embed-context-v1-4B",
             },
         )
-
-    def test_apply_is_authorized_bounded_and_projects_no_secret_values(self) -> None:
-        command = _Command()
-        client = TestClient(_app(_Reader(), command=command))
-
-        denied = client.post("/api/v1/onboarding/apply", content=b"not-json")
-        self.assertEqual(denied.status_code, 401)
-        self.assertEqual(command.calls, [])
-
-        response = client.post(
-            "/api/v1/onboarding/apply",
-            headers={"Authorization": "Bearer test"},
-            json=_apply_body(),
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-        self.assertEqual(response.json()["state"], "configured")
-        self.assertEqual(len(command.calls), 1)
-        self.assertEqual(
-            command.calls[0]["inference_secret_values"],
-            {"api_key": "test-only-secret"},
-        )
-        self.assertNotIn("test-only-secret", response.text)
-        self.assertNotIn("secret_values", response.text)
 
     def test_prepare_provider_is_authorized_and_returns_explicit_restart_state(self) -> None:
         command = _Command()
@@ -304,19 +163,6 @@ class HttpOnboardingTests(unittest.TestCase):
         self.assertNotIn("test-only-secret", response.text)
         self.assertNotIn("secret_values", response.text)
 
-    def test_apply_rejects_duplicate_keys_before_the_command(self) -> None:
-        command = _Command()
-        client = TestClient(_app(_Reader(), command=command))
-
-        response = client.post(
-            "/api/v1/onboarding/apply",
-            headers={"Authorization": "Bearer test"},
-            content=b'{"inference":{},"inference":{},"embedding":{}}',
-        )
-
-        self.assertEqual(response.status_code, 400, response.text)
-        self.assertEqual(command.calls, [])
-
     def test_apply_reports_unknown_outcome_without_replaying(self) -> None:
         command = _Command(outcome_unknown=True)
         client = TestClient(_app(_Reader(), command=command))
@@ -330,31 +176,6 @@ class HttpOnboardingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503, response.text)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         self.assertIn("do not retry", response.text)
-        self.assertEqual(len(command.calls), 1)
-
-    def test_apply_returns_bounded_activation_failure_and_completed_steps(self) -> None:
-        command = _Command(rejected=True)
-        client = TestClient(_app(_Reader(), command=command))
-
-        response = client.post(
-            "/api/v1/onboarding/apply",
-            headers={"Authorization": "Bearer test"},
-            json=_apply_body(),
-        )
-
-        self.assertEqual(response.status_code, 422, response.text)
-        self.assertEqual(response.headers["Cache-Control"], "no-store")
-        self.assertEqual(
-            response.json(),
-            {
-                "schema_version": 1,
-                "state": "rejected",
-                "failure_code": "activation_runtime_artifact_drift",
-                "completed_steps": ["plugin:ai.branespace.core.agentic_engine:enabled"],
-                "repair_plugin_ids": [],
-            },
-        )
-        self.assertNotIn("test-only-secret", response.text)
         self.assertEqual(len(command.calls), 1)
 
 

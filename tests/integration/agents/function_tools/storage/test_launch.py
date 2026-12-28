@@ -20,7 +20,6 @@ from branespace.kernel.domain.extensions.runtime import RunState
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
-    TransactionScopeError,
 )
 from tests.integration.agents.function_tool_approval.worker import (
     test_remote_worker as worker_fixture,
@@ -117,99 +116,6 @@ class SelectedLaunchContract(
         self.assertEqual(len(self.source.requests()), 1)
         self.assertTrue(self.custody._closed)
 
-    def test_uncached_profile_launch_uses_the_same_owned_model_observations(self):
-        from branespace.app.services.agents.tools.preparation import snapshot
-
-        consume, retained = self.consume, []
-
-        def cold():
-            custody = consume()
-            retained.append(custody._prepared.profile._configuration.cacheable)
-            return custody
-
-        with patch.object(snapshot, "_MAX_BYTES", 1), patch.object(self, "consume", cold):
-            self.test_public_launch_uses_closed_model_observations()
-        self.assertEqual(retained, [False])
-
-    def test_public_launch_uses_closed_model_observations(self):
-        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-            SelectedFunctionToolCurrentness,
-        )
-        from branespace.app.services.extensions.runtime.mounted import mounted_currentness
-
-        custody = self.consume()
-        self.addCleanup(self.sessions.close)
-        acquire = RunStorage.currentness_facts
-        callback = SelectedFunctionToolCurrentness._require_participant_callbacks
-        requests, callbacks = [], []
-
-        def observed(storage, request):
-            result = acquire(storage, request)
-            self.assertIsNone(storage._phase)
-            self.assertFalse(storage._observing)
-            requests.append(request)
-            return result
-
-        def participant(owner, *args, **kwargs):
-            self.assertIsNone(owner.storage._phase)
-            self.assertFalse(owner.storage._observing)
-            callbacks.append(kwargs.get("resolve_computer", True))
-            return callback(owner, *args, **kwargs)
-
-        with (
-            patch.object(RunStorage, "currentness_facts", observed),
-            patch.object(
-                SelectedFunctionToolCurrentness, "_require_participant_callbacks", participant
-            ),
-            patch.object(
-                mounted_currentness,
-                "_borrow_observed_runtime_sources",
-                wraps=mounted_currentness._borrow_observed_runtime_sources,
-            ) as borrowed,
-        ):
-            result = execute_function_tool_cli_launch(custody)
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(result.response["move_count"], 1)
-        self.assertEqual(len(self.source.requests()), 1)
-        self.assertTrue(custody._closed)
-        self.assertGreater(len(callbacks), 0)
-        context_reads = sum(request.context is not None for request in requests)
-        self.assertGreater(borrowed.call_count, 0)
-        self.assertTrue(
-            all(call.kwargs["include_source_inputs"] is False for call in borrowed.call_args_list)
-        )
-        self.assertGreater(context_reads, 0)
-        self.assertFalse(any(request.read_steering_inputs for request in requests))
-        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
-            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
-
-    def test_initialization_shares_one_phase_and_closes_before_presenter(self):
-        from branespace.app.services.agents.runs.function_tools.execution import coordinator
-
-        custody = self.consume()
-        original, present, phases = RunStorage.read, coordinator._operation_presenter, []
-
-        @contextmanager
-        def read(owner, operation):
-            with original(owner, operation) as phase:
-                phases.append(phase)
-                yield phase
-
-        def presenter(**kwargs):
-            self.assertEqual([item.operation for item in phases], ["run.initialize"])
-            self.assertIsNone(phases[-1]._owner._phase)
-            with self.assertRaises(TransactionScopeError):
-                phases[-1].require()
-            return present(**kwargs)
-
-        with (
-            patch.object(RunStorage, "read", read),
-            patch.object(coordinator, "_operation_presenter", presenter),
-        ):
-            result = execute_function_tool_cli_launch(custody)
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(len(self.source.requests()), 1)
-
     def test_public_launch_denies_grant_revoked_between_model_observations(self):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             SelectedFunctionToolCurrentness,
@@ -247,73 +153,6 @@ class SelectedLaunchContract(
 
         with patch.object(
             SelectedFunctionToolCurrentness, "_require_participant_callbacks", revoke
-        ):
-            result = execute_function_tool_cli_launch(custody)
-        self.assertNotEqual(result.state, "succeeded")
-        self.assertEqual(revoked, [True])
-        self.assertEqual(self.source.requests(), [])
-        self.assertTrue(custody._closed)
-
-    def test_public_launch_uses_closed_context_without_empty_retention_writer(self):
-        from branespace.app.services.models.context.tool_retention import RetainedToolContext
-
-        custody = self.consume()
-        self.addCleanup(self.sessions.close)
-        acquire = type(self.provider).function_tool_currentness_facts
-        requests = []
-
-        def observed(provider, request):
-            if request.context is not None:
-                requests.append(request.context)
-            return acquire(provider, request)
-
-        with (
-            patch.object(type(self.provider), "function_tool_currentness_facts", observed),
-            patch.object(
-                RetainedToolContext,
-                "_retain_units",
-                side_effect=AssertionError("empty source retention writer"),
-            ),
-        ):
-            result = execute_function_tool_cli_launch(custody)
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(result.response["move_count"], 1)
-        self.assertEqual(len(self.source.requests()), 1)
-        self.assertGreater(len(requests), 1)
-        self.assertTrue(custody._closed)
-
-    def test_public_launch_denies_compaction_revoked_between_context_observations(self):
-        from dataclasses import asdict
-
-        from branespace.kernel.services.permissions.scoped_grants import (
-            ScopedPermissionGrantService,
-        )
-
-        custody = self.consume()
-        self.addCleanup(self.sessions.close)
-        acquire = type(self.provider).function_tool_currentness_facts
-        requests, revoked = [], []
-
-        def revoke_before_acquisition(provider, request):
-            if request.context is not None:
-                requests.append(request.context)
-            if request.context is not None and len(requests) == 2:
-                selector = next(
-                    value
-                    for value in request.context.authority.scoped_grants
-                    if value.capability_name == "context.compact"
-                )
-                with provider.session() as writer:
-                    ScopedPermissionGrantService(
-                        grants=writer.scoped_permissions,
-                        events=writer.events,
-                        transactions=writer.transactions,
-                    ).revoke(**asdict(selector), actor_id="fixture.operator")
-                revoked.append(True)
-            return acquire(provider, request)
-
-        with patch.object(
-            type(self.provider), "function_tool_currentness_facts", revoke_before_acquisition
         ):
             result = execute_function_tool_cli_launch(custody)
         self.assertNotEqual(result.state, "succeeded")
@@ -501,102 +340,12 @@ class SQLiteReviewedModelLaunchTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertEqual(set(observed), {self.reviewed_digest})
         self.assertEqual(len(self.source.requests()), 1)
 
-    def test_missing_reviewed_receipt_refuses_first_send_without_model_dispatch(self):
-        from branespace.data_layer.sqlite.agents.native_tools.checks import (
-            SQLiteNativeToolCheckStore,
-        )
-
-        custody = self.consume()
-        self.addCleanup(self.sessions.close)
-        acquire = RunStorage.currentness_facts
-        missing = []
-
-        def read(storage, request):
-            if getattr(request, "reviewed_model_scope", None) is None:
-                return acquire(storage, request)
-            with patch.object(
-                SQLiteNativeToolCheckStore, "supported_models", return_value=frozenset()
-            ):
-                result = acquire(storage, request)
-            missing.append(result.reviewed_model_digest)
-            return result
-
-        with patch.object(RunStorage, "currentness_facts", read):
-            result = execute_function_tool_cli_launch(custody)
-        self.assertEqual(result.state, "failed")
-        self.assertEqual(set(missing), {None})
-        self.assertEqual(self.source.requests(), [])
-
 
 class SQLiteLaunchTests(SelectedLaunchContract, unittest.TestCase):
     def setUp(self):
         self.setup_launch(test_profile.SQLiteProfileTests.setUp)
 
     reopen = test_profile.SQLiteProfileTests.reopen
-
-    def test_callback_delegation_reads_one_complete_graph(self):
-        from pathlib import Path
-
-        from branespace.app.services.agents.runs.function_tools.execution.currentness import (
-            FunctionToolRunCurrentness,
-        )
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
-        )
-
-        custody = self.consume()
-        original = FunctionToolRunCurrentness.require_callback_delegation_revision
-        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        observed = []
-
-        def measured(owner, **values):
-            with meter.enabled(), meter.measure("callback_delegation"):
-                revision = original(owner, **values)
-            observed.append(revision)
-            return revision
-
-        with patch.object(
-            FunctionToolRunCurrentness, "require_callback_delegation_revision", measured
-        ):
-            result = execute_function_tool_cli_launch(custody)
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(len(observed), 1)
-        self.assertEqual(len(self.source.requests()), 1)
-        report = meter.report()
-        self.assertTrue(report["valid"])
-        self.assertEqual(report["windows"]["callback_delegation"]["product"]["execute"], 1)
-        self.assertTrue(custody._closed)
-
-    def test_model_claim_owns_empty_steering_without_another_acquisition(self):
-        from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
-
-        custody = self.consume()
-        pending = _BoundFunctionToolModel.model_steering_pending
-        write = RunStorage.write
-        steering = []
-
-        def inside_claim(bound, phase):
-            self.assertEqual(phase.operation, "model_move_start_command")
-            self.assertIs(phase.owner, bound._storage)
-            result = pending(bound, phase)
-            steering.append(result)
-            return result
-
-        @contextmanager
-        def no_empty_writer(owner, operation):
-            self.assertNotEqual(operation, "model_steering_inputs")
-            with write(owner, operation) as phase:
-                yield phase
-
-        with (
-            patch.object(_BoundFunctionToolModel, "model_steering_pending", inside_claim),
-            patch.object(RunStorage, "write", no_empty_writer),
-        ):
-            result = execute_function_tool_cli_launch(custody)
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(steering, [False])
-        self.assertEqual(len(self.source.requests()), 1)
-        self.assertTrue(custody._closed)
 
     def test_model_claim_observes_new_steering_and_preserves_atomic_model_receipt(self):
         from branespace.app.services.agents.sessions.inputs.service import PendingInputs

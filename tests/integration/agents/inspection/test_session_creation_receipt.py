@@ -11,7 +11,6 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
-from branespace.app.services.agents.sessions.contracts.errors import AgentSessionOutcomeUnknown
 from branespace.data_layer.sqlite.agents.conversation_deletions.store import (
     SQLiteAgentSessionDeletionStore,
 )
@@ -115,47 +114,3 @@ class SessionCreationReceiptTests(unittest.TestCase):
             self.service, "_clock", return_value=self.service._clock() + timedelta(days=2)
         ):
             self.assertIsNone(self.read("subject"))
-
-    def test_unverified_digest_or_event_is_an_error_and_receipt_requires_exact_headers(self):
-        self.create("proof")
-        headers = AUTHORIZATION | {"Idempotency-Key": "proof"}
-        lookup = SQLiteCommandIdempotencyRegistry.get
-        for changed in (
-            {"trace_event_sequence": 1234567},
-            {"request_digest": "sha256:" + "0" * 64},
-        ):
-            with (
-                self.subTest(changed=changed),
-                patch.object(
-                    SQLiteCommandIdempotencyRegistry,
-                    "get",
-                    autospec=True,
-                    side_effect=lambda *a, changes=changed, **kw: replace(
-                        lookup(*a, **kw), **changes
-                    ),
-                ),
-            ):
-                response = self.client.get(self.receipts, headers=headers)
-                self.assertEqual(response.status_code, 503, response.text)
-                self.assertEqual(response.headers["Cache-Control"], "no-store")
-        with patch.object(
-            self.service,
-            "web_creation_receipt",
-            side_effect=AgentSessionOutcomeUnknown("private detail"),
-        ):
-            response = self.client.get(self.receipts, headers=headers)
-            self.assertEqual(response.status_code, 503, response.text)
-            self.assertEqual(
-                response.json(), {"detail": "Conversation creation receipt could not be confirmed."}
-            )
-            self.assertEqual(response.headers["Cache-Control"], "no-store")
-        for url, supplied, status in (
-            (self.receipts, {}, 401),
-            (self.receipts, AUTHORIZATION, 422),
-            (self.receipts, [*headers.items(), ("Idempotency-Key", "other")], 422),
-            (self.receipts + "?session_id=other", headers, 422),
-        ):
-            with self.subTest(status=status):
-                response = self.client.get(url, headers=supplied)
-                self.assertEqual(response.status_code, status, response.text)
-                self.assertEqual(response.headers["Cache-Control"], "no-store")

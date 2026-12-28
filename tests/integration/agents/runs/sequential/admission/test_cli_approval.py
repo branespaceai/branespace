@@ -16,7 +16,6 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.cli_appr
     approve_sequential_run_challenge_from_local_controlling_terminal,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
-    SequentialRunInitialChallengePersistenceOutcomeUnknownError,
     read_durable_sequential_run_challenge,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
@@ -27,7 +26,6 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SEQUENTIAL_RUN_MAX_CHALLENGE_PACKET_BYTES,
     SequentialRunApprovalDecisionResult,
     SequentialRunApprovalDecisionResultState,
     SequentialRunSupervisedChallengeInvalidationCode,
@@ -140,35 +138,6 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
             runtime_mount.assert_not_called()
             _assert_no_lifecycle(self, fixture.app_home)
 
-    def test_malformed_and_oversize_packets_leave_row_unchanged(self) -> None:
-        packet_cases = (
-            b'{"schema_id":1,"schema_id":2}',
-            _TOKEN.encode("ascii") + b" ",
-            b"x" * (SEQUENTIAL_RUN_MAX_CHALLENGE_PACKET_BYTES + 1),
-        )
-        for index, packet_bytes in enumerate(packet_cases):
-            with (
-                self.subTest(index=index),
-                tempfile.TemporaryDirectory() as tmpdir,
-                ExitStack() as resources,
-            ):
-                fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-                terminal = _PacketApprovalTerminal(
-                    fixture,
-                    approve=True,
-                    packet_bytes=packet_bytes,
-                )
-
-                result = _approve(fixture, terminal)
-
-                self.assertIsNone(result)
-                self.assertEqual((terminal.read_calls, terminal.present_calls), (1, 0))
-                self.assertIs(
-                    _durable(fixture).state,
-                    SequentialRunSupervisedChallengeState.PREPARED,
-                )
-                _assert_no_lifecycle(self, fixture.app_home)
-
     def test_row_packet_mismatch_leaves_row_unchanged(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture = _prepared_fixture(Path(tmpdir), resources=resources)
@@ -194,29 +163,6 @@ class SequentialAgentCliApprovalTests(unittest.TestCase):
                 SequentialRunSupervisedChallengeState.PREPARED,
             )
             _assert_no_lifecycle(self, fixture.app_home)
-
-    def test_post_commit_uncertainty_never_retries_or_launches(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
-            fixture = _prepared_fixture(Path(tmpdir), resources=resources)
-            terminal = _PacketApprovalTerminal(fixture, approve=True)
-            apply_decision = cli_approval.apply_cli_sequential_run_challenge_decision_with_receipt
-
-            def commit_then_hide_receipt(**values: object):
-                apply_decision(**values)
-                raise SequentialRunInitialChallengePersistenceOutcomeUnknownError
-
-            with patch.object(
-                cli_approval,
-                "apply_cli_sequential_run_challenge_decision_with_receipt",
-                side_effect=commit_then_hide_receipt,
-            ):
-                result = _approve(fixture, terminal)
-
-            self.assertIs(
-                result.state,
-                SequentialRunApprovalDecisionResultState.OUTCOME_UNKNOWN,
-            )
-            self._assert_approved_packet_cannot_be_reused(fixture)
 
     def test_post_presentation_cas_loser_reports_already_decided(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:

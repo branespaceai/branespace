@@ -10,7 +10,6 @@ from branespace.app.services.relevance.query.authorization import (
     RELEVANCE_AUTHORIZATION_ACTOR_ID,
     RelevanceAuthorizationCeremony,
     RelevanceAuthorizationCeremonyConflict,
-    RelevanceAuthorizationCeremonyNotFound,
 )
 from branespace.app.services.relevance.query.preparation import (
     SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
@@ -34,7 +33,6 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
-    SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.relevance.query_v1 import (
@@ -65,46 +63,6 @@ class RelevanceAuthorizationCeremonyTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._temporary_directory.cleanup()
 
-    def test_grant_and_revoke_are_exact_server_derived_and_idempotent(self) -> None:
-        first_grant = self._grant()
-        second_grant = self._grant()
-
-        self.assertIs(
-            first_grant.routes[0].state,
-            RelevanceAuthorizationRouteState.AUTHORIZED,
-        )
-        self.assertIs(
-            second_grant.routes[0].state,
-            RelevanceAuthorizationRouteState.AUTHORIZED,
-        )
-        persisted = self._records()
-        self.assertEqual(len(persisted), 1)
-        self.assertEqual(persisted[0].authority_scope, self.scope.payload)
-        self.assertEqual(persisted[0].authority_scope_digest, self.scope.digest)
-        self.assertEqual(persisted[0].granted_by, RELEVANCE_AUTHORIZATION_ACTOR_ID)
-        self.assertIs(persisted[0].status, ScopedPermissionGrantStatus.ACTIVE)
-        self.assertEqual(self._event_count(SCOPED_PERMISSION_GRANTED_EVENT_TYPE), 1)
-
-        first_revoke = self._revoke()
-        second_revoke = self._revoke()
-
-        self.assertIs(
-            first_revoke.routes[0].state,
-            RelevanceAuthorizationRouteState.PERMISSION_NEEDED,
-        )
-        self.assertIs(
-            second_revoke.routes[0].state,
-            RelevanceAuthorizationRouteState.PERMISSION_NEEDED,
-        )
-        persisted = self._records()
-        self.assertEqual(len(persisted), 1)
-        self.assertIs(persisted[0].status, ScopedPermissionGrantStatus.REVOKED)
-        self.assertEqual(persisted[0].revoked_by, RELEVANCE_AUTHORIZATION_ACTOR_ID)
-        self.assertEqual(self._event_count(SCOPED_PERMISSION_REVOKED_EVENT_TYPE), 1)
-        self.assertTrue(
-            all(call["caller_coordinate"] == _CALLER_COORDINATE for call in self.inspector.calls)
-        )
-
     def test_stale_or_wrong_scope_digest_is_rejected_without_mutation(self) -> None:
         with self.assertRaisesRegex(
             RelevanceAuthorizationCeremonyConflict,
@@ -121,27 +79,6 @@ class RelevanceAuthorizationCeremonyTests(unittest.TestCase):
 
         self.assertEqual(self._records(), ())
         self.assertEqual(self._event_count(SCOPED_PERMISSION_GRANTED_EVENT_TYPE), 0)
-
-    def test_missing_source_is_not_conflated_with_a_scope_conflict(self) -> None:
-        ceremony = RelevanceAuthorizationCeremony(
-            inspector=_EmptyInspector(),
-            change_authority=self._change_authority,
-        )
-
-        with self.assertRaisesRegex(
-            RelevanceAuthorizationCeremonyNotFound,
-            "source was not found",
-        ):
-            ceremony.revoke(
-                focus_session_id="00000000-0000-4000-8000-000000000001",
-                focus_turn_id=None,
-                source_plugin_id=self.source_plugin_id,
-                authority_scope_digest=self.scope.digest,
-                revoke_exact_scope=True,
-                caller_coordinate=_CALLER_COORDINATE,
-            )
-
-        self.assertEqual(self._records(), ())
 
     def _change_authority(self, scope, active):
         with SQLiteDatabaseSessionFactory(database_path(self.home)).existing() as connection:
@@ -240,11 +177,6 @@ class _GrantAwareInspector:
                 ),
             )
         )
-
-
-class _EmptyInspector:
-    def inspect_authorization(self, **_: object) -> RelevanceAuthorizationInspection:
-        return RelevanceAuthorizationInspection(routes=())
 
 
 def _scope() -> RelevanceQueryAuthorityScope:

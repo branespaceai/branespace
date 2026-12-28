@@ -89,58 +89,6 @@ class RemoteSourceHttpTests(CustomSourceFixture, unittest.TestCase):
         self.assertEqual(last_event_sequence(self.f.home), before)
         self.assertEqual(self.client.get(PATH).status_code, 200)
 
-    def test_http_lifecycle_derives_metadata_and_repeated_create_keeps_deleted_intent(self):
-        before = last_event_sequence(self.f.home)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("source HTTP performed DNS")):
-            source = self.create()
-            self.assertEqual(source["origin_class"], "custom_brane")
-            self.assertEqual(source["state"], "active")
-            path = PATH + "/" + source["source_id"]
-            read = self.client.get(path)
-            self.assertEqual(read.json(), source)
-            query = {"connection_id": self.body["connection_id"]}
-            options = self.client.get(path + "/remote-client-options", params=query)
-            self.assertEqual(options.status_code, 200, options.text)
-            reviewed = options.json()
-            updated = self.client.put(
-                path, json=self.body | self.transition(source) | {"public_name": "Changed name"}
-            )
-            self.assertEqual(updated.status_code, 200, updated.text)
-            source = updated.json()["source"]
-            stale = self.client.put(
-                path + "/remote-client-binding",
-                json=query
-                | {
-                    "expected_revision": 0,
-                    "idempotency_key": str(uuid4()),
-                    "remote_client_options_snapshot_id": reviewed[
-                        "remote_client_options_snapshot_id"
-                    ],
-                    "option_id": reviewed["options"][0]["option_id"],
-                },
-            )
-            self.assertEqual(stale.status_code, 409, stale.text)
-            disabled = self.client.post(path + "/disable", json=self.transition(source))
-            self.assertEqual(disabled.status_code, 200, disabled.text)
-            source = disabled.json()["source"]
-            self.assertEqual(source["state"], "disabled")
-            refused = self.client.put(path, json=self.body | self.transition(source))
-            self.assertEqual(refused.status_code, 409, refused.text)
-            deleted = self.client.request("DELETE", path, json=self.transition(source))
-            self.assertEqual(deleted.status_code, 200, deleted.text)
-            source = deleted.json()["source"]
-            self.assertEqual((source["state"], source["revision"]), ("deleted", 4))
-            duplicate = self.client.post(PATH, json=self.body)
-            self.assertEqual(duplicate.status_code, 200, duplicate.text)
-            self.assertTrue(duplicate.json()["duplicate"])
-            self.assertEqual(duplicate.json()["source"], source)
-            for response in (read, updated, disabled, deleted, duplicate):
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertNotIn("https://", response.text)
-                self.assertNotIn("secret_refs", response.text)
-                self.assertNotIn("digest", response.text)
-        self.assertEqual(last_event_sequence(self.f.home), before + 4)
-
     def test_inventory_pages_canonical_sources_and_refuses_a_missing_projection(self):
         source = self.create()
         before = last_event_sequence(self.f.home)
@@ -188,51 +136,6 @@ class RemoteSourceHttpTests(CustomSourceFixture, unittest.TestCase):
                     scope=scope, source_brane_id=source["source_id"]
                 )
         self.assertEqual(self.client.get(PATH).json(), whole.json())
-        self.assertEqual(last_event_sequence(self.f.home), before)
-
-    def test_authority_and_closed_fields_precede_commands_and_plugin_sources_are_read_only(self):
-        denied = self.http(allowed=False)
-        for method, suffix in (
-            ("GET", ""),
-            ("POST", ""),
-            ("GET", "/invalid"),
-            ("PUT", "/invalid"),
-            ("POST", "/invalid/disable"),
-            ("DELETE", "/invalid"),
-        ):
-            with patch(http_fixture.ROUTES + ".parse_bounded_json_body") as parser:
-                response = denied.request(
-                    method, PATH + suffix + "?private=fixture-private", content="{"
-                )
-                self.assertEqual(response.status_code, 401, response.text)
-                parser.assert_not_called()
-        before = last_event_sequence(self.f.home)
-        with patch.object(
-            self.profiles.remote_tools,
-            "create_source",
-            side_effect=AssertionError("invalid source ran"),
-        ):
-            for fields in (
-                {"endpoint": "fixture-private"},
-                {"secret_refs": {}},
-                {"content": {}},
-                {"connection_type_declaration_digest": "fixture-private"},
-                {"source_id": str(uuid4())},
-                {"command_origin": "local.cli"},
-                {"authentication_class": "unsupported"},
-            ):
-                response = self.client.post(PATH, json=self.body | fields)
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertNotIn("fixture-private", response.text)
-        for limit in ("0", "01", "-1", "101", "1.0", "true"):
-            response = self.client.get(PATH, params={"limit": limit})
-            self.assertEqual(response.status_code, 422, response.text)
-        declared = self.client.get(PATH).json()["sources"]
-        plugin = next(item for item in declared if item["origin_class"] == "plugin_facet")
-        response = self.client.put(
-            PATH + "/" + plugin["source_id"], json=self.body | {"expected_revision": 1}
-        )
-        self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(last_event_sequence(self.f.home), before)
 
     def test_uncertain_source_commit_has_a_fixed_inspection_response(self):

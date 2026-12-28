@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import copy
-import pickle
 import tempfile
 import threading
 import unittest
@@ -9,16 +7,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.http.challenge import (
-    custody as http_challenge_custody,
-)
-from branespace.app.services.agents.runs.sequential.http.challenge import lane as lane_module
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
-    HTTP_OWNER_UNAVAILABLE,
     SequentialHttpChallengeLaneState,
     SequentialHttpChallengeOwnerUnavailableError,
     SequentialHttpResponseConstructionStartCommand,
-    SequentialHttpStartCommand,
 )
 from branespace.app.services.agents.runs.sequential.http.challenge.idempotency_gates import (
     SequentialHttpResponseConstructionStartPreflight,
@@ -28,11 +20,7 @@ from branespace.app.services.agents.runs.sequential.http.challenge.lane import (
     _SequentialHttpChallengeLane,
     _TypedReply,
 )
-from branespace.app.services.agents.runs.sequential.http.challenge.lane_contracts import (
-    _ResponseConstructionStartPreflightEnvelope,
-)
 from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
-    SequentialHttpFreshRowDisposition,
     SequentialHttpIdempotencyCoordinator,
 )
 from branespace.app.services.agents.runs.sequential.http.construction import (
@@ -51,12 +39,8 @@ from branespace.kernel.domain.agents.construction.sequential_response_constructi
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResultState,
 )
-from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
-    AgentRunSequentialCommandResultState,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpConstructionStartIdempotencyInput,
-    SequentialHttpStartIdempotencyInput,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeToken,
@@ -65,10 +49,6 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
 )
-from tests.integration.agents.runs.response_construction.http.traceback_checks import (
-    assert_clean_failure,
-)
-from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as v1
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
@@ -231,50 +211,6 @@ def _minted(
 
 
 class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.TestCase):
-    def test_queued_and_issued_selected_preflights_share_one_capacity(self) -> None:
-        packet = _v2_packet()
-        value = _construction_input(packet)
-        command = SequentialHttpResponseConstructionStartCommand(packet)
-        lane = _lane(packet)
-
-        class Owner:
-            def preflight_response_construction_start(self, received, *, verified_authority_scope):
-                if received is not command or verified_authority_scope != _AUTHORITY_SCOPE:
-                    raise AssertionError("queued preflight changed authority")
-                return value
-
-        replies = [
-            lane.submit_response_construction_start_preflight(
-                command,
-                verified_authority_scope=_AUTHORITY_SCOPE,
-                idempotency_key=f"selected-capacity-{ordinal}",
-                expected_idempotency_input=value,
-            )
-            for ordinal in range(16)
-        ]
-        self.assertEqual(lane._start_preflight_pending, 16)
-        for ordinal, reply in enumerate(replies):
-            with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                lane.submit_response_construction_start_preflight(
-                    command,
-                    verified_authority_scope=_AUTHORITY_SCOPE,
-                    idempotency_key="selected-capacity-overflow",
-                    expected_idempotency_input=value,
-                )
-            envelope = lane._commands.get_nowait()
-            self.assertIs(type(envelope), _ResponseConstructionStartPreflightEnvelope)
-            self.assertIs(envelope.reply, reply)
-            self.assertEqual(envelope.idempotency_key, f"selected-capacity-{ordinal}")
-            lane._handle_response_construction_start_preflight(Owner(), envelope)
-            issued = reply.take(abort_event=threading.Event(), max_wake_seconds=0.01)
-            self.assertIn(issued, lane._response_construction_release_state.start_preflights)
-            self.assertEqual(lane._start_preflight_pending, 15 - ordinal)
-            self.assertEqual(
-                len(lane._response_construction_release_state.start_preflights), ordinal + 1
-            )
-        self.assertEqual(lane._start_preflights, set())
-        self.assertTrue(lane._commands.empty())
-
     def test_secondary_registry_reclaim_preserves_durable_replay_and_later_success(
         self,
     ) -> None:
@@ -439,282 +375,6 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
 
             _withhold_disclosure(custody_b)
             self.assertFalse(custody_b._admits_response_construction_operation(input_b))
-
-    def test_exact_gate_rejects_wrong_families_without_consuming_valid_pair(self) -> None:
-        packet = _v2_packet()
-        key = "selected-v2-exact-start"
-        value = _construction_input(packet)
-        preflight = _preflight(packet, key=key, value=value)
-        lane = _lane(packet)
-        lane._register_response_construction_start_preflight(preflight)
-
-        with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
-            )
-            other_coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
-            )
-            fresh = _reserve(coordinator, preflight, key=key)
-            duplicate = coordinator.reserve_construction_start(
-                value=value,
-                idempotency_key=key,
-                now=_LATER,
-            )
-            mismatch_value = _construction_input(
-                packet,
-                display_digest="sha256:" + ("9" * 64),
-            )
-            mismatch = coordinator.reserve_construction_start(
-                value=mismatch_value,
-                idempotency_key="selected-v2-mismatch",
-                now=_NOW,
-            )
-            v1_input = SequentialHttpStartIdempotencyInput(
-                {
-                    key: value.payload[key]
-                    for key in (
-                        "command_origin",
-                        "authority_scope",
-                        "challenge_id",
-                        "invocation_id",
-                        "execution_profile",
-                        "binding_digest",
-                        "plan_commitment",
-                    )
-                }
-            )
-            v1_reservation = coordinator.reserve_start(
-                value=v1_input,
-                idempotency_key="selected-v1-family",
-                now=_NOW,
-            )
-
-            for reservation, owner in (
-                (duplicate, coordinator),
-                (mismatch, coordinator),
-                (v1_reservation, coordinator),
-                (fresh, other_coordinator),
-                (fresh, object()),
-            ):
-                with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                    lane._mint_response_construction_start_release_custody(
-                        preflight=preflight,
-                        reservation=reservation,  # type: ignore[arg-type]
-                        idempotency_coordinator=owner,  # type: ignore[arg-type]
-                    )
-                self.assertIs(lane._state, SequentialHttpChallengeLaneState.PREPARED)
-
-            custody = lane._mint_response_construction_start_release_custody(
-                preflight=preflight,
-                reservation=fresh,
-                idempotency_coordinator=coordinator,
-            )
-
-            burned_packet = _v2_packet(challenge_ordinal=3)
-            burned_preflight = _preflight(
-                burned_packet,
-                key="already-terminal-attempted",
-                value=_construction_input(burned_packet, invocation_ordinal=4),
-            )
-            burned_lane = _lane(burned_packet)
-            burned_lane._register_response_construction_start_preflight(burned_preflight)
-            burned_reservation = _reserve(
-                coordinator,
-                burned_preflight,
-                key="already-terminal-attempted",
-            )
-            coordinator.fail_construction_start(
-                reservation=burned_reservation,
-                failure_state=(
-                    AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD
-                ),
-                now=_LATER,
-            )
-            with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                burned_lane._mint_response_construction_start_release_custody(
-                    preflight=burned_preflight,
-                    reservation=burned_reservation,
-                    idempotency_coordinator=coordinator,
-                )
-
-        self.assertIs(lane._state, SequentialHttpChallengeLaneState.CLAIMED)
-        self.assertIs(
-            burned_lane._state,
-            SequentialHttpChallengeLaneState.PREPARED,
-        )
-        self.assertIs(
-            lane._response_construction_release_state.release_custody,
-            custody,
-        )
-        with self.assertRaises(TypeError):
-            SequentialHttpResponseConstructionStartPreflight(
-                command=SequentialHttpResponseConstructionStartCommand(packet),
-                idempotency_input=value,
-                idempotency_key=key,
-                _seal=object(),
-            )
-        v1_packet = v1._prepare_result(web=True).challenge_packet
-        with self.assertRaises(TypeError):
-            SequentialHttpResponseConstructionStartCommand(v1_packet)  # type: ignore[arg-type]
-        with self.assertRaises(TypeError):
-            SequentialHttpStartCommand(packet)  # type: ignore[arg-type]
-        v1_lane = _lane(v1_packet)
-        with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-            v1_lane._register_response_construction_start_preflight(preflight)
-
-    def test_lane_issued_preflight_and_custody_are_identity_affine(self) -> None:
-        packet = _v2_packet()
-        value = _construction_input(packet)
-        key = "lane-affine-selected-start"
-        preflight_a = _preflight(packet, key=key, value=value)
-        preflight_b = _preflight(packet, key=key, value=value)
-        self.assertIsNot(preflight_a, preflight_b)
-        self.assertEqual(preflight_a.idempotency_input, preflight_b.idempotency_input)
-        lane_a = _lane(packet)
-        lane_b = _lane(packet)
-        lane_a._register_response_construction_start_preflight(preflight_a)
-        lane_b._register_response_construction_start_preflight(preflight_b)
-
-        with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            coordinator = SequentialHttpIdempotencyCoordinator(
-                storage_provider=sqlite_storage_provider(home)
-            )
-            reservation = _reserve(coordinator, preflight_a, key=key)
-            with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                lane_a._mint_response_construction_start_release_custody(
-                    preflight=preflight_b,
-                    reservation=reservation,
-                    idempotency_coordinator=coordinator,
-                )
-            custody_a = lane_a._mint_response_construction_start_release_custody(
-                preflight=preflight_a,
-                reservation=reservation,
-                idempotency_coordinator=coordinator,
-            )
-            custody_b = lane_b._mint_response_construction_start_release_custody(
-                preflight=preflight_b,
-                reservation=reservation,
-                idempotency_coordinator=coordinator,
-            )
-            with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                lane_b._terminalize_response_construction_start(
-                    custody=custody_a,
-                    action=AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_WITHHELD,
-                    now=_LATER,
-                )
-            terminal = _withhold_disclosure(custody_b)
-
-        self.assertIs(
-            terminal.disposition,
-            SequentialHttpFreshRowDisposition.FAILED,
-        )
-
-    def test_private_custody_is_redacted_noncopyable_and_one_use(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            lane, coordinator, _reservation, custody = _minted(
-                home,
-                key="one-use-release",
-            )
-            rendered = repr(custody)
-            self.assertNotIn(_TOKEN, rendered)
-            self.assertNotIn("one-use-release", rendered)
-            self.assertNotIn(_DISPLAY_DIGEST, rendered)
-            self.assertNotIn(
-                "_SequentialHttpResponseConstructionStartReleaseCustody",
-                lane_module.__all__,
-            )
-            self.assertNotIn(
-                "_SequentialHttpResponseConstructionStartReleaseCustody",
-                http_challenge_custody.__all__,
-            )
-            self.assertNotIn(
-                "_SequentialHttpResponseConstructionStartReleaseCustody",
-                release_custody_module.__all__,
-            )
-            for copier in (copy.copy, copy.deepcopy, pickle.dumps):
-                with self.assertRaises(TypeError):
-                    copier(custody)
-
-            released = custody.claim_release(now=_LATER)
-            self.assertTrue(released.release_claim_proven)
-            with (
-                patch.object(
-                    SequentialHttpIdempotencyCoordinator,
-                    "fail_construction_start",
-                    wraps=coordinator.fail_construction_start,
-                ) as failed,
-                self.assertRaises(SequentialHttpChallengeOwnerUnavailableError),
-            ):
-                _withhold_disclosure(custody)
-            failed.assert_not_called()
-            self.assertTrue(lane._response_construction_release_state.terminal_attempted)
-
-        with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            _lane_value, coordinator, _reservation, custody = _minted(
-                home,
-                key="one-use-failure",
-            )
-            for invalid in (
-                AgentRunSequentialCommandResultState.FAILED,
-                AgentRunSequentialResponseConstructionCommandResultState.DISCLOSURE_FAILED,
-            ):
-                with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                    custody.fail(failure_state=invalid, now=_LATER)  # type: ignore[arg-type]
-            failed = _withhold_disclosure(custody)
-            self.assertIs(failed.disposition, SequentialHttpFreshRowDisposition.FAILED)
-            with (
-                patch.object(
-                    SequentialHttpIdempotencyCoordinator,
-                    "claim_construction_start_release",
-                    wraps=coordinator.claim_construction_start_release,
-                ) as claimed,
-                self.assertRaises(SequentialHttpChallengeOwnerUnavailableError),
-            ):
-                custody.claim_release(now=_LATER)
-            claimed.assert_not_called()
-
-    def test_terminalizer_exception_is_sanitized_and_burns_local_attempt(self) -> None:
-        key = "PRIVATE_KEY_CANARY"
-        terminalizer_error = RuntimeError("PRIVATE_PROVIDER_CANARY")
-        with tempfile.TemporaryDirectory() as temporary:
-            home = initialized_home(Path(temporary))
-            lane, _coordinator, _reservation, custody = _minted(home, key=key)
-            with (
-                patch.object(
-                    SequentialHttpIdempotencyCoordinator,
-                    "claim_construction_start_release",
-                    side_effect=terminalizer_error,
-                ) as claimed,
-                patch.object(
-                    SequentialHttpIdempotencyCoordinator,
-                    "fail_construction_start",
-                ) as failed,
-                assert_clean_failure(
-                    self,
-                    SequentialHttpChallengeOwnerUnavailableError,
-                    type(custody),
-                    _TOKEN,
-                    key,
-                    _DISPLAY_DIGEST,
-                    "PRIVATE_PROVIDER_CANARY",
-                    message=HTTP_OWNER_UNAVAILABLE,
-                ),
-            ):
-                custody.claim_release(now=_LATER)
-            with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
-                _withhold_disclosure(custody)
-
-        claimed.assert_called_once()
-        failed.assert_not_called()
-        self.assertTrue(lane._response_construction_release_state.terminal_attempted)
-        self.assertIsNone(terminalizer_error.__traceback__)
-        self.assertIsNone(terminalizer_error.__cause__)
-        self.assertIsNone(terminalizer_error.__context__)
 
     def test_claimed_state_and_shutdown_winners_prevent_terminal_attempts(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

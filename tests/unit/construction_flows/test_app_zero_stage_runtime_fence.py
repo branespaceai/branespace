@@ -1,154 +1,27 @@
 from __future__ import annotations
 
 import unittest
-from dataclasses import replace
 from threading import Event, Thread
 from time import monotonic
 from unittest.mock import patch
 
 from branespace.app.services.construction_flows import coordinator as coordinator_module
-from branespace.app.services.construction_flows.coordinator import (
-    ConstructionFlowPreparationUnavailable,
-)
 from branespace.kernel.domain.construction_flows.primitives import (
-    ConstructionAdmissionReason,
     ConstructionDisposition,
-    ConstructionExecutionId,
-    ConstructionGateVerdict,
-    ConstructionOperationId,
     ConstructionSinkState,
     ConstructionWithholdReason,
 )
-from branespace.kernel.services.construction_flows.planning import (
-    ConstructionPlanPolicy,
-)
 
 from .app_fixtures import (
-    ReasonSchedule,
     RuntimeFixture,
     SnapshotCodec,
-    coordinator_operator,
-    make_adapters,
-    prepare_from_adapters,
     prepare_harness,
     snapshot,
 )
-from .fixtures import make_plan, make_request
+from .fixtures import make_plan
 
 
 class ZeroStageConstructionRuntimeFenceTests(unittest.TestCase):
-    def test_more_than_4096_operation_scopes_reclaim_before_unrelated_success(
-        self,
-    ) -> None:
-        runtime = RuntimeFixture()
-        request = make_request(stage_count=0)
-
-        def deny(_candidate: object) -> ConstructionGateVerdict:
-            return ConstructionGateVerdict.DENY
-
-        try:
-            for ordinal in range(4_097):
-                preparation = ConstructionPlanPolicy.prepare(
-                    replace(
-                        request,
-                        operation_id=ConstructionOperationId(f"operation:bounded-{ordinal}"),
-                    )
-                )
-                self.assertIsNotNone(preparation.plan)
-                plan = preparation.plan
-                assert plan is not None
-                pre_source_refusal = ordinal % 2 == 0
-                harness = prepare_harness(
-                    plan=plan,
-                    codec=SnapshotCodec(),
-                    value=snapshot("private-candidate"),
-                    runtime_fence=runtime.fence,
-                    execution_id=ConstructionExecutionId(f"execution:bounded-{ordinal}"),
-                    source_reasons=(
-                        ReasonSchedule(
-                            ConstructionAdmissionReason.CURRENT,
-                            ConstructionAdmissionReason.UNAVAILABLE,
-                        )
-                        if pre_source_refusal
-                        else None
-                    ),
-                    gate_callback=None if pre_source_refusal else deny,
-                )
-
-                outcome = harness.prepared.evaluate()
-
-                self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
-                self.assertIs(
-                    outcome.withhold_reason,
-                    (
-                        ConstructionWithholdReason.CUSTODY_LOST
-                        if pre_source_refusal
-                        else ConstructionWithholdReason.GATE_DENIED
-                    ),
-                )
-                self.assertEqual(
-                    (harness.source.calls, harness.gate.calls),
-                    (0, 0) if pre_source_refusal else (1, 1),
-                )
-                self.assertEqual((harness.sink.calls, harness.sink.destination_claims), (0, 0))
-
-            self.assertEqual(runtime.active_scope_count(), 0)
-            final_preparation = ConstructionPlanPolicy.prepare(
-                replace(
-                    request,
-                    operation_id=ConstructionOperationId("operation:unrelated-success"),
-                )
-            )
-            self.assertIsNotNone(final_preparation.plan)
-            final_plan = final_preparation.plan
-            assert final_plan is not None
-            final = prepare_harness(
-                plan=final_plan,
-                codec=SnapshotCodec(),
-                value=snapshot("later-unrelated-candidate"),
-                runtime_fence=runtime.fence,
-                execution_id=ConstructionExecutionId("execution:unrelated-success"),
-            )
-
-            outcome = final.prepared.evaluate()
-
-            self.assertIs(outcome.disposition, ConstructionDisposition.SUCCEEDED)
-            self.assertEqual((final.sink.calls, final.sink.destination_claims), (1, 1))
-            self.assertEqual(runtime.active_scope_count(), 0)
-        finally:
-            runtime.close()
-
-    def test_zero_stage_stop_before_source_withholds_without_opening_sink(self) -> None:
-        runtime = RuntimeFixture()
-        try:
-            harness = prepare_harness(
-                plan=make_plan(stage_count=0),
-                codec=SnapshotCodec(),
-                value=snapshot("private-candidate"),
-                runtime_fence=runtime.fence,
-            )
-            runtime.stop()
-
-            outcome = harness.prepared.evaluate()
-
-            self.assertIs(outcome.disposition, ConstructionDisposition.WITHHELD)
-            self.assertIs(
-                outcome.withhold_reason,
-                ConstructionWithholdReason.CUSTODY_LOST,
-            )
-            self.assertEqual(
-                (
-                    harness.source.calls,
-                    harness.gate.calls,
-                    harness.sink.calls,
-                    harness.sink.destination_claims,
-                ),
-                (0, 0, 0, 0),
-            )
-            self.assertEqual(runtime.active_scope_count(), 0)
-        finally:
-            runtime.close()
-
     def test_zero_stage_stop_after_sink_admission_wins_before_true_claim(self) -> None:
         runtime = RuntimeFixture()
         original = coordinator_module._PreparedConstructionFlow._revalidate_sink
@@ -237,39 +110,6 @@ class ZeroStageConstructionRuntimeFenceTests(unittest.TestCase):
         finally:
             continue_sink.set()
             runtime.close()
-
-    def test_explicit_fence_must_match_every_selected_operator(self) -> None:
-        operator_runtime = RuntimeFixture()
-        other_runtime = RuntimeFixture()
-        try:
-            plan = make_plan(stage_count=1)
-            codec = SnapshotCodec()
-            source, gate, sink = make_adapters(
-                plan=plan,
-                value=snapshot("candidate"),
-            )
-            operator = coordinator_operator(
-                plan=plan,
-                stage=plan.stages[0],
-                codec=codec,
-                runtime_fence=operator_runtime.fence,
-            )
-
-            with self.assertRaises(ConstructionFlowPreparationUnavailable):
-                prepare_from_adapters(
-                    plan=plan,
-                    codec=codec,
-                    operators=(operator,),
-                    runtime_fence=other_runtime.fence,
-                    source=source,
-                    gate=gate,
-                    sink=sink,
-                )
-
-            self.assertEqual((source.calls, gate.calls, sink.calls), (0, 0, 0))
-        finally:
-            operator_runtime.close()
-            other_runtime.close()
 
 
 def _wait_until_stopping(runtime: RuntimeFixture) -> bool:

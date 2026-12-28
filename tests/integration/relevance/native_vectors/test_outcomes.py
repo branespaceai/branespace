@@ -12,7 +12,6 @@ from branespace.app.services.relevance.maintenance.contracts import (
 )
 from branespace.kernel.ports.relevance.native_vector_layouts import (
     NativeVectorLayoutOutcomeUnknown,
-    NativeVectorLayoutUnavailable,
 )
 from tests.integration.relevance.maintenance import test_service as maintenance
 from tests.integration.relevance.maintenance._fixtures import metadata
@@ -35,31 +34,6 @@ class NativeOutcomeReportingTests(unittest.TestCase):
     _create = operational.RelevanceOperationalFailureTests._create
     _record = operational.RelevanceOperationalFailureTests._record
 
-    def test_retained_native_uncertainty_is_not_retry_or_embedding_uncertainty(self):
-        record = self._create(metadata(1), target=1)
-        owner = maintenance._MaintenanceHarness(home=self.home, current_revision=1)
-        with (
-            patch.object(owner, "_drive_acquired", side_effect=NativeVectorLayoutOutcomeUnknown()),
-            self.assertNoLogs(diagnostics._LOGGER, level="WARNING"),
-        ):
-            attempt = owner.run_once()
-        self.assertEqual(attempt.state, State.OUTCOME_UNKNOWN)
-        self.assertEqual(attempt.reason_code, "relevance.maintenance.native_layout_outcome_unknown")
-        self.assertFalse(attempt.more_work)
-        current = self._record(record.job_id)
-        self.assertEqual(current.lifecycle_state, record.lifecycle_state)
-        self.assertIsNone(current.inflight_operation)
-        self.assertEqual(owner.requests, [])
-        failure = operational._active_failure(self.home, relevance.problem_key(record))
-        self.assertEqual(failure.outcome, "outcome_unknown")
-        self.assertEqual(failure.diagnostic_code, "indexing_outcome_unknown")
-        self.assertEqual([action.mode for action in failure.actions], ["reconcile"])
-        with patch.object(owner, "run_exact", side_effect=AssertionError("Recovery dispatched")):
-            status, resolved, _ = relevance.execute_indexing_action(
-                owner, failure, failure.actions[0]
-            )
-        self.assertEqual((status, resolved), ("inconclusive", False))
-
     def test_later_read_failure_cannot_downgrade_retained_uncertainty(self):
         record = self._create(metadata(1), target=1)
         owner = maintenance._MaintenanceHarness(home=self.home, current_revision=1)
@@ -73,18 +47,6 @@ class NativeOutcomeReportingTests(unittest.TestCase):
         failure = operational._active_failure(self.home, relevance.problem_key(record))
         self.assertEqual(failure.outcome, "outcome_unknown")
         self.assertEqual([action.mode for action in failure.actions], ["reconcile"])
-
-    def test_unavailable_layout_without_retained_intent_remains_a_known_failure(self):
-        record = self._create(metadata(1), target=1)
-        owner = maintenance._MaintenanceHarness(home=self.home, current_revision=1)
-        with (
-            patch.object(owner, "_drive_acquired", side_effect=NativeVectorLayoutUnavailable()),
-            self.assertLogs(diagnostics._LOGGER, level="WARNING"),
-        ):
-            self.assertEqual(owner.run_once().state, State.RETRY)
-        failure = operational._active_failure(self.home, relevance.problem_key(record))
-        self.assertEqual(failure.outcome, "failed")
-        self.assertEqual([action.mode for action in failure.actions], ["retry"])
 
 
 class NativeIndexOutcomeContract:

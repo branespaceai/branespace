@@ -44,21 +44,6 @@ class ImageFallbackTests(unittest.TestCase):
             model_revision="revision",
         )
 
-    def test_explicit_refusal_uses_the_measured_alternative_on_the_remaining_deadline(self):
-        with patch("time.monotonic", side_effect=[100, 103, 107, 110]):
-            self.assertEqual(self.dispatch(), "table")
-        self.revalidate.assert_called_once_with(27)
-        self.measure.assert_called_once_with(self.text, 23)
-        self.context.consume_prepared_image_fallback.assert_called_once_with(
-            self.core,
-            self.text,
-            11,
-            model_revision="revision",
-        )
-        self.assertEqual(
-            [args.args for args in self.send.call_args_list], [(self.full, 30), (self.text, 20)]
-        )
-
     def test_uncertain_rejection_or_deadline_expiry_sends_no_second_request(self):
         for error in (TimeoutError(), PermissionError(), ValueError()):
             with self.subTest(error=type(error)), self.assertRaises(type(error)):

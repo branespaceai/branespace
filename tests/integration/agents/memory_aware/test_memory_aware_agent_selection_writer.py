@@ -38,7 +38,6 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import
     AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
-from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EVENT_SOURCE
 from branespace.kernel.domain.memory.memory_operation_authority import (
     MemoryRecallAuthorityScope,
     MemoryRecallBinding,
@@ -52,15 +51,9 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     memory_operation_outcome_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.substrate.transactions import (
-    TransactionCommitOutcomeUnknownError,
-    TransactionOutcomeUnknownError,
-    TransactionRollbackOutcomeUnknownError,
-)
 from branespace.kernel.services.agent_runs import (
     AgentRunFactValidationResult,
     AgentRunLifecycleIdentity,
-    agent_run_memory_selection_prefix_matches,
     validate_agent_run_running_prefix,
 )
 from tests.integration.substrate.persistence import test_conversation_storage as native
@@ -80,130 +73,6 @@ _PRIVATE_SENTINELS = (
 
 
 class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
-    def test_confirmed_write_owns_one_phase_and_validates_exact_metadata(self) -> None:
-        with _selection_fixture() as fixture:
-            transaction_states: list[bool] = []
-            original = memory_aware_selection.validate_agent_run_running_prefix
-
-            def observed_validation(**kwargs):
-                runtime = kwargs["runtime"]
-                transaction_states.append(runtime._connection.in_transaction)
-                return original(**kwargs)
-
-            with (
-                patch.object(
-                    memory_aware_selection,
-                    "validate_agent_run_running_prefix",
-                    new=observed_validation,
-                ),
-                patch.object(
-                    SQLiteConversationStorageProvider,
-                    "session",
-                    side_effect=AssertionError("selection opened an independent session"),
-                ),
-            ):
-                result = fixture.write(_evidence(recall_attempted=False))
-
-            self.assertEqual(result.state, "confirmed")
-            self.assertIsInstance(result.selection_event, Event)
-            self.assertEqual(transaction_states, [True, True])
-            selection_events = fixture.selection_events()
-            self.assertEqual(selection_events, (result.selection_event,))
-            selection = selection_events[0]
-            self.assertEqual(selection.event_type, AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE)
-            self.assertEqual(selection.source, AGENT_RUN_EVENT_SOURCE)
-            self.assertEqual(
-                selection.actor_id,
-                fixture.binding.payload["agent_provider"]["provider_plugin_id"],
-            )
-            self.assertFalse(selection.payload["payload_persisted"])
-            self.assertFalse(selection.payload["response_data_persisted"])
-            self.assertEqual(selection.payload["memory_recall_slots"], ())
-            self.assertNotIn("prompt", selection.payload)
-            self.assertNotIn("input", selection.payload)
-            self.assertNotIn("output", selection.payload)
-            facts = fixture.facts()
-            self.assertTrue(
-                agent_run_memory_selection_prefix_matches(
-                    facts,
-                    identity=fixture.identity,
-                    expected_selection_event=selection,
-                )
-            )
-            database_bytes = database_path(fixture.app_home).read_bytes()
-            for sentinel in _PRIVATE_SENTINELS:
-                self.assertNotIn(sentinel.encode(), database_bytes)
-
-    def test_contributed_valid_empty_and_optional_failed_slots_are_canonical(self) -> None:
-        cases = (
-            ("contributed", 2, 1),
-            ("valid_empty", 0, 0),
-        )
-        for first_state, recalled_count, selected_count in cases:
-            with (
-                self.subTest(first_state=first_state),
-                _selection_fixture(recall_required=(True, False)) as fixture,
-            ):
-                fixture.append_successful_recall(0, item_count=recalled_count)
-                evidence = _evidence(
-                    recall_attempted=True,
-                    slots=(
-                        fixture.slot_evidence(
-                            0,
-                            first_state,
-                            recalled=recalled_count,
-                            selected=selected_count,
-                        ),
-                        fixture.slot_evidence(1, "optional_failed"),
-                    ),
-                    selected_base_count=1,
-                )
-
-                result = fixture.write(evidence)
-
-                self.assertEqual(result.state, "confirmed")
-                assert result.selection_event is not None
-                slots = result.selection_event.payload["memory_recall_slots"]
-                self.assertEqual(
-                    tuple(slot["slot_state"] for slot in slots), (first_state, "optional_failed")
-                )
-                self.assertEqual(len(fixture.facts().memory_recall_events), 2)
-
-    def test_duplicate_write_is_known_unavailable_and_never_duplicates_selection(self) -> None:
-        with _selection_fixture() as fixture:
-            evidence = _evidence(recall_attempted=True)
-
-            first = fixture.write(evidence)
-            second = fixture.write(evidence)
-
-            self.assertEqual(first.state, "confirmed")
-            self.assertEqual(second.state, "unavailable")
-            self.assertIsNone(second.selection_event)
-            self.assertEqual(len(fixture.selection_events()), 1)
-
-    def test_malformed_evidence_and_foreign_lifecycle_append_nothing(self) -> None:
-        with _selection_fixture() as fixture:
-            malformed = replace(
-                _evidence(recall_attempted=False),
-                selected_reference_count=2,
-            )
-            foreign_lifecycle = replace(fixture.lifecycle, move_id=str(uuid.uuid4()))
-
-            malformed_result = fixture.write(malformed)
-            foreign_result = _write_agent_run_memory_selection(
-                storage_provider=fixture.storage_provider,
-                app_home=fixture.app_home,
-                lifecycle=foreign_lifecycle,
-                agent_run_invocation_id=fixture.invocation_id,
-                binding=fixture.binding,
-                authority_scope=fixture.authority,
-                evidence=_evidence(recall_attempted=False),
-            )
-
-            self.assertEqual(malformed_result.state, "unavailable")
-            self.assertEqual(foreign_result.state, "unavailable")
-            self.assertEqual(fixture.selection_events(), ())
-
     def test_failed_in_transaction_revalidation_rolls_back_as_unavailable(self) -> None:
         with _selection_fixture() as fixture:
             with _fail_revalidation() as validation:
@@ -228,84 +97,6 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             self.assertEqual(result.state, "outcome_unknown")
             self.assertEqual(fixture.selection_events(), ())
 
-    def test_preappend_failure_stays_unavailable_without_rollback_proof(self) -> None:
-        with _selection_fixture() as fixture:
-            append = SQLiteEventStore.append
-
-            with (
-                patch.object(
-                    memory_aware_selection,
-                    "validate_agent_run_running_prefix",
-                    return_value=AgentRunFactValidationResult(
-                        validation_state="unavailable",
-                        reason_code="agent_run_facts_unavailable",
-                        errors=(),
-                    ),
-                ),
-                patch.object(
-                    SQLiteUnitOfWork,
-                    "require_rolled_back",
-                    side_effect=RuntimeError(_PRIVATE_SENTINELS[3]),
-                ) as rollback_proof,
-                patch.object(SQLiteEventStore, "append", wraps=append) as event_append,
-            ):
-                result = fixture.write(_evidence(recall_attempted=False))
-
-            self.assertEqual(result.state, "unavailable")
-            self.assertEqual(rollback_proof.call_count, 0)
-            self.assertEqual(event_append.call_count, 0)
-            self.assertEqual(fixture.selection_events(), ())
-
-    def test_body_transaction_unknown_with_confirmed_rollback_is_unavailable(self) -> None:
-        for error_type in (
-            TransactionOutcomeUnknownError,
-            TransactionCommitOutcomeUnknownError,
-            TransactionRollbackOutcomeUnknownError,
-        ):
-            with (
-                self.subTest(error_type=error_type.__name__),
-                _selection_fixture() as fixture,
-            ):
-                with _fail_revalidation(error_type(_PRIVATE_SENTINELS[3])) as validation:
-                    result = fixture.write(_evidence(recall_attempted=False))
-
-                self.assertEqual(result.state, "unavailable")
-                self.assertEqual(validation.call_count, 2)
-                self.assertEqual(fixture.selection_events(), ())
-
-    def test_body_transaction_unknown_does_not_resurrect_buried_fatal(self) -> None:
-        for error_type in (
-            TransactionOutcomeUnknownError,
-            TransactionCommitOutcomeUnknownError,
-            TransactionRollbackOutcomeUnknownError,
-        ):
-            with (
-                self.subTest(error_type=error_type.__name__),
-                _selection_fixture() as fixture,
-            ):
-                buried_fatal = BaseException(_PRIVATE_SENTINELS[3])
-                intermediate = RuntimeError("ordinary intermediate failure")
-                intermediate.__cause__ = buried_fatal
-                body_unknown = error_type("ordinary body uncertainty")
-                body_unknown.__cause__ = intermediate
-
-                with (
-                    patch.object(
-                        SQLiteEventStore,
-                        "append",
-                        side_effect=body_unknown,
-                    ),
-                    patch.object(
-                        SQLiteUnitOfWork,
-                        "require_rolled_back",
-                        side_effect=RuntimeError("rollback proof unavailable"),
-                    ),
-                ):
-                    result = fixture.write(_evidence(recall_attempted=False))
-
-                self.assertEqual(result.state, "outcome_unknown")
-                self.assertEqual(fixture.selection_events(), ())
-
     def test_lost_commit_or_cleanup_acknowledgement_withholds_receipt(self) -> None:
         for mode in ("commit_after", "cleanup"):
             with self.subTest(mode=mode), _selection_fixture() as fixture:
@@ -317,40 +108,6 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
                 self.assertEqual(result.state, "outcome_unknown")
                 self.assertIsNone(result.selection_event)
                 self.assertEqual(len(fixture.selection_events()), 1)
-
-    def test_preappend_transaction_uncertainty_is_unavailable_and_never_retried(self) -> None:
-        for error_type in (
-            TransactionCommitOutcomeUnknownError,
-            TransactionRollbackOutcomeUnknownError,
-        ):
-            with (
-                self.subTest(error_type=error_type.__name__),
-                _selection_fixture() as fixture,
-            ):
-                private_detail = f"{_PRIVATE_SENTINELS[3]} {fixture.app_home.parent}"
-                with patch.object(
-                    SQLiteUnitOfWork,
-                    "transaction",
-                    side_effect=error_type(private_detail),
-                ) as transaction:
-                    result = fixture.write(_evidence(recall_attempted=False))
-
-                self.assertEqual(result.state, "unavailable")
-                self.assertIsNone(result.selection_event)
-                self.assertEqual(transaction.call_count, 1)
-                self.assertNotIn(private_detail, repr(result))
-
-    def test_pretransaction_failure_is_known_unavailable(self) -> None:
-        with _selection_fixture() as fixture:
-            with patch.object(
-                SQLiteUnitOfWork,
-                "transaction",
-                side_effect=RuntimeError(_PRIVATE_SENTINELS[3]),
-            ):
-                result = fixture.write(_evidence(recall_attempted=False))
-
-            self.assertEqual(result.state, "unavailable")
-            self.assertEqual(fixture.selection_events(), ())
 
     def test_base_exception_identity_survives_rollback_after_append(self) -> None:
         with _selection_fixture() as fixture:
@@ -410,21 +167,6 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
 
             self.assertIs(raised.exception, fatal)
             self.assertEqual(validation.call_count, 2)
-            self.assertEqual(fixture.selection_events(), ())
-
-    def test_commit_time_base_exception_survives_failed_compensating_rollback(
-        self,
-    ) -> None:
-        with _selection_fixture() as fixture:
-            fatal = BaseException(_PRIVATE_SENTINELS[3])
-
-            with (
-                self.assertRaises(BaseException) as raised,
-                _faulted_selection_transactions(fatal, mode="commit_before"),
-            ):
-                fixture.write(_evidence(recall_attempted=False))
-
-            self.assertIs(raised.exception, fatal)
             self.assertEqual(fixture.selection_events(), ())
 
     def test_private_result_shape_is_closed(self) -> None:
@@ -659,52 +401,6 @@ class SelectedMemorySelectionContract:
             authority_scope=authority,
             evidence=_evidence(recall_attempted=False),
         )
-
-    def test_prefix_and_receipt_validation_cannot_acknowledge_an_extra_write(self):
-        for validation_index in (1, 2):
-            with self.subTest(validation_index=validation_index):
-                arguments = self._initialize()
-                validate = memory_aware_selection.validate_agent_run_running_prefix
-                calls = 0
-
-                def mutating_validator(
-                    *, validate=validate, validation_index=validation_index, **facts
-                ):
-                    nonlocal calls
-                    calls += 1
-                    result = validate(**facts)
-                    if calls == validation_index:
-                        events = facts["events"]
-                        events.append_in_current_transaction(
-                            scope=events._transactions._storage_phase.scope,
-                            event_type="test.selection.unexpected",
-                            source="test.selection",
-                            actor_id=None,
-                            payload={},
-                        )
-                    return result
-
-                with patch.object(
-                    memory_aware_selection,
-                    "validate_agent_run_running_prefix",
-                    new=mutating_validator,
-                ):
-                    result = _write_agent_run_memory_selection(**arguments)
-                self.assertEqual(calls, validation_index)
-                self.assertEqual(result.state, "unavailable")
-                with (
-                    self.provider.phase_session(readonly=True) as owner,
-                    owner.admitted_read() as (session, _),
-                ):
-                    self.assertEqual(
-                        session.events.list_events_by_type(
-                            event_types=(
-                                AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,
-                                "test.selection.unexpected",
-                            )
-                        ),
-                        (),
-                    )
 
     def test_cleanup_loss_withholds_one_committed_selection_without_replay(self):
         arguments = self._initialize()

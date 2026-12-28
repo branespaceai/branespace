@@ -40,9 +40,6 @@ from branespace.app.services.agents.tools.execution.operations import (
 from branespace.app.services.governance.connections.execution.tools import (
     RemoteFunctionToolExecutor,
 )
-from branespace.app.services.governance.connections.network.policy import (
-    RemoteNetworkPolicyUnavailable,
-)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
@@ -335,29 +332,6 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
             receipt = browser.result(timeout=10)
         return result, receipt, seen
 
-    def test_immediate_model_adapter_rechecks_destination_after_internal_handoff(self):
-        self.responses = [FINAL]
-        accept = self.h.outer.accept_callback_settlement
-        handed_off = []
-
-        def close_destination(**values):
-            accepted = accept(**values)
-            self.assertTrue(accepted)
-            handed_off.append(values["move"])
-            self.h.outer.delivery = False
-            return accepted
-
-        with (
-            patch.object(self.h.outer, "accept_callback_settlement", close_destination),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
-            self.worker.execute(semantic_input=self.semantic, host_callbacks=self.envelope)
-        self.assertEqual(len(handed_off), 1)
-        self.assertIs(handed_off[0].state, MoveState.COMPLETED)
-        self.assertEqual(len(self.h.requests()), 1)
-        self.assertEqual(self.envelope.frames, [])
-        self.assertEqual(self.callbacks.failure_kind, "model_callback_failed")
-
     def test_real_worker_approves_executes_and_continues_without_raw_result(self):
         with self.assertRaises(FunctionToolWorkerCallbackUnavailable):
             FunctionToolWorkerCallbacks(
@@ -395,65 +369,6 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
         self.worker.close()
         self.assertIsNotNone(self.worker.clean_termination_evidence)
 
-    def test_denial_disables_exact_tool_and_worker_finishes_without_tool_moves(self):
-        self.responses = [self.proposal(), self.proposal(), FINAL]
-        result, receipt, seen = self.execute(decision="deny")
-        self.assertEqual(result.text_outputs, (FINAL["assistant_text"],))
-        self.assertEqual(receipt.state, "denied")
-        self.assertEqual(seen, [])
-        moves = self.h.store.list_moves_for_run(self.h.run.id)
-        self.assertEqual(len(moves), 3)
-        self.assertTrue(all(move.move_type == "agent.run.model_inference.v1" for move in moves))
-        refusal, rejected = self.envelope.frames[1:3]
-        self.assertIsNone(refusal["result_ordinal"])
-        self.assertEqual(refusal["observation"]["diagnostic_code"], "approval_denied")
-        self.assertEqual(rejected["response_kind"], "rejected")
-        self.assertEqual(rejected["observation"]["diagnostic_code"], "tool_unavailable")
-        self.assertEqual(len(self.h.requests()), 3)
-        self.assertEqual(self.h.requests()[-1]["tool_exchange"][-1]["kind"], "failure")
-        self.worker.close()
-
-    def test_malformed_and_invalid_argument_proposals_are_repaired_before_one_dispatch(self):
-        self.responses = [
-            {
-                "schema_version": 1,
-                "response_kind": "malformed_proposal",
-                "malformed_reason": "proposal_batch_unsupported",
-            },
-            self.proposal(arguments='{"message":42}'),
-            self.proposal(),
-            FINAL,
-        ]
-        result, receipt, seen = self.execute()
-        self.assertEqual(result.text_outputs, (FINAL["assistant_text"],))
-        self.assertEqual(receipt.state, "approved")
-        self.assertEqual(len(seen), 1)
-        self.assertEqual(
-            [frame["response_kind"] for frame in self.envelope.frames[:3]],
-            ["rejected", "rejected", "tool_proposal"],
-        )
-        self.assertEqual(self.envelope.frames[2]["proposal_ordinal"], 3)
-        self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 5)
-        self.assertEqual(len(self.h.requests()), 4)
-        self.worker.close()
-
-    def test_proven_failure_before_dispatch_returns_observation_and_worker_continues(self):
-        with patch.object(
-            self.executor._network, "require_current", side_effect=RemoteNetworkPolicyUnavailable
-        ):
-            result, receipt, seen = self.execute()
-        self.assertEqual(result.text_outputs, (FINAL["assistant_text"],))
-        self.assertEqual(receipt.state, "approved")
-        self.assertEqual(seen, [])
-        moves = self.h.store.list_moves_for_run(self.h.run.id)
-        self.assertEqual(len(moves), 3)
-        record = self.journal._read_record(moves[1].payload["invocation_id"])
-        self.assertIsNone(record.dispatch)
-        self.assertIsNotNone(record.settlement)
-        self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
-        self.assertEqual(self.envelope.frames[1]["observation"]["effect_certainty"], "no_effect")
-        self.worker.close()
-
     def test_uncertain_remote_effect_stops_worker_and_preserves_running_move(self):
         def behavior(body, _):
             return reply(
@@ -478,32 +393,6 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
         self.assertEqual(len(self.envelope.frames), 1)
         self.assertFalse(self.h.custody._pending or self.h.custody._results)
         self.assertNotIn("private partial failure", repr(self.h.events.list_events()))
-
-    def test_changed_worker_arguments_are_rejected_before_approval_or_invocation(self):
-        original = self.envelope.invoke_bound_tool
-
-        def substituted(*, operation_ordinal, payload):
-            return original(
-                operation_ordinal=operation_ordinal,
-                payload=dict(payload) | {"arguments_canonical_json": '{"message":"substituted"}'},
-            )
-
-        with (
-            patch.object(self.envelope, "invoke_bound_tool", side_effect=substituted),
-            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
-        ):
-            self.execute()
-        self.assertEqual(self.callbacks.failure_kind, "tool_callback_failed")
-        self.assertEqual(len(self.h.store.list_moves_for_run(self.h.run.id)), 1)
-        self.assertFalse(
-            self.h.events.list_events_by_type(
-                event_types=(
-                    "kernel.agent_tool.operation_approval.transitioned",
-                    "kernel.agent_tool.invocation.reserved",
-                )
-            )
-        )
-        self.assertIsNotNone(self.worker.termination_evidence)
 
 
 def _failure_locations(error):

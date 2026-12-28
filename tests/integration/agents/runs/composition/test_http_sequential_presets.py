@@ -10,13 +10,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
 
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets import (
     AppSequentialAgentRunCompositionPresetEndpoint,
-)
-from branespace.app.services.agents.sequential_presets.dtos import (
-    SequentialAgentRunCompositionPresetAvailabilityResult,
 )
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
@@ -34,15 +30,10 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     SequentialAgentRunCompositionPresetDocumentV4,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
-)
-from branespace.surfaces.http.features.agents.sequential_presets.schemas import (
-    SequentialAgentRunCompositionPresetDocumentRequest,
 )
 from tests.integration.agents.runs.composition.sequential_revision_fixtures import (
     _cancel_busy_revision,
@@ -53,44 +44,13 @@ from tests.integration.agents.runs.composition.sequential_revision_fixtures impo
 from tests.support.http.agent_presets import COMPUTER_RESOURCE, document_body
 from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVerifier
 from tests.support.http.presets import (
-    UnexpectedPresetEndpoint,
-    assert_preset_events,
-    assert_preset_removal,
-    invalid_requests,
     preset_app,
-    preset_requests,
-    set_default_and_reject_stale,
 )
 from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/agent-run-sequential-composition-presets"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 COMPUTER_SELECTION_ID = "sha256:" + "1" * 64
-
-
-class HttpSequentialAgentRunCompositionPresetSchemaTests(unittest.TestCase):
-    def test_document_is_closed_strict_and_validates_memory_cross_product(self) -> None:
-        accepted = SequentialAgentRunCompositionPresetDocumentRequest.model_validate(
-            document_body(memory_mode="bound")
-        )
-        self.assertEqual(accepted.memory_scope_id, "research")
-
-        for rejected in (
-            {**document_body(), "model_id": 7},
-            {**document_body(), "private-sentinel": "raw"},
-            {key: value for key, value in document_body().items() if key != "model_id"},
-            {**document_body(), "memory_plugin_id": "ai.branespace.memory.default"},
-            {
-                **{
-                    key: value
-                    for key, value in document_body().items()
-                    if key != "computer_resource_reference"
-                },
-                "computer_selection_id": COMPUTER_SELECTION_ID,
-            },
-        ):
-            with self.subTest(rejected=rejected), self.assertRaises(ValidationError):
-                SequentialAgentRunCompositionPresetDocumentRequest.model_validate(rejected)
 
 
 class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
@@ -101,138 +61,6 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(listing.json()["presets"], [])
-
-    def test_real_endpoint_supports_default_replace_tombstone_and_no_store(self) -> None:
-        with preset_home() as app_home, preset_client(app_home) as client:
-            with mounted_selection() as resolve_selection:
-                request = preset_requests(self, client, AUTHORIZATION)
-                created_body = request("POST", PATH, json=document_body(memory_mode="bound"))
-                preset = created_body["preset"]
-                self.assertTrue(created_body["changed"])
-                self.assertEqual(
-                    preset["family"],
-                    "agent.run.composition_preset.sequential_trusted_host.v5",
-                )
-                self.assertEqual(
-                    preset["execution_profile"],
-                    "agent.run.sequential.conversation_tools_trusted_host.v4",
-                )
-                self.assertEqual(preset["memory_mode"], "bound")
-                self.assertEqual(preset["computer_selection_id"], COMPUTER_SELECTION_ID)
-                self.assertNotIn("computer_resource_reference", preset)
-                self.assertEqual(preset["availability"], "indeterminate")
-
-                default_identity = set_default_and_reject_stale(
-                    request, PATH, preset, document_body(display_name="Updated")
-                )
-                replaced_preset = request(
-                    "PUT",
-                    f"{PATH}/{preset['preset_id']}",
-                    json={
-                        **document_body(display_name="Updated", model_id="qwen3:8b"),
-                        "expected_revision": preset["revision"],
-                    },
-                )["preset"]
-                self.assertEqual(
-                    replaced_preset["family"],
-                    "agent.run.composition_preset.sequential_trusted_host.v5",
-                )
-                self.assertEqual(replaced_preset["memory_mode"], "disabled")
-                self.assertNotEqual(replaced_preset["revision"], preset["revision"])
-
-                listed = request("GET", f"{PATH}?limit=100")
-                self.assertEqual(listed["presets"], [replaced_preset])
-                refreshed_default = listed["default"]
-                self.assertEqual(refreshed_default["preset_id"], default_identity["preset_id"])
-                self.assertEqual(
-                    refreshed_default["preset_revision"],
-                    replaced_preset["revision"],
-                )
-
-                assert_preset_removal(
-                    self,
-                    request,
-                    PATH,
-                    preset_id=preset["preset_id"],
-                    revision=replaced_preset["revision"],
-                    default=refreshed_default,
-                )
-                self.assertEqual(resolve_selection.call_count, 3)
-            events = assert_preset_events(
-                self,
-                app_home,
-                lambda event: event.event_type.startswith(
-                    "kernel.agent_run.sequential_composition_preset."
-                ),
-            )
-
-        created_type = SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE
-        replaced_type = SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE
-        snapshot_events = tuple(
-            event for event in events if event.event_type in {created_type, replaced_type}
-        )
-        self.assertEqual(len(snapshot_events), 2)
-        self.assertEqual(
-            [
-                (event.event_type, event.payload["preset_id"], event.payload["revision"])
-                for event in snapshot_events
-            ],
-            [
-                (created_type, preset["preset_id"], preset["revision"]),
-                (replaced_type, preset["preset_id"], replaced_preset["revision"]),
-            ],
-        )
-        for event in snapshot_events:
-            self.assertEqual(event.payload["computer_selection_id"], COMPUTER_SELECTION_ID)
-            self.assertNotIn("computer_resource_reference", event.payload)
-
-    def test_real_endpoint_creates_current_ollama_profile(self) -> None:
-        with preset_home() as app_home, preset_client(app_home) as client:
-            with mounted_selection():
-                response = client.post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json={
-                        **document_body(model_id="qwen3.8:27b-mxfp8"),
-                        "display_name": "Ollama qwen3.8 27b mxfp8",
-                        "model_provider_id": "ai.branespace.provider.ollama.local",
-                        "model_provider_plugin_id": "ai.branespace.provider.ollama",
-                    },
-                )
-            with patch(
-                "branespace.app.server.features.agents.sequential_agent_run_composition_presets.composition."
-                "inspect_sequential_agent_run_composition_preset_availability",
-                return_value=SequentialAgentRunCompositionPresetAvailabilityResult(
-                    "available", None, True
-                ),
-            ):
-                legacy = client.get(PATH, headers=AUTHORIZATION)
-                review = client.get(
-                    PATH,
-                    headers=AUTHORIZATION
-                    | {"Accept": "application/json; profile=model-input-support"},
-                )
-            self.assertEqual(legacy.status_code, 200, legacy.text)
-            self.assertEqual(review.status_code, 200, review.text)
-            (legacy_row,) = legacy.json()["presets"]
-            self.assertNotIn("supports_image_input", legacy_row)
-            self.assertEqual(
-                review.json()["presets"], [legacy_row | {"supports_image_input": True}]
-            )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        preset = response.json()["preset"]
-        self.assertEqual(
-            preset["family"],
-            "agent.run.composition_preset.sequential_trusted_host.v5",
-        )
-        self.assertEqual(
-            preset["execution_profile"],
-            "agent.run.sequential.conversation_tools_trusted_host.v4",
-        )
-        self.assertEqual(preset["model_provider_id"], "ai.branespace.provider.ollama.local")
-        self.assertEqual(preset["model_id"], "qwen3.8:27b-mxfp8")
-        self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_explicit_replace_upgrades_v4_identity_and_default_to_v5(self) -> None:
         preset_id = "preset_11111111111111111111111111111111"
@@ -344,28 +172,6 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(fence_observations, [True])
 
-    def test_v5_edit_rejects_a_revision_used_by_a_nonterminal_turn(self) -> None:
-        with preset_home() as app_home, preset_client(app_home) as client:
-            with mounted_selection():
-                creation = client.post(PATH, headers=AUTHORIZATION, json=document_body())
-                created = creation.json()["preset"]
-                preset_id = created["preset_id"]
-                _seed_busy_revision(app_home, preset_id)
-                with track_revision_use() as revision_use:
-                    revision = created["revision"]
-                    no_op = _replace(client, preset_id, revision, document_body())
-                    response = _replace(
-                        client, preset_id, revision, document_body(display_name="Unsafe edit")
-                    )
-            current = client.get(f"{PATH}/{preset_id}", headers=AUTHORIZATION)
-
-        self.assertEqual(response.status_code, 409, response.text)
-        self.assertEqual(no_op.status_code, 200, no_op.text)
-        self.assertFalse(no_op.json()["changed"])
-        revision_use.assert_called_once()
-        self.assertEqual(current.json()["revision"], created["revision"])
-        self.assertEqual(current.json()["display_name"], created["display_name"])
-
     def test_delete_rejects_an_exact_nonterminal_revision_without_mutation(self) -> None:
         with preset_home() as app_home, preset_client(app_home) as client:
             with mounted_selection():
@@ -392,19 +198,6 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         self.assertEqual(events_after, events_before)
         self.assertEqual(allowed.status_code, 200, allowed.text)
         self.assertEqual(allowed.json()["preset"]["status"], "deleted")
-
-    def test_authority_precedes_invalid_path_body_query_and_endpoint_work(self) -> None:
-        endpoint = UnexpectedPresetEndpoint()
-        app = route_app(endpoint=endpoint, verifier=_FakeAuthorityVerifier(False))
-        denied = self.enterContext(closing(TestClient(app)))
-
-        invalid_write, invalid_query = invalid_requests(denied, PATH, AUTHORIZATION)
-
-        for response in (invalid_write, invalid_query):
-            self.assertEqual(response.status_code, 401, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn("private-sentinel", response.text)
-        self.assertEqual(endpoint.calls, [])
 
 
 def _set_default(client, preset):

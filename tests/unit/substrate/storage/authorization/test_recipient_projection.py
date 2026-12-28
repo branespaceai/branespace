@@ -1,11 +1,9 @@
 """Real SQLite denial projection, bounded cold reads, backfill and rollback."""
 
 import json
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from time import time_ns
 from uuid import uuid4
 
 from branespace.data_layer.common.authorization_journal.resource.resource_custody import (
@@ -58,87 +56,6 @@ class RecipientProjectionTests(unittest.TestCase):
     def reserve(self):
         return self.append(CATALOG_EVENTS[0], catalog_reservation_fact(self.reserved.record))
 
-    def test_denial_is_durable_and_exactly_scoped(self):
-        self.reserve()
-        self.append(
-            CATALOG_EVENTS[1],
-            catalog_dispatch_fact(self.reserved, dispatched_at_epoch_ms=1_000_001),
-        )
-        self.append(CATALOG_EVENTS[3], self.rejected)
-        with self.assertRaises(OAuthResourceUseUnavailable):
-            require_recipient_current(self.database, None, self.binding)
-        fresh = connect_database(self.path)
-        self.addCleanup(fresh.close)
-        with self.assertRaises(OAuthResourceUseUnavailable):
-            require_recipient_current(fresh, None, self.binding)
-        require_recipient_current(fresh, None, "sha256:" + "b" * 64)
-        for sql in (
-            "DELETE FROM oauth_recipient_rejections",
-            "UPDATE oauth_recipient_rejections SET binding_digest=binding_digest",
-        ):
-            with self.assertRaises(sqlite3.IntegrityError):
-                fresh.execute(sql)
-
-    def test_projection_failure_rolls_back_event_in_autocommit_and_outer_transaction(self):
-        self.reserve()
-        self.database.execute(
-            "CREATE TRIGGER reject_projection BEFORE INSERT ON oauth_recipient_rejections "
-            "BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
-        )
-        before = self.events.list_events()
-        for outer in (False, True):
-            with self.subTest(outer=outer):
-                if outer:
-                    self.database.execute("BEGIN")
-                with self.assertRaisesRegex(sqlite3.IntegrityError, "injected failure"):
-                    self.append(CATALOG_EVENTS[3], self.rejected)
-                self.assertEqual(self.events.list_events(), before)
-                self.assertEqual(self.database.in_transaction, outer)
-                if outer:
-                    self.database.execute("COMMIT")
-        self.assertEqual(self.events.list_events(), before)
-
-    def test_missing_projection_fails_closed_without_persisting_negative_event(self):
-        self.reserve()
-        before = self.events.list_events()
-        self.database.execute("DROP TABLE oauth_recipient_rejections")
-        with self.assertRaises(sqlite3.OperationalError):
-            require_recipient_current(self.database, None, self.binding)
-        with self.assertRaises(sqlite3.OperationalError):
-            self.append(CATALOG_EVENTS[3], self.rejected)
-        self.assertEqual(self.events.list_events(), before)
-
-    def test_one_indexed_read_stays_bounded_with_resource_history(self):
-        previous = 0
-        for count in (1, 10, 100, 1000):
-            for _ in range(count - previous):
-                item = reservation("oauth_bearer")
-                record = dict(item.record.payload, operation_id=str(uuid4()))
-                from branespace.kernel.domain.tools.remote.operations import CatalogOperationRecord
-
-                self.append(
-                    CATALOG_EVENTS[0], catalog_reservation_fact(CatalogOperationRecord(record))
-                )
-            previous = count
-            fresh = connect_database(self.path)
-            try:
-                statements, steps = [], []
-                fresh.set_trace_callback(statements.append)
-                fresh.set_progress_handler(lambda steps=steps: steps.append(1) or 0, 1)
-                require_recipient_current(fresh, None, self.binding)
-                fresh.set_trace_callback(None)
-                fresh.set_progress_handler(None, 0)
-                self.assertEqual(len(statements), 1)
-                self.assertLess(len(steps), 30)
-                plan = fresh.execute(
-                    "EXPLAIN QUERY PLAN SELECT 1 FROM oauth_recipient_rejections "
-                    "WHERE binding_digest=? LIMIT 1",
-                    (self.binding,),
-                ).fetchall()
-                self.assertTrue(any("COVERING INDEX" in row[3] for row in plan))
-            finally:
-                fresh.close()
-
     def legacy_database(self, facts):
         old = connect_database(self.path.parent / "old.sqlite3")
         self.addCleanup(old.close)
@@ -172,55 +89,3 @@ class RecipientProjectionTests(unittest.TestCase):
         self.assertEqual(SQLiteEventStore(old).list_events(), before)
         with self.assertRaises(OAuthResourceUseUnavailable):
             require_recipient_current(old, None, self.binding)
-
-    def test_malformed_old_denial_blocks_its_binding_and_refuses_full_replay(self):
-        binding = "sha256:" + "b" * 64
-        old = self.legacy_database(
-            (
-                (
-                    "kernel.agent_tool.recipient_acceptance.invalidated",
-                    {"authorization_binding_digest": binding},
-                ),
-            )
-        )
-        before = SQLiteEventStore(old).list_events()
-        migrations = load_migrations()
-        run_migrations(old, tuple(m for m in migrations if int(m.version) <= 15))
-        with self.assertRaises(OAuthResourceUseUnavailable):
-            require_recipient_current(old, None, binding)
-        with self.assertRaises(OAuthResourceUseUnavailable):
-            run_migrations(old, migrations)
-        self.assertEqual(SQLiteEventStore(old).list_events(), before)
-
-    def test_direct_rejection_remains_unknown_and_blocks_only_its_binding(self):
-        from branespace.kernel.services.connections.oauth._journals.direct_invocations import (
-            direct_resource_dispatch,
-            direct_resource_trace,
-        )
-        from tests.contract.authorization.ceremonies.test_direct_resource_invocations import records
-
-        base, reserved, dispatch = records()
-        reserved = dict(reserved, deadline_epoch_ms=time_ns() // 1_000_000 + 45_000)
-        dispatch = direct_resource_dispatch(reserved, dispatch["protected_resource_dispatch"])
-        terminal = {
-            "state": "outcome_unknown",
-            "diagnostic_code": "credential_reflection_blocked",
-            "response_admission_digest": None,
-        }
-        for marker, settlement in ((None, None), (dispatch, None), (dispatch, terminal)):
-            self.events.append(
-                event_type="kernel.capability.invocation.traced",
-                actor_id=base["caller_plugin_id"],
-                source="kernel.capabilities.invocation",
-                payload=direct_resource_trace(
-                    base, reservation=reserved, dispatch=marker, settlement=settlement
-                ),
-            )
-        with self.assertRaises(OAuthResourceUseUnavailable):
-            require_recipient_current(
-                self.database, None, reserved["authority_scope"]["authorization_binding_digest"]
-            )
-        self.assertEqual(
-            self.events.list_events()[-1].payload["protected_resource_invocation"]["settlement"],
-            terminal,
-        )

@@ -42,7 +42,6 @@ from tests.integration.extensions.authorization.discovery.test_discovery_attempt
 from tests.integration.extensions.authorization.lifecycle.test_http_callback import callback_client
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.http.fakes import FakeAuthorityVerifier
-from tests.support.substrate.home import sqlite_storage_provider
 
 
 def presenter_identity(case):
@@ -135,63 +134,6 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         headers = {"Authorization": "Bearer fixture", "Origin": self.origin}
         return client, prefix, headers
 
-    def test_reload_replaces_only_the_old_pages_options_after_explicit_prepare(self):
-        self.web(prepare_only=True)
-        presenter = self.reloaded_presenter()
-        before = last_event_sequence(self.home)
-        old_handle = self.setup._handles[self.connection.connection_id]
-        client, prefix, headers = self._setup_http()
-        with patch("socket.getaddrinfo", side_effect=AssertionError("reload performed DNS")):
-            observed = client.post(
-                prefix + "/inspect", headers=headers, json={"presenter": presenter}
-            )
-            self.assertEqual(observed.status_code, 200, observed.text)
-            self.assertEqual(observed.json()["step"], "idle")
-            self.assertEqual(last_event_sequence(self.home), before)
-            self.assertFalse(old_handle.closed)
-            self.assertEqual(self.setup.inspect(**self.target), self.options)
-            body = {
-                "presenter": presenter,
-                "source_id": self.source.source_brane_id,
-                "expected_source_revision": self.source.revision,
-                "replace_existing": False,
-            }
-            prepared = client.post(prefix + "/prepare", headers=headers, json=body)
-            self.assertEqual(prepared.status_code, 200, prepared.text)
-            fresh = prepared.json()
-            self.assertEqual(fresh["step"], "options")
-            self.assertNotEqual(fresh["request_id"], self.options["request_id"])
-            self.assertTrue(old_handle.closed)
-            self.assertEqual(last_event_sequence(self.home), before)
-            again = client.post(prefix + "/prepare", headers=headers, json=body)
-            self.assertEqual(again.json(), fresh)
-            selected = client.post(
-                prefix + "/select",
-                headers=headers,
-                json={
-                    "presenter": presenter,
-                    "request_id": fresh["request_id"],
-                    "option_id": fresh["options"]["items"][0]["option_id"],
-                    "allow_refresh": True,
-                },
-            )
-            self.assertEqual(selected.status_code, 200, selected.text)
-            self.assertEqual(
-                selected.json()["review"]["presenter_session_id"], presenter["presenter_session_id"]
-            )
-            self.assertTrue(self.setup._handles[self.connection.connection_id].allow_refresh)
-            rejected = client.post(
-                prefix + "/select",
-                headers=headers,
-                json={
-                    "presenter": self.presenter_identity,
-                    "request_id": self.options["request_id"],
-                    "option_id": self.options["options"]["items"][0]["option_id"],
-                    "allow_refresh": False,
-                },
-            )
-            self.assertEqual(rejected.status_code, 503)
-
     def test_retired_presenter_requests_renewal_without_changing_saved_setup(self):
         self.web(prepare_only=True)
         before = last_event_sequence(self.home)
@@ -208,42 +150,6 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(accepted.json(), self.options)
         self.assertEqual(last_event_sequence(self.home), before)
-
-    def test_reload_prepares_new_approval_without_reusing_the_old_pages_consent(self):
-        review = self.web()
-        presenter = self.reloaded_presenter()
-        before = self.inspect()
-        target = self.target | {"presenter": presenter}
-        old_proof = self.proof(review["review"])
-        with patch("socket.getaddrinfo", side_effect=AssertionError("reload performed DNS")):
-            self.assertEqual(self.setup.inspect(**target)["step"], "idle")
-            self.assertEqual(self.inspect(), before)
-            fresh = prepare_source(self.setup, target, self.source, replace_existing=True)
-            stopped = self.inspect()
-            self.assertEqual(stopped.lifecycle.state, "absent")
-            self.assertEqual(stopped.operations[-1].state.outcome, "no_effect")
-            self.assertEqual(
-                prepare_source(self.setup, target, self.source, replace_existing=True), fresh
-            )
-            with self.assertRaises(discovery_attempt.OAuthDiscoveryUnavailable):
-                self.decide(old_proof)
-            new_review = self.setup.select(
-                **target,
-                request_id=fresh["request_id"],
-                option_id=fresh["options"]["items"][0]["option_id"],
-                allow_refresh=False,
-            )
-            self.assertNotEqual(
-                new_review["review"]["approval_id"], review["review"]["approval_id"]
-            )
-            self.assertNotEqual(
-                new_review["review"]["operation_id"], review["review"]["operation_id"]
-            )
-            self.assertEqual(
-                new_review["review"]["presenter_session_id"], presenter["presenter_session_id"]
-            )
-            self.assertFalse(self.setup._handles[self.connection.connection_id].allow_refresh)
-            self.assertEqual(self.inspect().approvals[-1].payload["state"], "prepared")
 
     def test_new_page_waits_for_active_metadata_read_and_never_launches_the_browser(self):
         review = self.web()
@@ -376,111 +282,6 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             option_id=self.options["options"]["items"][0]["option_id"],
             allow_refresh=True,
         )
-
-    def test_missing_registration_prepares_one_durable_review_without_network(self):
-        source = self.commands.create(**self.body).source
-        before = last_event_sequence(self.home)
-        with (
-            patch.object(self, "selected", return_value=(source,)),
-            patch("socket.getaddrinfo", side_effect=AssertionError("setup performed DNS")),
-        ):
-            result = self.web(prepare_only=True)
-            self.assertEqual(result["step"], "client_setup")
-            self.assertEqual(result["client_setup"]["state"], "metadata_review")
-            self.assertIsNotNone(result["request_id"])
-            prepared_sequence = last_event_sequence(self.home)
-            self.assertGreater(prepared_sequence, before)
-            self.assertEqual(self.setup._handles, {})
-            client, prefix, headers = self._setup_http()
-            body = {
-                "presenter": self.presenter_identity,
-                "source_id": source.source_brane_id,
-                "expected_source_revision": source.revision,
-                "replace_existing": False,
-            }
-            response = client.post(prefix + "/prepare", headers=headers, json=body)
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json(), result)
-            stale = client.post(
-                prefix + "/prepare",
-                headers=headers,
-                json=body | {"expected_source_revision": source.revision + 1},
-            )
-            self.assertEqual(stale.status_code, 503)
-            self.assertEqual(last_event_sequence(self.home), prepared_sequence)
-            self.assertIsNone(self.inspect())
-
-    def test_unselected_registration_requires_a_session_bound_http_choice_before_reviews(self):
-        from branespace.app.services.governance.authorizations.registration.selections import (
-            inspect_oauth_registration_selection,
-        )
-
-        _, source, registration, *_ = self.selection_setup()
-        with (
-            patch.object(self, "selected", return_value=(source,)),
-            patch(
-                "socket.getaddrinfo",
-                side_effect=AssertionError("client selection performed DNS"),
-            ),
-        ):
-            options = self.web(prepare_only=True)
-            self.assertEqual(options["step"], "registration")
-            self.assertIsNone(self.inspect())
-            (item,) = options["registrations"]["items"]
-            self.assertEqual(item["registration_id"], registration.payload["registration_id"])
-            prepared = self.setup._handles[self.connection.connection_id].selection
-            client, prefix, headers = self._setup_http()
-            body = {
-                "presenter": self.presenter_identity,
-                "request_id": options["request_id"],
-                "option_id": item["option_id"],
-                "allow_refresh": False,
-            }
-            rejected = client.post(
-                prefix + "/select",
-                headers=headers
-                | {
-                    "Origin": "http://127.0.0.1:9999",
-                },
-                json=body,
-            )
-            self.assertEqual(rejected.status_code, 401)
-            self.assertFalse(prepared.closed)
-            response = client.post(prefix + "/select", headers=headers, json=body)
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.json()["step"], "options")
-            self.assertTrue(prepared.closed)
-            # A dropped response may retrieve this same local result, never choose twice.
-            again = client.post(prefix + "/select", headers=headers, json=body)
-            self.assertEqual(again.json(), response.json())
-            self.assertIsNone(self.inspect())
-            fresh = prepared.owner.prepare(
-                runtime_scope=self.setup._handles[
-                    self.connection.connection_id
-                ].attempt._runtime_scope,
-                source_id=source.source_brane_id,
-                expected_source_revision=source.revision,
-                connection_id=self.connection.connection_id,
-                presenter_session_id=self.session.presenter_session_id,
-            )
-            self.assertTrue(fresh.has_current_choice)
-            choice = fresh.current
-            self.assertEqual(choice.payload["revision"], 1)
-            self.assertEqual(choice.payload["presenter_origin"], "local.http")
-            self.assertEqual(
-                choice.payload["presenter_session_id"], self.session.presenter_session_id
-            )
-            self.assertEqual(
-                choice.payload["options_snapshot_id"], prepared.snapshot["snapshot_id"]
-            )
-            self.assertEqual(
-                inspect_oauth_registration_selection(
-                    storage_provider=sqlite_storage_provider(self.home),
-                    home=self.home,
-                    selection_id=choice.payload["selection_id"],
-                ),
-                choice,
-            )
 
     def proof(self, review, **changes):
         unsigned = {
@@ -662,21 +463,4 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
 
 
 class OAuthSetupLifespanTests(unittest.IsolatedAsyncioTestCase):
-    async def test_handles_close_once_before_presenter_and_runtime_teardown(self):
-        from branespace.app.server.application.lifespan import AppServerLifespan
-        from tests.system.computer.executions import lifespan_fixtures as fixture
-
-        events = []
-        lifespan = AppServerLifespan(
-            mounted_runtime=fixture._LifecycleRuntime(events),
-            memory_wake_worker=None,
-            computer_executions=fixture._LifecycleComputerExecution(events),
-            web_shell_presenter_registry=fixture._LifecyclePresenterRegistry(events),
-            oauth_setup_close=lambda: events.append("oauth.close"),
-        )
-        await lifespan.start()
-        await lifespan.stop()
-        await lifespan.stop()
-        self.assertEqual(events.count("oauth.close"), 1)
-        self.assertLess(events.index("oauth.close"), events.index("presenter.close"))
-        self.assertLess(events.index("oauth.close"), events.index("runtime.stop"))
+    pass

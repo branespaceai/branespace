@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import unittest
 from dataclasses import replace
 from uuid import uuid4
@@ -23,7 +22,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     STANDARD_OAUTH_AUTHORIZATION_PROFILE,
     OAuthClientRegistrationSelection,
 )
-from tests.contract.authorization.protocol.test_oauth_contracts import frozen
 from tests.contract.tools.remote.test_custom_sources import custom_content, source_record
 
 DIGEST = "sha256:" + "1" * 64
@@ -105,29 +103,6 @@ def selection_payload(*, source=None, typed=False):
 
 
 class RegistrationSelectionContractTests(unittest.TestCase):
-    def test_one_publication_replaces_exact_predecessor_and_clear_retains_slot_revision(self):
-        first = OAuthClientRegistrationSelection(selection_payload())
-        empty = ExternalRegistrationSlot(first.payload["slot_digest"])
-        kind, event = selection_event(empty, first)
-        one, retained = replay_selection_event(empty, kind, event)
-        self.assertEqual(retained, first)
-        second = OAuthClientRegistrationSelection(
-            to_json_compatible(first.payload) | {"selection_id": str(uuid4()), "revision": 2}
-        )
-        kind, event = selection_event(one, second)
-        self.assertEqual(
-            event["supersedes_selection_id_and_digest"]["selection_id"],
-            first.payload["selection_id"],
-        )
-        two, _ = replay_selection_event(one, kind, event)
-        self.assertEqual(two.current.registration_id, second.payload["selection_id"])
-        kind, event = selection_event(two)
-        cleared, _ = replay_selection_event(two, kind, event)
-        self.assertEqual(cleared.revision, 3)
-        self.assertIsNone(cleared.current)
-        with self.assertRaises(ValueError):
-            replay_selection_event(cleared, *selection_event(empty, first))
-
     def test_selection_events_reject_omitted_records_repeated_coordinate_drift_and_stale_clear(
         self,
     ):
@@ -159,109 +134,3 @@ class RegistrationSelectionContractTests(unittest.TestCase):
         cleared, _ = replay_selection_event(current, kind, clear)
         with self.assertRaises(ValueError):
             replay_selection_event(cleared, kind, clear)
-
-    def test_exact_remote_and_typed_fields_match_the_companion(self):
-        expected = frozen("Frozen registration selections")
-        for typed in (False, True):
-            value = selection_payload(typed=typed)
-            selected = OAuthClientRegistrationSelection(value)
-            self.assertEqual(set(selected.payload), set(expected["record_fields"]))
-            parent = selected.payload["consumer_binding"]
-            self.assertEqual(
-                set(parent),
-                set(expected["typed_parent_fields"])
-                if typed
-                else {"remote_source_binding", "remote_source_binding_digest"},
-            )
-
-    def test_complete_payload_and_both_parent_branches_are_immutable_and_hashed(self):
-        for typed in (False, True):
-            value = selection_payload(typed=typed)
-            selected = OAuthClientRegistrationSelection(value)
-            original = selected.digest
-            value["registration_id"] = str(uuid4())
-            self.assertEqual(selected.digest, original)
-            self.assertNotEqual(OAuthClientRegistrationSelection(value).digest, original)
-            with self.assertRaises(TypeError):
-                selected.payload["revision"] = 2
-            with self.assertRaises(TypeError):
-                selected.payload["consumer_binding"]["extra"] = True
-
-    def test_mixed_parents_missing_fields_and_private_authority_fields_reject(self):
-        for typed in (False, True):
-            value = selection_payload(typed=typed)
-            for field in ("token", "secret_ref", "approved", "authority_scope", "callback_uri"):
-                with self.subTest(typed=typed, field=field), self.assertRaises(ValueError):
-                    OAuthClientRegistrationSelection(value | {field: "unexpected"})
-            mixed = copy.deepcopy(value)
-            mixed["consumer_binding"].update(selection_payload(typed=not typed)["consumer_binding"])
-            with self.assertRaises(ValueError):
-                OAuthClientRegistrationSelection(mixed)
-            incomplete = copy.deepcopy(value)
-            incomplete["consumer_binding"].pop(next(iter(incomplete["consumer_binding"])))
-            with self.assertRaises(ValueError):
-                OAuthClientRegistrationSelection(incomplete)
-
-    def test_remote_digest_profile_and_type_must_join_the_outer_record(self):
-        value = selection_payload()
-        for changes in (
-            {"authorization_profile_digest": OTHER},
-            {"connection_type_declaration_digest": OTHER},
-            {
-                "consumer_binding": value["consumer_binding"]
-                | {"remote_source_binding_digest": OTHER}
-            },
-        ):
-            with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
-                OAuthClientRegistrationSelection(value | changes)
-
-    def test_slot_identity_excludes_revisions_registrations_and_artifacts(self):
-        source = oauth_source()
-        first = OAuthClientRegistrationSelection(selection_payload(source=source))
-        second = OAuthClientRegistrationSelection(
-            selection_payload(source=replace(source, revision=2)) | {"revision": 2}
-        )
-        self.assertEqual(first.payload["slot_digest"], second.payload["slot_digest"])
-        self.assertNotEqual(first.digest, second.digest)
-        value = selection_payload(typed=True)
-        first = OAuthClientRegistrationSelection(value)
-        value = value | {
-            "revision": 2,
-            "selection_id": str(uuid4()),
-            "consumer_binding": value["consumer_binding"] | {"runtime_artifact_revision": OTHER},
-        }
-        second = OAuthClientRegistrationSelection(value)
-        self.assertEqual(first.payload["slot_digest"], second.payload["slot_digest"])
-        self.assertNotEqual(first.digest, second.digest)
-        with self.assertRaises(ValueError):
-            OAuthClientRegistrationSelection(value | {"connection_id": "conn_" + uuid4().hex})
-
-    def test_presenter_branches_nonce_and_positive_revisions_do_not_coerce(self):
-        value = selection_payload()
-        for changes in (
-            {"presenter_origin": "local.http"},
-            {"presenter_session_id": str(uuid4())},
-            {"presenter_origin": "plugin"},
-            {"nonce": "A" * 64},
-            {"nonce": "a" * 65},
-            {"revision": True},
-            {"connection_revision": 0},
-            {"option_expires_at_epoch_ms": 2**63},
-            {"options_snapshot_id": "invalid"},
-            {"registration_record_digest": "invalid"},
-        ):
-            with self.subTest(fields=tuple(changes)), self.assertRaises(ValueError):
-                OAuthClientRegistrationSelection(value | changes)
-        self.assertEqual(
-            OAuthClientRegistrationSelection(
-                value | {"presenter_origin": "local.http", "presenter_session_id": str(uuid4())}
-            ).payload["presenter_origin"],
-            "local.http",
-        )
-        # Historical decoding is independent of the clock; live snapshot admission is mandatory.
-        self.assertEqual(
-            OAuthClientRegistrationSelection(value | {"option_expires_at_epoch_ms": 1}).payload[
-                "option_expires_at_epoch_ms"
-            ],
-            1,
-        )

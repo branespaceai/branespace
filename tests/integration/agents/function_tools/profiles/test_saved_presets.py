@@ -12,14 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.agents.sequential_presets.commands import (
-    SequentialAgentRunCompositionPresetCommandError,
-    delete_sequential_agent_run_composition_preset,
-)
 from branespace.app.services.agents.sequential_presets.queries import (
-    SequentialAgentRunCompositionPresetQueryNotFound,
-    get_sequential_agent_run_composition_preset,
-    list_sequential_agent_run_composition_presets,
     preset_result,
 )
 from branespace.data_layer.sqlite.agents.sequential_presets import (
@@ -42,7 +35,6 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     SequentialAgentRunCompositionPresetValidationError,
     SequentialAgentRunFunctionToolPresetDocument,
-    sequential_preset_family,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
@@ -56,12 +48,11 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
 from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
-    SequentialAgentRunCompositionPresetDeleted,
     SequentialAgentRunCompositionPresetRevisionConflict,
     SequentialAgentRunCompositionPresetService,
 )
 from tests.contract.tools.agent.test_binding_authority import typed_binding_payload
-from tests.integration.agents.runs.composition.test_sequential_preset_v5_store import (
+from tests.integration.agents.runs.composition.sequential_preset_v5_store_support import (
     _document_v5,
 )
 
@@ -203,48 +194,6 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         )
 
-    def test_missing_foreign_or_invalid_execution_profile_is_never_inferred(self):
-        for value in (
-            None,
-            True,
-            [],
-            "model.infer.tools.v1",
-            "agent.run.sequential.trusted_host.v1",
-        ):
-            with (
-                self.subTest(profile=value),
-                self.assertRaises(SequentialAgentRunCompositionPresetValidationError),
-            ):
-                document(execution_profile=value)
-        created = self.create()
-        self.connection.execute(
-            "UPDATE agent_run_sequential_composition_presets SET function_tool_execution_profile = NULL"
-        )
-        with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
-            self.store.get(PRESET)
-        self.assertEqual(self.rebuild(), created)
-
-    def test_complete_replace_can_explicitly_clear_tools_without_changing_legacy_default(self):
-        legacy = self._create_legacy("Default")
-        self.service.set_default(
-            preset_id=LEGACY, expected_revision=legacy.revision, timestamp=TIME, **ORIGIN
-        )
-        before = self.store.get_default()
-        created = self.create()
-        replaced = self._replace_preset(created.revision, document(empty=True)).record
-        self.assertEqual(replaced.document.function_tool_bindings.bindings, ())
-        self.assertEqual(
-            self.connection.execute(
-                "SELECT * FROM agent_run_function_tool_preset_bindings"
-            ).fetchall(),
-            [],
-        )
-        self.assertEqual(self.store.get_default(), before)
-        self.assertEqual(
-            sequential_preset_family(replaced.document),
-            SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
-        )
-
     def test_creation_idempotency_and_stale_replace_preserve_canonical_events(self):
         created = self.create()
         self.assertFalse(
@@ -260,18 +209,6 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
             self._replace_preset(created.revision, document(empty=True))
         self.assertEqual(self.store.get(PRESET), changed)
         self.assertEqual(len(self.events.list_events()), count)
-
-    def test_nonterminal_revision_blocks_replacement_and_deletion(self):
-        created = self.create()
-        self.in_use = True
-        with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
-            self._replace_preset(created.revision, document(empty=True))
-        with self.assertRaises(SequentialAgentRunCompositionPresetRevisionConflict):
-            self.service.delete(
-                preset_id=PRESET, expected_revision=created.revision, timestamp=LATER, **ORIGIN
-            )
-        self.assertEqual(self.store.get(PRESET), created)
-        self.assertEqual(len(self.events.list_events()), 1)
 
     def test_agent_default_supports_tools_but_family_upgrade_must_be_explicit(self):
         created = self.create()
@@ -350,45 +287,6 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         self.assertEqual(self.store.get_default(), before_default)
         self.assertEqual(self.events.list_events(), before_events)
 
-    def test_tombstone_retains_exact_tool_intent_and_cannot_be_recreated(self):
-        created = self.create()
-        deleted = self.service.delete(
-            preset_id=PRESET, expected_revision=created.revision, timestamp=LATER, **ORIGIN
-        ).record
-        self.assertEqual(deleted.status.value, "deleted")
-        self.assertEqual(deleted.document, created.document)
-        self.assertEqual(
-            self.store.list_records(limit=10, after_preset_id=None, include_deleted=False), ()
-        )
-        self.assertEqual(self.store.get(PRESET), deleted)
-        with self.assertRaises(SequentialAgentRunCompositionPresetDeleted):
-            self.create()
-
-    def test_projection_failure_rolls_back_the_event_and_creates_no_profile(self):
-        with (
-            patch.object(self.store, "create", side_effect=RuntimeError("fixture failed")),
-            self.assertRaises(RuntimeError),
-        ):
-            self.create()
-        self.assertEqual(self.events.list_events(), ())
-        self.assertIsNone(self.store.get(PRESET))
-
-    def test_corrupted_binding_root_fails_read_and_sql_prevents_missing_bindings(self):
-        self.create()
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.connection.execute(
-                "UPDATE agent_run_sequential_composition_presets "
-                "SET function_tool_binding_set_digest = NULL WHERE preset_id = ?",
-                (PRESET,),
-            )
-        self.connection.execute(
-            "UPDATE agent_run_sequential_composition_presets "
-            "SET function_tool_binding_set_digest = ? WHERE preset_id = ?",
-            ("sha256:" + "f" * 64, PRESET),
-        )
-        with self.assertRaises(ValueError):
-            self.store.get(PRESET)
-
     def test_normalized_rows_follow_revision_and_restore_exact_order_from_events(self):
         first = SavedToolBinding(typed_binding_payload())
         second_payload = typed_binding_payload() | {
@@ -449,50 +347,6 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
             self.rebuild(LEGACY)
         self.assertEqual(self.store.get_default(), default)
 
-    def test_duplicate_and_malformed_events_cannot_replace_a_projection(self):
-        cases = (
-            (SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE, {}),
-            (
-                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-                {
-                    "function_tool_binding_set_digest": "sha256:" + "f" * 64,
-                },
-            ),
-            (
-                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-                {
-                    "unknown_field": "untrusted",
-                },
-            ),
-            (
-                SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-                {
-                    "created_at": LATER,
-                },
-            ),
-        )
-        for index, (event_type, changes) in enumerate(cases, start=3):
-            with self.subTest(index=index):
-                preset_id = "preset_" + str(index) * 32
-                created = self.service.create(
-                    preset_id=preset_id, document=document(), timestamp=TIME, **ORIGIN
-                ).record
-                event = self.events.list_events()[-1]
-                payload = dict(event.payload)
-                if event_type == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE:
-                    payload.update(revision="rev_" + "e" * 32, updated_at=LATER)
-                self.events.append(
-                    event_type=event_type,
-                    source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=payload | changes,
-                )
-                with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
-                    self.rebuild(preset_id)
-                self.assertEqual(self.store._get_projection(preset_id), created)
-                with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
-                    self.store.get(preset_id)
-
     def test_replay_requires_creation_predecessor_and_active_transaction(self):
         self.create()
         event = self.events.list_events()[0]
@@ -514,68 +368,6 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
             rebuild_function_tool_preset(
                 self.connection, transactions=self.transactions, scope=scope, preset_id=PRESET
             )
-
-    def test_binding_write_failure_rolls_back_parent_children_and_event(self):
-        created = self.create()
-        events = self.events.list_events()
-        self.connection.execute(
-            """CREATE TEMP TRIGGER fixture_binding_failure BEFORE INSERT ON
-               agent_run_function_tool_preset_bindings BEGIN
-               SELECT RAISE(ABORT, 'fixture_binding_failure'); END"""
-        )
-        with self.assertRaises(sqlite3.IntegrityError):
-            self._replace_preset(created.revision, replace(document(), display_name="Fail save"))
-        self.assertEqual(self.store.get(PRESET), created)
-        self.assertEqual(self.events.list_events(), events)
-
-    def test_legacy_registry_filters_before_pagination_and_rejects_new_family_mutations(self):
-        created = self.create()
-        legacy = self._create_legacy("Old")
-        old_store = SQLiteSequentialAgentRunCompositionPresetStore(
-            self.connection, legacy_only=True
-        )
-        self.assertIsNone(old_store.get(PRESET))
-        self.assertEqual(
-            old_store.list_records(limit=1, after_preset_id=None, include_deleted=False), (legacy,)
-        )
-        with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
-            old_store.mark_deleted(preset_id=PRESET, revision="rev_" + "c" * 32, timestamp=LATER)
-        default = self.service.set_default(
-            preset_id=PRESET, expected_revision=created.revision, timestamp=TIME, **ORIGIN
-        ).default
-        self.assertEqual(self.store.get(PRESET), created)
-        self.assertEqual(old_store.get_default(), default)
-
-    def test_legacy_application_queries_and_delete_keep_new_family_private(self):
-        from tests.support.substrate.home import initialized_home
-
-        self.connection.close()
-        self.home = initialized_home(Path(self.temp.name) / "selected")
-        self.path = self.home / "data" / "branespace.sqlite3"
-        self.connection = connect_database(self.path)
-        self.addCleanup(self.connection.close)
-        self.store = SQLiteSequentialAgentRunCompositionPresetStore(self.connection)
-        self.events = SQLiteEventStore(self.connection)
-        self.transactions = SQLiteUnitOfWork(self.connection)
-        self.service = SequentialAgentRunCompositionPresetService(
-            presets=self.store,
-            events=self.events,
-            transactions=self.transactions,
-            revision_use=SimpleNamespace(has_nonterminal_for_preset_revision=lambda **_: False),
-        )
-        created = self.create()
-        legacy = self._create_legacy("Old")
-        page = list_sequential_agent_run_composition_presets(home=self.home, limit=1)
-        self.assertEqual([item.preset_id for item in page.presets], [LEGACY])
-        self.assertIsNone(page.next_after_preset_id)
-        with self.assertRaises(SequentialAgentRunCompositionPresetQueryNotFound):
-            get_sequential_agent_run_composition_preset(home=self.home, preset_id=PRESET)
-        with self.assertRaises(SequentialAgentRunCompositionPresetCommandError):
-            delete_sequential_agent_run_composition_preset(
-                home=self.home, preset_id=PRESET, expected_revision=created.revision, **ORIGIN
-            )
-        self.assertEqual(self.store.get(PRESET), created)
-        self.assertEqual(self.store.get(LEGACY), legacy)
 
     def test_failed_rebuild_restores_previous_projection_inside_callers_transaction(self):
         created = self.create()

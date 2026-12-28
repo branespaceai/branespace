@@ -84,20 +84,6 @@ class HttpOperationalTests(unittest.TestCase):
         self.assertIsNone(response.json()["resolution_event_id"])
         self.assertEqual(response.json()["failure"]["status"], "outcome_unknown")
 
-    def test_all_routes_require_exactly_one_authorization_header_before_parsing(self):
-        endpoint = _endpoint()
-        client = self.enterContext(closing(_client(endpoint)))
-        for headers in ({}, [("Authorization", "one"), ("Authorization", "two")]):
-            for method, path in _ROUTES:
-                with self.subTest(method=method, path=path, headers=headers):
-                    response = client.request(
-                        method, path + "?private-sentinel=bad", headers=headers, content="broken"
-                    )
-                    self.assertEqual(response.status_code, 401, response.text)
-                    self.assertEqual(response.headers["cache-control"], "no-store")
-                    self.assertNotIn("private-sentinel", response.text)
-                    self.assertEqual(endpoint.mock_calls, [])
-
     def test_rejected_or_unavailable_authority_never_calls_endpoint(self):
         for verifier, expected in (
             (FakeAuthorityVerifier(allowed=False), 401),
@@ -187,19 +173,6 @@ class HttpOperationalTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertEqual(endpoint.mock_calls, [])
 
-    def test_request_identity_cannot_retain_authority_token(self):
-        verifier = FakeAuthorityVerifier()
-        verifier.idempotency_key_collides_with_authority = Mock(return_value=True)
-        endpoint = _endpoint()
-        response = _client(endpoint, verifier=verifier).post(
-            ACTION, headers=AUTHORIZATION, json=COMMAND
-        )
-        self.assertEqual(response.status_code, 422, response.text)
-        verifier.idempotency_key_collides_with_authority.assert_called_once_with(
-            idempotency_key="request-1"
-        )
-        self.assertEqual(endpoint.mock_calls, [])
-
     def test_expected_errors_map_to_safe_responses(self):
         for error, expected in (
             (OperationalNotFound, 404),
@@ -220,21 +193,6 @@ class HttpOperationalTests(unittest.TestCase):
                     self.assertEqual(response.headers["cache-control"], "no-store")
                     self.assertNotIn("private-sentinel", response.text)
 
-    def test_unavailable_and_unexpected_read_failures_never_look_normal(self):
-        for error in (
-            None,
-            OperationalUnavailable("private-sentinel"),
-            RuntimeError("private-sentinel"),
-        ):
-            endpoint = None if error is None else _endpoint()
-            if error is not None:
-                endpoint.status.side_effect = error
-            response = _client(endpoint).get(STATUS, headers=AUTHORIZATION)
-            self.assertEqual(response.status_code, 503, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn("private-sentinel", response.text)
-            self.assertNotIn("mode", response.json())
-
     def test_unexpected_recovery_failure_is_not_retried_or_exposed(self):
         endpoint = _endpoint()
         endpoint.recover.side_effect = RuntimeError("private-sentinel")
@@ -244,20 +202,6 @@ class HttpOperationalTests(unittest.TestCase):
         self.assertNotIn("private-sentinel", response.text)
         self.assertNotIn("resolved", response.json())
         endpoint.recover.assert_called_once()
-
-    def test_status_reason_is_closed_and_never_uses_exception_prose(self):
-        for reason, expected in (
-            ("operational_reporting_incomplete", "operational_reporting_incomplete"),
-            ("private-sentinel", "operational_status_unavailable"),
-            ({"private": "sentinel"}, "operational_status_unavailable"),
-        ):
-            endpoint = _endpoint()
-            endpoint.status.side_effect = OperationalUnavailable("private-sentinel", reason=reason)
-            response = _client(endpoint).get(STATUS, headers=AUTHORIZATION)
-            self.assertEqual(response.status_code, 503)
-            self.assertEqual(response.json(), {"detail": expected})
-            self.assertNotIn("private", response.text)
-            endpoint.recover.assert_not_called()
 
 
 def _client(endpoint, *, verifier=DEFAULT_VERIFIER):

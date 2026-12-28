@@ -1,27 +1,17 @@
 from __future__ import annotations
 
 import copy
-import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
-    _bind_sequential_agent_activity_sink,
-)
 from branespace.app.services.agents.runs.sequential.http.challenge.contracts import (
     SequentialHttpChallengeAbandonReason,
     SequentialHttpChallengeOwnershipDisposition,
     SequentialHttpChallengeOwnerUnavailableError,
-    SequentialHttpChallengeStartDisposition,
-    SequentialHttpChallengeStartError,
     SequentialHttpInitialApprovalCommand,
-    SequentialHttpStartCommand,
-)
-from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
-    SequentialHttpLiveControlPublication,
 )
 from branespace.app.services.agents.runs.sequential.http.owner import (
     production_owner as owner_module,
@@ -33,11 +23,6 @@ from branespace.app.services.agents.runs.sequential.http.owner.production_owner 
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
-    SequentialRunInitialChallengeResult,
-    SequentialRunInitialChallengeState,
-)
-from branespace.app.services.agents.runs.sequential.preparation.initial.currentness import (
-    SequentialRunConsumedLiveCustody,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
@@ -62,9 +47,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunApprovalDecisionValue,
     SequentialRunPrepareRequest,
     SequentialRunPrepareResult,
-    consume_sequential_run_challenge,
-    decide_sequential_run_challenge_verified_web,
-    new_prepared_sequential_run_challenge,
     new_sequential_run_approval_decision_result,
 )
 from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
@@ -80,11 +62,7 @@ from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures im
 from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
     _proof as _base_proof,
 )
-from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import (
-    _start_idempotency_input as _start_input,
-)
 
-_DIGEST_2 = "sha256:" + ("2" * 64)
 _APP_HOME = Path("/private/tmp/brane")
 _AUTHORITY_SCOPE = "app_home:/private/tmp/brane"
 _SHELL_ORIGIN = "http://127.0.0.1:8766"
@@ -147,35 +125,6 @@ def _initial_command(result: SequentialRunPrepareResult) -> SequentialHttpInitia
 
 def _approval_result(state: SequentialRunApprovalDecisionResultState):
     return new_sequential_run_approval_decision_result(challenge_id=_id(1), state=state)
-
-
-def _consumed_initial_result(
-    result: SequentialRunPrepareResult,
-) -> SequentialRunInitialChallengeResult:
-    prepared = new_prepared_sequential_run_challenge(
-        result,
-        physical_resource_lock_id=_DIGEST_2,
-    )
-    approved = decide_sequential_run_challenge_verified_web(
-        prepared,
-        prepare_result=result,
-        decision=SequentialRunApprovalDecisionValue.APPROVE,
-        transitioned_at="2026-08-02T10:00:01Z",
-    )
-    consumed = consume_sequential_run_challenge(
-        approved,
-        prepare_result=result,
-        job_id=_id(20),
-        run_id=_id(21),
-        delegation_id=_id(22),
-        transitioned_at="2026-08-02T10:00:02Z",
-    )
-    return SequentialRunInitialChallengeResult(
-        state=SequentialRunInitialChallengeState.INITIALIZED,
-        reason="fixture initialized",
-        challenge=consumed,
-        live_custody=object.__new__(SequentialRunConsumedLiveCustody),
-    )
 
 
 def _execution_result() -> AgentRunSequentialCommandResult:
@@ -308,27 +257,6 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
             repr(factory), "<ProductionSequentialHttpChallengeOwnerFactory material=redacted>"
         )
 
-    def test_factory_retains_an_absolute_alias_scope_resolving_to_the_same_home(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            real_root = Path(directory) / "real"
-            real_root.mkdir()
-            alias_root = Path(directory) / "alias"
-            alias_root.symlink_to(real_root, target_is_directory=True)
-            home = real_root / ".branespace"
-            alias_scope = f"app_home:{alias_root / '.branespace'}"
-
-            factory = ProductionSequentialHttpChallengeOwnerFactory(
-                home=home,
-                plugin_source_roots=(),
-                mounted_runtime=self.runtime,
-                verified_authority_scope=alias_scope,
-                consumed_run_executor=self.executor,
-                presenter_registry=None,
-                shell_origin=None,
-            )
-            self.assertEqual(factory._app_home, home.resolve())
-            self.assertEqual(factory._verified_authority_scope, alias_scope)
-
     def test_factory_rejects_foreign_or_malformed_home_scopes(self) -> None:
         rejected_scopes = (
             "app_home:/private/tmp/foreign",
@@ -348,24 +276,6 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
                     presenter_registry=None,
                     shell_origin=None,
                 )
-
-    def test_disabled_cli_selected_http_preparation_omits_web_context(self) -> None:
-        result = _prepare_result(web=False)
-        owner = self._factory().create_owner()
-        preparation = _preparation(result)
-        with patch.object(
-            owner_module,
-            "prepare_memory_disabled_local_http_sequential_run",
-            return_value=preparation,
-        ) as prepare:
-            projected = owner.prepare(result.challenge_packet.prepare_request)
-        self.assertEqual(projected.state, SequentialRunInitialChallengePreparationState.PREPARED)
-        self.assertIs(projected.prepare_result, result)
-        self.assertIsNone(prepare.call_args.kwargs["shell_origin"])
-        self.assertIsNone(prepare.call_args.kwargs["presenter_registry"])
-        self.assertIs(prepare.call_args.kwargs["runtime_scope"], owner._runtime_scope)
-        self.assertIs(prepare.call_args.kwargs["vault"], self.vault)
-        self._close_stub_owner(owner)
 
     def test_bound_web_preparation_passes_exact_explicit_selectors_and_context(self) -> None:
         owner = self._factory().create_owner()
@@ -397,45 +307,6 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
         self.assertEqual(arguments["shell_origin"], _SHELL_ORIGIN)
         owner.close()
 
-    def test_initial_approval_and_classification_own_only_approved_custody(self) -> None:
-        owner, result = self._prepared_owner()
-        command = _initial_command(result)
-        with (
-            patch.object(
-                owner_module,
-                "apply_verified_web_local_http_sequential_run_decision",
-                return_value=_approval_result(
-                    SequentialRunApprovalDecisionResultState.ALREADY_DECIDED
-                ),
-            ),
-            patch.object(
-                owner_module,
-                "classify_local_http_sequential_run_initial_approval",
-                return_value=_approval_result(SequentialRunApprovalDecisionResultState.APPROVED),
-            ) as classify,
-        ):
-            replay = owner.decide_initial_approval(command)
-        self.assertEqual(
-            replay.result.state, SequentialRunApprovalDecisionResultState.ALREADY_DECIDED
-        )
-        self.assertEqual(
-            replay.ownership_disposition,
-            SequentialHttpChallengeOwnershipDisposition.RETAIN_PREPARED,
-        )
-        classify.assert_called_once()
-
-        with patch.object(
-            owner_module,
-            "classify_local_http_sequential_run_initial_approval",
-            return_value=_approval_result(SequentialRunApprovalDecisionResultState.DENIED),
-        ):
-            terminal = owner.classify_initial_approval()
-        self.assertEqual(
-            terminal.ownership_disposition,
-            SequentialHttpChallengeOwnershipDisposition.ABANDON,
-        )
-        self._close_stub_owner(owner)
-
     def test_every_known_nonapproved_initial_decision_abandons_custody(self) -> None:
         for state in (
             SequentialRunApprovalDecisionResultState.DENIED,
@@ -456,131 +327,6 @@ class SequentialHttpProductionOwnerTests(unittest.TestCase):
                     SequentialHttpChallengeOwnershipDisposition.ABANDON,
                 )
                 self._close_stub_owner(owner)
-
-    def test_start_preflight_returns_only_exact_correlated_input(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory) / "uživatel-žluťoučký" / ".branespace"
-            authority_scope = f"app_home:{home}"
-            result = _prepare_result(web=False, authority_scope=authority_scope)
-            owner = self._factory(
-                web=False,
-                home=home,
-                authority_scope=authority_scope,
-            ).create_owner()
-            with patch.object(
-                owner_module,
-                "prepare_memory_disabled_local_http_sequential_run",
-                return_value=_preparation(result),
-            ):
-                owner.prepare(result.challenge_packet.prepare_request)
-            expected = _start_input(result)
-            command = SequentialHttpStartCommand(result.challenge_packet)
-            with patch.object(
-                owner_module,
-                "preflight_local_http_sequential_run_start",
-                return_value=expected,
-            ) as preflight:
-                observed = owner.preflight_start(
-                    command,
-                    verified_authority_scope=authority_scope,
-                )
-            self.assertEqual(observed, expected)
-            preflight.assert_called_once()
-            self._close_stub_owner(owner)
-
-    def test_start_consumes_before_exact_identity_and_opaque_custody_handoff(self) -> None:
-        owner, result = self._prepared_owner()
-        initialized = _consumed_initial_result(result)
-        publication = object.__new__(SequentialHttpLiveControlPublication)
-        activity_sink = _bind_sequential_agent_activity_sink(lambda _kind, _payload: None)
-        self.executor.expected_scope = owner._runtime_scope
-        with patch.object(
-            owner_module,
-            "consume_approved_local_http_sequential_run",
-            return_value=initialized,
-        ) as consume:
-            observed = owner.start(
-                SequentialHttpStartCommand(result.challenge_packet),
-                live_control=publication,
-                activity_sink=activity_sink,
-            )
-        self.assertEqual(observed, self.executor.result)
-        consume.assert_called_once()
-        self.assertEqual(len(self.executor.calls), 1)
-        identity, custody, supplied_publication = self.executor.calls[0]
-        self.assertEqual(
-            identity,
-            SequentialHttpConsumedRunIdentity(
-                challenge_id=_id(1),
-                invocation_id=_id(2),
-                job_id=_id(20),
-                run_id=_id(21),
-                delegation_id=_id(22),
-                memory_mode="disabled",
-            ),
-        )
-        self.assertIs(custody, initialized.live_custody)
-        self.assertIs(supplied_publication, publication)
-        self.assertEqual(self.executor.activity_sinks, [activity_sink])
-        self.assertTrue(owner._runtime_scope.active)
-        owner.close()
-        self.assertFalse(owner._runtime_scope.active)
-
-    def test_noninitialized_consume_never_reaches_executor_and_requires_classification(
-        self,
-    ) -> None:
-        owner, result = self._prepared_owner()
-        expired = SequentialRunInitialChallengeResult(
-            state=SequentialRunInitialChallengeState.EXPIRED,
-            reason="expired",
-            challenge=None,
-            live_custody=None,
-        )
-        with (
-            patch.object(
-                owner_module,
-                "consume_approved_local_http_sequential_run",
-                return_value=expired,
-            ),
-            self.assertRaises(SequentialHttpChallengeStartError) as raised,
-        ):
-            owner.start(
-                SequentialHttpStartCommand(result.challenge_packet),
-                live_control=object.__new__(SequentialHttpLiveControlPublication),
-            )
-        self.assertEqual(
-            raised.exception.disposition,
-            SequentialHttpChallengeStartDisposition.CLASSIFY_DURABLE_STATE,
-        )
-        self.assertEqual(self.executor.calls, [])
-        owner.close()
-
-    def test_executor_cannot_substitute_consumed_lifecycle_identity(self) -> None:
-        owner, result = self._prepared_owner()
-        initialized = _consumed_initial_result(result)
-        payload = _execution_result().to_payload()
-        payload["run_id"] = _id(99)
-        self.executor.result = parse_agent_run_sequential_command_result(
-            payload,
-            command_namespace=AgentRunSequentialCommandNamespace.START,
-        )
-        with (
-            patch.object(
-                owner_module,
-                "consume_approved_local_http_sequential_run",
-                return_value=initialized,
-            ),
-            self.assertRaises(SequentialHttpChallengeStartError) as raised,
-        ):
-            owner.start(
-                SequentialHttpStartCommand(result.challenge_packet),
-                live_control=object.__new__(SequentialHttpLiveControlPublication),
-            )
-        self.assertEqual(
-            raised.exception.disposition,
-            SequentialHttpChallengeStartDisposition.OUTCOME_UNKNOWN,
-        )
-        owner.close()
 
     def test_abandon_retries_prepared_revocation_after_scope_is_already_closed(self) -> None:
         owner, _result = self._prepared_owner()

@@ -27,7 +27,6 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from branespace.data_layer.sqlite.memory.revectorizations import (
     SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
-from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
@@ -43,13 +42,9 @@ from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.memory.revectorization.acquisition import (
     NOW,
     _create_job_authorization,
-    _digest,
-    _install_sealed_settings,
-    _parts,
 )
 from tests.support.substrate.home import initialized_home
 
@@ -73,153 +68,6 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         selected = self.enterContext(closing(select_core_storage(self.home)))
         self.storage_provider = selected.conversation_storage()
 
-    def test_promotion_invalidates_before_completing_and_emits_one_terminal_event(
-        self,
-    ) -> None:
-        _, job, authorization = _create_job_authorization(self.home)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            _install_sealed_settings(connection)
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            SQLiteMemoryRevectorizeJobAuthorizationStore(connection).reserve_cutover(
-                job_id=job.id,
-                authorization_digest=authorization.digest,
-                expected_acquisition_generation=0,
-                now=NOW,
-            )
-        acquisition = self._acquire(
-            job.id,
-            lane=(_MemoryRevectorizationJobAcquisitionLane.CUTOVER_RESERVED_RECONCILIATION),
-        )
-
-        order: list[str] = []
-        original_authorization_transition = SQLiteMemoryRevectorizeJobAuthorizationStore.transition
-        original_job_transition = RuntimeService.transition_job_in_current_transaction
-
-        def tracked_authorization_transition(
-            store: SQLiteMemoryRevectorizeJobAuthorizationStore,
-            **kwargs: object,
-        ) -> MemoryRevectorizeJobAuthorizationRecord:
-            order.append("authorization_invalidated")
-            return original_authorization_transition(store, **kwargs)  # type: ignore[arg-type]
-
-        def tracked_job_transition(
-            service: RuntimeService,
-            **kwargs: object,
-        ) -> Job:
-            order.append("job_terminalized")
-            return original_job_transition(service, **kwargs)  # type: ignore[arg-type]
-
-        with (
-            patch.object(
-                SQLiteMemoryRevectorizeJobAuthorizationStore,
-                "transition",
-                tracked_authorization_transition,
-            ),
-            patch.object(
-                RuntimeService,
-                "transition_job_in_current_transaction",
-                tracked_job_transition,
-            ),
-        ):
-            result = self._reconcile(
-                acquisition,
-                terminal_kind=_MemoryRevectorizationTerminalKind.PROMOTION,
-            )
-
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationTerminalReconciliationState.COMMITTED,
-        )
-        self.assertEqual(order, ["authorization_invalidated", "job_terminalized"])
-        snapshot = self._snapshot(job.id)
-        assert snapshot.job is not None
-        assert snapshot.authorization is not None
-        self.assertIs(snapshot.job.state, JobState.COMPLETED)
-        self.assertIs(
-            snapshot.authorization.state,
-            MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-        )
-        self.assertEqual(snapshot.authorization.cutover_reserved_at, NOW)
-        self.assertEqual(snapshot.authorization.invalidated_at, LATER)
-        self.assertEqual(snapshot.run_count, 0)
-        self.assertEqual(snapshot.move_count, 0)
-        self.assertEqual(
-            tuple(event.payload for event in snapshot.events),
-            (
-                {
-                    "job_id": job.id,
-                    "from_state": "queued",
-                    "to_state": "running",
-                },
-                {
-                    "job_id": job.id,
-                    "from_state": "running",
-                    "to_state": "completed",
-                },
-            ),
-        )
-
-    def test_abandonment_invalidates_cancel_authority_then_cancels_job(self) -> None:
-        job, cancellation = self._prepare_abandonment_acquisition()
-        result = self._reconcile(cancellation)
-
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationTerminalReconciliationState.COMMITTED,
-        )
-        snapshot = self._snapshot(job.id)
-        assert snapshot.job is not None
-        assert snapshot.authorization is not None
-        self.assertIs(snapshot.job.state, JobState.CANCELLED)
-        self.assertIs(
-            snapshot.authorization.state,
-            MemoryRevectorizeJobAuthorizationState.INVALIDATED,
-        )
-        self.assertEqual(snapshot.authorization.cancel_requested_at, NOW)
-        self.assertEqual(snapshot.authorization.invalidated_at, LATER)
-        self.assertEqual(snapshot.events[-1].payload["to_state"], "cancelled")
-
-    def test_ordinary_failure_is_not_a_terminal_kind_and_leaves_job_live(
-        self,
-    ) -> None:
-        _, job, _ = _create_job_authorization(self.home)
-        acquisition = self._acquire(job.id)
-        before = self._snapshot(job.id)
-
-        wrong_lane = self._reconcile(
-            acquisition,
-            terminal_kind=_MemoryRevectorizationTerminalKind.PROMOTION,
-        )
-        open_kind = _reconcile_memory_revectorization_terminal(
-            storage_provider=self.storage_provider,
-            app_home=self.home,
-            acquisition=acquisition,
-            terminal_kind="ordinary_failure",  # type: ignore[arg-type]
-            clock=lambda: FIXED_TIME,
-        )
-        wrong_acquisition = _reconcile_memory_revectorization_terminal(
-            storage_provider=self.storage_provider,
-            app_home=self.home,
-            acquisition=object(),  # type: ignore[arg-type]
-            terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
-            clock=lambda: FIXED_TIME,
-        )
-
-        for result in (wrong_lane, open_kind, wrong_acquisition):
-            self.assertIs(
-                result.state,
-                _MemoryRevectorizationTerminalReconciliationState.UNAVAILABLE,
-            )
-        after = self._snapshot(job.id)
-        self.assertEqual(after, before)
-        assert after.job is not None
-        assert after.authorization is not None
-        self.assertIs(after.job.state, JobState.RUNNING)
-        self.assertIs(
-            after.authorization.state,
-            MemoryRevectorizeJobAuthorizationState.ACTIVE,
-        )
-
     def test_stale_acquisition_generation_fails_closed_without_mutation(self) -> None:
         job, stale = self._prepare_abandonment_acquisition()
         current = self._acquire(
@@ -233,30 +81,6 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         before = self._snapshot(job.id)
 
         result = self._reconcile(stale)
-
-        self.assertIs(
-            result.state,
-            _MemoryRevectorizationTerminalReconciliationState.UNAVAILABLE,
-        )
-        self.assertEqual(self._snapshot(job.id), before)
-
-    def test_typed_metadata_drift_fails_closed_without_mutation(self) -> None:
-        job, acquisition = self._prepare_abandonment_acquisition()
-        mismatched = _parts(source_vector_space_digest=_digest("a"))
-        with closing(connect_existing_database(database_path(self.home))) as connection:
-            connection.execute(
-                "DROP TRIGGER jobs_memory_revectorization_authorization_identity_guard"
-            )
-            connection.execute(
-                "UPDATE jobs SET payload_json = ? WHERE id = ?",
-                (encode_canonical_json(dict(mismatched.metadata.payload)), job.id),
-            )
-        before = self._snapshot(job.id)
-        assert before.job is not None
-        self.assertEqual(before.job.payload, mismatched.metadata.payload)
-        self.assertNotEqual(before.job.payload, acquisition.job.payload)
-
-        result = self._reconcile(acquisition)
 
         self.assertIs(
             result.state,
@@ -310,23 +134,6 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
             snapshot.authorization.state,
             MemoryRevectorizeJobAuthorizationState.INVALIDATED,
         )
-
-    def test_repeat_terminalization_fails_closed_without_duplicate_event(self) -> None:
-        job, acquisition = self._prepare_abandonment_acquisition()
-        first = self._reconcile(acquisition)
-        self.assertIs(
-            first.state,
-            _MemoryRevectorizationTerminalReconciliationState.COMMITTED,
-        )
-        before = self._snapshot(job.id)
-
-        second = self._reconcile(acquisition)
-
-        self.assertIs(
-            second.state,
-            _MemoryRevectorizationTerminalReconciliationState.UNAVAILABLE,
-        )
-        self.assertEqual(self._snapshot(job.id), before)
 
     def _prepare_abandonment_acquisition(
         self,

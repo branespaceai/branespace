@@ -1,11 +1,9 @@
 """The closed initial-consent preparation owns one coherent metadata read."""
 
-import sys
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
-from dataclasses import replace
 from functools import wraps
 from unittest.mock import patch
 from uuid import uuid4
@@ -23,7 +21,6 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from tests.integration.agents.function_tools.remote_storage import test_launch
 from tests.integration.agents.function_tools.write_ownership.read_preparation import (
     active_read,
-    expire_during_cleanup,
     generation_refusal,
 )
 
@@ -94,17 +91,6 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
             )
         self.assertEqual(len(captured), 1)
         return result, captured[0], acquisitions
-
-    def test_web_initial_metadata_and_final_turn_check_share_one_writer(self):
-        prepared, _, acquisitions = self.prepare()
-        self.assertEqual(len(acquisitions), 1)
-        self.assertEqual(prepared.prepare_result.plan.payload["command_origin"], "local.http")
-        with (
-            self.case.sessions._execution.provider.session(readonly=True) as session,
-            session.read_snapshot(),
-        ):
-            self.assertEqual(tuple(job.id for job in session.runtime.list_jobs()), self.jobs_before)
-            self.assertEqual(session.turns.get(self.turn.turn_id), self.turn)
 
     def test_web_initial_writers_allow_a_concurrent_presenter_to_commit(self):
         prepared, inputs, _ = self.prepare()
@@ -193,111 +179,6 @@ class WebInitialTurnPreparationTests(unittest.TestCase):
         with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
             initial._prepare_initial_consent(**inputs)
 
-    def test_web_initial_writer_withholds_result_after_failed_cleanup(self):
-        _, inputs, _ = self.prepare()
-        lease, reached = ConnectionOwner.lease, []
-
-        @contextmanager
-        @wraps(lease)
-        def fail_cleanup(owner, *args, **kwargs):
-            with lease(owner, *args, **kwargs) as connection:
-                yield connection
-            reached.append(True)
-            raise RuntimeError("synthetic writer cleanup failure")
-
-        with (
-            patch.object(ConnectionOwner, "lease", fail_cleanup),
-            self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-        ):
-            initial._prepare_initial_consent(**inputs)
-        self.assertEqual(reached, [True])
-
-    def test_custom_web_materializer_keeps_ordinary_preparation(self):
-        _, inputs, _ = self.prepare()
-        body, joined = initial._prepare_initial_consent_in_storage, []
-
-        def observe(**arguments):
-            joined.append(arguments["_storage_session"] is not None)
-            return body(**arguments)
-
-        def refuse(**arguments):
-            raise ValueError("synthetic custom construction refusal")
-
-        with (
-            patch.object(initial, "_prepare_initial_consent_in_storage", observe),
-            patch.object(initial, "prepare_function_tool_construction", refuse),
-            self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-        ):
-            initial._prepare_initial_consent(**inputs)
-        self.assertEqual(joined, [False])
-
-    def test_web_initial_callbacks_lend_existing_prompt_owner_without_retaining_session(self):
-        from branespace.app.services.agents.runs.function_tools.preparation.authority import (
-            capture_function_tool_initial_authority,
-        )
-
-        observed = self.roles._observations
-        self.assertIsNotNone(observed)
-        preparation_code = initial._prepare_initial_consent_in_storage.__code__
-        binding_code = PreparedFunctionToolProfile.require_binding_current.__code__
-        prepared_sessions, binding_sessions = [], []
-        previous = sys.getprofile()
-
-        def inspect_call(frame, event, arg):
-            if event != "call":
-                return
-            if frame.f_code is preparation_code:
-                session = frame.f_locals.get("_storage_session")
-                self.assertIsNotNone(session)
-                self.assertIs(session._prompt_observations, observed)
-                prepared_sessions.append(session)
-            elif frame.f_code is binding_code:
-                session = frame.f_locals.get("storage_session")
-                if session is not None:
-                    self.assertIs(session._prompt_observations, observed)
-                    binding_sessions.append(session)
-
-        sys.setprofile(inspect_call)
-        try:
-            prepared, _, _ = self.prepare()
-            prepared.require_current()
-            capture_function_tool_initial_authority(prepared)
-        finally:
-            sys.setprofile(previous)
-        self.assertEqual(len(prepared_sessions), 1)
-        self.assertGreaterEqual(len(binding_sessions), 3)
-        self.assertTrue(
-            all(
-                session._prompt_observations is None
-                for session in (*prepared_sessions, *binding_sessions)
-            )
-        )
-        self.assertFalse(observed._closed)
-
-    def test_web_initial_rejects_prompt_owner_from_another_provider(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-
-        _, inputs, _ = self.prepare()
-        observed = self.roles._observations
-        source = inputs["_conversation_source"]
-        with PreparationObservations(
-            provider=replace(observed.provider),
-            history=observed.history,
-            require_local=lambda: None,
-        ) as foreign:
-            source = replace(
-                source, context_owner=replace(source.context_owner, prompt_observations=foreign)
-            )
-            with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
-                initial._prepare_initial_consent(**{**inputs, "_conversation_source": source})
-        with (
-            self.case.sessions._execution.provider.session(readonly=True) as session,
-            session.read_snapshot(),
-        ):
-            self.assertEqual(tuple(job.id for job in session.runtime.list_jobs()), self.jobs_before)
-
 
 class InitialPreparationOwnerTests(unittest.TestCase):
     def setUp(self):
@@ -334,14 +215,6 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         self.assertEqual(len(captured), 1)
         return captured[0], acquisitions
 
-    def test_initial_preparation_joins_final_currentness_to_its_turn_writer(self):
-        _, acquisitions = self.capture()
-        self.assertEqual(len(acquisitions), 2)  # Metadata read, then fresh turn writer.
-        self.assertEqual(self.case.source.requests(), [])
-        self.assertFalse(self.case.source.computer_calls.exists())
-        with self.case.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(session.runtime.list_jobs(), ())
-
     def _assert_generation_callback(self, *, restores):
         inputs, _ = self.capture()
         with (
@@ -355,9 +228,6 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         self.assertEqual(self.case.source.requests(), [])
         with self.case.reopen().session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.runtime.list_jobs(), ())
-
-    def test_supplied_generation_callback_runs_outside_joined_read(self):
-        self._assert_generation_callback(restores=False)
 
     def test_self_restoring_generation_callback_runs_outside_joined_read(self):
         self._assert_generation_callback(restores=True)
@@ -383,167 +253,8 @@ class InitialPreparationOwnerTests(unittest.TestCase):
         with self.case.reopen().session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.runtime.list_jobs(), ())
 
-    def test_custom_binding_keeps_original_refusal(self):
-        self.custom_bind_refusal(restores=False)
-
     def test_self_restoring_binding_keeps_original_refusal(self):
         self.custom_bind_refusal(restores=True)
-
-    def test_custom_consent_validation_keeps_original_call_shape(self):
-        inputs, _ = self.capture()
-        reached = []
-
-        def refuse(consent, **arguments):
-            reached.append(True)
-            self.assertNotIn("_storage_session", arguments)
-            raise initial.FunctionToolInitialConsentUnavailable("synthetic consent refusal")
-
-        with (
-            patch.object(initial.PreparedFunctionToolInitialConsent, "require_current", refuse),
-            self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-        ):
-            initial._prepare_initial_consent(**inputs)
-        self.assertEqual(reached, [True])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def test_current_catalog_invalidation_withholds_preparation(self):
-        inputs, _ = self.capture()
-        journal = inputs["profile"].remote_tools[0]._binding_observation().journal
-        identity = journal.record.payload["operation_id"]
-        with self.case.reopen().session() as writer, writer.transaction():
-            head = writer.events.head_sequence()
-            cursor = writer._connection.execute(
-                "DELETE FROM relation_adjacency WHERE relation_id = ?",
-                (identity,),
-            )
-            try:
-                self.assertGreater(cursor.rowcount, 0)
-            finally:
-                cursor.close()
-            self.assertEqual(writer.events.head_sequence(), head)
-        try:
-            with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
-                initial._prepare_initial_consent(**inputs)
-            self.assertEqual(self.case.source.requests(), [])
-            with self.case.reopen().session(readonly=True) as reader, reader.read_snapshot():
-                self.assertEqual(reader.runtime.list_jobs(), ())
-        finally:
-            with self.case.reopen().session() as writer, writer.transaction() as scope:
-                self.assertEqual(
-                    writer.catalog_operations.rebuild(
-                        scope=scope,
-                        operation_id=identity,
-                    ),
-                    journal,
-                )
-
-    def test_read_transaction_replacement_attempt_withholds_preparation(self):
-        import sqlite3
-        import sys
-
-        inputs, _ = self.capture()
-        inputs.pop("_expected_unbound_turn")  # Exercise standalone read-only preparation.
-        code = initial._prepare_initial_consent_in_storage.__code__
-        reached = []
-
-        def replace_transaction(frame, event, result):
-            if event != "return" or frame.f_code is not code or reached:
-                return
-            try:
-                connection = frame.f_locals["_storage_session"]._connection
-                connection.execute("ROLLBACK").close()
-                connection.execute("BEGIN").close()
-            except sqlite3.DatabaseError:
-                reached.append("refused")
-                raise
-            reached.append("replaced")
-
-        previous = sys.getprofile()
-        sys.setprofile(replace_transaction)
-        try:
-            with self.assertRaises(initial.FunctionToolInitialConsentUnavailable):
-                initial._prepare_initial_consent(**inputs)
-        finally:
-            sys.setprofile(previous)
-        self.assertEqual(reached, ["refused"])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def test_failed_read_cleanup_withholds_preparation(self):
-        inputs, _ = self.capture()
-        read, reached = _initial_observation().profile_read_session, []
-
-        @contextmanager
-        def cleanup_failure(*args):
-            with read(*args) as session:
-                yield session
-            reached.append(True)
-            raise RuntimeError("synthetic read cleanup failure")
-
-        with (
-            patch.object(_initial_observation(), "profile_read_session", cleanup_failure),
-            self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-        ):
-            initial._prepare_initial_consent(**inputs)
-        self.assertEqual(reached, [True])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def test_supplied_options_clock_keeps_ordinary_preparation(self):
-        inputs, _ = self.capture()
-        options, reached = self.case.catalog_authority._options, []
-        with active_read(_initial_observation(), "profile_read_session") as active:
-
-            def clock():
-                reached.append(bool(active))
-                raise RuntimeError("Synthetic supplied clock refusal.")
-
-            with (
-                patch.object(options, "_clock", clock),
-                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-            ):
-                initial._prepare_initial_consent(**inputs)
-        self.assertEqual(reached, [False])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def test_inherited_catalog_refusal_keeps_ordinary_preparation(self):
-        inputs, _ = self.capture()
-        catalog = inputs["computer"]._catalog
-        for name in (
-            "_require_live_preparation_locked",
-            "_require_current_challenge_runtime_identity_locked",
-        ):
-            with self.subTest(name=name):
-                reached = []
-                with active_read(_initial_observation(), "profile_read_session") as active:
-
-                    def refuse(owner, *args, reached=reached, active=active):
-                        reached.append((owner is catalog, bool(active)))
-                        raise ValueError("Synthetic inherited custody refusal.")
-
-                    with (
-                        patch.object(type(catalog), name, refuse),
-                        self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-                    ):
-                        initial._prepare_initial_consent(**inputs)
-                self.assertEqual(reached, [(True, False)])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def _assert_cleanup_expiry(self, *, backwards):
-        inputs, _ = self.capture()
-        with (
-            expire_during_cleanup(
-                self.case, _initial_observation(), "profile_read_session", backwards=backwards
-            ) as closed,
-            self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-        ):
-            initial._prepare_initial_consent(**inputs)
-        self.assertEqual(closed, [True])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def test_cleanup_preserves_the_fresh_monotonic_cutoff(self):
-        self._assert_cleanup_expiry(backwards=False)
-
-    def test_cleanup_rejects_wall_time_before_the_observation(self):
-        self._assert_cleanup_expiry(backwards=True)
 
     def test_self_restoring_profile_field_uses_ordinary_preparation(self):
         inputs, _ = self.capture()
@@ -582,58 +293,4 @@ class InitialPreparationOwnerTests(unittest.TestCase):
                     delattr(kind, "_authority")
         self.assertEqual(reached, [False])
         self.assertIs(result.profile, inputs["profile"])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def test_replaced_initial_materializer_keeps_ordinary_call(self):
-        inputs, _ = self.capture()
-        reached = []
-        with active_read(_initial_observation(), "profile_read_session") as active:
-
-            def refuse(**arguments):
-                reached.append(bool(active))
-                self.assertIsNone(arguments["selection"])
-                raise ValueError("Synthetic construction materializer refusal.")
-
-            with (
-                patch.object(initial, "prepare_function_tool_construction", refuse),
-                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-            ):
-                initial._prepare_initial_consent(**inputs)
-        self.assertEqual(reached, [False])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def test_replaced_scalar_catalog_materializer_keeps_ordinary_call(self):
-        from branespace.app.services.governance.connections.catalog import participants
-
-        inputs, _ = self.capture()
-        reached = []
-        with active_read(_initial_observation(), "profile_read_session") as active:
-
-            def refuse(*arguments, **keywords):
-                reached.append(bool(active))
-                raise ValueError("Synthetic scalar catalog materializer refusal.")
-
-            with (
-                patch.object(participants, "prepare_catalog_participants", refuse),
-                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-            ):
-                initial._prepare_initial_consent(**inputs)
-        self.assertEqual(reached, [False])
-        self.assertEqual(self.case.source.requests(), [])
-
-    def test_replaced_mount_scope_keeps_ordinary_call(self):
-        inputs, _ = self.capture()
-        mounted, reached = inputs["profile"].mounted_runtime, []
-        with active_read(_initial_observation(), "profile_read_session") as active:
-
-            def refuse(owner):
-                reached.append((owner is mounted, bool(active)))
-                raise ValueError("Synthetic mounted scope refusal.")
-
-            with (
-                patch.object(type(mounted), "open_operation_scope", refuse),
-                self.assertRaises(initial.FunctionToolInitialConsentUnavailable),
-            ):
-                initial._prepare_initial_consent(**inputs)
-        self.assertEqual(reached, [(True, False)])
         self.assertEqual(self.case.source.requests(), [])

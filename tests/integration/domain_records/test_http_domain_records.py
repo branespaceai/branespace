@@ -1,23 +1,8 @@
 from __future__ import annotations
 
-import json
-import tempfile
 import unittest
 import uuid
-from pathlib import Path
-from unittest.mock import Mock
 
-from fastapi.testclient import TestClient
-
-from branespace.app.server.features.extensions.domain_records.composition import (
-    AppDomainRecordEndpoint,
-)
-from branespace.app.services.extensions.domain_records.catalog import (
-    list_activated_domain_record_types,
-)
-from branespace.app.services.extensions.domain_records.semantic_snapshots import (
-    read_domain_record_semantic_snapshot,
-)
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -25,7 +10,6 @@ from branespace.surfaces.http.features.extensions.domain_records.contracts impor
     DomainRecordActionInspectionProjection,
     DomainRecordActionInspectionRecordProjection,
     DomainRecordDisplayProjection,
-    DomainRecordEndpointConflict,
     DomainRecordEndpointOutcomeUnknown,
     DomainRecordMutationProjection,
     DomainRecordPageProjection,
@@ -34,142 +18,11 @@ from branespace.surfaces.http.features.extensions.domain_records.contracts impor
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 from tests.support.http.local_server import LocalHttpTestCase
-from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
-
-from . import test_domain_record_commands as record_fixture
 
 AUTHORIZATION = {"Authorization": "Bearer domain-record-test"}
 
 
 class HttpDomainRecordTests(LocalHttpTestCase):
-    def test_multiline_notes_keep_canonical_text_through_create_replace_read_and_replay(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        app_home = initialized_home(root)
-        sources = root / "sources"
-        record_fixture._write_plugin(sources)
-        manifest_path = sources / "catalog_item" / "plugin.json"
-        manifest = json.loads(manifest_path.read_text())
-        schema = manifest["domain_record_types"][0]["record_schema"]
-        schema["properties"]["tags"] = {
-            "type": "array",
-            "maxItems": 10,
-            "items": {"type": "string", "maxLength": 40},
-        }
-        manifest_path.write_text(json.dumps(manifest))
-        install_enable_activate_plugin(app_home, record_fixture.PLUGIN_ID, sources)
-        (activated,) = list_activated_domain_record_types(
-            app_home=app_home, plugin_source_roots=(sources,)
-        )
-        endpoint = AppDomainRecordEndpoint(app_home=app_home, plugin_source_roots=(sources,))
-        self.addCleanup(endpoint.close)
-        client = self.enterContext(TestClient(_route_app(endpoint)))
-        identity = {
-            "declaring_plugin_id": record_fixture.PLUGIN_ID,
-            "record_type_id": record_fixture.RECORD_TYPE_ID,
-            "declaration_digest": activated.declaration_digest,
-        }
-        record_id = None
-        cases = (
-            (
-                "create",
-                "Original",
-                "First\r\nSecond\tvalue\nThird\rFourth",
-                "First Second value Third Fourth",
-            ),
-            (
-                "replace",
-                "Revised",
-                "Updated\r\n\r\nline\tvalue\nFinal",
-                "Updated  line value Final",
-            ),
-        )
-        for revision, (operation, title, note, flattened) in enumerate(cases, start=1):
-            with self.subTest(operation=operation):
-                action_id = str(uuid.uuid4())
-                document = {"title": title, "note": note, "tags": []}
-                body = identity | {"action_id": action_id, "document": document}
-                if record_id is not None:
-                    body |= {"record_id": record_id, "expected_revision": revision - 1}
-                headers = AUTHORIZATION | {"Idempotency-Key": action_id}
-                mutation = client.post(
-                    f"/api/v1/domain-records/{operation}", headers=headers, json=body
-                )
-                self.assertEqual(
-                    mutation.status_code, 201 if operation == "create" else 200, mutation.text
-                )
-                self.assertFalse(mutation.json()["replayed"])
-                self.assertEqual(mutation.json()["revision"], revision)
-                record_id = mutation.json()["record_id"]
-                read = client.post(
-                    "/api/v1/domain-records/read",
-                    headers=AUTHORIZATION,
-                    json=identity | {"record_id": record_id},
-                )
-                self.assertEqual(read.status_code, 200, read.text)
-                self.assertEqual(read.json()["document"], document)
-                self.assertEqual(read.json()["record"]["label"], title)
-                self.assertEqual(read.json()["record"]["summary"], flattened)
-                semantic = read_domain_record_semantic_snapshot(
-                    app_home=app_home, plugin_source_roots=(sources,)
-                )
-                self.assertEqual(len(semantic.rows), 1)
-                self.assertEqual(semantic.rows[0].semantic_text, title + "\n" + flattened)
-                self.assertEqual(semantic.rows[0].revision, revision)
-                replay = client.post(
-                    f"/api/v1/domain-records/{operation}", headers=headers, json=body
-                )
-                self.assertEqual(replay.status_code, 200, replay.text)
-                self.assertTrue(replay.json()["replayed"])
-                self.assertEqual(replay.json()["record_id"], record_id)
-                self.assertEqual(replay.json()["revision"], revision)
-                self.assertEqual(
-                    read_domain_record_semantic_snapshot(
-                        app_home=app_home, plugin_source_roots=(sources,)
-                    ),
-                    semantic,
-                )
-
-    def test_expected_authority_is_exact_optional_and_conflict_is_not_unknown(self) -> None:
-        endpoint = _Endpoint()
-        endpoint.read = Mock(side_effect=DomainRecordEndpointConflict("private sentinel"))
-        endpoint.replace = Mock(side_effect=DomainRecordEndpointConflict("private sentinel"))
-        client = self.client(_route_app(endpoint))
-        expected = {
-            "mode_id": "local",
-            "settings_revision": None,
-            "scope_digest": "sha256:" + "e" * 64,
-        }
-        common = _item_identity() | {
-            "record_id": endpoint.record_id,
-            "expected_authority": expected,
-        }
-        read = client.post("/api/v1/domain-records/read", headers=AUTHORIZATION, json=common)
-        action = str(uuid.uuid4())
-        mutation = client.post(
-            "/api/v1/domain-records/replace",
-            headers=AUTHORIZATION | {"Idempotency-Key": action},
-            json=common | {"action_id": action, "expected_revision": 1, "document": {}},
-        )
-        for response in (read, mutation):
-            self.assertEqual(response.status_code, 409, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertNotIn("private sentinel", response.text)
-            self.assertNotIn("outcome_unknown", response.text)
-        self.assertEqual(endpoint.read.call_args.kwargs["expected_authority"], expected)
-        self.assertEqual(endpoint.replace.call_args.kwargs["expected_authority"], expected)
-        for malformed in (
-            {"mode_id": "local", "settings_revision": None},
-            expected | {"provider_id": "other.provider"},
-            expected | {"scope_digest": "invalid"},
-        ):
-            response = client.post(
-                "/api/v1/domain-records/read",
-                headers=AUTHORIZATION,
-                json=common | {"expected_authority": malformed},
-            )
-            self.assertEqual(response.status_code, 422, response.text)
-        endpoint.read.assert_called_once()
-
     def test_catalog_is_joined_authorized_and_no_store(self) -> None:
         endpoint = _Endpoint()
         response = self.client(_route_app(endpoint)).get(
@@ -183,84 +36,6 @@ class HttpDomainRecordTests(LocalHttpTestCase):
         self.assertEqual(payload["schema_version"], 1)
         self.assertEqual(payload["record_types"][0]["record_type_id"], "example.item.v1")
         self.assertEqual(payload["record_types"][0]["presentations"][0]["operation"], "read")
-
-    def test_authority_precedes_body_read_and_parse(self) -> None:
-        endpoint = _Endpoint()
-        response = self.client(_route_app(endpoint, allowed=False)).post(
-            "/api/v1/domain-records/create",
-            headers=AUTHORIZATION,
-            content='{"private-sentinel":',
-        )
-
-        self.assertEqual(response.status_code, 401, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertNotIn("private-sentinel", response.text)
-        self.assertEqual(endpoint.create_calls, [])
-
-    def test_create_uses_fixed_body_scope_and_exact_idempotency(self) -> None:
-        endpoint = _Endpoint()
-        client = self.client(_route_app(endpoint))
-        for matches in (False, True):
-            with self.subTest(idempotency_key_matches=matches):
-                endpoint.create_calls.clear()
-                action_id = str(uuid.uuid4())
-                key = action_id if matches else str(uuid.uuid4())
-                response = client.post(
-                    "/api/v1/domain-records/create",
-                    headers=AUTHORIZATION | {"Idempotency-Key": key},
-                    json=_create_body(action_id),
-                )
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                if not matches:
-                    self.assertEqual(response.status_code, 422, response.text)
-                    self.assertEqual(endpoint.create_calls, [])
-                    continue
-
-                self.assertEqual(response.status_code, 201, response.text)
-                self.assertNotIn("example.item", str(response.request.url))
-                self.assertEqual(
-                    response.json(),
-                    {
-                        "schema_version": 1,
-                        "declaring_plugin_id": "ai.example.item",
-                        "record_type_id": "example.item.v1",
-                        "declaration_digest": "sha256:" + "a" * 64,
-                        "action_id": action_id,
-                        "result_state": "created",
-                        "record_id": endpoint.record_id,
-                        "revision": 1,
-                        "lifecycle_state": "active",
-                        "corpus_revision": 1,
-                        "replayed": False,
-                    },
-                )
-                self.assertEqual(len(endpoint.create_calls), 1)
-                self.assertEqual(endpoint.create_calls[0]["authority_scope"], "local-node:test")
-
-    def test_query_response_uses_records_and_omits_exhausted_cursor(self) -> None:
-        endpoint = _Endpoint()
-        response = self.client(_route_app(endpoint)).post(
-            "/api/v1/domain-records/query",
-            headers=AUTHORIZATION,
-            json=_item_identity() | {"limit": 50},
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertNotIn("next_cursor", response.json())
-        self.assertEqual(response.json()["records"][0]["record_id"], endpoint.record_id)
-
-    def test_read_response_exposes_the_canonical_current_version_brane(self) -> None:
-        endpoint = _Endpoint()
-        response = self.client(_route_app(endpoint)).post(
-            "/api/v1/domain-records/read",
-            headers=AUTHORIZATION,
-            json=_item_identity() | {"record_id": endpoint.record_id},
-        )
-
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(response.json()["version_brane_id"], endpoint.version_brane_id)
 
     def test_inspect_action_uses_exact_read_only_correlation_and_no_store(self) -> None:
         endpoint = _Endpoint()

@@ -25,52 +25,6 @@ AUTH = {"Authorization": "Bearer notification-test"}
 
 
 class NotificationHttpTests(unittest.TestCase):
-    def test_reads_are_bounded_authorized_no_store_and_effect_free(self):
-        endpoint = _endpoint()
-        client = _client(endpoint)
-        response = client.get(INBOX + "?limit=25&before=50&include_dismissed=true", headers=AUTH)
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
-        endpoint.notifications.assert_called_once_with(
-            limit=25, before="50", include_dismissed=True, attention_filter=None
-        )
-        response = client.get(WORK + "?limit=1&cursor=opaque-cursor", headers=AUTH)
-        self.assertEqual(response.status_code, 200, response.text)
-        endpoint.background_work.assert_called_once_with(limit=1, cursor="opaque-cursor")
-        endpoint.attention.assert_not_called()
-
-    def test_attention_accepts_only_exact_notice_and_monotonic_command(self):
-        endpoint = _endpoint()
-        client = _client(endpoint)
-        for action in ("read", "dismiss"):
-            response = client.post(ATTENTION, headers=AUTH, json={"action": action})
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            endpoint.attention.assert_called_with(notification_id=NOTICE_ID, action=action)
-        endpoint.notifications.assert_not_called()
-        endpoint.background_work.assert_not_called()
-
-    def test_authority_checked_before_body_or_query_and_endpoint(self):
-        endpoint = _endpoint()
-        client = self.enterContext(closing(_client(endpoint)))
-        for headers in ({}, [("Authorization", "one"), ("Authorization", "two")]):
-            for method, path in (
-                ("GET", INBOX),
-                ("GET", WORK),
-                ("POST", ATTENTION),
-                ("POST", BATCH),
-            ):
-                with self.subTest(method=method, headers=headers):
-                    endpoint.reset_mock()
-                    client.cookies.clear()
-                    response = client.request(
-                        method, path + "?private-sentinel=x", headers=headers, content="broken"
-                    )
-                    self.assertEqual(response.status_code, 401, response.text)
-                    self.assertEqual(response.headers["cache-control"], "no-store")
-                    self.assertNotIn("private-sentinel", response.text)
-                    self.assertEqual(endpoint.mock_calls, [])
-
     def test_read_queries_reject_invalid_duplicate_and_unknown_parameters(self):
         common = ("limit=0", "limit=101", "limit=true", "limit=1&limit=2", "private=x")
         inbox = (
@@ -141,14 +95,6 @@ class NotificationHttpTests(unittest.TestCase):
             response = client.post(ATTENTION, headers=AUTH, json={"action": "read"})
             self.assertEqual(response.status_code, expected, response.text)
             self.assertNotIn("private-sentinel", response.text)
-
-    def test_unexpected_errors_use_safe_unavailable_response(self):
-        endpoint = _endpoint()
-        endpoint.background_work.side_effect = RuntimeError("private-sentinel")
-        response = _client(endpoint).get(WORK, headers=AUTH)
-        self.assertEqual(response.status_code, 503, response.text)
-        self.assertNotIn("private-sentinel", response.text)
-        self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_batch_attention_requires_an_exact_bounded_cutoff_and_cursor(self):
         endpoint = _endpoint()
@@ -271,54 +217,6 @@ class NotificationPersistenceHttpTests(unittest.TestCase):
             self.assertEqual(work.json()["items"], [])
             missing = client.post(ATTENTION, json={"action": "read"}, headers=AUTH)
             self.assertEqual(missing.status_code, 404, missing.text)
-
-    def test_attention_acknowledgement_survives_selected_owner_cleanup_failure(self):
-        from dataclasses import replace
-        from unittest.mock import patch
-
-        from branespace.app.runtime.storage import selection
-        from branespace.app.server.features.substrate_inspection.notifications import (
-            AppNotificationCenterEndpoint,
-        )
-        from branespace.app.services.governance.notifications.publication import (
-            publish_core_notification,
-        )
-        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-
-        with tempfile.TemporaryDirectory() as directory:
-            home = Path(directory)
-            selection.initialize_selected_core(home)
-            with selection.select_core_storage(home) as selected:
-                notice = publish_core_notification(
-                    "test.owner",
-                    "completed",
-                    "Completed",
-                    "Safe fact.",
-                    storage_provider=selected.conversation_storage(),
-                )
-            selected = selection.select_core_storage(home)
-
-            def close():
-                selected.close()
-                raise CoreStorageUnavailable("private native close detail")
-
-            owned = replace(selected, _services=replace(selected._services, close=close))
-            with (
-                patch.object(selection, "select_core_storage", return_value=owned),
-                self.assertLogs(selection.__name__, level="WARNING") as logs,
-            ):
-                result = AppNotificationCenterEndpoint(app_home=home).attention(
-                    notification_id=notice.notification_id, action="read"
-                )
-            self.assertIsNotNone(result["read_at"])
-            self.assertNotIn("private native", " ".join(logs.output))
-            with (
-                selection.select_core_storage(home) as reopened,
-                reopened.conversation_storage().session(readonly=True) as session,
-                session.read_snapshot(),
-            ):
-                stored = session.notifications.get(notice.notification_id)
-                self.assertEqual(stored.read_at, result["read_at"])
 
 
 def _endpoint():

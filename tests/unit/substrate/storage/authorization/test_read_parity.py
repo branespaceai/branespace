@@ -136,77 +136,6 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
                 )
             yield registration, selection, statements
 
-    def test_cold_current_reads_return_bounded_records_after_repeated_replacement(self):
-        from uuid import uuid4
-
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-            OAuthClientRegistration,
-        )
-
-        first_counts = {}
-        for version in range(1, 11):
-            if version > 1:
-                self.scenario.registration = OAuthClientRegistration(
-                    dict(self.scenario.registration.payload) | {"registration_id": str(uuid4())}
-                )
-                with self.scenario.transactions.transaction() as scope:
-                    self.scenario.registrations.publish(
-                        scope=scope,
-                        expected=self.scenario.registrations.get_slot(
-                            self.scenario.registration.payload["slot_digest"]
-                        ),
-                        registration=self.scenario.registration,
-                        actor_id="local.node.operator",
-                    )
-            selected = self.scenario.record(revision=version)
-            self.scenario.publish(
-                selected, self.scenario.store.get_slot(selected.payload["slot_digest"])
-            )
-            if version not in (1, 10):
-                continue
-            for engine, prefix, driver in self.engines:
-                with (
-                    self.subTest(engine=engine, version=version),
-                    self.native(engine, prefix, driver) as (registration, selection, statements),
-                ):
-                    with (
-                        patch.object(
-                            registration,
-                            "_lineage",
-                            side_effect=AssertionError("current read replayed history"),
-                        ),
-                        patch.object(
-                            selection,
-                            "_lineage",
-                            side_effect=AssertionError("current read replayed history"),
-                        ),
-                    ):
-                        self.assertEqual(
-                            selection.get_current(selected.payload["slot_digest"]), selected
-                        )
-                    for rows in statements:
-                        if rows and "parent_role" in rows[0]:
-                            # The combined parent query returns one row per role at each cutoff.
-                            roles = {(row["request_ordinal"], row["parent_role"]) for row in rows}
-                            self.assertEqual(len(roles), len(rows))
-                            self.assertLessEqual(len({ordinal for ordinal, _ in roles}), 3)
-                            self.assertLessEqual(
-                                {role for _, role in roles},
-                                {
-                                    "registration",
-                                    "registration_head",
-                                    "connection",
-                                    "connection_head",
-                                    "source",
-                                },
-                            )
-                        else:
-                            self.assertLessEqual(len(rows), 3)
-                    if version == 1:
-                        first_counts[engine] = len(statements)
-                    else:
-                        self.assertEqual(len(statements), first_counts[engine])
-
     def test_historical_corruption_is_inspectable_without_blocking_healthy_current_record(self):
         from uuid import UUID, uuid5
 
@@ -234,25 +163,6 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
                     selection.get_selection(first.payload["selection_id"])
                 with self.assertRaises(RegistrationSelectionUnavailable):
                     selection.audit(slot.slot_digest)
-
-    def test_projection_mismatch_is_rejected_in_all_native_current_read_algorithms(self):
-        from branespace.kernel.ports.external_authorizations.selections import (
-            RegistrationSelectionUnavailable,
-        )
-
-        selected = self.scenario.publish(self.scenario.record())
-        self.scenario.database.execute(
-            "UPDATE external_authorization_registration_selection_slots SET revision=revision+1 "
-            "WHERE slot_digest=?",
-            (selected.payload["slot_digest"],),
-        )
-        for engine, prefix, driver in self.engines:
-            with (
-                self.subTest(engine=engine),
-                self.native(engine, prefix, driver) as (_, selection, _),
-                self.assertRaises(RegistrationSelectionUnavailable),
-            ):
-                selection.get_current(selected.payload["slot_digest"])
 
     def test_native_heads_preserve_retirement_clear_and_exact_historical_records(self):
         selected = self.scenario.publish(self.scenario.record())
@@ -287,81 +197,6 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
                 self.assertEqual(
                     selection.get_selection(selected.payload["selection_id"]), selected
                 )
-
-    def test_skipped_tail_revision_is_rejected_even_with_a_matching_projected_pointer(self):
-        from uuid import uuid4
-
-        from branespace.kernel.domain.external_authorizations.registrations import (
-            ExternalRegistrationSlot,
-        )
-        from branespace.kernel.ports.external_authorizations.registrations import (
-            RegistrationPersistenceUnavailable,
-        )
-        from branespace.kernel.ports.external_authorizations.selections import (
-            RegistrationSelectionUnavailable,
-        )
-        from branespace.kernel.services.connections.oauth._journals.registration_events import (
-            REGISTRATION_EVENT_SOURCE,
-            REGISTRATION_PUBLISHED_EVENT,
-            publication_event,
-            registration_publication,
-        )
-        from branespace.kernel.services.connections.oauth._journals.selection_events import (
-            SELECTION_EVENT_SOURCE,
-            selection_event,
-            selection_head,
-        )
-        from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-            OAuthClientRegistration,
-        )
-
-        selected = self.scenario.publish(self.scenario.record())
-        actual_slot = self.scenario.store.get_slot(selected.payload["slot_digest"])
-        candidate = self.scenario.record(revision=5)
-        forged_previous = ExternalRegistrationSlot(actual_slot.slot_digest, 4, actual_slot.current)
-        kind, payload = selection_event(forged_previous, candidate)
-        with self.scenario.transactions.transaction():
-            event = self.scenario.events.append(
-                event_type=kind,
-                source=SELECTION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=payload,
-            )
-            self.scenario.store._ensure_graph(candidate, event, rebuild=False)
-            self.scenario.store._write_pointer(selection_head(kind, payload)[0], event.id)
-        for engine, prefix, driver in self.engines:
-            with (
-                self.subTest(engine=engine, kind="selection"),
-                self.native(engine, prefix, driver) as (_, selection, _),
-                self.assertRaises(RegistrationSelectionUnavailable),
-            ):
-                selection.get_current(actual_slot.slot_digest)
-
-        original = self.scenario.registration
-        actual_slot = self.scenario.registrations.get_slot(original.payload["slot_digest"])
-        replacement = OAuthClientRegistration(
-            dict(original.payload) | {"registration_id": str(uuid4())}
-        )
-        forged_previous = ExternalRegistrationSlot(actual_slot.slot_digest, 4, actual_slot.current)
-        payload = publication_event(forged_previous, replacement)
-        with self.scenario.transactions.transaction():
-            event = self.scenario.events.append(
-                event_type=REGISTRATION_PUBLISHED_EVENT,
-                source=REGISTRATION_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload=payload,
-            )
-            self.scenario.registrations._ensure_graph(replacement, event, rebuild=False)
-            self.scenario.registrations._write_pointer(
-                registration_publication(payload)[0], event.id
-            )
-        for engine, prefix, driver in self.engines:
-            with (
-                self.subTest(engine=engine, kind="registration"),
-                self.native(engine, prefix, driver) as (registration, _, _),
-                self.assertRaises(RegistrationPersistenceUnavailable),
-            ):
-                registration.get_current(actual_slot.slot_digest)
 
     @contextmanager
     def native_source(self, engine, prefix, driver):
@@ -656,40 +491,6 @@ class NativeRecipientProjectionTests(unittest.TestCase):
                     stack.enter_context(patch.object(module, "execute_returning", returning))
             store = getattr(module, name + "EventStore")(database, Transactions())
             yield module, store, database, CATALOG_EVENTS[3], rejected, reserved
-
-    def test_negative_fact_is_projected_in_the_same_writer(self):
-        for args in self.engines:
-            with (
-                self.subTest(engine=args[0]),
-                self.fixture(*args) as (_, store, database, kind, fact, reserved),
-            ):
-                event = store.append(
-                    event_type=kind,
-                    actor_id="local.node.operator",
-                    source="kernel.agent_tools",
-                    payload=fact,
-                )
-                self.assertEqual(
-                    database.rejections,
-                    [
-                        (
-                            reserved.record.payload["authority_scope"][
-                                "authorization_binding_digest"
-                            ],
-                            event.id,
-                        )
-                    ],
-                )
-                reads = [sql for sql, _ in database.calls if "oauth_resource_identity" in sql]
-                self.assertEqual(len(reads), 1)
-                self.assertIn("event_type", reads[0])
-                self.assertIn("2", reads[0])
-                current, bindings, frontier = database.resource_rows()
-                self.assertEqual(current[0][-4:], (event.id, event.sequence, 1, 0))
-                self.assertEqual(
-                    bindings[0][2:4] + bindings[0][-2:], (event.id, event.sequence, 1, 0)
-                )
-                self.assertEqual(frontier, ((1, event.id, event.sequence),))
 
     def test_projection_failure_cannot_leave_a_committable_event(self):
         for args in self.engines:

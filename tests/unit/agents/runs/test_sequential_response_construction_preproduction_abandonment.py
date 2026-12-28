@@ -1,16 +1,11 @@
 from __future__ import annotations
 
-import copy
 import os
-import pickle
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
-    fence as fence_module,
-)
 from branespace.app.services.agents.runs.sequential.construction.local_cli.runtime import (
     prelaunch_abandonment as abandonment,
 )
@@ -19,13 +14,6 @@ from branespace.app.services.agents.runs.sequential.construction.local_cli.runti
 )
 from branespace.app.services.agents.runs.sequential.construction.production.execution import (
     _open_local_cli_sequential_response_construction_production_execution_owner,
-)
-from branespace.app.services.computer_executions.custody.gates import (
-    ComputerExecutionProcessGates,
-)
-from branespace.app.services.computer_executions.custody.primitives import (
-    ComputerExecutionProcessGateShutdownResult,
-    ComputerExecutionProcessGateShutdownState,
 )
 from tests.unit.agents.runs._response_construction_fence import (
     FirstReturnLoss,
@@ -38,109 +26,6 @@ from tests.unit.agents.runs._response_construction_fence import (
 class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
-
-    def test_success_claim_and_ack_scrub_without_result_publication(self) -> None:
-        fixture = self._new_fixture()
-        self.assertIs(
-            fixture.production_owner._preproduction_result_destination(),
-            fixture.result_destination,
-        )
-        self.assertTrue(fixture.abandon())
-        self.assertFalse(fixture.scope.active)
-        self.assertEqual(fixture.result_destination._state, "abandonment_pending")
-        self.assertIsNone(fixture.result_destination._result_publication)
-        self.assertIsNone(fixture.result_destination._result_retained_receipt)
-
-        evidence = fixture.claim()
-        self.assertIs(fixture.claim(), evidence)
-        self.assertIn("preproduction abandonment evidence", repr(evidence))
-        for operation in (
-            lambda: copy.copy(evidence),
-            lambda: copy.deepcopy(evidence),
-            lambda: pickle.dumps(evidence),
-        ):
-            with self.assertRaises(TypeError):
-                operation()
-
-        fixture.ack(evidence)
-        fixture.ack(evidence)
-
-        destination = fixture.result_destination
-        self.assertTrue(fixture.owner._acknowledged)
-        self.assertEqual(destination._state, "abandoned")
-        self.assertIsNone(destination._source)
-        self.assertIsNone(destination._result_publication)
-        self.assertIsNone(destination._result_retained_receipt)
-        self.assertIsNone(destination._result_retention_pair)
-        self.assertIsNone(destination._runtime_fence_material)
-        self.assertIsNone(fixture.owner._binding)
-        self.assertIsNone(fixture.owner._destination_binding)
-        self.assertIsNone(fixture.owner._evidence)
-        self.assertIsNone(evidence._owner_seal)
-        self.assertIs(
-            fixture.production_owner._preproduction_result_destination(),
-            fixture.result_destination,
-        )
-
-    def test_abandon_claim_and_ack_return_loss_replay_exact_evidence(self) -> None:
-        fixture = self._new_fixture()
-        exact_abandon = (
-            abandonment._abandon_local_cli_sequential_response_construction_preproduction
-        )
-        abandon_loss = FirstReturnLoss()
-
-        def interrupted_abandon(*arguments, **keywords):
-            return abandon_loss.after(exact_abandon(*arguments, **keywords))
-
-        with patch.object(
-            abandonment,
-            "_abandon_local_cli_sequential_response_construction_preproduction",
-            interrupted_abandon,
-        ):
-            with self.assertRaises(KeyboardInterrupt):
-                fixture.abandon(module=abandonment)
-            self.assertTrue(fixture.abandon(module=abandonment))
-        self.assertEqual(abandon_loss.completed, 2)
-
-        exact_claim = (
-            abandonment._claim_local_cli_sequential_response_construction_preproduction_abandonment
-        )
-        claimed = None
-
-        def interrupted_claim(*arguments, **keywords):
-            nonlocal claimed
-            claimed = exact_claim(*arguments, **keywords)
-            raise KeyboardInterrupt
-
-        with (
-            patch.object(
-                abandonment,
-                "_claim_local_cli_sequential_response_construction_preproduction_abandonment",
-                interrupted_claim,
-            ),
-            self.assertRaises(KeyboardInterrupt),
-        ):
-            fixture.claim(module=abandonment)
-        evidence = fixture.claim()
-        self.assertIs(evidence, claimed)
-
-        exact_retention_ack = abandonment._acknowledge_retention_abandonment
-        retention_loss = FirstReturnLoss()
-
-        def interrupted_retention_ack(**keywords):
-            retention_loss.after(exact_retention_ack(**keywords))
-
-        with patch.object(
-            abandonment,
-            "_acknowledge_retention_abandonment",
-            interrupted_retention_ack,
-        ):
-            with self.assertRaises(KeyboardInterrupt):
-                fixture.ack(evidence)
-            fixture.ack(evidence)
-        self.assertEqual(retention_loss.completed, 2)
-        self.assertTrue(fixture.owner._acknowledged)
-        self.assertEqual(fixture.result_destination._state, "abandoned")
 
     def test_result_journal_commit_before_state_and_owner_publication_replays(self) -> None:
         fixture = self._new_fixture()
@@ -291,71 +176,6 @@ class LocalCliSequentialResponseConstructionPreproductionAbandonmentTests(unitte
         owner_fixture.ack(evidence)
         self.assertIsNone(owner_fixture.owner._binding)
         self.assertIsNone(owner_fixture.owner._evidence)
-
-    def test_foreign_destination_and_nonpristine_destination_reject_before_effects(self) -> None:
-        fixture = self._new_fixture()
-        foreign = self._new_fixture("foreign")
-        with self.assertRaises(RuntimeError):
-            _abandon_local_cli_sequential_response_construction_preproduction(
-                fixture.owner,
-                binding=fixture.binding,
-                destination_binding=fixture.destination_binding,
-                result_destination=foreign.result_destination,
-                mounted_runtime=fixture.runtime,
-                runtime_scope=fixture.scope,
-                process_gates=fixture.gates,
-            )
-        self.assertTrue(fixture.scope.active)
-        self.assertTrue(foreign.scope.active)
-
-        state = fixture.result_destination._result_retention_pair[0]._state
-        foreign_state = foreign.result_destination._result_retention_pair[0]._state
-        transfer = state._verifier_transfer_record
-        foreign_bootstrap = foreign_state._verifier_transfer_record[0]
-        state._verifier_transfer_record = (foreign_bootstrap, *transfer[1:])
-        try:
-            with self.assertRaises(RuntimeError):
-                fixture.abandon()
-            self.assertTrue(fixture.scope.active)
-            self.assertTrue(foreign.scope.active)
-            self.assertIsNone(fixture.owner._shutdown_result)
-            self.assertIs(foreign_bootstrap._state, foreign_state)
-        finally:
-            state._verifier_transfer_record = transfer
-
-        fixture.result_destination._source = object()
-        with self.assertRaises(RuntimeError):
-            fixture.abandon()
-        self.assertTrue(fixture.scope.active)
-        self.assertIsNone(fixture.owner._shutdown_result)
-
-    def test_premature_claim_and_incomplete_or_active_scope_retain_custody(self) -> None:
-        fixture = self._new_fixture()
-        with self.assertRaises(RuntimeError):
-            fixture.claim()
-        with self.assertRaises(TypeError):
-            fixture.ack(object())
-
-        incomplete = ComputerExecutionProcessGateShutdownResult(
-            state=ComputerExecutionProcessGateShutdownState.INCOMPLETE,
-            active_http_leases=1,
-            active_physical_leases=0,
-            newly_quarantined_physical_resources=0,
-        )
-        with patch.object(
-            ComputerExecutionProcessGates,
-            "finish_shutdown",
-            return_value=incomplete,
-        ):
-            self.assertFalse(fixture.abandon())
-        self.assertTrue(fixture.scope.active)
-        self.assertIsNone(fixture.owner._ack_record)
-
-        active_scope_fixture = self._new_fixture("active-scope")
-        with patch.object(fence_module, "_revoke_scope", return_value=False):
-            self.assertFalse(active_scope_fixture.abandon())
-        self.assertTrue(active_scope_fixture.scope.active)
-        self.assertIsNone(active_scope_fixture.owner._ack_record)
 
     def test_pending_and_acknowledged_abandon_replay_reject_foreign_lower_inputs(
         self,

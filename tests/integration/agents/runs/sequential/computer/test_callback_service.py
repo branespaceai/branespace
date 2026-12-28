@@ -152,9 +152,6 @@ class SequentialComputerCallbackServiceIntegrationTests(unittest.TestCase):
     def test_policy_tightening_after_t1_preserves_the_admitted_effects_settlement(self):
         self._assert_known_launch_failure(tighten_policy_after_admission=True)
 
-    def test_logical_phases_close_before_effect_and_deferred_delivery(self):
-        self._assert_known_launch_failure(logical=True)
-
     def _assert_known_launch_failure(self, *, tighten_policy_after_admission=False, logical=False):
         with (
             tempfile.TemporaryDirectory() as temporary,

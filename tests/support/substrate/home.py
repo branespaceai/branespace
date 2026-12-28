@@ -285,10 +285,3 @@ def sqlite_session(connection, transactions=None):
     )
 
     return SQLiteConversationSession(connection, transactions=transactions)
-
-
-def sqlite_session_arguments(connection, transactions=None):
-    session = sqlite_session(connection, transactions)
-    with session.read_snapshot():
-        history = session.history.current()
-    return {"storage": session, "expected_history": history}

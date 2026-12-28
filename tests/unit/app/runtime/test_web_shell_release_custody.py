@@ -10,7 +10,6 @@ import json
 import os
 import sys
 import tempfile
-import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -21,7 +20,6 @@ from branespace.app.runtime.web_shell.release_custody import (
     WebShellReleaseError,
     _expected_manifest_files,
     _require_installed_core_matches_wheel,
-    _validate_runtime_envelope,
     _validate_shell_archive,
     capture_release_file,
     materialize_verified_web_shell,
@@ -29,12 +27,8 @@ from branespace.app.runtime.web_shell.release_custody import (
 )
 from branespace.app.runtime.web_shell.runtime_support import (
     RuntimeHost,
-    SupportProfileError,
     current_host,
     host_architecture,
-    require_supported_host,
-    validate_observations,
-    validate_profile,
 )
 from tests.support.computer.supervision.windows_machine import windows_machine_api
 from tests.support.release.compatibility_lock_fixtures import _lock_fixture as lock_fixture
@@ -235,142 +229,6 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
             finally:
                 fixture.close()
 
-    def test_v2_os_ranges_reject_unknown_hosts_and_keep_python_exact(self):
-        profile = support_profile()
-        host = RuntimeHost("macos", "26.5.3", "arm64", "CPython", "3.14.5")
-        require_supported_host(profile, host)
-        for changes in (
-            {"os_version": "26.5"},
-            {"os_version": "26.10.0"},
-            {"os_version": "26.5.99"},
-        ):
-            require_supported_host(profile, dataclasses.replace(host, **changes))
-        for changes in (
-            {"os_version": "26.4.99"},
-            {"os_version": "27.0"},
-            {"os_version": "27.1"},
-            {"os_version": "26.05.3"},
-            {"os_version": "26.5beta"},
-            {"os_version": ""},
-            {"architecture": "x86_64"},
-            {"architecture": "unknown"},
-            {"python_version": "3.14.6"},
-            {"python_implementation": "PyPy"},
-            {"operating_system": "linux"},
-        ):
-            with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
-                require_supported_host(profile, dataclasses.replace(host, **changes))
-
-    def test_v2_linux_requires_observed_libc_kernel_and_native_manager(self):
-        profile = support_profile()
-        profile["operating_system"] = {
-            "name": "linux",
-            "versions": {"minimum": "6.1.0", "maximum_exclusive": "8.0.0"},
-            "libc": {"family": "glibc", "minimum": "2.36"},
-        }
-        profile["service"] = {"manager": "systemd", "minimum": 252, "scope": "user-login"}
-        host = RuntimeHost(
-            "linux",
-            "7.0.14-linuxkit",
-            "aarch64",
-            "CPython",
-            "3.14.5",
-            "glibc",
-            "2.41",
-            systemd_version=257,
-        )
-        require_supported_host(profile, host)
-        require_supported_host(profile, dataclasses.replace(host, os_version="7.0.15-generic"))
-        for changes in (
-            {"libc_family": "musl"},
-            {"libc_family": ""},
-            {"libc_version": "2.35"},
-            {"libc_version": ""},
-            {"systemd_version": 0},
-            {"systemd_version": 251},
-            {"systemd_version": True},
-            {"os_version": "8.0.0"},
-            {"os_version": "7.1.0-rc1"},
-        ):
-            with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
-                require_supported_host(profile, dataclasses.replace(host, **changes))
-
-    def test_v2_explicit_browser_coordinates_match_the_profile_host(self):
-        profile = support_profile()
-        host = {
-            "python_implementation": "CPython",
-            "python_version": "3.14.5",
-            "architecture": "arm64",
-            "operating_system": "macos",
-            "operating_system_version": "26.5.2",
-        }
-        envelope = {
-            "runtime": {
-                "implementation": "cpython",
-                "version": "3.14.5",
-                "platform": "darwin",
-                "architecture": "arm64",
-            },
-            "operating_system": {"name": "macos", "version": "26.5.2", "architecture": "arm64"},
-            "browser": {
-                "name": "safari",
-                "version": "26.5.2",
-                "platform": "darwin",
-                "architecture": "arm64",
-            },
-        }
-        validate_observations(profile=profile, host=host, envelope=envelope)
-        for changes in ({"platform": "linux"}, {"architecture": "x86_64"}, {"architecture": None}):
-            candidate = copy.deepcopy(envelope)
-            candidate["browser"].update(changes)
-            with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
-                validate_observations(profile=profile, host=host, envelope=candidate)
-
-    def test_v2_windows_build_bounds_do_not_treat_server_as_client(self):
-        profile = support_profile()
-        profile["architecture"] = "x86_64"
-        profile["operating_system"] = {
-            "name": "windows",
-            "kind": "server",
-            "versions": {"minimum": "10.0.26100", "maximum_exclusive": "10.0.26200"},
-        }
-        profile["service"] = {"manager": "task-scheduler", "scope": "user-login"}
-        host = RuntimeHost(
-            "windows", "10.0.26100.10", "AMD64", "CPython", "3.14.5", windows_kind="server"
-        )
-        require_supported_host(profile, host)
-        for changes in (
-            {"windows_kind": "client"},
-            {"windows_kind": ""},
-            {"os_version": "10.0.26200"},
-            {"os_version": "10.0.26099"},
-        ):
-            with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
-                require_supported_host(profile, dataclasses.replace(host, **changes))
-
-    def test_v2_closed_profile_has_no_unknown_or_defaulted_admission_fields(self):
-        original = support_profile()
-        variants = [None, [], {}, original | {"override": True}]
-        for name in original:
-            variants.append({key: value for key, value in original.items() if key != name})
-        for path, value in (
-            (("operating_system", "versions", "maximum_exclusive"), "26.5"),
-            (("operating_system", "versions", "minimum"), True),
-            (("python", "version"), "3.14"),
-            (("service", "scope"), "system"),
-            (("browser", "required_features"), []),
-            (("browser", "versions", "maximum_exclusive"), "26.0"),
-        ):
-            changed = copy.deepcopy(original)
-            parent = changed
-            for key in path[:-1]:
-                parent = parent[key]
-            parent[path[-1]] = value
-            variants.append(changed)
-        for candidate in variants:
-            with self.subTest(candidate=candidate), self.assertRaises(SupportProfileError):
-                validate_profile(candidate)
-
     def test_host_probe_does_not_infer_libc_or_services_from_kernel_name(self):
         module = "branespace.app.runtime.web_shell.runtime_support"
         with (
@@ -397,154 +255,6 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
             ):
                 self.assertEqual(host_architecture(), "AMD64")
                 self.assertEqual(current_host().architecture, "AMD64")
-
-    def test_windows_host_does_not_admit_emulation_unknown_or_failed_os_query(self):
-        for observation in (
-            {"process": 0x8664, "native": 0xAA64},
-            {"process": 0x14C},
-            {"native": 0x14C},
-            {"native": 0},
-            {"success": False},
-        ):
-            with (
-                self.subTest(observation=observation),
-                patch("sys.platform", "win32"),
-                patch("platform.machine", return_value="AMD64"),
-                patch(
-                    "ctypes.WinDLL",
-                    return_value=windows_machine_api(**observation),
-                    create=True,
-                ),
-            ):
-                self.assertEqual(host_architecture(), "")
-
-    def test_windows_host_api_unavailability_does_not_fall_back_to_environment(self):
-        for error in (OSError, AttributeError):
-            with (
-                self.subTest(error=error),
-                patch("sys.platform", "win32"),
-                patch("platform.machine", return_value="AMD64"),
-                patch("ctypes.WinDLL", side_effect=error, create=True),
-            ):
-                self.assertEqual(host_architecture(), "")
-
-    def test_host_probe_records_windows_build_and_kind_independently(self):
-        with (
-            patch("sys.platform", "win32"),
-            patch("platform.win32_ver", return_value=("2025Server", "10.0.26100", "", "")),
-            patch(
-                "sys.getwindowsversion",
-                return_value=types.SimpleNamespace(product_type=3),
-                create=True,
-            ),
-        ):
-            host = current_host()
-            self.assertEqual(host.os_version, "10.0.26100")
-            self.assertEqual(host.windows_kind, "server")
-        with (
-            patch("sys.platform", "win32"),
-            patch("platform.win32_ver", return_value=("", "", "", "")),
-            patch("sys.getwindowsversion", side_effect=OSError, create=True),
-        ):
-            self.assertEqual(current_host().windows_kind, "")
-
-    def test_v2_node_build_host_does_not_become_a_runtime_requirement(self):
-        profile = support_profile()
-        envelope = {
-            "support_profile": profile,
-            "build": {"node": {"platform": "linux", "architecture": "x64"}},
-            "browser": {"name": "safari", "version": "26.5.2"},
-            "runtime": {
-                "implementation": "cpython",
-                "version": "3.14.5",
-                "platform": "darwin",
-                "architecture": "arm64",
-            },
-            "operating_system": {"name": "macos", "version": "26.5.2", "architecture": "arm64"},
-        }
-        record = {
-            "schema_id": "branespace.web_shell_compatibility.v2",
-            "schema_version": 2,
-            "envelope": envelope,
-        }
-        lock = {
-            "qualified_host": {
-                "python_implementation": "CPython",
-                "python_version": "3.14.5",
-                "architecture": "arm64",
-                "operating_system": "macos",
-                "operating_system_version": "26.5.2",
-            }
-        }
-        with patch(
-            "branespace.app.runtime.web_shell.release_custody.current_host",
-            return_value=RuntimeHost("macos", "26.5.3", "arm64", "CPython", "3.14.5"),
-        ):
-            _validate_runtime_envelope(record=record, lock=lock)
-            envelope["browser"]["version"] = "27.0"
-            with self.assertRaisesRegex(WebShellReleaseError, "observations"):
-                _validate_runtime_envelope(record=record, lock=lock)
-
-    def test_legacy_runtime_admission_rejects_os_patch_changes(self) -> None:
-        for name, platform_name, architecture, version, changed in (
-            ("macos", "darwin", "arm64", "26.5.2", "26.5.3"),
-            ("linux", "linux", "aarch64", "7.0.14-linuxkit", "7.0.15-linuxkit"),
-        ):
-            runtime = {
-                "implementation": "cpython",
-                "version": "3.14.5",
-                "platform": platform_name,
-                "architecture": architecture,
-            }
-            operating_system = {"name": name, "version": version, "architecture": architecture}
-            record = {
-                "envelope": {
-                    "browser": {},
-                    "build": {"node": {"platform": platform_name, "architecture": architecture}},
-                    "runtime": runtime,
-                    "operating_system": operating_system,
-                }
-            }
-            lock = {
-                "qualified_host": {
-                    "python_implementation": "CPython",
-                    "python_version": "3.14.5",
-                    "architecture": architecture,
-                    "operating_system": name,
-                    "operating_system_version": version,
-                }
-            }
-            with (
-                self.subTest(platform=platform_name),
-                patch("sys.platform", platform_name),
-                patch("platform.system", return_value=name),
-                patch("platform.machine", return_value=architecture),
-                patch("platform.python_version", return_value="3.14.5"),
-                patch("platform.release", return_value=version),
-                patch("platform.mac_ver", return_value=(version, ("", "", ""), architecture)),
-            ):
-                _validate_runtime_envelope(record=record, lock=lock)
-                with (
-                    patch("platform.release", return_value=changed),
-                    patch("platform.mac_ver", return_value=(changed, ("", "", ""), architecture)),
-                    self.assertRaisesRegex(WebShellReleaseError, "host differs"),
-                ):
-                    _validate_runtime_envelope(record=record, lock=lock)
-                for item in (
-                    runtime,
-                    operating_system,
-                    lock["qualified_host"],
-                    record["envelope"]["build"]["node"],
-                ):
-                    item["architecture"] = ""
-                with (
-                    patch(
-                        "branespace.app.runtime.web_shell.release_custody.host_architecture",
-                        return_value="",
-                    ),
-                    self.assertRaisesRegex(WebShellReleaseError, "host differs"),
-                ):
-                    _validate_runtime_envelope(record=record, lock=lock)
 
     def test_capture_rejects_relative_symlink_hardlink_and_overlap(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

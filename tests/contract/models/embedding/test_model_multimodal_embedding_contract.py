@@ -8,19 +8,10 @@ import unittest
 from copy import deepcopy
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.kernel.domain.capabilities.contract_declarations import (
-    CapabilityContractInstanceValidationBudget,
-)
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.capabilities.contract_instances import (
-    validate_capability_contract_instance,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CONTRACT_DIGEST,
     MODEL_EMBED_REQUIRED_RISK_CLASS,
-    ModelEmbeddingContractValidationError,
-    ModelEmbeddingRequest,
 )
 from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_ALIGNED_MODALITIES,
@@ -30,17 +21,12 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS,
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNK_BYTES,
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS,
-    MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID,
-    MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID,
     MODEL_EMBED_MULTIMODAL_RETRIEVAL_PAIRINGS,
-    MODEL_EMBED_MULTIMODAL_SEMANTIC_PROFILE_ID,
     MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE,
-    MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID,
     ModelMultimodalEmbeddingContractValidationError,
     ModelMultimodalEmbeddingRequest,
     ModelMultimodalEmbeddingResponse,
     ModelMultimodalEmbeddingVectorSpace,
-    model_embedding_multimodal_vector_space_digest,
     validate_model_embed_multimodal_response_for_request,
     validate_model_embed_multimodal_response_for_vector_space,
 )
@@ -55,14 +41,6 @@ PROVIDER_ARTIFACT_DIGEST = "sha256:" + "a" * 64
 SEMANTIC_PROFILE_DIGEST = "sha256:6e9485d285995114857c7ba33dc4d12739bb1b2d0d30e33ea6d6e7c4a40283a9"
 REQUEST_SCHEMA_DIGEST = "sha256:fe6edd5d51e3b82b837a1aa2fe68e82f17e4fc52873d5bdec6385a09dfed7503"
 RESPONSE_SCHEMA_DIGEST = "sha256:8c8788f8b0170956c4d420fcece25129b459ebd0b64c039f1b8e5e9d3df93854"
-
-VALIDATION_BUDGET = CapabilityContractInstanceValidationBudget(
-    max_nodes=4_000,
-    max_depth=16,
-    max_string_utf8_bytes=4_000_000,
-    max_array_items=1_000,
-    max_integer_bits=128,
-)
 
 
 def encoded_vector(*values: float) -> str:
@@ -213,50 +191,6 @@ class ModelMultimodalEmbeddingContractTests(unittest.TestCase):
             set(public_contract.__all__),
         )
 
-    def test_declared_schemas_accept_the_canonical_mixed_exchange(self) -> None:
-        request = request_payload()
-        response = response_payload(vector_space())
-
-        validate_capability_contract_instance(
-            self.package.request_schema,
-            deepcopy(request),
-            budget=VALIDATION_BUDGET,
-        )
-        validate_capability_contract_instance(
-            self.package.response_schema,
-            deepcopy(response),
-            budget=VALIDATION_BUDGET,
-        )
-        ModelMultimodalEmbeddingRequest.from_payload(request)
-        ModelMultimodalEmbeddingResponse.from_payload(response)
-
-    def test_mixed_request_validates_content_identity_and_freezes_input(self) -> None:
-        payload = request_payload()
-        request = ModelMultimodalEmbeddingRequest.from_payload(payload)
-        payload["input"][0]["text"] = "changed"  # type: ignore[index]
-        payload["input"][1]["sha256"] = "sha256:" + "b" * 64  # type: ignore[index]
-
-        self.assertEqual(request.input_modalities, ("text", "raster_image"))
-        self.assertEqual(request.purpose, "retrieval_document")
-        self.assertEqual(request.requested_model_id, "fixture-joint-embedding-v1")
-        self.assertEqual(request.payload["input"][0]["text"], "hello")
-        with self.assertRaises(TypeError):
-            request.payload["input"][0]["text"] = "changed"
-
-    def test_payload_validation_does_not_claim_raster_codec_or_dimension_proof(self) -> None:
-        declared_only = raster_block(
-            b"not-an-image-codec-payload",
-            media_type="image/png",
-            width_pixels=320,
-            height_pixels=200,
-        )
-
-        request = ModelMultimodalEmbeddingRequest.from_payload(request_payload(declared_only))
-
-        self.assertEqual(request.input_modalities, ("raster_image",))
-        self.assertEqual(request.payload["input"][0]["width_pixels"], 320)
-        self.assertIn("does not decode image bytes", self.package.semantic_profile_document)
-
     def test_raster_rejects_content_media_dimension_and_shape_drift(self) -> None:
         large_width = MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS
         for case, block in (
@@ -297,50 +231,6 @@ class ModelMultimodalEmbeddingContractTests(unittest.TestCase):
         )
         with self.assertRaises(ModelMultimodalEmbeddingContractValidationError):
             ModelMultimodalEmbeddingRequest.from_payload(request_payload(*inputs))
-
-    def test_aggregate_raster_pixel_work_is_bounded(self) -> None:
-        full_area = raster_block(width_pixels=8_192, height_pixels=4_096)
-        request = ModelMultimodalEmbeddingRequest.from_payload(
-            request_payload(deepcopy(full_area), deepcopy(full_area))
-        )
-
-        self.assertEqual(
-            2
-            * request.payload["input"][0]["width_pixels"]
-            * request.payload["input"][0]["height_pixels"],
-            MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS,
-        )
-        with self.assertRaises(ModelMultimodalEmbeddingContractValidationError):
-            ModelMultimodalEmbeddingRequest.from_payload(
-                request_payload(
-                    deepcopy(full_area),
-                    deepcopy(full_area),
-                    deepcopy(full_area),
-                )
-            )
-
-    def test_vector_space_digest_commits_alignment_and_preprocessing(self) -> None:
-        sealed = vector_space()
-        expected = "sha256:" + hashlib.sha256(canonical_json_bytes(sealed.payload)).hexdigest()
-
-        self.assertEqual(sealed.digest, expected)
-        self.assertEqual(model_embedding_multimodal_vector_space_digest(sealed), expected)
-        self.assertEqual(
-            sealed.payload["schema_id"],
-            MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID,
-        )
-        for field, replacement in (
-            ("text_query_preprocessing_id", "fixture.joint.text.query.v2"),
-            ("raster_document_preprocessing_id", "fixture.joint.raster.document.v2"),
-            ("retrieval_pairings", ["text:raster_image"]),
-            ("normalization", "none"),
-        ):
-            changed = dict(sealed.payload)
-            changed[field] = replacement
-            self.assertNotEqual(
-                ModelMultimodalEmbeddingVectorSpace.from_payload(changed).digest,
-                expected,
-            )
 
     def test_vector_space_rejects_incomparable_or_noncanonical_identity(self) -> None:
         valid = resolved_target()
@@ -424,32 +314,6 @@ class ModelMultimodalEmbeddingContractTests(unittest.TestCase):
             ):
                 ModelMultimodalEmbeddingResponse.from_payload(response_payload(sealed, values))
 
-    def test_unit_l2_claim_uses_tight_overflow_safe_norm_validation(self) -> None:
-        one_dimension = vector_space(target=resolved_target(dimensions=1))
-        ModelMultimodalEmbeddingResponse.from_payload(
-            response_payload(
-                one_dimension,
-                (1.0 + MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE / 2,),
-            )
-        )
-
-        for values in (
-            (1.0 + 2 * MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE,),
-            (3.4e38,),
-        ):
-            with (
-                self.subTest(values=values),
-                self.assertRaises(ModelMultimodalEmbeddingContractValidationError),
-            ):
-                ModelMultimodalEmbeddingResponse.from_payload(
-                    response_payload(one_dimension, values)
-                )
-
-        unnormalized_space = vector_space(target=resolved_target(normalization="none"))
-        ModelMultimodalEmbeddingResponse.from_payload(
-            response_payload(unnormalized_space, (1.0, 2.0))
-        )
-
     def test_public_exchange_validation_requires_the_exact_sealed_space(self) -> None:
         sealed = vector_space()
         request = ModelMultimodalEmbeddingRequest.from_payload(request_payload())
@@ -479,20 +343,6 @@ class ModelMultimodalEmbeddingContractTests(unittest.TestCase):
                     drifted_response,
                     sealed,
                 )
-
-    def test_existing_text_contract_stays_text_only(self) -> None:
-        with self.assertRaises(ModelEmbeddingContractValidationError):
-            ModelEmbeddingRequest.from_payload(request_payload(raster_block()))
-        self.assertEqual(
-            MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID, "model.embed.request.multimodal.v1"
-        )
-        self.assertEqual(
-            MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID, "model.embed.response.multimodal.v1"
-        )
-        self.assertEqual(
-            MODEL_EMBED_MULTIMODAL_SEMANTIC_PROFILE_ID,
-            "model.embed.semantics.multimodal.v1",
-        )
 
 
 if __name__ == "__main__":

@@ -17,9 +17,6 @@ from uuid import uuid4
 from branespace.app.cli.main import main
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
 from branespace.app.runtime.storage.selection import initialize_selected_core
-from branespace.app.services.agents.tools.preparation.tools import (
-    validate_custom_remote_source_connection,
-)
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
@@ -31,26 +28,20 @@ from branespace.app.services.extensions.runtime import (
 )
 from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.governance.authorizations.registration.clients import (
-    ClientRegistrationDeclined,
     ClientRegistrationOutcomeUnknown,
     ClientRegistrationUnavailable,
     OAuthClientRegistrationCommands,
     inspect_oauth_client_registration,
 )
 from branespace.app.services.governance.authorizations.registration.selections import (
-    ClientSelectionDeclined,
-    ClientSelectionOutcomeUnknown,
     ClientSelectionUnavailable,
     OAuthClientRegistrationSelectionCommands,
     inspect_oauth_registration_selection,
 )
-from branespace.app.services.governance.connections import create_connection, update_connection
+from branespace.app.services.governance.connections import create_connection
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommandError,
     CustomRemoteSourceCommands,
-)
-from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
-    resolve_activated_connection_type,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
@@ -60,7 +51,6 @@ from branespace.kernel.services.connections.oauth._protocol.values import (
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
-    STANDARD_OAUTH_AUTHORIZATION_PROFILE,
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate
@@ -185,22 +175,6 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.addCleanup(profiles.close)
         return RemoteClientHttpTests.http(self, profiles)
 
-    def test_web_can_create_oauth_source_without_registration_or_network_effects(self):
-        client = self._source_http(self.storage_provider, self.commands)
-        body = {name: value for name, value in self.body.items() if name != "command_origin"}
-        before = last_event_sequence(self.home)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("source setup did DNS")):
-            response = client.post("/api/v1/agent-tool-remote-sources", json=body)
-            self.assertEqual(response.status_code, 200, response.text)
-            source = response.json()["source"]
-            self.assertEqual(source["authentication_class"], "oauth_bearer")
-            self.assertEqual(source["connection_id"], self.connection.connection_id)
-            self.assertEqual(last_event_sequence(self.home), before + 1)
-            duplicate = client.post("/api/v1/agent-tool-remote-sources", json=body)
-            self.assertEqual(duplicate.status_code, 200, duplicate.text)
-            self.assertTrue(duplicate.json()["duplicate"])
-            self.assertEqual(last_event_sequence(self.home), before + 1)
-
     def test_activation_without_runtime_reload_refuses_then_same_request_recovers(self):
         lifecycle = dict(
             home=self.home, plugin_id=OAUTH_STEWARD_PLUGIN_ID, command_origin="local.cli"
@@ -276,110 +250,6 @@ class OAuthSourceSetupTests(unittest.TestCase):
             storage_provider=self.storage_provider, home=self.home, registration_id=registration_id
         )
 
-    def test_registration_reviews_exact_source_and_publishes_inspectable_metadata(self):
-        commands, source, arguments = self.registration_command()
-        before = last_event_sequence(self.home)
-        with (
-            self.review_patch(return_value=True) as review,
-            patch("socket.getaddrinfo", side_effect=AssertionError("registration did DNS")),
-        ):
-            result = commands.register_from_controlling_terminal(**arguments)
-        reviewed = review.call_args.kwargs
-        self.assertEqual(reviewed["registration"], result)
-        self.assertEqual(reviewed["connection_id"], self.connection.connection_id)
-        self.assertEqual(reviewed["endpoint"], "https://mcp.example/mcp")
-        self.assertEqual(
-            result.payload["callback_uri"], "http://127.0.0.1:8765/api/v1/oauth/callback"
-        )
-        self.assertEqual(result.payload["origin"]["source_revision"], source.revision)
-        self.assertEqual(result.payload["origin"]["source_relation_digest"], source.relation_digest)
-        self.assertEqual(last_event_sequence(self.home), before + 1)
-        self.assertEqual(self._registration(result.payload["registration_id"]), result)
-
-    def test_registration_decline_and_invalid_client_inputs_publish_nothing(self):
-        commands, _, arguments = self.registration_command()
-        before = last_event_sequence(self.home)
-        with self.review_patch(return_value=False), self.assertRaises(ClientRegistrationDeclined):
-            commands.register_from_controlling_terminal(**arguments)
-        for fields in (
-            {"protected_resource": "https://other.example/mcp"},
-            {
-                "client_class": "confidential",
-                "token_endpoint_auth_method": "client_secret_basic",
-                "client_secret_requirement": "client_secret",
-            },
-            {"allowed_scopes": []},
-            {"callback_uri": "https://other.example/callback"},
-        ):
-            with (
-                self.subTest(fields=tuple(fields)),
-                self.review_patch(
-                    side_effect=AssertionError("invalid registration reached terminal")
-                ),
-                self.assertRaises(ClientRegistrationUnavailable),
-            ):
-                commands.register_from_controlling_terminal(
-                    **(arguments | {"fields": arguments["fields"] | fields})
-                )
-        self.assertEqual(last_event_sequence(self.home), before)
-
-    def test_registration_source_drift_during_review_prevents_publication(self):
-        commands, source, arguments = self.registration_command()
-        before = last_event_sequence(self.home)
-
-        def drift(**_kwargs):
-            self.commands.update(
-                **(
-                    self.body
-                    | {
-                        "source_brane_id": source.source_brane_id,
-                        "expected_revision": source.revision,
-                        "public_name": "Changed while reviewing",
-                        "idempotency_key": str(uuid4()),
-                    }
-                )
-            )
-            return True
-
-        with self.review_patch(side_effect=drift), self.assertRaises(ClientRegistrationUnavailable):
-            commands.register_from_controlling_terminal(**arguments)
-        self.assertEqual(last_event_sequence(self.home), before + 1)
-
-    def test_registration_connection_revision_change_and_expired_review_prevent_publication(self):
-        commands, _, arguments = self.registration_command()
-        before = last_event_sequence(self.home)
-
-        def change_connection(**_kwargs):
-            update_connection(
-                storage_provider=self.storage_provider,
-                home=self.home,
-                plugin_source_roots=self.roots,
-                connection_id=self.connection.connection_id,
-                display_name="Connection renamed during review",
-                settings={"endpoint": "https://mcp.example/mcp"},
-                secret_refs={},
-                command_origin="local.cli",
-            )
-            return True
-
-        with (
-            self.review_patch(side_effect=change_connection),
-            self.assertRaises(ClientRegistrationUnavailable),
-        ):
-            commands.register_from_controlling_terminal(**arguments)
-        self.assertEqual(last_event_sequence(self.home), before + 1)
-        before = last_event_sequence(self.home)
-        with (
-            self.review_patch(return_value=True),
-            patch(
-                "branespace.app.services.governance.authorizations.registration.clients.time.monotonic",
-                side_effect=(10.0, 131.0),
-            ),
-            self.assertRaises(ClientRegistrationUnavailable),
-        ):
-            commands.register_from_controlling_terminal(**arguments)
-        self.assertEqual(last_event_sequence(self.home), before)
-
     def test_registration_catalog_race_keeps_only_the_reviewed_winning_publication(self):
         commands, _, arguments = self.registration_command()
         before = last_event_sequence(self.home)
@@ -394,27 +264,6 @@ class OAuthSourceSetupTests(unittest.TestCase):
             commands.register_from_controlling_terminal(**arguments)
         self.assertEqual(last_event_sequence(self.home), before + 1)
         self.assertEqual(self._registration(winner[0].payload["registration_id"]), winner[0])
-
-    def test_registration_replacement_reviews_exact_prior_record_and_preserves_history(self):
-        commands, _, arguments = self.registration_command()
-        with self.review_patch(return_value=True):
-            first = commands.register_from_controlling_terminal(**arguments)
-        before = last_event_sequence(self.home)
-        with self.review_patch(return_value=True) as review:
-            second = commands.register_from_controlling_terminal(
-                **(
-                    arguments
-                    | {"fields": arguments["fields"] | {"client_id": "replacement-public-client"}}
-                )
-            )
-        prior = review.call_args.kwargs["expected_slot"].current
-        self.assertEqual(
-            (prior.registration_id, prior.record_digest),
-            (first.payload["registration_id"], first.digest),
-        )
-        self.assertNotEqual(first, second)
-        self.assertEqual(last_event_sequence(self.home), before + 1)
-        self.assertEqual(self._registration(first.payload["registration_id"]), first)
 
     def test_unconfirmed_registration_readback_is_unknown_without_automatic_republication(self):
         commands, _, arguments = self.registration_command()
@@ -469,36 +318,6 @@ class OAuthSourceSetupTests(unittest.TestCase):
             )
         self.assertEqual(last_event_sequence(self.home), before)
 
-    def test_source_commits_real_profile_and_independent_parents_without_network_or_readiness(self):
-        before = last_event_sequence(self.home)
-        with patch("socket.getaddrinfo", side_effect=AssertionError("source setup performed DNS")):
-            result = self.commands.create(**self.body)
-            repeated = self.commands.create(**self.body)
-        self.assertFalse(result.duplicate)
-        self.assertTrue(repeated.duplicate)
-        self.assertEqual(result.source, repeated.source)
-        value = result.source.content.payload
-        self.assertEqual(
-            value["authorization_profile_digest"], STANDARD_OAUTH_AUTHORIZATION_PROFILE.digest
-        )
-        self.assertEqual(value["registration_requirement_class"], "local_operator")
-        self.assertIsNone(value["client_registration_declaration_id"])
-        self.assertNotIn("registration_id", value)
-        self.assertEqual(last_event_sequence(self.home), before + 1)
-        # Creating public source intent must not open the existing invocation lane.
-        with self.assertRaises(ValueError):
-            validate_custom_remote_source_connection(
-                result.source.content,
-                connection=self.connection,
-                binding=result.source.binding,
-                declaration=resolve_activated_connection_type(
-                    self.home,
-                    self.roots,
-                    self.connection.connection_type_id,
-                    storage_provider=self.storage_provider,
-                ),
-            )
-
     def test_missing_or_stale_runtime_profile_cannot_reserve_or_publish_a_source(self):
         before = last_event_sequence(self.home)
         facet = self.runtime.authorization_profiles[0]
@@ -529,14 +348,6 @@ class OAuthSourceSetupTests(unittest.TestCase):
             plugin_source_roots=self.roots,
         )
 
-    def test_canonical_steward_deactivation_fences_an_unchanged_mounted_snapshot(self):
-        self.disable_steward()
-        before = last_event_sequence(self.home)
-        self.assertTrue(self.runtime.authorization_profiles)
-        with self.assertRaises(CustomRemoteSourceCommandError):
-            self.commands.create(**self.body)
-        self.assertEqual(last_event_sequence(self.home), before)
-
     def test_noncanonical_endpoint_wrong_field_and_wrong_origin_publish_nothing(self):
         connection = self.new_connection("https://MCP.example/mcp")
         before = last_event_sequence(self.home)
@@ -550,29 +361,6 @@ class OAuthSourceSetupTests(unittest.TestCase):
                 self.assertRaises(CustomRemoteSourceCommandError),
             ):
                 self.commands.create(**(self.body | changes))
-        self.assertEqual(last_event_sequence(self.home), before)
-
-    def test_update_commits_a_new_source_revision_and_requires_a_still_current_profile(self):
-        source = self.commands.create(**self.body).source
-        values = self.body | {
-            "source_brane_id": source.source_brane_id,
-            "expected_revision": source.revision,
-            "idempotency_key": str(uuid4()),
-            "public_name": "Changed source",
-        }
-        updated = self.commands.update(**values).source
-        self.assertEqual(updated.revision, source.revision + 1)
-        self.assertNotEqual(updated.content.digest, source.content.digest)
-        self.assertEqual(updated.relation_digest, source.relation_digest)
-        self.disable_steward()
-        before = last_event_sequence(self.home)
-        with self.assertRaises(CustomRemoteSourceCommandError):
-            self.commands.update(
-                **(
-                    values
-                    | {"expected_revision": updated.revision, "idempotency_key": str(uuid4())}
-                )
-            )
         self.assertEqual(last_event_sequence(self.home), before)
 
     def test_cli_creates_lists_updates_and_disables_the_same_canonical_source(self):
@@ -696,124 +484,6 @@ class OAuthSourceSetupTests(unittest.TestCase):
             )
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(output.getvalue()), rendered)
-
-    def test_selection_never_defaults_and_rejects_missing_registration_or_changed_callback(self):
-        commands, source, _, _, _ = self.selection_setup()
-        before = last_event_sequence(self.home)
-        for choice, error in (
-            (None, ClientSelectionDeclined),
-            (True, ClientSelectionUnavailable),
-            (str(uuid4()), ClientSelectionUnavailable),
-        ):
-            with (
-                self.subTest(choice=choice),
-                self.selection_patch(return_value=choice),
-                self.assertRaises(error),
-            ):
-                _select_first_revision(commands, source)
-        wrong_callback = _selection_commands(self, core_port=8766)
-        with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
-            _select_first_revision(wrong_callback, source)
-        chooser.assert_not_called()
-        self.assertEqual(last_event_sequence(self.home), before)
-        unregistered = self.commands.create(
-            **(self.body | {"idempotency_key": str(uuid4())})
-        ).source
-        before = last_event_sequence(self.home)
-        with self.selection_patch() as chooser, self.assertRaises(ClientSelectionUnavailable):
-            _select_first_revision(commands, unregistered)
-        chooser.assert_not_called()
-        self.assertEqual(last_event_sequence(self.home), before)
-
-    def test_source_change_during_selection_invalidates_fresh_option(self):
-        commands, source, _, _, _ = self.selection_setup()
-        before = last_event_sequence(self.home)
-
-        def choose(*, snapshot):
-            self.commands.update(
-                **(
-                    self.body
-                    | {
-                        "source_brane_id": source.source_brane_id,
-                        "expected_revision": 1,
-                        "idempotency_key": str(uuid4()),
-                        "public_name": "Changed during selection",
-                    }
-                )
-            )
-            return snapshot["options"][0]["option_id"]
-
-        with (
-            self.selection_patch(side_effect=choose),
-            self.assertRaises(ClientSelectionUnavailable),
-        ):
-            _select_first_revision(commands, source)
-        self.assertEqual(last_event_sequence(self.home), before + 1)
-
-    def test_registration_replacement_during_selection_never_substitutes_a_record(self):
-        commands, source, _, registrar, arguments = self.selection_setup()
-        before = last_event_sequence(self.home)
-
-        def choose(*, snapshot):
-            with self.review_patch(return_value=True):
-                registrar.register_from_controlling_terminal(
-                    **(
-                        arguments
-                        | {"fields": arguments["fields"] | {"client_id": "changed-public-client"}}
-                    )
-                )
-            return snapshot["options"][0]["option_id"]
-
-        with (
-            self.selection_patch(side_effect=choose),
-            self.assertRaises(ClientSelectionUnavailable),
-        ):
-            _select_first_revision(commands, source)
-        self.assertEqual(last_event_sequence(self.home), before + 1)
-
-    def test_selection_expiry_and_lost_readback_preserve_exact_outcomes(self):
-        commands, source, _, _, _ = self.selection_setup()
-        before = last_event_sequence(self.home)
-        clock = None
-
-        def choose_expired(*, snapshot):
-            nonlocal clock
-            clock = patch(
-                "branespace.app.services.governance.authorizations.registration.selections.time.time_ns",
-                return_value=snapshot["expires_at_epoch_ms"] * 1_000_000,
-            )
-            clock.start()
-            return snapshot["options"][0]["option_id"]
-
-        try:
-            with (
-                self.selection_patch(side_effect=choose_expired),
-                self.assertRaises(ClientSelectionUnavailable),
-            ):
-                _select_first_revision(commands, source)
-        finally:
-            if clock is not None:
-                clock.stop()
-        self.assertEqual(last_event_sequence(self.home), before)
-        with (
-            self.selection_patch(
-                side_effect=lambda *, snapshot: snapshot["options"][0]["option_id"]
-            ),
-            patch(
-                "branespace.app.services.governance.authorizations.registration.selections.inspect_oauth_registration_selection",
-                side_effect=RuntimeError("lost readback"),
-            ),
-            self.assertRaises(ClientSelectionOutcomeUnknown) as raised,
-        ):
-            _select_first_revision(commands, source)
-        self.assertEqual(last_event_sequence(self.home), before + 1)
-        self.assertIsNotNone(
-            inspect_oauth_registration_selection(
-                storage_provider=self.storage_provider,
-                home=self.home,
-                selection_id=raised.exception.selection_id,
-            )
-        )
 
     def test_selection_requires_native_presenter_and_current_canonical_profile(self):
         commands, source, _, _, _ = self.selection_setup()

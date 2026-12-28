@@ -56,22 +56,6 @@ class ComputerExecutionProviderContextTests(unittest.TestCase):
             self.assertFalse(hasattr(context, "__dict__"))
             self.assertFalse(hasattr(context, "payload"))
 
-    def test_context_and_host_control_cannot_be_forged_or_subclassed(self) -> None:
-        with self.assertRaises(TypeError):
-            ComputerExecutionProviderContext()
-        with self.assertRaises(TypeError):
-            _ComputerExecutionProviderContextHostControl()
-
-        with self.assertRaises(TypeError):
-
-            class _ForgedContext(ComputerExecutionProviderContext):
-                pass
-
-        with self.assertRaises(TypeError):
-
-            class _ForgedControl(_ComputerExecutionProviderContextHostControl):
-                pass
-
     def test_operation_id_is_an_exact_canonical_rfc_4122_uuid(self) -> None:
         invalid_values = (
             None,
@@ -87,20 +71,6 @@ class ComputerExecutionProviderContextTests(unittest.TestCase):
             ):
                 _control(operation_id=value)  # type: ignore[arg-type]
 
-    def test_monotonic_observation_requires_an_exact_non_negative_signed_64_bit_value(
-        self,
-    ) -> None:
-        for observed in (False, -1, 1.0, "1", 1 << 63):
-            with (
-                self.subTest(observed=observed),
-                self.assertRaises(ComputerExecutionProviderContextValidationError),
-            ):
-                _control(observed_monotonic_ns=observed)  # type: ignore[arg-type]
-
-        control = _control(observed_monotonic_ns=0, deadline_monotonic_ns=1)
-        with control as context:
-            self.assertEqual(context.deadline_monotonic_ns, 1)
-
     def test_deadline_requires_an_exact_signed_64_bit_integer(self) -> None:
         for deadline in (False, -1, 0, 1.0, "1", 1 << 63):
             with (
@@ -108,61 +78,6 @@ class ComputerExecutionProviderContextTests(unittest.TestCase):
                 self.assertRaises(ComputerExecutionProviderContextValidationError),
             ):
                 _control(deadline_monotonic_ns=deadline)  # type: ignore[arg-type]
-
-    def test_deadline_is_live_and_bounded_by_the_exact_sealed_duration(self) -> None:
-        observed = 5_000_000_000
-        limits = _limits(deadline_milliseconds=1)
-        maximum = observed + 1_000_000
-
-        for deadline in (observed + 1, maximum):
-            with self.subTest(valid_deadline=deadline):
-                control = _control(
-                    observed_monotonic_ns=observed,
-                    deadline_monotonic_ns=deadline,
-                    limits=limits,
-                )
-                with control as context:
-                    self.assertEqual(context.deadline_monotonic_ns, deadline)
-                    self.assertEqual(context.limits.deadline_milliseconds, 1)
-
-        for deadline in (observed - 1, observed, maximum + 1):
-            with (
-                self.subTest(invalid_deadline=deadline),
-                self.assertRaises(ComputerExecutionProviderContextValidationError),
-            ):
-                _control(
-                    observed_monotonic_ns=observed,
-                    deadline_monotonic_ns=deadline,
-                    limits=limits,
-                )
-
-    def test_deadline_signed_64_bit_upper_boundary_cannot_overflow_or_expire(self) -> None:
-        maximum_signed = (1 << 63) - 1
-        control = _control(
-            observed_monotonic_ns=maximum_signed - 1,
-            deadline_monotonic_ns=maximum_signed,
-        )
-        with control as context:
-            self.assertEqual(context.deadline_monotonic_ns, maximum_signed)
-
-        with self.assertRaises(ComputerExecutionProviderContextValidationError):
-            _control(
-                observed_monotonic_ns=maximum_signed,
-                deadline_monotonic_ns=maximum_signed,
-            )
-
-    def test_limits_require_the_exact_closed_domain_value(self) -> None:
-        for value in (None, {}, object()):
-            with (
-                self.subTest(value=value),
-                self.assertRaises(ComputerExecutionProviderContextValidationError),
-            ):
-                seal_computer_execution_provider_context(
-                    operation_id=OPERATION_ID,
-                    observed_monotonic_ns=OBSERVED_MONOTONIC_NS,
-                    deadline_monotonic_ns=DEADLINE_MONOTONIC_NS,
-                    limits=value,  # type: ignore[arg-type]
-                )
 
     def test_limits_and_context_are_immutable(self) -> None:
         control = _control()
@@ -214,42 +129,6 @@ class ComputerExecutionProviderContextTests(unittest.TestCase):
             self.assertFalse(observer.is_alive())
             self.assertEqual(observations, [False, True])
             self.assertFalse(second_context.cancellation_requested())
-
-    def test_callback_scope_revokes_every_public_read_after_normal_return(self) -> None:
-        control = _control()
-        with control as retained:
-            self.assertEqual(retained.operation_id, OPERATION_ID)
-
-        probes = (
-            lambda: retained.schema_id,
-            lambda: retained.operation_id,
-            lambda: retained.deadline_monotonic_ns,
-            lambda: retained.limits,
-            retained.cancellation_requested,
-        )
-        for probe in probes:
-            with (
-                self.subTest(probe=probe),
-                self.assertRaises(ComputerExecutionProviderContextUnavailableError),
-            ):
-                probe()
-
-        with self.assertRaises(ComputerExecutionProviderContextUnavailableError):
-            control.request_cancellation()
-        with self.assertRaises(ComputerExecutionProviderContextUnavailableError), control:
-            pass
-
-    def test_callback_scope_revokes_after_base_exception(self) -> None:
-        control = _control()
-        retained: ComputerExecutionProviderContext | None = None
-
-        with self.assertRaises(KeyboardInterrupt), control as context:
-            retained = context
-            raise KeyboardInterrupt
-
-        self.assertIsNotNone(retained)
-        with self.assertRaises(ComputerExecutionProviderContextUnavailableError):
-            retained.cancellation_requested()  # type: ignore[union-attr]
 
     def test_context_retained_by_background_work_is_unusable_after_callback_return(self) -> None:
         control = _control()

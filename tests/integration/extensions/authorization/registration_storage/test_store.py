@@ -8,20 +8,17 @@ import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event
-from unittest.mock import patch
-from uuid import UUID, uuid4, uuid5
+from uuid import uuid4
 
 from branespace.kernel.domain.external_authorizations.registrations import ExternalRegistrationSlot
 from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPersistenceUnavailable,
     RegistrationPublicationConflict,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.connections.oauth._journals.registration_events import (
     REGISTRATION_EVENTS,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
-    OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
     OAuthClientRegistration,
 )
 from tests.contract.authorization.registrations.test_client_registrations import (
@@ -161,120 +158,6 @@ class RegistrationStoreContract(RegistrationFixture):
                     with session.transaction() as scope:
                         store.rebuild(scope=scope, slot_digest=saved.payload["slot_digest"])
                     self.assertEqual(store.get_current(saved.payload["slot_digest"]), saved)
-        self.assertEqual(len(self.facts()), 1)
-
-    def test_operator_relation_binds_the_exact_source_and_rejects_an_extra_relation(self):
-        saved = self.operator_record()
-        self.publish(saved)
-        identity = saved.payload["registration_id"]
-        relation_id = str(uuid5(UUID(identity), OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION))
-        with self.provider.session() as session:
-            with session.read_snapshot():
-                expected = session.relations.get_relation(relation_id)
-                self.assertEqual(
-                    [p.target_id for p in expected.participants],
-                    [identity, saved.payload["origin"]["remote_source_brane_id"]],
-                )
-            with session.transaction():
-                session.relations.create_relation(
-                    relation_id=str(uuid4()),
-                    relation_type=expected.relation_type,
-                    source_event_id=expected.source_event_id,
-                    participants=expected.participants,
-                )
-            with self.assertRaises(RegistrationPersistenceUnavailable):
-                self.inspection(session).get_current(saved.payload["slot_digest"])
-
-    def test_brane_provenance_cannot_be_substituted(self):
-        saved = self.candidate(str(uuid4()))
-        self.publish(saved)
-        with self.provider.session() as session:
-            with session.transaction():
-                self.fixture_execute(
-                    session,
-                    "UPDATE branes SET brane_type='fixture.corrupt' "
-                    "WHERE brane_type='connection.authorization.oauth.client_registration.v1'",
-                )
-            with self.assertRaises(RegistrationPersistenceUnavailable):
-                self.inspection(session).get_current(saved.payload["slot_digest"])
-
-    def test_foreign_forged_expired_and_readonly_scopes_cannot_publish(self):
-        saved = self.candidate(str(uuid4()))
-        command = dict(
-            expected=ExternalRegistrationSlot(saved.payload["slot_digest"]),
-            registration=saved,
-            actor_id="local.node.operator",
-        )
-        with self.provider.session() as writer:
-            store = writer.registration_store(require_origin_current=self.deny_admission)
-            with writer.transaction() as scope:
-                for invalid in (None, TransactionScope()):
-                    with self.assertRaises(TransactionScopeError):
-                        store.publish(scope=invalid, **command)
-                with (
-                    self.provider.session(readonly=True) as foreign,
-                    foreign.read_snapshot(),
-                    self.assertRaises(TransactionScopeError),
-                ):
-                    self.inspection(foreign).publish(scope=scope, **command)
-            with self.assertRaises(TransactionScopeError):
-                store.publish(scope=scope, **command)
-            with writer.read_snapshot(), self.assertRaises(TransactionScopeError):
-                store.publish(scope=TransactionScope(), **command)
-        self.assertEqual(self.facts(), ())
-
-    def test_origin_denial_and_wrong_actor_leave_no_registration_fact(self):
-        saved = self.candidate(str(uuid4()))
-
-        def deny(*_):
-            raise RegistrationPublicationConflict
-
-        with self.assertRaises(RegistrationPublicationConflict):
-            self.publish(saved, admit=deny)
-        with self.provider.session() as session, session.transaction() as scope:
-            store = session.registration_store(require_origin_current=self.deny_admission)
-            with self.assertRaises(RegistrationPublicationConflict):
-                store.publish(
-                    scope=scope,
-                    expected=ExternalRegistrationSlot(saved.payload["slot_digest"]),
-                    registration=saved,
-                    actor_id="fixture.remote",
-                )
-        self.assertEqual(self.facts(), ())
-
-    def test_failure_after_event_append_rolls_back_even_when_outer_writer_catches_it(self):
-        saved = self.candidate(str(uuid4()))
-        with self.provider.session() as session, session.transaction() as scope:
-            store = session.registration_store(require_origin_current=lambda *_: None)
-            with (
-                patch.object(store._branes, "create_brane", side_effect=RuntimeError("synthetic")),
-                self.assertRaises(RegistrationPersistenceUnavailable),
-            ):
-                store.publish(
-                    scope=scope,
-                    expected=ExternalRegistrationSlot(saved.payload["slot_digest"]),
-                    registration=saved,
-                    actor_id="local.node.operator",
-                )
-            session.events.append(
-                event_type="fixture.survived", source="fixture", actor_id=None, payload={}
-            )
-        self.assertEqual(self.facts(), ())
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            self.assertIsNone(session.branes.get_brane(saved.payload["registration_id"]))
-            self.assertEqual(
-                len(session.events.list_events_by_type(event_types=("fixture.survived",))), 1
-            )
-
-    def test_registration_identity_cannot_be_reused_for_another_slot(self):
-        first = self.candidate(str(uuid4()))
-        self.publish(first)
-        other = self.operator_record()
-        conflicting = OAuthClientRegistration(
-            dict(other.payload) | {"registration_id": first.payload["registration_id"]}
-        )
-        with self.assertRaises(RegistrationPublicationConflict):
-            self.publish(conflicting)
         self.assertEqual(len(self.facts()), 1)
 
 

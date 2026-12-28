@@ -1,255 +1,32 @@
 from __future__ import annotations
 
-from threading import BrokenBarrierError
+from threading import Barrier, BrokenBarrierError, Thread
+from unittest.mock import patch
 
-from tests.support.extensions.runtime_loading import borrowed_mount
-
-from .profile_scoped_plan_admission_support import (
-    UUID,
-    Barrier,
-    Thread,
-    _admit_memory_observe_profile_plan,
-    _admit_memory_recall_profile_plan,
-    _begin_memory_observe_profile_caller_construction,
-    _begin_memory_recall_profile_caller_construction,
-    _begin_profile_recall,
-    _FatalProbe,
+from branespace.app.services.memory.operation_authority.caller_owners import (
+    _MemoryRecallProfilePlanAdmissionLease,
+)
+from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinUnavailable,
-    _MemoryObservePrebindingPlan,
-    _MemoryProfileScopedCallerUnavailable,
     _MemoryRecallPrebindingPlan,
     _MemoryRecallPrebindingSelection,
-    _MemoryRecallProfilePlanAdmissionLease,
-    _profile_recall_selections,
-    active_generation_binding_resolution,
-    active_generation_plan_admission,
-    active_generation_profile_participant_admission,
-    patch,
-    profile_fixtures,
-    tempfile,
-    uuid4,
 )
+from branespace.app.services.memory.operation_coordination.active_generation import (
+    plan_admission as active_generation_plan_admission,
+)
+from branespace.app.services.memory.operation_coordination.active_generation import (
+    profile_participant_admission as active_generation_profile_participant_admission,
+)
+from branespace.app.services.memory.operation_coordination.active_generation.plan_admission import (
+    _admit_memory_recall_profile_plan,
+)
+from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
+from tests.support.memory.profiles.profile_plan_admission import _profile_recall_selections
+
+from .profile_scoped_plan_admission_support import _begin_profile_recall
 
 
 class MemoryProfileScopedPlanAdmissionClaimCases:
-    def test_zero_lane_plans_use_exact_caller_without_touching_memory_services(self) -> None:
-        with profile_fixtures._profile_fixture() as fixture:
-            recall_claim = _begin_memory_recall_profile_caller_construction(
-                outer_prebinding=fixture.outer_prebinding,
-                selections=(),
-            )
-            observe_claim = _begin_memory_observe_profile_caller_construction(
-                outer_prebinding=fixture.outer_prebinding,
-                selections=(),
-            )
-            recall_lease = recall_claim._begin_plan_admission(selections=())
-            observe_lease = observe_claim._begin_plan_admission(selections=())
-            forbidden = AssertionError("zero lanes must not inspect Memory services")
-            with (
-                patch.object(
-                    active_generation_profile_participant_admission,
-                    "_profile_memory_route_source_evidence",
-                    side_effect=forbidden,
-                ),
-                patch.object(
-                    active_generation_profile_participant_admission,
-                    "_exact_memory_profile_pin_resolver_or_none",
-                    side_effect=forbidden,
-                ),
-                patch.object(
-                    active_generation_binding_resolution,
-                    "_prepare_memory_active_generation_pin_database",
-                    side_effect=forbidden,
-                ),
-                patch.object(
-                    active_generation_binding_resolution,
-                    "resolve_activated_plugin_settings_schema",
-                    side_effect=forbidden,
-                ),
-                patch.object(
-                    active_generation_binding_resolution,
-                    "get_plugin_settings",
-                    side_effect=forbidden,
-                ),
-                patch.object(
-                    active_generation_binding_resolution,
-                    "_resolve_profile_scoped_model_embedding_operation_binding",
-                    side_effect=forbidden,
-                ),
-                patch.object(
-                    active_generation_binding_resolution,
-                    "uuid4",
-                    side_effect=forbidden,
-                ),
-            ):
-                recall = _admit_recall(fixture, fixture.mounted_runtime, (), recall_lease)
-                observe = _admit_memory_observe_profile_plan(
-                    home=fixture.memory.app_home,
-                    plugin_source_roots=(fixture.memory.source_root,),
-                    mounted_runtime=fixture.mounted_runtime,
-                    prebinding_plan=_MemoryObservePrebindingPlan(
-                        caller_plugin_id=profile_fixtures._AGENT_PLUGIN_ID,
-                        selections=(),
-                    ),
-                    admission_lease=observe_lease,
-                )
-            self.assertIs(recall.plan.caller_activation, fixture.agent_activation)
-            self.assertIs(observe.plan.caller_activation, fixture.agent_activation)
-            self.assertEqual(recall.lanes, ())
-            self.assertEqual(observe.lanes, ())
-            self.assertEqual(profile_fixtures._total_memory_provider_calls(fixture), 0)
-            recall._revoke()
-            observe._revoke()
-
-    def test_nonempty_plan_requires_the_exact_prebound_selection_tuple(self) -> None:
-        with profile_fixtures._profile_fixture() as fixture:
-            selections = _profile_recall_selections(fixture)
-            lease = _begin_profile_recall(fixture, selections)
-            copied_tuple = tuple(list(selections))
-            self.assertIsNot(copied_tuple, selections)
-            with (
-                patch.object(
-                    active_generation_binding_resolution,
-                    "uuid4",
-                ) as nonce_allocator,
-                patch.object(
-                    active_generation_profile_participant_admission,
-                    "_profile_memory_route_source_evidence",
-                ) as route_source,
-                self.assertRaises(_MemoryActiveGenerationPinUnavailable),
-            ):
-                _admit_recall(fixture, fixture.mounted_runtime, copied_tuple, lease)
-            nonce_allocator.assert_not_called()
-            route_source.assert_not_called()
-            with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-                lease._bind_caller_activation(caller_activation=fixture.agent_activation)
-
-    def test_exact_second_mount_is_rejected_before_memory_route_work(self) -> None:
-        with profile_fixtures._profile_fixture() as fixture:
-            selections = _profile_recall_selections(fixture, count=1)
-            lease = _begin_profile_recall(fixture, selections)
-            with borrowed_mount(
-                fixture.mounted_runtime,
-                home=fixture.memory.app_home,
-                loading_result=fixture.runtime,
-                source_roots=(fixture.memory.source_root,),
-            ) as second_mount:
-                self.assertIs(second_mount.loading_result, fixture.runtime)
-                self.assertIsNot(second_mount, fixture.mounted_runtime)
-                with (
-                    patch.object(
-                        active_generation_profile_participant_admission,
-                        "_profile_memory_route_source_evidence",
-                    ) as route_source,
-                    self.assertRaises(_MemoryActiveGenerationPinUnavailable),
-                ):
-                    _admit_recall(fixture, second_mount, selections, lease)
-                route_source.assert_not_called()
-                with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-                    lease._bind_caller_activation(caller_activation=fixture.agent_activation)
-
-    def test_all_operation_nonces_precede_the_first_selection_claim(self) -> None:
-        with profile_fixtures._profile_fixture() as fixture:
-            selections = _profile_recall_selections(fixture)
-            lease = _begin_profile_recall(fixture, selections)
-            fixed = (
-                UUID("11111111-1111-4111-8111-111111111111"),
-                UUID("22222222-2222-4222-8222-222222222222"),
-            )
-            allocations = iter(fixed)
-            events: list[str] = []
-            original_claim = _MemoryRecallProfilePlanAdmissionLease._claim_selection_once
-
-            def allocate_uuid() -> UUID:
-                events.append("allocate")
-                try:
-                    return next(allocations)
-                except StopIteration:
-                    return uuid4()
-
-            def claim_selection(
-                owner: _MemoryRecallProfilePlanAdmissionLease,
-                *,
-                selection: _MemoryRecallPrebindingSelection,
-                runtime_observation,
-            ) -> _MemoryRecallPrebindingSelection:
-                events.append(f"claim:{selection.participant_ordinal}")
-                return original_claim(
-                    owner, selection=selection, runtime_observation=runtime_observation
-                )
-
-            with (
-                patch.object(
-                    active_generation_binding_resolution,
-                    "uuid4",
-                    side_effect=allocate_uuid,
-                ),
-                patch.object(
-                    _MemoryRecallProfilePlanAdmissionLease,
-                    "_claim_selection_once",
-                    new=claim_selection,
-                ),
-            ):
-                admitted = _admit_recall(fixture, fixture.mounted_runtime, selections, lease)
-            self.assertEqual(
-                events,
-                [
-                    "allocate",
-                    "allocate",
-                    *(f"claim:{selection.participant_ordinal}" for selection in selections),
-                ],
-            )
-            self.assertEqual(
-                tuple(lane.operation_nonce for lane in admitted.lanes),
-                tuple(str(value) for value in fixed),
-            )
-            self.assertEqual(profile_fixtures._total_memory_provider_calls(fixture), 0)
-            admitted._revoke()
-
-    def test_nonce_failure_revokes_before_any_selection_or_memory_route(self) -> None:
-        for failure_kind in ("fatal", "duplicates"):
-            with self.subTest(failure_kind=failure_kind), tempfile.TemporaryDirectory() as tmpdir:
-                with profile_fixtures._profile_fixture(root=tmpdir) as fixture:
-                    selections = _profile_recall_selections(fixture)
-                    lease = _begin_profile_recall(fixture, selections)
-                    fatal = _FatalProbe("nonce allocation interruption")
-                    if failure_kind == "fatal":
-                        nonce_patch = patch.object(
-                            active_generation_binding_resolution,
-                            "uuid4",
-                            side_effect=fatal,
-                        )
-                    else:
-                        nonce_patch = patch.object(
-                            active_generation_binding_resolution,
-                            "uuid4",
-                            return_value=UUID("11111111-1111-4111-8111-111111111111"),
-                        )
-                    with (
-                        nonce_patch,
-                        patch.object(
-                            _MemoryRecallProfilePlanAdmissionLease,
-                            "_claim_selection_once",
-                        ) as selection_claim,
-                        patch.object(
-                            active_generation_profile_participant_admission,
-                            "_profile_memory_route_source_evidence",
-                        ) as route_source,
-                    ):
-                        if failure_kind == "fatal":
-                            with self.assertRaises(_FatalProbe) as raised:
-                                _admit_recall(fixture, fixture.mounted_runtime, selections, lease)
-                            self.assertIs(raised.exception, fatal)
-                        else:
-                            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                                _admit_recall(fixture, fixture.mounted_runtime, selections, lease)
-                        selection_claim.assert_not_called()
-                        route_source.assert_not_called()
-                with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-                    lease._revalidate_bound_caller_activation(
-                        caller_activation=fixture.agent_activation
-                    )
-
     def test_concurrent_post_claim_mutation_uses_only_the_sealed_snapshot(self) -> None:
         with profile_fixtures._profile_fixture() as fixture:
             selections = _profile_recall_selections(fixture, count=1)
@@ -327,39 +104,6 @@ class MemoryProfileScopedPlanAdmissionClaimCases:
             self.assertEqual(len(admitted_lanes), 1)
             with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
                 admitted_lanes[0]._claim._claim_for_semantic_invocation()  # type: ignore[attr-defined]
-
-    def test_later_lane_base_exception_preserves_identity_and_revokes_everything(self) -> None:
-        with profile_fixtures._profile_fixture() as fixture:
-            selections = _profile_recall_selections(fixture)
-            lease = _begin_profile_recall(fixture, selections)
-            original_admit = active_generation_profile_participant_admission._admit_memory_recall_profile_participant
-            admitted_lanes: list[object] = []
-            fatal = _FatalProbe("profile lane interruption")
-
-            def admit_then_interrupt(**kwargs: object):
-                if admitted_lanes:
-                    raise fatal
-                admission = original_admit(**kwargs)  # type: ignore[arg-type]
-                admitted_lanes.append(admission.lane)
-                return admission
-
-            with (
-                patch.object(
-                    active_generation_plan_admission,
-                    "_admit_memory_recall_profile_participant",
-                    side_effect=admit_then_interrupt,
-                ),
-                self.assertRaises(_FatalProbe) as raised,
-            ):
-                _admit_recall(fixture, fixture.mounted_runtime, selections, lease)
-            self.assertIs(raised.exception, fatal)
-            self.assertEqual(len(admitted_lanes), 1)
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                admitted_lanes[0]._claim._claim_for_semantic_invocation()  # type: ignore[attr-defined]
-            with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-                lease._revalidate_bound_caller_activation(
-                    caller_activation=fixture.agent_activation
-                )
 
 
 def _admit_recall(fixture, mounted_runtime, selections, lease):

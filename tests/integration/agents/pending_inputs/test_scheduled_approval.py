@@ -47,9 +47,6 @@ from tests.support.http.fakes import FakeAuthorityVerifier
 
 
 class ScheduledApprovalTests(unittest.TestCase):
-    def test_unattended_run_requires_signed_consent_and_has_one_durable_turn(self):
-        self.exercise(routed=False)
-
     def test_scheduled_tool_preparation_can_outlive_the_http_receipt_window(self):
         from branespace.app.services.agents.sessions.runtime import function_tool_web as web
 

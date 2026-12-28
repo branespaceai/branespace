@@ -6,7 +6,6 @@ from pathlib import Path
 from branespace.app.services.agents.conversations import record_model_capability_request_causality
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-    CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
@@ -63,32 +62,6 @@ def create_sqlite_relation(
                 actor_id="test",
             )
     return relation.id
-
-
-def create_model_input_relation(
-    app_home: Path,
-    *,
-    message_id: str,
-    terminal_event_id: str,
-) -> str:
-    return create_sqlite_relation(
-        app_home,
-        relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
-        participants=(
-            RelationParticipant(
-                role="message",
-                target_type=RelationTargetType.BRANE,
-                target_id=message_id,
-                position=1,
-            ),
-            RelationParticipant(
-                role="model_invocation_event",
-                target_type=RelationTargetType.EVENT,
-                target_id=terminal_event_id,
-                position=2,
-            ),
-        ),
-    )
 
 
 def attach_extra_text_content_object(app_home: Path, *, message_id: str, text: str) -> str:

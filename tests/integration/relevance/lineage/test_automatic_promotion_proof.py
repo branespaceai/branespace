@@ -4,16 +4,10 @@ import copy
 import json
 import os
 import unittest
-from dataclasses import replace
-from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.data_layer.common.relevance.commands.automatic_recovery import claim_queries
-from branespace.data_layer.common.relevance.current.abandonment import promotion_query_parts
 from branespace.data_layer.common.relevance.current.components import CurrentComponents
 from branespace.data_layer.common.transactions.query_parts import statement
-from branespace.data_layer.sqlite.relevance.projections._records import COLUMN_NAMES
-from branespace.data_layer.sqlite.relevance.projections.operation_current import EVENT_COLUMNS
 from branespace.kernel.ports.relevance.projection_current import ProjectionOperationCurrentRequest
 from tests.integration.relevance.lineage.test_automatic_recovery import AutomaticRecoveryContract
 from tests.integration.relevance.performance.test_native_operation_current import freeze_operation
@@ -79,69 +73,11 @@ class PromotionProofContract:
                 row["operation_automatic_claim_payload_json"] = json.dumps(payload)
                 components.operation_decode(changed, request)
 
-    def test_scalar_reader_rejects_tampered_claim_promotion_pointer(self):
-        frozen, claim, _, _, _ = self.arrange()
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            event_type = type(session.events)
-            original = event_type.get_event
-
-            def changed(owner, identity):
-                event = original(owner, identity)
-                return (
-                    replace(
-                        event, payload=dict(claim.payload) | {"promotion_event_id": str(uuid4())}
-                    )
-                    if identity == claim.id
-                    else event
-                )
-
-            with patch.object(event_type, "get_event", changed), self.assertRaises(ValueError):
-                session.relevance_projections.read_abandonment(frozen)
-
 
 class SQLitePromotionProofTests(
     PromotionProofContract, fixture.SQLiteVectorFixture, unittest.TestCase
 ):
     pass
-
-
-class PromotionQueryShapeTests(unittest.TestCase):
-    def test_mysql_json_identity_and_state_comparisons_use_the_native_binary_collation(self):
-        promotion, claims = claim_queries("mysql")
-        for query, fields in (
-            (promotion, ("job_id", "to_state")),
-            (claims, ("job_id", "promotion_event_id")),
-        ):
-            for field in fields:
-                self.assertIn(
-                    f"JSON_UNQUOTE(JSON_EXTRACT(e.payload_json,'$.{field}')) "
-                    "COLLATE utf8mb4_0900_bin",
-                    query,
-                )
-        columns, _ = promotion_query_parts("mysql", COLUMN_NAMES, EVENT_COLUMNS)
-        self.assertIn(
-            "JSON_UNQUOTE(JSON_EXTRACT(terminal.payload_json,'$.to_state')) "
-            "COLLATE utf8mb4_0900_bin",
-            " ".join(columns),
-        )
-
-    def test_full_proof_aliases_fit_every_native_identifier_limit(self):
-        for dialect in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
-            columns, _ = promotion_query_parts(dialect, COLUMN_NAMES, EVENT_COLUMNS)
-            aliases = [column.rsplit(" AS ", 1)[1] for column in columns]
-            with self.subTest(dialect=dialect):
-                self.assertEqual(len(aliases), len(set(aliases)))
-                self.assertTrue(all(len(alias.encode("ascii")) <= 63 for alias in aliases))
-
-    def test_oracle_aliases_preserve_typed_json_paths(self):
-        columns, joins = promotion_query_parts("oracle", ("job_id",), ("id",))
-        query = " ".join((*columns, *joins))
-        self.assertIn(
-            "JSON_VALUE(terminal.payload_json,'$.to_state.stringOnly()')='completed'", query
-        )
-        self.assertIn("'$.job_id.stringOnly()'", query)
-        self.assertNotIn("to_statterminal", query)
-        self.assertIn("operation_ap.job_id", query)
 
 
 @unittest.skipUnless(

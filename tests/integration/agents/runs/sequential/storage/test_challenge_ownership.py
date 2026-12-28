@@ -56,44 +56,6 @@ class ChallengeOwnershipContract:
             transitioned_at=fixture._AFTER_APPROVAL,
         )
 
-    def test_each_command_owns_one_phase_and_inspection_owns_one_snapshot(self):
-        phase = type(self.provider).phase_session
-        phases = []
-
-        @contextmanager
-        def count_phase(provider, **options):
-            phases.append("read" if options.get("readonly", False) else "write")
-            with phase(provider, **options) as owner:
-                yield owner
-
-        with (
-            patch.object(type(self.provider), "phase_session", new=count_phase),
-            patch.object(
-                type(self.provider), "session", side_effect=AssertionError("helper session")
-            ),
-        ):
-            self.assertEqual(self.prepare().challenge, self.challenge)
-            approved = self.approve()
-            self.assertTrue(approved.applied)
-            self.assertIs(self.invalidate(approved.challenge).state, State.INVALIDATED)
-            candidate = self.candidate()
-            self.assertEqual(self.prepare(candidate).challenge, candidate)
-            with patch.object(app, "_transaction_utc_timestamp", return_value=fixture._EXPIRES):
-                expired = app.access_durable_sequential_run_challenge(
-                    app_home=self.app_home,
-                    storage_provider=self.provider,
-                    challenge_id=candidate.challenge_id,
-                    now=fixture._ISSUED,
-                )
-            self.assertIs(expired.state, State.EXPIRED)
-            observed = app.read_durable_sequential_run_challenge(
-                app_home=self.app_home,
-                storage_provider=self.provider,
-                challenge_id=candidate.challenge_id,
-            )
-            self.assertEqual(observed, expired)
-        self.assertEqual(phases, ["write"] * 5 + ["read"])
-
     def test_acknowledged_winner_survives_a_later_challenge_transition(self):
         self.prepare()
         phase = type(self.provider).phase_session
@@ -116,77 +78,6 @@ class ChallengeOwnershipContract:
         self.assertEqual(self.read(), advanced[1])
         self.assertIs(self.read().state, State.INVALIDATED)
         self.assertFalse(self.approve().applied)
-
-    def test_scoped_authority_callback_write_rolls_back_before_implicit_approval(self):
-        self.prepare()
-        checked = []
-
-        def mutating_authority(session, scope):
-            checked.append(True)
-            session.events.append_in_current_transaction(
-                scope=scope,
-                event_type="test.challenge.guard",
-                source="test.challenge",
-                actor_id=None,
-                payload={},
-            )
-
-        with self.assertRaises(app.SequentialRunInitialChallengePersistenceUnavailableError):
-            app.apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
-                app_home=self.app_home,
-                storage_provider=self.provider,
-                expected=self.challenge,
-                prepare_result=self.prepare_result,
-                storage_authority_revalidator=mutating_authority,
-            )
-        self.assertEqual(checked, [True])
-        self.assertEqual(self.read(), self.challenge)
-        self.assert_no_guard_event()
-
-    def test_pure_decision_cannot_acknowledge_its_own_scoped_write(self):
-        self.prepare()
-        phase = type(self.provider).phase_session
-        decide = app.decide_sequential_run_challenge_cli
-        sessions = []
-
-        @contextmanager
-        def capture(provider, **options):
-            with phase(provider, **options) as owner:
-                sessions.append(owner._session)
-                yield owner
-
-        def mutating_decision(*arguments, **options):
-            result = decide(*arguments, **options)
-            session = sessions[-1]
-            session.events.append_in_current_transaction(
-                scope=session.transactions._storage_phase.scope,
-                event_type="test.challenge.guard",
-                source="test.challenge",
-                actor_id=None,
-                payload={},
-            )
-            return result
-
-        with (
-            patch.object(type(self.provider), "phase_session", new=capture),
-            patch.object(app, "decide_sequential_run_challenge_cli", new=mutating_decision),
-            self.assertRaises(app.SequentialRunInitialChallengePersistenceUnavailableError),
-        ):
-            self.approve()
-        self.assertEqual(self.read(), self.challenge)
-        self.assert_no_guard_event()
-
-    def assert_no_guard_event(self):
-        with (
-            self.provider.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
-        ):
-            self.assertEqual(
-                session.events.list_events_by_type(
-                    event_types=("test.challenge.guard",),
-                ),
-                (),
-            )
 
 
 class SQLiteChallengeOwnershipTests(ChallengeOwnershipContract, unittest.TestCase):

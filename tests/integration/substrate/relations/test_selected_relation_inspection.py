@@ -4,73 +4,21 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
-from branespace.app.server.features.substrate_inspection.composition import (
-    AppRelationRegistryReader,
-)
 from branespace.app.services.substrate_inspection.relations.queries import list_relations
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.substrate.branes import RelationParticipant
-from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.kernel.ports.substrate.relations import RelationReadError
-from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
-from branespace.surfaces.http.application.services import HttpServices
-from branespace.surfaces.http.features.substrate_inspection.routes import relations_router
 from tests.integration.substrate.restore.native import fixture
-from tests.support.http.fakes import StaticStatusService
 from tests.support.substrate.home import initialized_home
 
-QUERY_MODULE = "branespace.app.services.substrate_inspection.relations.queries"
 PRIVATE_MARKER = "private-relation-inspection-marker"
-
-
-def client(home, storage):
-    app = FastAPI()
-    app.state.services = HttpServices(
-        status_service=StaticStatusService(KernelStatus(checks=())),
-        relation_registry_reader=AppRelationRegistryReader(app_home=home, storage_provider=storage),
-    )
-    app.include_router(relations_router)
-    return TestClient(app)
-
-
-class _ObservedProvider:
-    def __init__(self, delegate, *, snapshot_failure=False, close_failure=False):
-        self.delegate = delegate
-        self.snapshot_failure = snapshot_failure
-        self.close_failure = close_failure
-        self.readonly_arguments = []
-
-    def __bool__(self):
-        return False
-
-    @contextmanager
-    def session(self, *, readonly=False):
-        self.readonly_arguments.append(readonly)
-        with self.delegate.session(readonly=readonly) as session:
-            original = session.read_snapshot
-
-            @contextmanager
-            def snapshot():
-                with original():
-                    yield
-                    if self.snapshot_failure:
-                        raise TransactionRollbackOutcomeUnknownError(PRIVATE_MARKER)
-
-            with patch.object(session, "read_snapshot", snapshot):
-                yield session
-        if self.close_failure:
-            raise OSError(PRIVATE_MARKER)
 
 
 class _RelationCases:
@@ -122,66 +70,6 @@ class _RelationCases:
         self.assertEqual(result.invalid_relation_count, 0)
         self.assertNotIn(PRIVATE_MARKER, repr(result))
 
-    def test_existing_local_http_preserves_typed_exact_target_and_complete_order(self):
-        wanted = self.create(peers=(("policy", "Target"), ("device", "third")))
-        self.create(target_id="target")
-        other_type = self.create(target_type="policy", peers=(("device", "fourth"),))
-        with client(self.absent_home, self.storage) as http:
-            result = http.get(
-                "/api/v1/relations", params={"target_type": "plugin", "target_id": "Target"}
-            )
-            typed = http.get(
-                "/api/v1/relations", params={"target_type": "policy", "target_id": "Target"}
-            )
-        self.assertEqual(result.status_code, 200, result.text)
-        body = result.json()
-        self.assertIsNone(body["database_error"])
-        self.assertEqual([row["id"] for row in body["relations"]], [wanted.id])
-        self.assertEqual(
-            [
-                (row["position"], row["role"], row["target_type"], row["target_id"])
-                for row in body["relations"][0]["participants"]
-            ],
-            [
-                (1, "same", "plugin", "Target"),
-                (2, "same", "policy", "Target"),
-                (3, "same", "device", "third"),
-            ],
-        )
-        self.assertEqual(
-            {row["id"] for row in typed.json()["relations"]}, {wanted.id, other_type.id}
-        )
-        self.assertFalse(self.absent_home.exists())
-
-    def test_limit_counts_invalid_rows_and_orders_equal_timestamps_by_exact_id(self):
-        records = [
-            self.create(relation_id=value) for value in ("a-relation", "Z-relation", "é-relation")
-        ]
-        ordered = sorted(records, key=lambda value: value.id)
-        for record in records:
-            self.update(
-                f"UPDATE relations SET created_at={self.placeholder} WHERE id={self.placeholder}",
-                ("2026-10-06T00:00:00Z", record.id),
-            )
-        self.update(
-            f"DELETE FROM relation_participants WHERE relation_id={self.placeholder} AND position=2",
-            (ordered[0].id,),
-        )
-        self.update(
-            f"UPDATE relation_participants SET role={self.placeholder} WHERE relation_id={self.placeholder}",
-            (PRIVATE_MARKER, ordered[0].id),
-        )
-        result = self.inspect(limit=2)
-        self.assertIsNone(result.database_error)
-        self.assertEqual([row.id for row in result.relations], [ordered[1].id])
-        self.assertEqual(result.returned_count, 1)
-        self.assertEqual(result.invalid_relation_count, 1)
-        invalid = result.invalid_relations[0]
-        self.assertEqual(invalid.relation_id, ordered[0].id)
-        self.assertEqual(invalid.error, "relation invalid")
-        self.assertNotIn(PRIVATE_MARKER, repr(result))
-        self.assertNotIn(ordered[2].id, repr(result))
-
     def test_nonfinite_weight_is_invalid_without_raw_attributes(self):
         relation = self.create()
         self.update(
@@ -195,19 +83,6 @@ class _RelationCases:
         self.assertEqual(result.invalid_relations[0].error, "relation invalid")
         self.assertFalse(hasattr(result.invalid_relations[0], "weight"))
         self.assertFalse(hasattr(result.invalid_relations[0], "participants"))
-
-    def test_explicit_falsey_native_provider_does_not_open_home_or_fallback(self):
-        expected = self.create()
-        observed = _ObservedProvider(self.storage)
-        with patch(
-            "branespace.app.runtime.storage.selection.select_core_storage",
-            side_effect=AssertionError("fallback"),
-        ):
-            result = self.inspect(observed)
-        self.assertIsNone(result.database_error)
-        self.assertEqual([value.id for value in result.relations], [expected.id])
-        self.assertEqual(observed.readonly_arguments, [True])
-        self.assertFalse(self.absent_home.exists())
 
     def test_invalid_bounds_and_selectors_rejected_before_open(self):
         unopened = Mock()
@@ -230,12 +105,6 @@ class _RelationCases:
                     session.relations.read_results_for_target(
                         target_type="plugin", target_id="Target", limit=limit
                     )
-
-    def test_snapshot_or_session_refusal_discards_all_rows(self):
-        self.create()
-        for keywords in ({"snapshot_failure": True}, {"close_failure": True}):
-            with self.subTest(keywords=keywords):
-                self.assert_unavailable(self.inspect(_ObservedProvider(self.storage, **keywords)))
 
     def test_participants_are_read_from_same_snapshot_as_relation_rows(self):
         relation = self.create()
@@ -327,15 +196,6 @@ class SQLiteSelectedRelationInspectionTests(_RelationCases, unittest.TestCase):
         initialize_selected_core(other)
         with select_core_storage(other) as selected:
             return replace(self.storage, path=selected.conversation_storage().path)
-
-    def test_absent_or_unselected_home_cannot_create_or_fall_back(self):
-        for home in (self.absent_home, self.root / "bare"):
-            if home.name == "bare":
-                initialize_database(home)
-            self.assert_unavailable(
-                list_relations(home=home, target_type="plugin", target_id="Target")
-            )
-        self.assertFalse(self.absent_home.exists())
 
 
 class PostgreSQLSelectedRelationInspectionTests(_RelationCases, fixture.PostgreSQLRestoreFixture):

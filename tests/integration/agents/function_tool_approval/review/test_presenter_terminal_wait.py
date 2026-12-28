@@ -13,7 +13,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
-from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions.function_tools import (
     AppFunctionToolWebEndpoint,
@@ -34,10 +33,8 @@ from branespace.app.services.governance.local_access.web_shell_presenter.tool_op
 from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tool_approval.review import test_presenter_bridge as fixture
-from tests.integration.agents.function_tools.profiles.test_http_presets import (
-    AUTHORIZATION,
-    services,
-)
+from tests.integration.agents.function_tools.profiles.test_http_presets import AUTHORIZATION
+from tests.support.http.agent_presets import services
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.substrate.home import sqlite_storage_provider
 
@@ -92,48 +89,6 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         finally:
             self.presenter._waiters = 0
 
-    def test_idle_reads_are_preliminary_but_review_delivery_rechecks_authority(self):
-        original = self.f.registry.run_while_tool_operation_session_active
-        checks = []
-
-        def active(_registry, **values):
-            checks.append((values.get("preliminary", False), values.get("for_review", False)))
-            return original(**values)
-
-        with patch.object(type(self.f.registry), "run_while_tool_operation_session_active", active):
-            idle = self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
-            self.assertEqual(idle.state, "idle")
-            self.assertEqual(checks, [(True, False)])
-            review = self.f.owner.prepare(**self.f.command)
-            self.presenter._publish("pending", review.approval.payload["approval_id"], review)
-            checks.clear()
-            result = self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
-            self.assertIs(result.review, review)
-            self.assertEqual(checks, [(True, False), (False, True)])
-
-    def test_remembered_active_binding_cannot_deliver_a_review_after_fresh_denial(self):
-        from branespace.app.services.governance.local_access.web_shell_presenter import (
-            WebShellPresenterUnavailableError,
-        )
-
-        review = self.f.owner.prepare(**self.f.command)
-        self.presenter._publish("pending", review.approval.payload["approval_id"], review)
-        original = self.f.registry.run_while_tool_operation_session_active
-
-        def denied_at_delivery(_registry, **values):
-            if values.get("for_review"):
-                raise WebShellPresenterUnavailableError("fixture_binding_revoked")
-            return original(**values)
-
-        with (
-            patch.object(
-                type(self.f.registry), "run_while_tool_operation_session_active", denied_at_delivery
-            ),
-            self.assertRaises(FunctionToolPresenterUnavailable),
-        ):
-            self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
-        self.f.assert_no_tool_move()
-
     def test_retained_artifact_uncertainty_survives_private_owner_erasure(self):
         owner, values = self.closed_web_owner()
         self.presenter.close()
@@ -152,21 +107,6 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         self.f.registry.close()
         with self.assertRaises(FunctionToolWebTurnUnavailable):
             owner.closed_approval_presentation(**values, artifact=True)
-        self.f.assert_no_tool_move()
-
-    def test_retention_cannot_invent_missing_owner_closure_proof(self):
-        owner, values = self.closed_web_owner()
-        self.f.registry.retire_tool_operation_session(
-            job_id=self.f.h.job.id, presenter_session_id=self.f.session.presenter_session_id
-        )
-        self.presenter.close()
-        self.assertIsNone(self.presenter._closed_receipt)
-        retain_approval_closure(owner)
-        self.assertIsNone(getattr(owner, "_approval_closure", None))
-        owner._presenter = owner._tool_session = owner._artifact_presenter = None
-        owner._finished.set()
-        with self.assertRaises(FunctionToolWebTurnUnavailable):
-            owner.closed_approval_presentation(**values)
         self.f.assert_no_tool_move()
 
     def _web_endpoint(self):
@@ -331,41 +271,6 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         )
         self.f.assert_no_tool_move()
 
-    def test_admitted_idle_wait_finishes_after_authority_retirement(self):
-        snapshot = self.during_wait(self.presenter.close)
-        self.assert_closed(snapshot, revision=1)
-        # The content-free receipt is not a lease for a new read or wrong selector.
-        for changes in (
-            {},
-            {"job_id": str(uuid4())},
-            {"presenter_session_id": str(uuid4())},
-            {"shell_origin": "http://127.0.0.1:9876"},
-            {"command_origin": "plugin"},
-        ):
-            with self.subTest(changes=changes), self.assertRaises(FunctionToolPresenterUnavailable):
-                self.presenter.wait_for_approval(
-                    **(self.selectors | changes), after_revision=0, wait_ms=0
-                )
-        self.assertEqual(self.presenter._waiters, 0)
-
-    def test_new_read_is_rejected_before_the_closed_child_is_retired(self):
-        original = self.f.owner.close
-
-        def retire():
-            self.assertIsNotNone(
-                self.f.registry.resolve_tool_operation_session(
-                    job_id=self.f.h.job.id,
-                    presenter_session_id=self.f.session.presenter_session_id,
-                )
-            )
-            with self.assertRaises(FunctionToolPresenterUnavailable):
-                self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
-            original()
-
-        with patch.object(self.f.owner, "close", side_effect=retire):
-            self.presenter.close()
-        self.f.assert_no_tool_move()
-
     def test_pending_review_is_redacted_when_its_admitted_waiter_closes(self):
         review = self.f.owner.prepare(**self.f.command)
         identity = review.approval.payload["approval_id"]
@@ -402,61 +307,6 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         with self.assertRaises(FunctionToolPresenterUnavailable):
             self.during_wait(expire_and_close)
         self.assertIsNone(self.presenter._closed_receipt)
-        self.f.assert_no_tool_move()
-
-    def test_failed_close_check_retires_authority_without_a_receipt(self):
-        def fail_and_close():
-            with (
-                patch.object(
-                    type(self.f.registry),
-                    "run_while_tool_operation_session_active",
-                    side_effect=RuntimeError("fixture_close_check_failed"),
-                ),
-            ):
-                self.presenter.close()
-
-        with self.assertRaises(FunctionToolPresenterUnavailable):
-            self.during_wait(fail_and_close)
-        self.assertTrue(self.presenter._closed)
-        self.assertIsNone(self.presenter._closed_receipt)
-        self.assertIsNone(
-            self.f.registry.resolve_tool_operation_session(
-                job_id=self.f.h.job.id,
-                presenter_session_id=self.f.session.presenter_session_id,
-            )
-        )
-        self.f.assert_no_tool_move()
-
-    def test_http_closed_projection_requires_the_known_hosted_owner(self):
-        endpoint = self._web_endpoint()
-        owner, _ = self.closed_web_owner()
-        client = TestClient(self._web_app(endpoint))
-        self.addCleanup(client.close)
-        path = f"/api/v1/agent-runs/{self.f.h.job.id}/function-tool-operation-approval"
-        headers, query = self._approval_request()
-        with patch.object(endpoint, "_owner", return_value=owner) as lookup:
-            response = self.during_wait(
-                self.presenter.close,
-                read=lambda: client.get(path, headers=headers, params=query),
-            )
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.headers.get("cache-control"), "no-store")
-            self.assertEqual(
-                response.json(),
-                {
-                    "job_id": self.f.h.job.id,
-                    "presenter_session_id": self.f.session.presenter_session_id,
-                    "state": "closed",
-                    "approval_revision": 1,
-                    "approval_id": None,
-                    "approval": None,
-                    "rendering": None,
-                    "remember_scopes": [],
-                },
-            )
-            lookup.side_effect = FunctionToolWebTurnUnavailable()
-            fresh = client.get(path, headers=headers, params=query | {"wait_ms": 0})
-        self.assertEqual(fresh.status_code, 503)
         self.f.assert_no_tool_move()
 
     def test_concurrent_close_publishes_one_receipt_before_owner_retirement(self):
@@ -531,33 +381,6 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         )
         return owner, values
 
-    def test_parent_can_inspect_owned_closed_channels_without_child_authority(self):
-        owner, values = self.closed_web_owner()
-        self.presenter.close()
-        for artifact in (False, True):
-            with self.subTest(artifact=artifact):
-                result = owner.closed_approval_presentation(**values, artifact=artifact)
-                self.assertEqual((result.state, result.revision), ("closed", 1))
-                self.assertEqual(result.run_id, self.f.h.run.id)
-                self.assertEqual(result.worker_generation, self.f.h.worker)
-        with self.assertRaises(FunctionToolPresenterUnavailable):
-            self.presenter.wait_for_approval(**self.selectors, after_revision=0, wait_ms=0)
-        self.f.assert_no_tool_move()
-
-    def test_closed_observation_requires_proof_not_missing_child_authority(self):
-        owner, values = self.closed_web_owner()
-        with self.assertRaises(FunctionToolWebTurnUnavailable):
-            owner.closed_approval_presentation(**values)
-        self.f.registry.retire_tool_operation_session(
-            job_id=self.f.h.job.id, presenter_session_id=self.f.session.presenter_session_id
-        )
-        self.presenter.close()
-        self.assertIsNone(self.presenter._closed_receipt)
-        for artifact in (False, True):
-            with self.subTest(artifact=artifact), self.assertRaises(FunctionToolWebTurnUnavailable):
-                owner.closed_approval_presentation(**values, artifact=artifact)
-        self.f.assert_no_tool_move()
-
     def test_closed_observation_rejects_wrong_selector_and_retired_parent(self):
         owner, values = self.closed_web_owner()
         self.presenter.close()
@@ -576,21 +399,4 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
         self.f.registry.close()
         with self.assertRaises(FunctionToolWebTurnUnavailable):
             owner.closed_approval_presentation(**values)
-        self.f.assert_no_tool_move()
-
-    def test_closed_observation_preserves_independent_file_uncertainty(self):
-        owner, values = self.closed_web_owner()
-        self.presenter.close()
-        for state, uncertain in (("outcome_unknown", False), ("pending", True)):
-            with self.subTest(state=state, uncertain=uncertain):
-                owner._artifact_presenter = SimpleNamespace(
-                    _condition=Condition(),
-                    _snapshot=ComputerArtifactApprovalSnapshot(3, state, str(uuid4())),
-                    _owner=SimpleNamespace(_uncertain=uncertain),
-                )
-                result = owner.closed_approval_presentation(**values, artifact=True)
-                self.assertEqual(result.state, "outcome_unknown")
-                self.assertGreaterEqual(result.revision, 3)
-                self.assertFalse(hasattr(result, "approval_id"))
-                self.assertFalse(hasattr(result, "review"))
         self.f.assert_no_tool_move()

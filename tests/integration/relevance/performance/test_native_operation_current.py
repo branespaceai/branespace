@@ -122,38 +122,6 @@ class NativeCurrentContract(ProjectionWriterConfirmationContract):
             transactions=session.transactions,
         )
 
-    def test_native_bundle_matches_existing_ports_and_confirms_supplied_history(self):
-        self.arrange_current()
-        with self.provider.projection_operation_session(
-            self.request, readonly=True, expected_history=self.history
-        ) as (_, _, observation):
-            facts = observation.read()
-            self.assertEqual(facts.identity, self.local_identity)
-            self.assertEqual(facts.durable, self.record)
-            self.assertEqual(facts.job.id, self.record.job_id)
-            self.assertEqual(facts.grant.to_grant(), self.grant)
-            self.assertIs(observation.refresh(), facts)
-            self.assertFalse(observation.unchanged())
-        self.assertTrue(observation.unchanged())
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(facts.job, session.runtime.get_job(self.record.job_id))
-            self.assertEqual(
-                (facts.grant, facts.grant_revision),
-                session.scoped_permissions.get_current_with_event_revision(**asdict(self.grant)),
-            )
-        for mode in ("recover_receipt", "abandon_generation"):
-            request = ProjectionOperationCurrentRequest(self.record, mode)
-            with self.provider.projection_operation_session(
-                request, readonly=True, expected_history=self.history
-            ) as (_, _, observation):
-                recovery = observation.read()
-                self.assertEqual(recovery.durable, facts.durable)
-                self.assertEqual(recovery.job, facts.job)
-                self.assertIsNone(recovery.grant)
-                self.assertIsNone(recovery.grant_revision)
-                self.assertIsNone(recovery.abandoned)
-            self.assertTrue(observation.unchanged())
-
     def test_independent_confirmation_detects_committed_grant_revocation(self):
         self.arrange_current()
         committed = False

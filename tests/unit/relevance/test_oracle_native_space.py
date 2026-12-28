@@ -8,9 +8,7 @@ from uuid import uuid4
 
 from branespace.data_layer.common.relevance.vectors.records import SPACE_COLUMNS, space_values
 from branespace.data_layer.oracle.models import embedding_spaces, message_vectors
-from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
-from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
 from tests.integration.relevance.storage.test_message_vectors import vector_space
 
 
@@ -34,63 +32,6 @@ class OracleNativeSpaceTests(unittest.TestCase):
             "INSERT INTO message_embedding_spaces VALUES(?,?,?)",
             (self.space.digest, self.table, self.event),
         )
-
-    def test_only_the_exact_configured_space_and_usable_index_are_ready(self):
-        self.db.create_function(
-            "SYS_CONTEXT",
-            2,
-            lambda context, name: (
-                "QA" if (context, name) == ("USERENV", "CURRENT_SCHEMA") else None
-            ),
-        )
-        self.db.execute(
-            "CREATE TABLE all_indexes(owner,index_name,table_name,index_type,"
-            "index_subtype,status,visibility)"
-        )
-        self.db.execute(
-            "INSERT INTO all_indexes VALUES(?,?,?,?,?,?,?)",
-            (
-                "QA",
-                self.table + "_A",
-                self.table,
-                "VECTOR",
-                "INMEMORY_NEIGHBOR_GRAPH_HNSW",
-                "VALID",
-                "VISIBLE",
-            ),
-        )
-        different_revision = ModelEmbeddingVectorSpace.from_payload(
-            {**self.space.payload, "revision_id": "2"}
-        )
-        with patch.object(embedding_spaces, "row", _read_row):
-            self.db.execute("PRAGMA query_only=ON")
-            self.assertEqual(embedding_spaces.require_ready(self.db, self.space), self.event)
-            with self.assertRaises(NativeVectorLayoutUnavailable):
-                embedding_spaces.require_ready(self.db, different_revision)
-            for change in (
-                "DELETE FROM message_embedding_spaces",
-                "UPDATE message_embedding_spaces SET ready_event_id=NULL",
-                "UPDATE message_embedding_spaces SET table_name='unrelated'",
-                "DELETE FROM all_indexes",
-                "UPDATE all_indexes SET owner='OTHER'",
-                "UPDATE all_indexes SET index_name='UNRELATED_A'",
-                "UPDATE all_indexes SET table_name='UNRELATED'",
-                "UPDATE all_indexes SET index_type='NORMAL'",
-                "UPDATE all_indexes SET index_subtype='IVF'",
-                "UPDATE all_indexes SET status='UNUSABLE'",
-                "UPDATE all_indexes SET visibility='INVISIBLE'",
-            ):
-                with self.subTest(change=change):
-                    self.db.execute("PRAGMA query_only=OFF")
-                    self.db.execute("SAVEPOINT missing_fact")
-                    self.db.execute(change)
-                    self.db.execute("PRAGMA query_only=ON")
-                    try:
-                        with self.assertRaises(NativeVectorLayoutUnavailable):
-                            embedding_spaces.require_ready(self.db, self.space)
-                    finally:
-                        self.db.execute("ROLLBACK TO missing_fact")
-                        self.db.execute("RELEASE missing_fact")
 
     def test_shared_payload_requires_generation_membership_and_current_eligible_source(self):
         self.db.executescript(

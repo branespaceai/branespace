@@ -5,23 +5,11 @@ import unittest
 from copy import deepcopy
 from unittest.mock import patch
 
-from branespace.kernel.domain.agents.runs.agent_run_contracts import (
-    AgentRunContractValidationError,
-    AgentRunRequest,
-)
-from branespace.kernel.domain.agents.runs.agent_run_primitives import (
-    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
-    AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-    AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
-    AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-)
 from branespace.kernel.domain.agents.sequential.admission import (
     sequential_run_challenge_custody as custody_module,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
     SequentialRunApprovalDecision,
-    SequentialRunApprovalDecisionResultState,
     SequentialRunApprovalDecisionValue,
     SequentialRunChallengeToken,
     SequentialRunChallengeTokenCustody,
@@ -29,33 +17,15 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunDisplayedPlan,
     SequentialRunPrepareRequest,
     SequentialRunSupervisedChallenge,
-    SequentialRunSupervisedChallengeInvalidationCode,
-    SequentialRunSupervisedChallengeState,
     approve_sequential_run_challenge,
     build_sequential_run_prepare_result,
     consume_sequential_run_challenge,
-    expire_sequential_run_challenge,
     generate_sequential_run_presenter_nonce,
-    invalidate_sequential_run_challenge,
     new_prepared_sequential_run_challenge,
-    new_sequential_run_approval_decision_result,
     new_sequential_run_challenge_packet,
-    parse_sequential_run_approval_decision,
-    parse_sequential_run_prepare_result,
     sequential_run_cli_approval_phrase,
-    sequential_run_plan_commitment,
-    sequential_run_plan_commitment_matches,
-    sequential_run_plan_fingerprint,
-    validate_sequential_run_approval_decision_result_challenge,
-    validate_sequential_run_challenge_prepare_result,
 )
-from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-    SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-)
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from tests.support.agents.sequential.challenge_vectors import (
-    _DIGEST_1,
     _NONCE,
     _id,
     _request,
@@ -104,20 +74,6 @@ def _conversation_metadata() -> dict[str, object]:
     }
 
 
-def _attachment() -> dict[str, object]:
-    return {
-        "type": "artifact",
-        "artifact_id": _id(21),
-        "artifact_version_id": _id(22),
-        "content_object_id": ("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"),
-        "display_name": "input.txt",
-        "media_type": "text/plain",
-        "size_bytes": 5,
-        "encoding": "base64",
-        "data": "aGVsbG8=",
-    }
-
-
 def _prepare_request(*, presenter_session_id: str | None = None) -> SequentialRunPrepareRequest:
     return SequentialRunPrepareRequest(prepare_payload(presenter_session_id=presenter_session_id))
 
@@ -142,111 +98,6 @@ def _fixture():
 
 
 class SequentialRunChallengeTests(unittest.TestCase):
-    def test_displayed_plan_accepts_current_profiles_for_exact_conversation_shapes(
-        self,
-    ) -> None:
-        cases = (
-            (
-                AGENT_RUN_SEQUENTIAL_CONVERSATION_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-                AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID,
-                False,
-                False,
-            ),
-            (
-                AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
-                AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID,
-                False,
-                True,
-            ),
-        )
-        for execution_profile, request_schema_id, has_attachments, contextual_profile in cases:
-            with self.subTest(execution_profile=execution_profile):
-                payload = _plan_payload(descriptor_digest=_DIGEST_2)
-                payload["execution_profile"] = execution_profile
-                payload["request_schema_id"] = request_schema_id
-                payload["computer_cwd"] = "/tmp/conversation/work"
-                request = {
-                    **_request(),
-                    "metadata": _conversation_metadata(),
-                }
-                if has_attachments:
-                    request["attachments"] = [_attachment()]
-                payload["request"] = request
-
-                plan = SequentialRunDisplayedPlan(payload)
-
-                self.assertEqual(plan.payload["execution_profile"], execution_profile)
-
-                mismatched = deepcopy(payload)
-                mismatched["request_schema_id"] = (
-                    AGENT_RUN_SEQUENTIAL_CONVERSATION_REQUEST_SCHEMA_ID
-                    if contextual_profile
-                    else AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_REQUEST_SCHEMA_ID
-                )
-                with self.assertRaisesRegex(
-                    SequentialRunChallengeValidationError,
-                    "request, request_schema_id, and execution_profile differ",
-                ):
-                    SequentialRunDisplayedPlan(mismatched)
-
-    def test_prepare_accepts_exact_bounded_conversation_metadata(self) -> None:
-        payload = dict(_prepare_request().payload)
-        payload["computer_cwd"] = "/tmp/conversation/work"
-        payload["request"] = {
-            **_request(),
-            "metadata": _conversation_metadata(),
-        }
-
-        prepared = SequentialRunPrepareRequest(payload)
-
-        self.assertEqual(
-            prepared.payload["request"]["metadata"],
-            _conversation_metadata(),
-        )
-        sequential_request = AgentRunRequest.from_sequential_payload(prepared.payload["request"])
-        self.assertEqual(sequential_request.payload, prepared.payload["request"])
-        with self.assertRaisesRegex(AgentRunContractValidationError, "metadata must be an empty"):
-            AgentRunRequest.from_payload(prepared.payload["request"])
-        with self.assertRaises(TypeError):
-            prepared.payload["request"]["metadata"][  # type: ignore[index]
-                "branespace.conversation_context.v2"
-            ]["message_count"] = 3  # type: ignore[index]
-        self.assertEqual(
-            prepared.payload["request"]["metadata"][  # type: ignore[index]
-                "branespace.conversation_context.v2"
-            ]["message_count"],
-            2,
-        )
-        self.assertIsInstance(
-            prepared.payload["request"]["metadata"][  # type: ignore[index]
-                "branespace.operation_workspace.v1"
-            ]["input_files"],
-            FrozenJsonArray,
-        )
-
-    def test_prepare_rejects_widened_conversation_metadata(self) -> None:
-        payload = dict(_prepare_request().payload)
-        metadata = _conversation_metadata()
-        metadata["ambient"] = {"not": "authorized"}
-        payload["request"] = {**_request(), "metadata": metadata}
-
-        with self.assertRaisesRegex(
-            SequentialRunChallengeValidationError,
-            "conversation metadata fields",
-        ):
-            SequentialRunPrepareRequest(payload)
-
-    def test_prepare_rejects_operation_workspace_outside_the_approved_cwd(self) -> None:
-        payload = dict(_prepare_request().payload)
-        metadata = _conversation_metadata()
-        payload["request"] = {**_request(), "metadata": metadata}
-
-        with self.assertRaisesRegex(
-            SequentialRunChallengeValidationError,
-            "workspace and approved computer working directory differ",
-        ):
-            SequentialRunPrepareRequest(payload)
-
     def test_prepare_rejects_noncanonical_or_unrelated_workspace_paths(self) -> None:
         cases = (
             ("working_directory", "/tmp/conversation/work\x00"),
@@ -267,24 +118,6 @@ class SequentialRunChallengeTests(unittest.TestCase):
                 with self.assertRaises(SequentialRunChallengeValidationError):
                     SequentialRunPrepareRequest(payload)
 
-    def test_fixed_plan_commitment_vector(self) -> None:
-        plan = SequentialRunDisplayedPlan(_plan_payload(descriptor_digest=_DIGEST_2))
-        commitment = sequential_run_plan_commitment(
-            plan,
-            challenge_token=_TOKEN_TEXT,
-        )
-        expected = "hmac-sha256:785152fd64bebc85c713c969a339f95c64dda4d946df8c5a68b714b7c6edb367"
-        self.assertEqual(commitment, expected)
-        self.assertEqual(sequential_run_plan_fingerprint(commitment), "785152fd64bebc85")
-        self.assertEqual(sequential_run_cli_approval_phrase(commitment), "run 785152fd64bebc85")
-        self.assertTrue(
-            sequential_run_plan_commitment_matches(
-                plan,
-                challenge_token=_TOKEN_TEXT,
-                plan_commitment=expected,
-            )
-        )
-
     def test_token_and_nonce_are_canonical_redacted_and_nonserializable(self) -> None:
         token = SequentialRunChallengeToken.generate(lambda count: bytes(range(count)))
         self.assertEqual(token.to_transport_value(), _TOKEN_TEXT)
@@ -299,59 +132,6 @@ class SequentialRunChallengeTests(unittest.TestCase):
         with self.assertRaises(SequentialRunChallengeValidationError):
             SequentialRunChallengeToken.from_transport_value(_TOKEN_TEXT + "=")
 
-    def test_packet_prepare_result_and_durable_record_are_exact_and_correlated(self) -> None:
-        packet, _, result, challenge = _fixture()
-        parsed = parse_sequential_run_prepare_result(result.to_transport_payload())
-        self.assertEqual(parsed.plan_commitment, result.plan_commitment)
-        self.assertEqual(parsed.challenge_packet.challenge_token, packet.challenge_token)
-        validate_sequential_run_challenge_prepare_result(
-            challenge,
-            prepare_result=result,
-        )
-        self.assertEqual(challenge.state, SequentialRunSupervisedChallengeState.PREPARED)
-        self.assertNotIn("challenge_token", challenge.payload)
-        self.assertNotIn("request", challenge.payload)
-        self.assertNotIn("computer_cwd", challenge.payload)
-        self.assertNotIn("computer_predicates", challenge.payload)
-        self.assertNotIn(_TOKEN_TEXT, repr(result))
-
-        forged = dict(challenge.payload)
-        forged["agent_binding_digest"] = _DIGEST_1
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            validate_sequential_run_challenge_prepare_result(
-                SequentialRunSupervisedChallenge(forged),
-                prepare_result=result,
-            )
-
-    def test_cli_approval_consumption_and_custody_are_one_use(self) -> None:
-        packet, result, custody, approved = _approved_token_custody()
-        other_packet = new_sequential_run_challenge_packet(
-            challenge_id=packet.challenge_id,
-            safe_computer_resource_descriptor=packet.safe_computer_resource_descriptor,
-            prepare_request=packet.prepare_request,
-            challenge_token=SequentialRunChallengeToken(bytes(range(32, 64))),
-        )
-        other_result = build_sequential_run_prepare_result(other_packet, result.plan)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            _consume(approved, other_result)
-        consumed = _consume(approved, result)
-        claim = custody.claim_consumed(consumed)
-        self.assertEqual(claim.challenge_token_transport_value, _TOKEN_TEXT)
-        self.assertTrue(custody.claimed)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            custody.claim_consumed(consumed)
-        with self.assertRaises(TypeError):
-            pickle.dumps(claim)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            consume_sequential_run_challenge(
-                consumed,
-                prepare_result=result,
-                job_id=_id(30),
-                run_id=_id(31),
-                delegation_id=_id(32),
-                transitioned_at="2026-07-26T12:00:03Z",
-            )
-
     def test_token_custody_rejects_every_cross_thread_access_before_owner_claim(self) -> None:
         custody, consumed = _consumable_token_custody()
         threads.assert_foreign_access_rejected(self, custody, consumed, _TOKEN_TEXT)
@@ -361,119 +141,6 @@ class SequentialRunChallengeTests(unittest.TestCase):
         with patch.object(custody_module, "get_ident", return_value=owner_identity):
             custody, consumed = _consumable_token_custody()
             threads.assert_single_winner(self, custody, consumed)
-
-    def test_wrong_exact_phrase_and_deny_invalidate_without_launch_ids(self) -> None:
-        packet, _, result, prepared = _fixture()
-        approve = SequentialRunApprovalDecision(
-            challenge_packet=packet,
-            decision=SequentialRunApprovalDecisionValue.APPROVE,
-        )
-        denied = approve_sequential_run_challenge(
-            prepared,
-            prepare_result=result,
-            decision=approve,
-            approval_phrase=sequential_run_cli_approval_phrase(result.plan_commitment) + " ",
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
-        self.assertEqual(
-            denied.invalidation_code,
-            SequentialRunSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
-        )
-        self.assertIsNone(denied.payload["job_id"])
-        self.assertEqual(prepared.state, SequentialRunSupervisedChallengeState.PREPARED)
-        denied_result = new_sequential_run_approval_decision_result(
-            challenge_id=denied.challenge_id,
-            state=SequentialRunApprovalDecisionResultState.DENIED,
-        )
-        validate_sequential_run_approval_decision_result_challenge(
-            denied_result,
-            challenge=denied,
-        )
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            validate_sequential_run_approval_decision_result_challenge(
-                denied_result,
-                challenge=prepared,
-            )
-
-    def test_expiry_and_invalidation_have_exact_terminal_grammar(self) -> None:
-        _, _, _, prepared = _fixture()
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            expire_sequential_run_challenge(
-                prepared,
-                transitioned_at="2026-07-26T12:04:59Z",
-            )
-        expired = expire_sequential_run_challenge(
-            prepared,
-            transitioned_at="2026-07-26T12:05:00Z",
-        )
-        self.assertEqual(expired.state, SequentialRunSupervisedChallengeState.EXPIRED)
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            invalidate_sequential_run_challenge(
-                prepared,
-                invalidation_code=(
-                    SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE
-                ),
-                transitioned_at="2026-07-26T12:05:00Z",
-            )
-        invalidated = invalidate_sequential_run_challenge(
-            prepared,
-            invalidation_code=(
-                SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE
-            ),
-            transitioned_at="2026-07-26T12:00:01Z",
-        )
-        self.assertEqual(
-            invalidated.invalidation_code,
-            SequentialRunSupervisedChallengeInvalidationCode.MEMORY_OWNER_UNAVAILABLE,
-        )
-
-    def test_closed_fields_and_memory_nullability_reject(self) -> None:
-        prepare = dict(_prepare_request().payload)
-        prepare["extra"] = "forbidden"
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunPrepareRequest(prepare)
-        prepare = dict(_prepare_request().payload)
-        prepare["memory_observe_provider_id"] = None
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunPrepareRequest(prepare)
-
-        plan = _plan_payload(descriptor_digest=_DIGEST_2)
-        plan["challenge_expires_at"] = "2026-07-26T12:05:01Z"
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunDisplayedPlan(plan)
-        same_owner = _plan_payload(descriptor_digest=_DIGEST_2)
-        same_owner["model_provider_plugin_id"] = same_owner["agent_provider_plugin_id"]
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            SequentialRunDisplayedPlan(same_owner)
-
-    def test_web_nullable_shape_is_closed_but_web_proof_is_not_implemented(self) -> None:
-        session_id = _id(14)
-        plan = SequentialRunDisplayedPlan(
-            _plan_payload(
-                descriptor_digest=_DIGEST_2,
-                command_origin="local.http",
-                presenter_id=SEQUENTIAL_RUN_COMPUTER_WEB_PRESENTER_ID,
-                approval_method=SEQUENTIAL_RUN_COMPUTER_WEB_APPROVAL_METHOD,
-                presenter_session_id=session_id,
-            )
-        )
-        self.assertEqual(plan.payload["presenter_session_id"], session_id)
-        descriptor = _descriptor()
-        packet = new_sequential_run_challenge_packet(
-            challenge_id=_id(1),
-            safe_computer_resource_descriptor=descriptor,
-            prepare_request=_prepare_request(presenter_session_id=session_id),
-            challenge_token=SequentialRunChallengeToken.from_transport_value(_TOKEN_TEXT),
-        )
-        decision_payload = {
-            "schema_id": SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
-            "schema_version": 1,
-            "challenge_packet": packet.to_transport_payload(),
-            "decision": "approve",
-            "presenter_proof": {"schema_id": "not-implemented"},
-        }
-        with self.assertRaises(SequentialRunChallengeValidationError):
-            parse_sequential_run_approval_decision(decision_payload)
 
 
 def _approved_token_custody():

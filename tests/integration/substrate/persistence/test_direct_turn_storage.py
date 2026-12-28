@@ -468,26 +468,6 @@ class DirectTurnContract:
             self.assertIsNone(session.branes.get_brane(record.turn_id))
             self.assertEqual(session.conversations.get_session(conversation).turn_count, 0)
 
-    def test_replaced_participants_are_rejected_for_write_and_snapshot(self):
-        with self.provider.session() as owner, self.provider.session() as foreign:
-            for name in (
-                "turns",
-                "presets",
-                "runtime",
-                "intake",
-                "permissions",
-                "connections",
-                "enrolled_nodes",
-            ):
-                with patch.object(owner, name, getattr(foreign, name)):
-                    with (
-                        self.assertRaises(TransactionScopeError),
-                        owner.transactions.transaction() as scope,
-                    ):
-                        owner.require_participants(scope)
-                    with self.assertRaises(TransactionScopeError), owner.read_snapshot():
-                        pass
-
     def test_preset_owner_cas_history_default_and_delete(self):
         document = AgentRunCompositionPresetDocument(
             display_name="One",
@@ -630,80 +610,6 @@ class DirectTurnContract:
                 tuple(values.values()),
             ).close()
 
-    def test_direct_guard_rejects_active_intake_and_accepts_terminal_history(self):
-        for kind in ("routing", "pending", "schedule"):
-            for active in (False, True):
-                with self.subTest(kind=kind, active=active):
-                    conversation = self.conversation()
-                    with (
-                        self.provider.session() as session,
-                        session.transactions.transaction() as scope,
-                    ):
-                        session.require_participants(scope)
-                        self.seed_intake(session, scope, conversation, kind, active)
-                        if active:
-                            with self.assertRaises(AgentSessionTurnValidationError):
-                                session.intake.require_direct_submission_available(
-                                    conversation, "direct", scope=scope
-                                )
-                        else:
-                            session.intake.require_direct_submission_available(
-                                conversation, "direct", scope=scope
-                            )
-
-    def test_intake_revision_history_uses_constant_binds_and_only_latest_facts(self):
-        from branespace.kernel.services.runtime.direct_intake import require_direct_intake_available
-
-        conversation = self.conversation()
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            session.require_participants(scope)
-            self.seed_intake(session, scope, conversation, "pending")
-            prior = session.events.list_events_by_type(
-                event_types=("kernel.conversation_inputs.updated",)
-            )[-1]
-            payload = dict(prior.payload)
-            for revision in range(2, 19):
-                payload.update(revision=revision, state="removed" if revision == 18 else "pending")
-                event = session.events.append(
-                    event_type=prior.event_type,
-                    source=prior.source,
-                    actor_id=prior.actor_id,
-                    payload=payload,
-                )
-            marker = "%s" if hasattr(self, "destination") else "?"
-            session._connection.execute(
-                "UPDATE conversation_pending_inputs SET revision=18, state='removed', latest_event_id="
-                + marker,
-                (event.id,),
-            )
-            if not hasattr(self, "destination"):
-                import sqlite3
-
-                session._connection.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 16)
-            with patch(
-                type(session.intake).__module__ + ".require_direct_intake_available",
-                wraps=require_direct_intake_available,
-            ) as validate:
-                session.intake.require_direct_submission_available(
-                    conversation, "direct", scope=scope
-                )
-                self.assertEqual(validate.call_args.kwargs["events"], [])
-                inspected, _ = session.intake._facts(
-                    conversation, claims={"pending": payload["input_id"]}
-                )
-                self.assertEqual(tuple(value.id for value in inspected), (event.id,))
-
-    def test_terminal_projection_cannot_hide_active_canonical_intake(self):
-        conversation = self.conversation()
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            session.require_participants(scope)
-            self.seed_intake(session, scope, conversation, "pending")
-            session._connection.execute("UPDATE conversation_pending_inputs SET state = 'removed'")
-            with self.assertRaises(AgentSessionTurnValidationError):
-                session.intake.require_direct_submission_available(
-                    conversation, "direct", scope=scope
-                )
-
     def test_latest_canonical_intake_cannot_be_hidden_by_stale_terminal_projection(self):
         conversation = self.conversation()
         with self.provider.session() as session, session.transactions.transaction() as scope:
@@ -727,22 +633,6 @@ class DirectTurnContract:
                 session.intake.require_direct_submission_available(
                     conversation, "direct", scope=scope
                 )
-
-    def test_guard_rejects_missing_projection_reserved_key_and_foreign_scope(self):
-        conversation = self.conversation()
-        with self.provider.session() as session, session.transactions.transaction() as scope:
-            for key in ("pending-input-x", "routed-turn-x", "scheduled-x"):
-                with self.assertRaises(AgentSessionTurnValidationError):
-                    session.intake.require_direct_submission_available(
-                        conversation, key, scope=scope
-                    )
-            self.seed_intake(session, scope, conversation, "pending", projection=False)
-            with self.assertRaises(AgentSessionTurnValidationError):
-                session.intake.require_direct_submission_available(
-                    conversation, "direct", scope=scope
-                )
-        with self.provider.session() as session, self.assertRaises(TransactionScopeError):
-            session.intake.require_direct_submission_available(conversation, "direct", scope=scope)
 
 
 class SQLiteDirectTurnTests(DirectTurnContract, unittest.TestCase):

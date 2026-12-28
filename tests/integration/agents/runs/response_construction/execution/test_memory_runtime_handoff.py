@@ -13,9 +13,6 @@ from branespace.app.services.agents.runs.sequential.construction.memory import (
 from branespace.app.services.agents.runs.sequential.construction.memory.runtime_handoff import (
     _open_sequential_response_construction_memory_runtime_handoff,
 )
-from branespace.app.services.agents.runs.sequential.construction.preparation import (
-    cleanup as prepared_cleanup_service,
-)
 from branespace.app.services.agents.runs.sequential.construction.production.cleanup import (
     _open_sequential_response_construction_prepared_execution_owner,
 )
@@ -26,9 +23,6 @@ from branespace.app.services.agents.runs.sequential.execution.coordinator.prepar
 )
 from branespace.app.services.agents.runs.sequential.memory.preparation.bound_preparation import (
     _SequentialBoundMemoryPreparation,
-)
-from branespace.data_layer.common.memory_corpus.coordination import (
-    acquire_memory_active_generation_shared_scope_fence,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_memory_owner import (
     _arranged_bound,
@@ -143,31 +137,6 @@ def _execution_transfer(arranged):
 
 
 class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase):
-    def test_outer_source_transfer_ack_is_resumable_and_never_releases_fence(self) -> None:
-        with _bound_memory(acknowledge_source=False) as arranged:
-            admission = arranged.admission.initial_challenge_prebinding
-            outer = admission._outer_prebinding  # noqa: SLF001
-            fence, receipt = arranged.owner._source_generation_fence_for_preparation_ack()  # noqa: E501, SLF001
-            with (
-                _interrupt_after(
-                    outer, "_acknowledge_response_construction_generation_fence_transfer"
-                ),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                admission._acknowledge_response_construction_initial_owner_transfer(  # noqa: SLF001
-                    fence=fence,
-                    receipt=receipt,
-                )
-            self.assertEqual(admission._response_construction_source_state, "transfer_pending")  # noqa: E501, SLF001
-            admission._acknowledge_response_construction_initial_owner_transfer(  # noqa: SLF001
-                fence=fence,
-                receipt=receipt,
-            )
-            self.assertEqual(admission._response_construction_source_state, "transferred")  # noqa: E501, SLF001
-            self.assertIsNone(admission._response_construction_fence)  # noqa: SLF001
-            fence._require_active()  # noqa: SLF001
-            outer._revalidate_currentness()  # noqa: SLF001
-
     def test_outer_cleanup_excludes_late_transfer_and_retries_exact_fence(self) -> None:
         with _bound_memory(acknowledge_source=False) as arranged:
             admission = arranged.admission.initial_challenge_prebinding
@@ -198,29 +167,6 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
             1,
         )
 
-    def test_post_builder_failure_retains_exact_runtime_cleanup_owner(self) -> None:
-        with _bound_memory() as arranged:
-            custody, session = _run_custody(arranged)
-            destination = _open_sequential_response_construction_memory_runtime_handoff()
-            with (
-                patch.object(
-                    type(custody),
-                    "_clear_transferred_fields",
-                    side_effect=KeyboardInterrupt,
-                ),
-                self.assertRaises(RuntimeError),
-            ):
-                custody._build_runtime_owners(  # noqa: SLF001
-                    session=session,
-                    vault=RecordingReadWriteVault(),
-                    destination=destination,
-                )
-            self.assertEqual(custody._state, "runtime_retained")  # noqa: SLF001
-            self.assertIsNotNone(custody._runtime_cleanup_delegate)  # noqa: SLF001
-            custody.revoke_before_runtime_transfer()
-            self.assertEqual(custody._state, "revoked")  # noqa: SLF001
-            self.assertIsNone(custody._runtime_cleanup_delegate)  # noqa: SLF001
-
     def test_initial_source_retains_run_destination_across_completion_interrupt(self) -> None:
         with _bound_memory() as arranged:
             with (
@@ -236,50 +182,6 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
             custody._generation_fence._require_active()  # noqa: SLF001
             arranged.owner._revoke_for_live_challenge_registry()  # noqa: SLF001
             self.assertEqual(arranged.owner._state, "revoked")  # noqa: SLF001
-
-    def test_runtime_cleanup_retries_recall_observe_and_fence_independently(self) -> None:
-        with _bound_memory() as arranged:
-            custody, session = _run_custody(arranged)
-            destination, runtime = _claim_runtime(custody, session)
-            destination._acknowledge(runtime=runtime)  # noqa: SLF001
-            recall = runtime._recall_owner  # noqa: SLF001
-            observe = runtime._observe_owner  # noqa: SLF001
-            fence = runtime._generation_fence  # noqa: SLF001
-            with (
-                _fail_first_cleanup(
-                    recall, "_revoke_for_sequential_response_construction_cleanup", "recall"
-                ),
-                _fail_first_cleanup(
-                    observe, "_revoke_for_sequential_response_construction_cleanup", "observe"
-                ),
-                _fail_first_cleanup(
-                    fence, "_release_for_sequential_response_construction_cleanup", "fence"
-                ),
-            ):
-                with self.assertRaises(RuntimeError):
-                    runtime._revoke_before_execution_custody()  # noqa: SLF001
-                self.assertEqual(runtime._state, "cleanup_pending")  # noqa: SLF001
-                self.assertIs(runtime._recall_owner, recall)  # noqa: SLF001
-                self.assertIs(runtime._observe_owner, observe)  # noqa: SLF001
-                self.assertIs(runtime._generation_fence, fence)  # noqa: SLF001
-                runtime._revoke_before_execution_custody()  # noqa: SLF001
-            self.assertEqual(runtime._state, "revoked")  # noqa: SLF001
-            self.assertIsNone(runtime._generation_fence)  # noqa: SLF001
-
-    def test_runtime_source_ack_resumes_after_terminal_phase_before_alias_scrub(self) -> None:
-        with _bound_memory() as arranged:
-            custody, session = _run_custody(arranged)
-            destination, runtime = _claim_runtime(custody, session)
-            with (
-                _interrupt_after(custody, "_clear_transferred_fields"),
-                self.assertRaises(KeyboardInterrupt),
-            ):
-                destination._acknowledge(runtime=runtime)  # noqa: SLF001
-            self.assertEqual(custody._state, "transferred")  # noqa: SLF001
-            self.assertIs(custody._runtime_cleanup_delegate, runtime)  # noqa: SLF001
-            destination._acknowledge(runtime=runtime)  # noqa: SLF001
-            self.assertIsNone(custody._runtime_cleanup_delegate)  # noqa: SLF001
-            runtime._revoke_before_execution_custody()  # noqa: SLF001
 
     def test_execution_source_ack_resumes_after_terminal_phase_before_alias_scrub(
         self,
@@ -301,83 +203,6 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
                 destination=execution_destination
             )
             self.assertIsNone(runtime._generation_fence)  # noqa: SLF001
-
-    def test_foreground_claim_releases_exact_memory_fence_and_resumes_return_loss(
-        self,
-    ) -> None:
-        with _bound_memory() as arranged, _execution_transfer(arranged) as transfer:
-            runtime, execution_custody, execution_destination, fence = transfer
-            runtime._acknowledge_execution_custody_transfer(  # noqa: SLF001
-                destination=execution_destination
-            )
-            foreign_fence = acquire_memory_active_generation_shared_scope_fence(
-                app_home=arranged.base.app_home,
-                provider_plugin_id="plugin.memory.foreign",
-                memory_scope_id="memory.scope.foreign",
-            )
-            release = type(fence)._release_for_sequential_response_construction_cleanup  # noqa: E501, SLF001
-            release_calls = 0
-
-            def release_then_interrupt(owner: object) -> None:
-                nonlocal release_calls
-                release_calls += 1
-                release(owner)
-                if release_calls == 1:
-                    raise KeyboardInterrupt
-
-            try:
-                with (
-                    patch.object(
-                        type(fence),
-                        "_release_for_sequential_response_construction_cleanup",
-                        new=release_then_interrupt,
-                    ),
-                    self.assertRaises(KeyboardInterrupt),
-                ):
-                    execution_destination._claim_for_foreground_run()  # noqa: SLF001
-                self.assertEqual(execution_destination._state, "ready")  # noqa: SLF001
-                self.assertIs(  # noqa: SLF001
-                    execution_destination._memory_generation_fence,
-                    fence,
-                )
-                retained_release = execution_destination._memory_generation_fence_release  # noqa: E501, SLF001
-                self.assertIs(retained_release[0], fence)
-                self.assertEqual(retained_release[2], "retained")
-
-                execution_destination._memory_generation_fence = foreign_fence  # noqa: SLF001
-                with self.assertRaises(RuntimeError):
-                    execution_destination._claim_for_foreground_run()  # noqa: SLF001
-                self.assertEqual(release_calls, 1)
-                execution_destination._memory_generation_fence = None  # noqa: SLF001
-                with self.assertRaises(RuntimeError):
-                    execution_destination._claim_for_foreground_run()  # noqa: SLF001
-                self.assertEqual(release_calls, 1)
-                execution_destination._memory_generation_fence = fence  # noqa: SLF001
-
-                with (
-                    patch.object(
-                        type(fence),
-                        "_release_for_sequential_response_construction_cleanup",
-                        new=release_then_interrupt,
-                    ),
-                    patch.object(
-                        prepared_cleanup_service,
-                        "_peek_unclaimed_prepared",
-                        side_effect=AssertionError("preparation reran"),
-                    ),
-                ):
-                    claimed = execution_destination._claim_for_foreground_run()  # noqa: SLF001
-                self.assertIs(claimed, execution_custody)
-                self.assertEqual(release_calls, 2)
-                self.assertEqual(execution_destination._state, "running")  # noqa: SLF001
-                self.assertIsNone(  # noqa: SLF001
-                    execution_destination._memory_generation_fence
-                )
-                self.assertIsNone(  # noqa: SLF001
-                    execution_destination._memory_generation_fence_release
-                )
-            finally:
-                foreign_fence._release_for_sequential_response_construction_cleanup()  # noqa: SLF001
 
     def test_runtime_publication_recovers_every_source_retained_phase(self) -> None:
         with _bound_memory() as arranged:

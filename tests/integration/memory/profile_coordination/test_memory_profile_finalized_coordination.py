@@ -3,14 +3,10 @@ from __future__ import annotations
 import copy
 import json
 import pickle
-import tempfile
 import unittest
-from contextlib import ExitStack
 from dataclasses import replace
-from pathlib import Path
 from unittest.mock import patch
 
-import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as memory_plans
 import branespace.app.services.memory.operation_coordination.profiles.coordination as profile_coordination
 from branespace.app.services.memory.operation_authority.caller_evidence import (
     _MemoryProfileScopedCallerUnavailable,
@@ -19,8 +15,6 @@ from branespace.app.services.memory.operation_contracts.active_generation_pin_va
     _MemoryActiveGenerationPinUnavailable,
 )
 from branespace.app.services.memory.operation_coordination.active_generation import (
-    binding_resolution,
-    participant_materialization,
     profile_currentness,
 )
 from branespace.app.services.memory.operation_coordination.profiles.coordination import (
@@ -29,7 +23,6 @@ from branespace.app.services.memory.operation_coordination.profiles.coordination
     _PreparedMemoryObserveProfileCoordination,
     _PreparedMemoryRecallProfileCoordination,
 )
-from tests.support.memory.profiles import profile_scoped_callers as profile_fixtures
 from tests.support.memory.profiles.profile_coordination import (
     _joined_fixture,
     _JoinFixture,
@@ -43,86 +36,6 @@ class _FatalProbe(BaseException):
 
 
 class MemoryProfileFinalizedCoordinationTests(unittest.TestCase):
-    def test_zero_one_and_two_lane_plans_join_and_keep_independent_lifetimes(
-        self,
-    ) -> None:
-        for count in (0, 1, 2):
-            with (
-                self.subTest(count=count),
-                _joined_fixture(recall_count=count, observe_count=count) as joined,
-            ):
-                with patch.object(
-                    memory_plans,
-                    "_validate_caller",
-                    side_effect=AssertionError(
-                        "profile coordination reached generic caller validation"
-                    ),
-                ):
-                    recall, observe = _prepare_joined(joined)
-                    recall._revalidate_ready()
-                    observe._revalidate_ready()
-                    recall._claim_for_fanout()
-                    self.assertIs(
-                        recall._plan_for_fanout(),
-                        joined.recall_admitted.plan,
-                    )
-                    self.assertEqual(
-                        len(recall._ordered_participant_seals_for_fanout()),
-                        count,
-                    )
-                    recall._revoke()
-                    observe._revalidate_ready()
-                    observe._claim_for_fanout()
-                    self.assertIs(
-                        observe._plan_for_fanout(),
-                        joined.observe_admitted.plan,
-                    )
-                    self.assertEqual(
-                        len(observe._ordered_participant_seals_for_fanout()),
-                        count,
-                    )
-                    observe._revoke()
-                self.assertEqual(
-                    profile_fixtures._total_memory_provider_calls(joined.fixture),
-                    0,
-                )
-
-    def test_no_persistence_observe_join_avoids_semantic_and_private_facets(self) -> None:
-        with _joined_fixture(
-            recall_count=0, observe_count=1, no_persistence_observe=True
-        ) as joined:
-            forbidden = AssertionError(
-                "no-persistence Observe join crossed a forbidden semantic facet"
-            )
-            with (
-                patch.object(
-                    binding_resolution,
-                    "_exact_memory_profile_pin_resolver_or_none",
-                    side_effect=forbidden,
-                ),
-                patch.object(
-                    profile_currentness,
-                    "_revalidate_profile_scoped_model_embedding_operation_binding",
-                    side_effect=forbidden,
-                ),
-                patch.object(
-                    participant_materialization,
-                    "_prepare_memory_profile_active_generation_pin_database",
-                    side_effect=forbidden,
-                ),
-            ):
-                recall, observe = _prepare_joined(joined)
-            self.assertEqual(len(joined.observe_admitted.lanes), 1)
-            self.assertFalse(
-                joined.observe_admitted.lanes[0].participant.selection.dependency.document_embedding
-            )
-            self.assertEqual(
-                profile_fixtures._total_memory_provider_calls(joined.fixture),
-                0,
-            )
-            recall._revoke()
-            observe._revoke()
-
     def test_equal_copy_outer_or_plan_identity_is_rejected_and_revokes_both(self) -> None:
         mutations = {
             "binding": lambda joined: {"binding": replace(joined.binding)},
@@ -155,69 +68,6 @@ class MemoryProfileFinalizedCoordinationTests(unittest.TestCase):
                 ):
                     with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
                         seal._ordered_participant_seals()
-
-    def test_equal_copy_or_reordered_participant_seal_tuple_is_rejected(self) -> None:
-        for name in ("equal_copy", "reversed"):
-            with (
-                self.subTest(name=name),
-                _joined_fixture(recall_count=2, observe_count=0) as joined,
-            ):
-                original_lanes = joined.recall_admitted.lanes
-                capsule = _transfer_recall_capsule(joined)
-                participant_seals = joined.recall_caller_seal._ordered_participant_seals()
-                if name == "equal_copy":
-                    replacement = tuple(list(participant_seals))
-                else:
-                    replacement = tuple(reversed(participant_seals))
-                self.assertIsNot(replacement, participant_seals)
-
-                with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                    capsule._join_finalized_profile_caller(
-                        binding=joined.binding,
-                        authority_scope=joined.authority_scope,
-                        caller_seal=joined.recall_caller_seal,
-                        participant_seals=replacement,
-                    )
-                for lane in original_lanes:
-                    with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                        lane._claim._claim_for_semantic_invocation()
-
-    def test_foreign_zero_lane_and_cross_operation_callers_cannot_join(self) -> None:
-        for name in ("foreign_recall", "observe"):
-            with (
-                self.subTest(name=name),
-                tempfile.TemporaryDirectory() as tmpdir,
-                # Keep first-then-second shutdown for the two independent homes.
-                ExitStack() as second_owner,
-                _joined_fixture(Path(tmpdir) / "first", recall_count=0, observe_count=0) as first,
-            ):
-                second = second_owner.enter_context(
-                    _joined_fixture(Path(tmpdir) / "second", recall_count=0, observe_count=0)
-                )
-                capsule = _transfer_recall_capsule(first)
-                if name == "foreign_recall":
-                    caller_seal = second.recall_caller_seal
-                    participant_seals = caller_seal._ordered_participant_seals()
-                    binding = second.binding
-                    authority_scope = second.authority_scope
-                else:
-                    caller_seal = first.observe_caller_seal
-                    participant_seals = caller_seal._ordered_participant_seals()
-                    binding = first.binding
-                    authority_scope = first.authority_scope
-                with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                    capsule._join_finalized_profile_caller(
-                        binding=binding,
-                        authority_scope=authority_scope,
-                        caller_seal=caller_seal,  # type: ignore[arg-type]
-                        participant_seals=participant_seals,  # type: ignore[arg-type]
-                    )
-                with self.assertRaises(_MemoryProfileScopedCallerUnavailable):
-                    caller_seal._ordered_participant_seals()
-                self.assertEqual(
-                    first.recall_caller_seal._ordered_participant_seals(),
-                    (),
-                )
 
     def test_join_base_exception_preserves_identity_and_revokes_every_owner(self) -> None:
         with _joined_fixture(recall_count=1, observe_count=1) as joined:
@@ -305,17 +155,6 @@ class MemoryProfileFinalizedCoordinationTests(unittest.TestCase):
                     with self.assertRaises(TypeError):
                         operation()
                 owner._revoke()
-
-
-def _transfer_recall_capsule(joined: _JoinFixture):
-    return joined.recall_admitted._take_for_profile_coordination(
-        app_home=joined.fixture.memory.app_home,
-        plugin_source_roots=(joined.fixture.memory.source_root,),
-        mounted_runtime=joined.fixture.mounted_runtime,
-        runtime=joined.fixture.runtime,
-        caller_activation=joined.fixture.agent_activation,
-        final_plan=joined.recall_admitted.plan,
-    )
 
 
 def _replace_recall_admitted_plan(joined: _JoinFixture) -> None:

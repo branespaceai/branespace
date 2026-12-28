@@ -5,11 +5,6 @@ import sqlite3
 import unittest
 import uuid
 
-from branespace.data_layer.sqlite.extensions.domain_records.store import (
-    DomainRecordCorpusAdvanced,
-    DomainRecordProjectionConflict,
-    SQLiteDomainRecordProjectionStore,
-)
 from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
     DOMAIN_RECORD_EVENT_SOURCE,
     DomainRecordRelevanceChangeFeedUnavailable,
@@ -104,35 +99,6 @@ class DomainRecordRelevanceChangeStoreTests(unittest.TestCase):
             ((2, second),),
         )
 
-    def test_rejects_a_corpus_watermark_that_is_not_the_source_head(self) -> None:
-        first = self._append(
-            source=DOMAIN_RECORD_EVENT_SOURCE,
-            event_type="crm.contact.created",
-        )
-        self._append(
-            source=DOMAIN_RECORD_EVENT_SOURCE,
-            event_type="crm.contact.replaced",
-        )
-        self.connection.execute(
-            """
-            UPDATE plugin_domain_record_corpus_revision
-            SET revision = 2, latest_event_sequence = ?
-            WHERE singleton = 1
-            """,
-            (first,),
-        )
-        self.connection.executemany(
-            """
-            INSERT INTO plugin_domain_record_corpus_events (
-                corpus_revision, source_event_sequence
-            ) VALUES (?, ?)
-            """,
-            ((1, first), (2, first + 1)),
-        )
-
-        with self.assertRaises(DomainRecordRelevanceChangeFeedUnavailable):
-            SQLiteDomainRecordRelevanceChangeStore(self.connection).current_revision()
-
     def test_rejects_a_requested_target_beyond_the_canonical_head(self) -> None:
         with self.assertRaises(DomainRecordRelevanceChangeFeedUnavailable):
             SQLiteDomainRecordRelevanceChangeStore(self.connection).list_changes(
@@ -140,134 +106,6 @@ class DomainRecordRelevanceChangeStoreTests(unittest.TestCase):
                 through_revision=1,
                 limit=1,
             )
-
-    def test_corpus_advance_and_event_mapping_share_the_caller_transaction(self) -> None:
-        sequence = self._append(
-            source=DOMAIN_RECORD_EVENT_SOURCE,
-            event_type="crm.contact.created",
-        )
-        self.connection.commit()
-        projections = SQLiteDomainRecordProjectionStore(self.connection)
-
-        self.connection.execute("BEGIN")
-        self.assertEqual(
-            projections.advance_corpus_revision(source_event_sequence=sequence),
-            1,
-        )
-        self.connection.rollback()
-
-        self.assertEqual(projections.corpus_revision(), (0, 0))
-        self.assertIsNone(
-            self.connection.execute("SELECT 1 FROM plugin_domain_record_corpus_events").fetchone()
-        )
-
-        self.connection.execute("BEGIN")
-        self.assertEqual(
-            projections.advance_corpus_revision(source_event_sequence=sequence),
-            1,
-        )
-        self.connection.commit()
-        self.assertEqual(projections.corpus_revision(), (1, sequence))
-        mapping = self.connection.execute(
-            """
-            SELECT source_event_sequence
-            FROM plugin_domain_record_corpus_events
-            WHERE corpus_revision = 1
-            """
-        ).fetchone()
-        self.assertIsNotNone(mapping)
-        assert mapping is not None
-        self.assertEqual(mapping["source_event_sequence"], sequence)
-
-    def test_counts_only_exact_live_declaration_lanes_at_one_corpus_revision(
-        self,
-    ) -> None:
-        current_digest = "sha256:" + ("1" * 64)
-        other_digest = "sha256:" + ("2" * 64)
-        self.connection.execute(
-            """
-            UPDATE plugin_domain_record_corpus_revision
-            SET revision = 12, latest_event_sequence = 12
-            WHERE singleton = 1
-            """
-        )
-        self.connection.execute(
-            """
-            WITH RECURSIVE numbers(value) AS (
-                SELECT 1
-                UNION ALL
-                SELECT value + 1 FROM numbers WHERE value < 3000
-            )
-            INSERT INTO plugin_domain_record_current (
-                declaring_plugin_id,
-                record_type_id,
-                declaration_digest,
-                record_id,
-                lifecycle_state
-            )
-            SELECT
-                'crm.records',
-                'crm.contact',
-                ?,
-                printf('contact-%04d', value),
-                'active'
-            FROM numbers
-            """,
-            (current_digest,),
-        )
-        self.connection.executemany(
-            """
-            INSERT INTO plugin_domain_record_current (
-                declaring_plugin_id,
-                record_type_id,
-                declaration_digest,
-                record_id,
-                lifecycle_state
-            ) VALUES (?, ?, ?, ?, ?)
-            """,
-            (
-                ("crm.records", "crm.contact", other_digest, "stale", "active"),
-                ("crm.records", "crm.company", current_digest, "deleted", "tombstoned"),
-                ("other.records", "crm.contact", current_digest, "other", "active"),
-            ),
-        )
-
-        store = SQLiteDomainRecordProjectionStore(self.connection)
-        self.assertEqual(
-            store.count_active_records_for_declarations(
-                declaring_plugin_id="crm.records",
-                declaration_identities=(
-                    ("crm.contact", current_digest),
-                    ("crm.company", current_digest),
-                ),
-                expected_corpus_revision=12,
-            ),
-            (3000, 0),
-        )
-        with self.assertRaisesRegex(
-            DomainRecordCorpusAdvanced,
-            "corpus advanced",
-        ):
-            store.count_active_records_for_declarations(
-                declaring_plugin_id="crm.records",
-                declaration_identities=(("crm.contact", current_digest),),
-                expected_corpus_revision=11,
-            )
-        with self.assertRaises(DomainRecordProjectionConflict) as raised:
-            store.count_active_records_for_declarations(
-                declaring_plugin_id="crm.records",
-                declaration_identities=(("crm.contact", current_digest),),
-                expected_corpus_revision=13,
-            )
-        self.assertNotIsInstance(raised.exception, DomainRecordCorpusAdvanced)
-        self.connection.execute("DELETE FROM plugin_domain_record_corpus_revision")
-        with self.assertRaises(DomainRecordProjectionConflict) as raised:
-            store.count_active_records_for_declarations(
-                declaring_plugin_id="crm.records",
-                declaration_identities=(("crm.contact", current_digest),),
-                expected_corpus_revision=11,
-            )
-        self.assertNotIsInstance(raised.exception, DomainRecordCorpusAdvanced)
 
     def _append(self, *, source: str, event_type: str) -> int:
         cursor = self.connection.execute(

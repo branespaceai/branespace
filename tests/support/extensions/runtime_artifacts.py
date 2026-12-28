@@ -7,12 +7,10 @@ from contextlib import closing, nullcontext
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
@@ -35,12 +33,10 @@ from branespace.kernel.services.extensions.plugins.activation import (
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     ActivationManifestCandidate,
 )
-from tests.support.substrate.home import initialized_home as _pooled_initialized_home
 
 PLUGIN_ID = "ai.branespace.fixture.runtime_artifacts"
 MANIFEST_PATH = "/fixture/plugins/runtime-artifacts/plugin.json"
 REVISION_A = "sha256:" + "a" * 64
-REVISION_B = "sha256:" + "b" * 64
 OMITTED = object()
 
 
@@ -165,43 +161,6 @@ def activate_with_service(
     return result, tuple(appender.events)
 
 
-def activation_event(
-    *,
-    sequence: int,
-    manifest: PluginManifest,
-    revision: object,
-) -> Event:
-    return Event(
-        sequence=sequence,
-        id=f"event-{sequence}",
-        event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-        actor_id="test-user",
-        source="kernel.plugins",
-        payload={
-            "plugin_id": PLUGIN_ID,
-            "name": PLUGIN_ID,
-            "version": manifest.version,
-            "manifest_path": MANIFEST_PATH,
-            "manifest_digest": manifest_contract_digest(manifest),
-            "runtime_artifact_revision": revision,
-        },
-        created_at="2026-07-11T00:00:00.000Z",
-    )
-
-
-def initialized_home(root: Path) -> Path:
-    from tests.support.substrate import home as substrate_home
-
-    if (
-        ensure_home is substrate_home._ORIGINAL_ENSURE_HOME
-        and initialize_selected_core is substrate_home._ORIGINAL_INITIALIZE_SELECTED_CORE
-    ):
-        return _pooled_initialized_home(root)
-    app_home = ensure_home(root / ".branespace")
-    initialize_selected_core(app_home)
-    return app_home
-
-
 def write_plugin_release(
     source_root: Path,
     *,
@@ -270,9 +229,3 @@ def activation_events(app_home: Path) -> tuple[Event, ...]:
                 PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
             )
         )
-
-
-def required_revision(value: str | None) -> str:
-    if value is None:
-        raise AssertionError("activation did not return a runtime artifact revision")
-    return value

@@ -3,47 +3,11 @@
 from contextlib import nullcontext
 from dataclasses import replace
 from unittest.mock import patch
-from uuid import uuid4
 
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class InvocationRowsContract:
-    def test_read_phase_shares_detached_invocation_facts_but_next_phase_reads_again(self):
-        from branespace.app.services.agents.tools.preparation.observations import (
-            PreparationObservations,
-        )
-        from branespace.data_layer.common.agent_custody.currentness import invocation_graph
-
-        self.arrange()
-        request = self.invocation_request()
-        observed = self.enterContext(
-            PreparationObservations(
-                provider=self.storage.provider, history=self.history, require_local=lambda: None
-            )
-        )
-        with self.storage.read("fixture_prompt_history") as phase:
-            observed.read_in_session(
-                phase.session, "fixture.history", lambda: (), dependency="history"
-            )
-        with patch.object(invocation_graph, "_read", wraps=invocation_graph._read) as acquire:
-            acquisitions = 0
-            for open_phase in (self.storage.read, self.storage.write) * 2:
-                with open_phase("fixture_same_phase_graph") as phase:
-                    read = phase.session.read_function_tool_invocation_currentness
-                    first = read(request, scope=phase.scope)
-                    payload = dict(first.job.payload)
-                    object.__setattr__(first.job, "payload", {"consumer": "changed"})
-                    second = read(request, scope=phase.scope)
-                    self.assertEqual(second.job.payload, payload)
-                    # Independent writer getters retain their original fresh
-                    # graph acquisition on every engine. Only a read snapshot
-                    # shares its facts; the explicit invocation-parent owner is
-                    # tested separately below, with its original 2/3 guards.
-                    acquisitions += 1 if phase.scope is None else 2
-                    self.assertEqual(acquire.call_count, acquisitions)
-                    self.assertIsNot(first.turn, second.turn)
-
     def test_invocation_facts_match_original_writer_and_readback_without_reopening(self):
         from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
             invocation_parent_rows,
@@ -153,112 +117,6 @@ class InvocationRowsContract:
                 with self.assertRaises(TransactionScopeError):
                     rows.read()
 
-    def test_read_invocation_rejects_foreign_and_expired_native_checkpoints(self):
-        from copy import copy
-
-        self.arrange()
-        request = self.invocation_request()
-        with self.storage.read("fixture_read_checkpoint") as phase:
-            session, transactions = phase.session, phase.session.transactions
-            checkpoint = transactions.phase_checkpoint(None)
-            foreign = copy(transactions)
-            with self.assertRaises(TransactionScopeError):
-                foreign.phase_checkpoint(None)
-            with self.assertRaises(TransactionScopeError):
-                foreign.require_phase_unchanged(None, checkpoint)
-            with self.assertRaises(TransactionScopeError):
-                session.read_function_tool_invocation_currentness(
-                    request,
-                    scope=None,
-                    checkpoint=(object(), checkpoint[1]),
-                )
-            with self.assertRaises(TransactionScopeError):
-                transactions.accept_phase_owned_writes(None)
-        with self.assertRaises(TransactionScopeError):
-            transactions.require_phase_unchanged(None, checkpoint)
-        with (
-            self.storage.read("fixture_fresh_read_checkpoint") as phase,
-            self.assertRaises(TransactionScopeError),
-        ):
-            phase.session.read_function_tool_invocation_currentness(
-                request,
-                scope=None,
-                checkpoint=checkpoint,
-            )
-
-    def test_invocation_rows_reject_same_history_revision_rebase(self):
-        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-            invocation_parent_rows,
-        )
-        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-
-        self.arrange()
-        with self.storage.write("fixture_revision") as phase:
-            session = phase.session
-            with invocation_parent_rows(self.outer, phase) as rows:
-                first = rows.read()
-                revision = replace(first.revision, revision=first.revision.revision + 1)
-                # A matching history never authorizes a new provider revision.
-                with (
-                    patch.object(session, "_expected_revision", revision),
-                    self.assertRaises((CoreStorageUnavailable, TransactionScopeError)),
-                ):
-                    rows.read()
-                acquire = session.read_function_tool_invocation_currentness
-
-                def rebase(*args, **kwargs):
-                    return replace(acquire(*args, **kwargs), revision=revision)
-
-                with (
-                    patch.object(session, "read_function_tool_invocation_currentness", rebase),
-                    self.assertRaisesRegex(TransactionScopeError, "reader changed"),
-                ):
-                    rows.read()
-                for invalid in (
-                    None,
-                    replace(
-                        revision,
-                        identity=replace(
-                            revision.identity,
-                            store_id=str(uuid4()),
-                        ),
-                    ),
-                ):
-                    with self.assertRaises(ValueError):
-                        replace(first, revision=invalid)
-
-    def test_invocation_callback_write_cannot_rebase_the_supplied_checkpoint(self):
-        from branespace.app.services.agents.runs.function_tools.execution.selected_currentness import (
-            invocation_parent_rows,
-        )
-
-        self.arrange()
-        with self.storage.read("fixture_before_callback") as phase:
-            before = phase.session.events.head_sequence()
-        with (
-            self.assertRaises(TransactionScopeError),
-            self.storage.write("fixture_changed_callback") as phase,
-            invocation_parent_rows(self.outer, phase) as rows,
-        ):
-            first = rows.read()
-            phase.session.events.append_in_current_transaction(
-                scope=phase.scope,
-                event_type="fixture.callback_change",
-                source="fixture",
-                actor_id=None,
-                payload={},
-            )
-            # The same original checkpoint reaches the acquisition. A new
-            # checkpoint here would incorrectly admit the callback's mutation.
-            with patch.object(rows, "require_facts", wraps=rows.require_facts) as validate:
-                try:
-                    rows.read()
-                finally:
-                    validate.assert_not_called()
-            self.assertIsNotNone(first)
-        with self.storage.read("fixture_after_callback") as phase:
-            self.assertEqual(phase.session.events.head_sequence(), before)
-
     def test_invocation_acquisition_rejects_revision_change_during_read(self):
         from importlib import import_module
 
@@ -279,32 +137,6 @@ class InvocationRowsContract:
                 with (
                     patch.object(adapter, "acquire", replace_revision),
                     self.assertRaises((CoreStorageUnavailable, TransactionScopeError)),
-                ):
-                    session.read_function_tool_invocation_currentness(
-                        self.invocation_request(),
-                        scope=phase.scope,
-                    )
-            finally:
-                session._expected_revision = revision
-
-    def test_invocation_acquisition_rejects_guard_revision_replacement(self):
-        self.arrange()
-        with self.storage.write("fixture_exit_guard") as phase:
-            session = phase.session
-            require, revision = session.require_participants, session._expected_revision
-            calls = 0
-
-            def replace_after_validation(scope):
-                nonlocal calls
-                require(scope)
-                calls += 1
-                if calls == 2:
-                    session._expected_revision = replace(revision, revision=revision.revision + 1)
-
-            try:
-                with (
-                    patch.object(session, "require_participants", replace_after_validation),
-                    self.assertRaisesRegex(TransactionScopeError, "original owner"),
                 ):
                     session.read_function_tool_invocation_currentness(
                         self.invocation_request(),

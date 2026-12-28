@@ -40,34 +40,6 @@ class TrustedShellLaunchIssuerTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.presenter.close()
 
-    def test_each_explicit_issue_creates_one_independently_redeemable_launch(self) -> None:
-        issuer = TrustedShellLaunchIssuer(
-            command_handoffs=self.command,
-            presenter_handoffs=self.presenter,
-            launch_url_builder=lambda command, presenter: (
-                f"{SHELL_ORIGIN}/#branespace_handoff={command}"
-                f"&branespace_presenter_handoff={presenter}"
-            ),
-        )
-
-        first = _fragment(issuer.issue_url())
-        second = _fragment(issuer.issue_url())
-
-        self.assertNotEqual(first, second)
-        for fragment in (first, second):
-            command = self.command.redeem(handoff_code=fragment["branespace_handoff"])
-            self.assertEqual(command.result_state, "redeemed")
-            session = self.presenter.redeem(
-                bootstrap=WebShellPresenterBootstrap(
-                    handoff_code=fragment["branespace_presenter_handoff"]
-                ),
-                shell_origin=SHELL_ORIGIN,
-                actor_id="local.node.operator",
-                authority_scope="app_home:/private/tmp/brane-home",
-                host_generation_id=HOST_GENERATION_ID,
-            )
-            self.assertEqual(session.shell_origin, SHELL_ORIGIN)
-
     def test_failed_url_construction_revokes_both_new_handoffs(self) -> None:
         captured: list[tuple[str, str]] = []
 

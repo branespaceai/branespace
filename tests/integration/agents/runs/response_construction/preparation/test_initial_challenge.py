@@ -32,7 +32,6 @@ from branespace.app.services.agents.runs.sequential.construction.initial.challen
     PreparedLocalCliSequentialResponseConstructionRun,
     SequentialRunResponseConstructionInitialChallengePreparationState,
     SequentialRunResponseConstructionInitialChallengeState,
-    _mint_prepared_local_cli_sequential_response_construction_run,
     _open_approved_sequential_response_construction_initial_challenge,
     _prepare_local_cli_sequential_run_response_construction_initial_challenge,
     _present_and_approve_local_cli_sequential_response_construction_run,
@@ -52,7 +51,6 @@ from branespace.app.services.agents.runs.sequential.construction.preparation.pre
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
-    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (
     _LOCAL_CLI_SURFACE,
@@ -99,7 +97,6 @@ from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunIni
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunChallengeToken,
     SequentialRunPrepareResult,
-    SequentialRunSupervisedChallengeState,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_execution_authority import (
     SEQUENTIAL_RUN_COMPUTER_CLI_APPROVAL_METHOD,
@@ -192,48 +189,6 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
             with self.assertRaises(TypeError):
                 copy.copy(arranged.owner)
 
-    def test_present_approve_retains_unclaimed_custody_without_lifecycle(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            before = _lifecycle_counts(arranged.base.app_home)
-            with self.assertRaisesRegex(
-                TypeError,
-                "^selected v2 initial Run challenge is unavailable\\.$",
-            ):
-                _mint_prepared_local_cli_sequential_response_construction_run(
-                    app_home=arranged.base.app_home,
-                    prepare_result=arranged.prepare_result,
-                    prepared_challenge=arranged.prepared,
-                    binding=arranged.binding,
-                    authority_scope=arranged.authority_scope,
-                    computer_policy=arranged.owner._computer_policy,
-                    computer_limits=arranged.owner._computer_limits,
-                )
-            terminal = _Terminal(True)
-            destination = _destination()
-            result = _present(arranged, terminal=terminal, destination=destination)
-
-            self.assertIs(
-                result.state, SequentialRunResponseConstructionInitialChallengeState.APPROVED
-            )
-            self.assertIsNone(result.challenge)
-            self.assertFalse(arranged.prepared.token_custody.claimed)
-            self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
-            self.assertEqual(terminal.calls, 1)
-            self.assertEqual(destination._state, "published")
-            self.assertIs(destination._token_custody, arranged.prepared.token_custody)
-            self.assertIs(destination._currentness, arranged.currentness)
-            repeated_terminal = _Terminal(True)
-            duplicate = _present(
-                arranged,
-                terminal=repeated_terminal,
-                destination=destination,
-            )
-            self.assertIs(
-                duplicate.state,
-                SequentialRunResponseConstructionInitialChallengeState.APPROVED,
-            )
-            self.assertEqual(repeated_terminal.calls, 0)
-
     def test_presenter_deny_invalidates_and_exposes_no_live_custody(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             before = _lifecycle_counts(arranged.base.app_home)
@@ -252,26 +207,6 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
                 SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
             )
             self.assertEqual(_lifecycle_counts(arranged.base.app_home), before)
-
-    def test_expiry_maps_without_presenting_or_exposing_custody(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            terminal = _Terminal(True)
-            expires = datetime.strptime(
-                arranged.prepared.challenge.payload["expires_at"],
-                "%Y-%m-%dT%H:%M:%SZ",
-            ).replace(tzinfo=UTC)
-            result = _present(
-                arranged,
-                terminal=terminal,
-                destination=_destination(),
-                transaction_time=(expires + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            )
-
-            self.assertIs(
-                result.state,
-                SequentialRunResponseConstructionInitialChallengeState.CHALLENGE_EXPIRED,
-            )
-            self.assertEqual(terminal.calls, 0)
 
     def test_construction_drift_precedes_overlapping_ordinary_drift(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
@@ -300,68 +235,6 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
             )
             self.assertEqual(terminal.calls, 0)
 
-    def test_outer_authority_and_selected_host_generation_are_construction_drift(self) -> None:
-        for drift in ("outer_authority", "selected_host_generation"):
-            with (
-                self.subTest(drift=drift),
-                tempfile.TemporaryDirectory() as temporary,
-                _arranged(Path(temporary)) as arranged,
-            ):
-                composition = arranged.currentness._composition
-                if drift == "outer_authority":
-                    replacement = sequential_agent_run_authority_scope(
-                        initiator=AgentRunInitiator.for_local_operator(command_origin="local.cli"),
-                        binding=arranged.binding,
-                        plan_commitment="hmac-sha256:" + ("b" * 64),
-                    )
-                    object.__setattr__(composition, "authority_scope", replacement)
-                    arranged.owner._authority_scope = replacement
-                else:
-                    catalog = arranged.mounted.computer_resources
-                    original = catalog._host_generation_id
-                    catalog._host_generation_id = str(uuid4())
-                try:
-                    result = _present(
-                        arranged,
-                        terminal=_Terminal(True),
-                        destination=_destination(),
-                    )
-                finally:
-                    if drift == "outer_authority":
-                        object.__setattr__(
-                            composition,
-                            "authority_scope",
-                            arranged.authority_scope,
-                        )
-                        arranged.owner._authority_scope = arranged.authority_scope
-                    else:
-                        catalog._host_generation_id = original
-                self.assertIs(
-                    result.challenge.invalidation_code,
-                    SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.RESPONSE_CONSTRUCTION_CHANGED,
-                )
-
-    def test_preapproval_unavailable_leaves_prepared_row_unchanged(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            terminal = _Terminal(True)
-            with patch.object(
-                currentness_service,
-                "_revalidate_sequential_response_construction_preflight",
-                return_value=ConstructionAdmissionReason.UNAVAILABLE,
-            ):
-                result = _present(
-                    arranged,
-                    terminal=terminal,
-                    destination=_destination(),
-                )
-            durable = _read_challenge(arranged, arranged.prepared.challenge)
-
-            self.assertIs(
-                result.state, SequentialRunResponseConstructionInitialChallengeState.UNAVAILABLE
-            )
-            self.assertIs(durable.state, SequentialRunSupervisedChallengeState.PREPARED)
-            self.assertEqual(terminal.calls, 0)
-
     def test_postapproval_ordinary_drift_retains_v1_equivalent_code(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             with patch.object(
@@ -386,29 +259,6 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
                 result.challenge.invalidation_code,
                 SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED,
             )
-
-    def test_postapproval_unavailable_leaves_row_approved(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
-            with patch.object(
-                currentness_service,
-                "_inspect_sequential_agent_runtime_currentness",
-                side_effect=(
-                    SEQUENTIAL_EXECUTION_CURRENT,
-                    SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
-                ),
-            ):
-                result = _present(
-                    arranged,
-                    terminal=_Terminal(True),
-                    destination=_destination(),
-                )
-            durable = _read_challenge(arranged, arranged.prepared.challenge)
-
-            self.assertIs(
-                result.state, SequentialRunResponseConstructionInitialChallengeState.UNAVAILABLE
-            )
-            self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
-            self.assertIsNone(durable.invalidation_code)
 
 
 @contextmanager

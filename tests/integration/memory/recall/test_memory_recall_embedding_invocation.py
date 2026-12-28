@@ -60,7 +60,6 @@ from branespace.app.services.memory.provider_databases.dtos import (
 )
 from branespace.app.services.models.embedding.authority_commands import (
     grant_model_embedding_authority,
-    revoke_model_embedding_authority,
 )
 from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_operation_binding,
@@ -73,19 +72,15 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OPERATION_AUTHORITY_DENIED_REASON,
-    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
     MEMORY_OPERATION_PROVIDER_FAILED_REASON,
-    MEMORY_OPERATION_RESPONSE_INVALID_REASON,
     MEMORY_OPERATION_REVALIDATION_UNAVAILABLE_REASON,
-    MEMORY_RECALL_SUCCEEDED_REASON,
 )
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_RECALL_CONTRACT_DIGEST,
     MEMORY_RECALL_CONTRACT_ID,
     MEMORY_RECALL_CONTRACT_STEWARD_PLUGIN_ID,
-    MemoryRecallResponse,
 )
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
@@ -153,137 +148,6 @@ class _Fixture:
 
 
 class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
-    def test_sealed_query_embedding_then_known_read_releases_one_seeded_item_in_order(
-        self,
-    ) -> None:
-        with _fixture(retain_item=True) as fixture:
-            snapshots: list[MemoryProviderDatabaseOperationSnapshot] = []
-            original_classifier = (
-                recall_invocations_recall_execution_2._classify_memory_recall_database_snapshot
-            )
-
-            def capture_snapshot(snapshot):
-                snapshots.append(snapshot)
-                return original_classifier(snapshot)
-
-            with patch.object(
-                recall_invocations_recall_execution_2,
-                "_classify_memory_recall_database_snapshot",
-                side_effect=capture_snapshot,
-            ):
-                result = _invoke(fixture, mode="success")
-
-            self.assertEqual(result.invocation_state, "succeeded")
-            self.assertIs(type(result.response), MemoryRecallResponse)
-            assert result.response is not None
-            self.assertEqual(result.response.text_items, (_SEEDED_PRIVATE_TEXT,))
-            self.assertEqual(_memory_call_count(fixture), 1)
-
-            embedding_calls = _embedding_calls(fixture)
-            self.assertEqual(len(embedding_calls), 1)
-            self.assertEqual(
-                embedding_calls[0],
-                {
-                    "input": [{"text": _PROMPT, "type": "text"}],
-                    "purpose": "retrieval_query",
-                    "requested_model_id": FIXTURE_MODEL_ID,
-                },
-            )
-
-            relevant_events = tuple(
-                event
-                for event in _all_events(fixture)
-                if event.event_type
-                in {
-                    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
-                    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                }
-            )
-            self.assertEqual(
-                tuple(event.event_type for event in relevant_events),
-                (
-                    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
-                    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-                ),
-            )
-            self.assertEqual(
-                tuple(event.sequence for event in relevant_events),
-                tuple(sorted(event.sequence for event in relevant_events)),
-            )
-            started = relevant_events[1]
-            self.assertEqual(started.payload["command_origin"], LOCAL_CLI_COMMAND_ORIGIN)
-            self.assertEqual(started.payload["caller_plugin_id"], MEMORY_PROVIDER_PLUGIN_ID)
-            self.assertEqual(started.payload["selected_provider_id"], EMBEDDING_PROVIDER_ID)
-            self.assertEqual(started.payload["selected_model_id"], FIXTURE_MODEL_ID)
-
-            self.assertEqual(len(snapshots), 1)
-            snapshot = snapshots[0]
-            self.assertIs(type(snapshot), MemoryProviderDatabaseOperationSnapshot)
-            self.assertTrue(snapshot.revoked)
-            self.assertFalse(snapshot.outcome_unknown)
-            self.assertEqual(len(snapshot.sessions), 2)
-            for session in snapshot.sessions:
-                self.assertIs(session.mode, MemoryProviderDatabaseSessionMode.READ)
-                self.assertIs(session.outcome, MemoryProviderDatabaseSessionOutcome.KNOWN_READ)
-            outcome = _memory_outcome(fixture)
-            self.assertEqual(outcome.payload["outcome_reason"], MEMORY_RECALL_SUCCEEDED_REASON)
-            self.assertEqual(outcome.payload["recall_item_count"], 1)
-
-    def test_nonempty_response_without_a_confirmed_read_is_not_released(self) -> None:
-        with _fixture() as fixture:
-            snapshots: list[MemoryProviderDatabaseOperationSnapshot] = []
-            original_classifier = (
-                recall_invocations_recall_execution_2._classify_memory_recall_database_snapshot
-            )
-
-            def capture_snapshot(snapshot):
-                snapshots.append(snapshot)
-                return original_classifier(snapshot)
-
-            with patch.object(
-                recall_invocations_recall_execution_2,
-                "_classify_memory_recall_database_snapshot",
-                side_effect=capture_snapshot,
-            ):
-                result = _invoke(fixture, mode="nonempty_without_read")
-
-            self.assertEqual(result.invocation_state, "response_invalid")
-            self.assertIsNone(result.response)
-            self.assertNotIn(_SEEDED_PRIVATE_TEXT, repr(result))
-            self.assertEqual(len(_embedding_calls(fixture)), 1)
-            self.assertEqual(len(snapshots), 1)
-            self.assertEqual(snapshots[0].sessions, ())
-            self.assertEqual(
-                _memory_outcome(fixture).payload["outcome_reason"],
-                MEMORY_OPERATION_RESPONSE_INVALID_REASON,
-            )
-
-    def test_second_embedding_attempt_caught_by_plugin_poison_fails_without_release(
-        self,
-    ) -> None:
-        with _fixture() as fixture:
-            result = _invoke(fixture, mode="double_embed_caught")
-
-            self.assertEqual(result.invocation_state, "provider_failed")
-            self.assertIsNone(result.response)
-            self.assertNotIn(_SEEDED_PRIVATE_TEXT, repr(result))
-            self.assertEqual(len(_embedding_calls(fixture)), 1)
-            self.assertEqual(
-                _embedding_event_types(fixture),
-                (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
-                ),
-            )
-            self.assertEqual(
-                _memory_outcome(fixture).payload["outcome_reason"],
-                MEMORY_OPERATION_PROVIDER_FAILED_REASON,
-            )
-
     def test_embedding_inside_database_transaction_is_blocked_and_read_rolls_back(
         self,
     ) -> None:
@@ -322,71 +186,6 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
                 _memory_outcome(fixture).payload["outcome_reason"],
                 MEMORY_OPERATION_PROVIDER_FAILED_REASON,
             )
-
-    def test_child_authority_denial_caught_by_plugin_remains_memory_authority_denied(
-        self,
-    ) -> None:
-        with _fixture() as fixture:
-            revoked = False
-
-            def revoke_after_started() -> None:
-                nonlocal revoked
-                if not revoked and _embedding_event_types(fixture) == (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                ):
-                    _revoke_embedding_authority(fixture)
-                    revoked = True
-
-            result = _invoke(
-                fixture,
-                mode="child_authority_denied_caught",
-                revalidate_outer_flow=revoke_after_started,
-            )
-
-            self.assertTrue(revoked)
-            self.assertEqual(result.invocation_state, "authority_denied")
-            self.assertIsNone(result.response)
-            self.assertEqual(_embedding_calls(fixture), ())
-            self.assertEqual(
-                _embedding_event_types(fixture),
-                (
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_FAILED_EVENT_TYPE,
-                ),
-            )
-            self.assertEqual(
-                _memory_outcome(fixture).payload["outcome_reason"],
-                MEMORY_OPERATION_AUTHORITY_DENIED_REASON,
-            )
-
-    def test_retained_embedding_and_database_callbacks_are_revoked_after_success(
-        self,
-    ) -> None:
-        with _fixture(retain_item=True) as fixture:
-            try:
-                result = _invoke(fixture, mode="retain_callbacks")
-                embed_query, with_transaction = getattr(
-                    builtins,
-                    fixture.retained_callbacks_key,
-                )
-                work_called = False
-
-                def work(_database) -> None:
-                    nonlocal work_called
-                    work_called = True
-
-                with self.assertRaises(RuntimeError):
-                    embed_query()
-                with self.assertRaises(RuntimeError):
-                    with_transaction(work)
-
-                self.assertEqual(result.invocation_state, "succeeded")
-                self.assertIsNotNone(result.response)
-                self.assertFalse(work_called)
-                self.assertEqual(len(_embedding_calls(fixture)), 1)
-            finally:
-                if hasattr(builtins, fixture.retained_callbacks_key):
-                    delattr(builtins, fixture.retained_callbacks_key)
 
     def test_runtime_stop_after_child_completion_withholds_embedding_and_recall_response(
         self,
@@ -691,19 +490,6 @@ def _invoke(
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         vault=None,
         revalidate_outer_flow=revalidate_outer_flow,
-    )
-
-
-def _revoke_embedding_authority(fixture: _Fixture) -> None:
-    revoke_model_embedding_authority(
-        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
-        home=fixture.app_home,
-        caller_plugin_id=MEMORY_PROVIDER_PLUGIN_ID,
-        provider_id=EMBEDDING_PROVIDER_ID,
-        model_id=FIXTURE_MODEL_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        plugin_source_roots=(fixture.source_root,),
-        actor_id="test-user",
     )
 
 

@@ -30,11 +30,11 @@ from tests.support.memory.operations.operation_plans import (
     CORE_MEMORY_MANIFEST,
     PROVIDER_ONE_PLUGIN_ID,
     PROVIDER_TWO_PLUGIN_ID,
-    _base_manifest,
     _Fixture,
-    _write_json,
     _write_provider,
 )
+from tests.support.plugins.lifecycle import runtime_manifest_data as _base_manifest
+from tests.support.plugins.lifecycle import write_fixture_json as _write_json
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 

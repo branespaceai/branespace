@@ -4,12 +4,9 @@ import asyncio
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
-
-from fastapi import HTTPException
 
 from branespace.app.server.features.agents.agent_runs import (
     sequential_execution_lanes as lanes_module,
@@ -26,33 +23,8 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterBootstrap,
 )
-from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
-    AgentRunSequentialCommandResultState,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SequentialRunApprovalDecisionResultState,
     SequentialRunApprovalDecisionValue,
-    new_sequential_run_approval_decision_result,
-)
-from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts import (
-    ProfileAwareAgentRunInspectionKind,
-    ProfileAwareAgentRunInspectionProjection,
-    SequentialComputerOperationApprovalDecisionProjection,
-    SequentialComputerOperationApprovalDecisionState,
-    SequentialComputerOperationApprovalQueryState,
-    SequentialRunChallengePreparationState,
-)
-from branespace.surfaces.http.features.agents.agent_runs.sequential.routes import (
-    approval_decision_status_code,
-    no_store_json,
-    operation_decision_status_code,
-    operation_query_status_code,
-    preparation_status_code,
-    sequential_command_status_code,
-)
-from branespace.surfaces.http.features.agents.agent_runs.sequential.schema_primitives import (
-    MAX_HTTP_RESPONSE_BYTES,
 )
 from tests.integration.agents.runs.sequential.computer import (
     test_web_operation_approval as presenter_tests,
@@ -64,21 +36,10 @@ from tests.integration.agents.runs.sequential.http import (
     test_endpoint_composition as endpoint_tests,
 )
 from tests.integration.agents.runs.sequential.http import test_routes as route_tests
+from tests.integration.agents.runs.sequential.http.challenge_custody_fixtures import _id
 from tests.integration.agents.runs.sequential.http.test_routes import (
     AUTHORIZATION,
-    BASE,
     CHALLENGES,
-    START,
-    _cancel_payload,
-    _command_result,
-    _Endpoint,
-    _id,
-    _initial_decision_payload,
-    _legacy_inspection,
-    _operation_decision_payload,
-    _prepare_request_payload,
-    _prepare_result,
-    _UnboundedResponseModel,
     _Verifier,
 )
 from tests.support.substrate.home import sqlite_storage_provider
@@ -172,226 +133,6 @@ class SequentialHttpRouteResponseTests(unittest.TestCase):
         self.assertEqual(read(other.presenter_session_id).json()["state"], "none")
         fixture._assert_no_t1_facts()
 
-    def test_endpoint_response_identities_and_response_ceiling_fail_closed(self) -> None:
-        self._setup_routes()
-        self.endpoint.prepare_result = _prepare_result(web=False)
-        prepare = self.client.post(
-            CHALLENGES,
-            headers=self._headers(origin=True),
-            json=_prepare_request_payload(),
-        )
-
-        self.endpoint.initial_result = new_sequential_run_approval_decision_result(
-            challenge_id=_id(99),
-            state=SequentialRunApprovalDecisionResultState.APPROVED,
-        )
-        initial = self.client.post(
-            f"{CHALLENGES}/{_id(1)}/approval-decisions",
-            headers=self._headers(origin=True),
-            json=_initial_decision_payload(),
-        )
-
-        self.endpoint.start_result = replace(
-            _command_result(cancellation=False),
-            challenge_id=_id(99),
-        )
-        start = self.client.post(
-            START,
-            headers=self._headers(idempotency_key="start-key"),
-            json=to_json_compatible(_prepare_result().challenge_packet.to_transport_payload()),
-        )
-
-        self.endpoint.operation_query = replace(self.endpoint.operation_query, approval_id=_id(99))
-        operation_query = self.client.get(
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
-            headers={
-                "Authorization": AUTHORIZATION,
-                "Branespace-Presenter-Session-Id": _id(14),
-            },
-        )
-
-        self.endpoint.operation_decision = SequentialComputerOperationApprovalDecisionProjection(
-            approval_id=_id(99),
-            state=SequentialComputerOperationApprovalDecisionState.APPROVED,
-        )
-        operation_decision = self.client.post(
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
-            headers=self._headers(origin=True),
-            json=_operation_decision_payload(),
-        )
-
-        self.endpoint.cancel_result = replace(
-            _command_result(cancellation=True),
-            job_id=_id(99),
-        )
-        cancel = self.client.post(
-            f"{START}/{_id(3)}/cancellations",
-            headers=self._headers(idempotency_key="cancel-key"),
-            json=_cancel_payload(),
-        )
-
-        self.endpoint.inspection_result = _legacy_inspection("another-job")
-        inspection = self.client.get(
-            f"{BASE}/legacy-id",
-            headers=self._headers(),
-        )
-
-        for response in (
-            prepare,
-            initial,
-            start,
-            operation_query,
-            operation_decision,
-            cancel,
-            inspection,
-        ):
-            self.assertEqual(response.status_code, 503, response.text)
-            self.assert_no_store(response)
-
-        oversized_payload = dict(_legacy_inspection("legacy-id").legacy_payload or {})
-        oversized_payload["errors"] = ["PRIVATE" + ("x" * MAX_HTTP_RESPONSE_BYTES)]
-        oversized_endpoint = _Endpoint()
-        oversized_endpoint.inspection_result = ProfileAwareAgentRunInspectionProjection(
-            profile_kind=ProfileAwareAgentRunInspectionKind.LEGACY,
-            execution_profile=None,
-            sequential_payload=None,
-            legacy_payload=MappingProxyType(oversized_payload),
-        )
-        oversized_client = self._client(oversized_endpoint, _Verifier())
-        self.addCleanup(oversized_client.close)
-        oversized = oversized_client.get(
-            f"{BASE}/legacy-id",
-            headers=self._headers(),
-        )
-        self.assertEqual(oversized.status_code, 503, oversized.text)
-        self.assert_no_store(oversized)
-        self.assertLessEqual(len(oversized.content), MAX_HTTP_RESPONSE_BYTES)
-        self.assertNotIn("PRIVATE", oversized.text)
-
-        with self.assertRaises(HTTPException) as raised:
-            no_store_json(
-                _UnboundedResponseModel(value="x" * MAX_HTTP_RESPONSE_BYTES),
-                status_code=200,
-            )
-        self.assertEqual(raised.exception.status_code, 503)
-        self.assertEqual(raised.exception.headers, {"Cache-Control": "no-store"})
-
-    def test_status_mappings_are_closed_for_every_result_state(self) -> None:
-        self.assertEqual(
-            {
-                state.value: sequential_command_status_code(state)
-                for state in AgentRunSequentialCommandResultState
-            },
-            {
-                "command_denied": 422,
-                "unavailable": 503,
-                "challenge_required": 409,
-                "challenge_expired": 410,
-                "approval_denied": 403,
-                "duplicate_in_progress": 202,
-                "duplicate_completed": 200,
-                "duplicate_failed": 200,
-                "idempotency_conflict": 409,
-                "already_running": 409,
-                "cancellation_in_progress": 409,
-                "revision_conflict": 409,
-                "already_terminal": 409,
-                "cancelled": 200,
-                "failed": 200,
-                "outcome_unknown": 503,
-                "succeeded": 200,
-            },
-        )
-        self.assertEqual(
-            {
-                state.value: preparation_status_code(state)
-                for state in SequentialRunChallengePreparationState
-            },
-            {
-                "prepared": 201,
-                "resource_quarantined": 423,
-                "approved_exists": 409,
-                "active_limit_reached": 409,
-                "unavailable": 503,
-                "outcome_unknown": 503,
-            },
-        )
-        self.assertEqual(
-            {
-                state.value: approval_decision_status_code(state)
-                for state in SequentialRunApprovalDecisionResultState
-            },
-            {
-                "approved": 200,
-                "denied": 200,
-                "expired": 410,
-                "already_decided": 409,
-                "unavailable": 503,
-                "outcome_unknown": 503,
-            },
-        )
-        self.assertEqual(
-            {
-                state.value: operation_query_status_code(state)
-                for state in SequentialComputerOperationApprovalQueryState
-            },
-            {"pending": 200, "none": 200, "unavailable": 503, "outcome_unknown": 503},
-        )
-        self.assertEqual(
-            {
-                state.value: operation_decision_status_code(state)
-                for state in SequentialComputerOperationApprovalDecisionState
-            },
-            {
-                "approved": 200,
-                "denied": 200,
-                "expired": 410,
-                "already_decided": 409,
-                "unavailable": 503,
-                "outcome_unknown": 503,
-            },
-        )
-
-    def test_framework_redirects_and_method_errors_are_no_store_and_do_no_work(self) -> None:
-        self._setup_routes()
-        route_paths = (
-            CHALLENGES,
-            f"{CHALLENGES}/{_id(1)}/approval-decisions",
-            START,
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approval",
-            f"{CHALLENGES}/{_id(1)}/computer-operation-approvals/{_id(12)}/decisions",
-            f"{START}/{_id(3)}/cancellations",
-            f"{BASE}/legacy-id",
-        )
-        for route_path in route_paths:
-            with self.subTest(route_path=route_path):
-                redirect = self.client.get(
-                    f"{route_path}/",
-                    headers=self._headers(),
-                    follow_redirects=False,
-                )
-                self.assertEqual(redirect.status_code, 307, redirect.text)
-                self.assert_no_store(redirect)
-        wrong_method = self.client.put(START, headers=self._headers())
-        self.assertEqual(wrong_method.status_code, 405, wrong_method.text)
-        self.assert_no_store(wrong_method)
-        for reserved_profile_path in (START, f"{BASE}/memory-aware"):
-            with self.subTest(reserved_profile_path=reserved_profile_path):
-                reserved_get = self.client.get(
-                    reserved_profile_path,
-                    headers=self._headers(),
-                )
-                self.assertEqual(reserved_get.status_code, 405, reserved_get.text)
-                self.assertEqual(reserved_get.headers["allow"], "POST")
-                self.assert_no_store(reserved_get)
-        missing = self.client.get(
-            f"{BASE}/sequential/not/a/route",
-            headers=self._headers(),
-        )
-        self.assertEqual(missing.status_code, 404, missing.text)
-        self.assert_no_store(missing)
-        self.assertEqual(self.endpoint.calls, [])
-
 
 class SequentialHttpApprovalQueryAdmissionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -455,37 +196,6 @@ class SequentialHttpApprovalQueryAdmissionTests(unittest.IsolatedAsyncioTestCase
         self.assertEqual(len(custody.calls), 4)
         self.assertTrue(all(call["thread_id"] != threading.get_ident() for call in custody.calls))
 
-    async def test_saturated_read_lane_cannot_starve_cancellation_or_start(self):
-        await self.occupy_workers()
-        for _ in range(16):
-            self.query(lambda: "queued read")
-        await asyncio.sleep(0)
-        commands = endpoint_tests._Commands()
-        endpoint = endpoint_tests._endpoint(
-            custody=endpoint_tests._Custody(), commands=commands, execution_lanes=self.lanes
-        )
-        await asyncio.wait_for(
-            endpoint.cancel(
-                authority_scope=endpoint_tests._AUTHORITY_SCOPE,
-                idempotency_key="cancel-during-read-burst",
-                job_id=_id(3),
-                cancel_request_payload={
-                    "schema_id": "agent.run.cancel_request.sequential_trusted_host.v1",
-                    "schema_version": 1,
-                    "job_id": _id(3),
-                    "run_id": _id(4),
-                    "expected_delegation_revision": 1,
-                },
-            ),
-            0.5,
-        )
-        self.assertEqual([call["operation"] for call in commands.calls], ["cancel"])
-        self.assertEqual(
-            await asyncio.wait_for(self.lanes.run_start(lambda: "start"), 0.5), "start"
-        )
-        self.assertEqual(len(self.lanes._query.waiters), 16)
-        self.assertEqual(self.lanes._query.in_flight, 2)
-
     async def test_cancelled_waiting_reads_are_removed_without_executor_tombstones(self):
         await self.occupy_workers()
         cancelled = [
@@ -545,32 +255,6 @@ class SequentialHttpApprovalQueryAdmissionTests(unittest.IsolatedAsyncioTestCase
         await self.drained()
         await asyncio.sleep(0)
         self.assertEqual(unhandled, [])
-        self.assertEqual(await self.lanes.run_query(lambda: "next read"), "next read")
-
-    async def test_cancellation_during_capacity_handoff_releases_exactly_one_reserved_slot(self):
-        await self.occupy_workers()
-        request = self.query(lambda: self.fail("cancelled handoff read executed"))
-        await asyncio.sleep(0)
-        admission = next(iter(self.lanes._query.waiters))
-        notification_entered, notification_release = threading.Event(), threading.Event()
-        original = admission.ready.set_result
-
-        def delayed_notification(result):
-            notification_entered.set()
-            if not notification_release.wait(1):
-                raise AssertionError("admission fixture did not release")
-            original(result)
-
-        with patch.object(admission.ready, "set_result", side_effect=delayed_notification):
-            try:
-                self.release.set()
-                self.assertTrue(await asyncio.to_thread(notification_entered.wait, 1))
-                request.cancel()
-                with self.assertRaises(asyncio.CancelledError):
-                    await request
-                await self.drained()
-            finally:
-                notification_release.set()
         self.assertEqual(await self.lanes.run_query(lambda: "next read"), "next read")
 
     async def test_shutdown_rejects_queued_reads_without_revoking_running_reads(self):

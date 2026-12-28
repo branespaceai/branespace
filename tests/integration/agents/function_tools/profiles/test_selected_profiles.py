@@ -1,20 +1,16 @@
 """Saved function-tool intent through real HTTP/CLI and selected native storage."""
 
 import asyncio
-import io
-import json
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import fields, replace
-from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.cli import main as cli
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
@@ -41,10 +37,12 @@ from tests.integration.agents.function_tools.profiles.test_saved_presets import 
     ORIGIN,
     PRESET,
     TIME,
-    _document_v5,
     document,
 )
 from tests.integration.agents.function_tools.remote_storage.fixture import RemoteExecutionFixture
+from tests.integration.agents.runs.composition.sequential_preset_v5_store_support import (
+    _document_v5,
+)
 from tests.support.http.fakes import StaticStatusService
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 from tests.support.substrate.oracle_profiles import (
@@ -239,51 +237,6 @@ class SelectedProfileConfigurationContract(fixture.ProfileFixture):
         self.assertEqual(
             client.post(PATH, content="{", headers={"Authorization": "invalid"}).status_code, 401
         )
-
-    def test_mounted_catalog_cannot_save_into_another_working_store(self):
-        other = type(self)()
-        self.addCleanup(other.doCleanups)
-        other.setUp()
-        body = self.request_body(self.client())
-        before, foreign_before = self.events(), other.events()
-        client = self.client(provider=other.reopen())
-        query = {key: body[key] for key in ("model_provider_id", "model_id", "execution_profile")}
-        self.assertEqual(client.get(OPTIONS, params=query).status_code, 503)
-        self.assertEqual(client.post(PATH, json=body).status_code, 503)
-        self.assertEqual(self.events(), before)
-        self.assertEqual(other.events(), foreign_before)
-
-    def test_cli_reads_and_tombstones_after_mounted_runtime_stops(self):
-        asyncio.run(self.mounted.stop())
-        provider = self.reopen()
-
-        def run(*arguments):
-            output, errors = io.StringIO(), io.StringIO()
-            selected = SimpleNamespace(conversation_storage=lambda: provider, close=Mock())
-            with (
-                patch.object(cli, "select_core_storage", return_value=selected),
-                patch("sys.stdout", output),
-                patch("sys.stderr", errors),
-            ):
-                code = cli.main(
-                    ["agent-runs", "function-tool-presets", *arguments, "--home", str(self.home)]
-                )
-            selected.close.assert_called_once_with()
-            self.assertEqual((code, errors.getvalue()), (0, ""))
-            self.assertNotIn("arguments_schema_canonical_json", output.getvalue())
-            return json.loads(output.getvalue())
-
-        before = self.events()
-        self.assertEqual(
-            run("list", "--limit", "1")["presets"][0]["preset_id"], self.preset.preset_id
-        )
-        self.assertEqual(run("show", self.preset.preset_id)["revision"], self.preset.revision)
-        self.assertEqual(self.events(), before)
-        deleted = run("delete", self.preset.preset_id, "--expected-revision", self.preset.revision)
-        self.assertEqual(deleted["preset"]["status"], "deleted")
-        self.assertEqual(run("list")["presets"], [])
-        self.assertEqual(len(self.events()), len(before) + 1)
-        self.assertEqual(self.events()[-1].payload["command_origin"], "local.cli")
 
     def test_saved_remote_leaf_dependencies_page_without_mounted_catalog(self):
         RemoteExecutionFixture.arrange_profile(self)

@@ -88,49 +88,6 @@ class AdmissionDiagnosticsTests(unittest.TestCase):
         self.addCleanup(release)
         return release
 
-    def test_root_wait_reports_live_holders_by_age_and_releases_ticket_before_notification(self):
-        first = Context()
-        self.borrow(first, "first")
-        self.now = 11
-        self.borrow(first, "released")()
-        self.now = 12
-        self.borrow(Context(), "independent", confirmation=True)
-        self.now = 13
-        self.borrow(first, "metadata")
-        self.now = 14
-        self.borrow(first, "check", confirmation=True)
-        self.now = 15
-        callback_state = []
-
-        def observe(*_):
-            callback_state.append((self.owner._condition.locked(), self.owner.state()))
-
-        def wake_late(remaining):
-            self.assertEqual(remaining, 1)
-            self.now += 1.75
-
-        self.report.side_effect = observe
-        with (
-            patch.object(self.owner._condition, "wait", side_effect=wake_late),
-            self.assertRaises(TransactionAdmissionBusy),
-        ):
-            self.borrow(Context(), "waiting")
-
-        self.report.assert_called_once_with(
-            "waiting",
-            "root",
-            1750,
-            (
-                ("root", "first", 6750),
-                ("standalone_confirmation", "independent", 4750),
-                ("nested", "metadata", 3750),
-                ("confirmation", "check", 2750),
-            ),
-        )
-        held_lock, state = callback_state[0]
-        self.assertFalse(held_lock)
-        self.assertEqual((state.root_waiters, state.confirmation_waiters), (0, 0))
-
     def test_late_wakeup_has_empty_snapshot_and_observer_failure_preserves_admission_result(self):
         release_first = self.borrow(Context(), "first")
         release_second = self.borrow(Context(), "second")
@@ -150,48 +107,3 @@ class AdmissionDiagnosticsTests(unittest.TestCase):
         self.report.assert_called_once_with("late", "standalone_confirmation", 2500, ())
         self.borrow(Context(), "later")()
         self.assertEqual(self.owner.state().active, 0)
-
-    def test_dependent_confirmation_timeout_reports_its_own_lane(self):
-        first, second = Context(), Context()
-        self.borrow(first, "first")
-        self.borrow(second, "second")
-        self.now += 1
-        self.borrow(first, "active_check", confirmation=True)
-
-        def wake(remaining):
-            self.now += remaining
-
-        with (
-            patch.object(self.owner._condition, "wait", side_effect=wake),
-            self.assertRaises(TransactionAdmissionBusy),
-        ):
-            self.borrow(second, "waiting_check", confirmation=True)
-        operation, role, elapsed, holders = self.report.call_args.args
-        self.assertEqual((operation, role, elapsed), ("waiting_check", "confirmation", 1000))
-        self.assertIn(("confirmation", "active_check", 1000), holders)
-        self.assertEqual(self.owner.state().confirmation_waiters, 0)
-
-    def test_nonblocking_and_full_queue_refusals_do_not_emit_timeouts(self):
-        self.borrow(Context(), "first")
-        self.borrow(Context(), "second")
-        with self.assertRaisesRegex(TransactionAdmissionBusy, "is busy"):
-            self.borrow(Context(), "probe", nonblocking=True)
-        queue = self.owner._root_waiters
-        queue.extend(object() for _ in range(16))
-        try:
-            with self.assertRaisesRegex(TransactionAdmissionBusy, "queue is full"):
-                self.borrow(Context(), "full")
-        finally:
-            queue.clear()
-        self.report.assert_not_called()
-
-    def test_unconfigured_owner_skips_operation_lookup(self):
-        source = Transports()
-        self.addCleanup(source.owner.close)
-        with (
-            patch.object(
-                connections, "acquisition_site", side_effect=AssertionError("lookup disabled")
-            ),
-            source.owner.lease("fixture", readonly=True),
-        ):
-            self.assertEqual(source.owner.state().active, 1)

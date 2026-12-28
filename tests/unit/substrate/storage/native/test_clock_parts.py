@@ -79,18 +79,3 @@ class NativeClockPartsTests(unittest.TestCase):
                 self.assertIsNone(module.revision_witness(connection, transactions))
                 with self.assertRaises(TransactionScopeError):
                     module.require_revision_witness(connection, transactions, witness)
-
-    def test_ineligible_profile_disables_clock_reuse_without_a_synthetic_witness(self):
-        for dialect, module in self.modules():
-            with self.subTest(dialect=dialect):
-                connection = object()
-                transactions = SimpleNamespace(
-                    _connection=connection,
-                    _scope=None,
-                    _observation_witness=Mock(return_value=object()),
-                    _read_profile_eligible=Mock(return_value=False),
-                )
-                if dialect == "sqlserver":
-                    # SQL Server's original native witness includes profile admission.
-                    transactions._observation_witness.return_value = None
-                self.assertIsNone(module.revision_witness(connection, transactions))

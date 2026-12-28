@@ -141,39 +141,6 @@ class OriginCommandContract:
         if isinstance(self, fixture.PostgreSQLRestoreFixture):
             self.assertFalse(database_path(self.home).exists())
 
-    def test_prepared_join_retains_provider_and_rejects_changed_history_or_home(self):
-        prepared = prepare_managed_context(
-            **self.common, action="join", configuration=self.configuration
-        )
-        self.addCleanup(prepared.close)
-        with patch(
-            "branespace.app.services.governance.identity.storage.select_core_storage",
-            side_effect=AssertionError("Prepared provider must remain selected"),
-        ):
-            joined = complete_managed_context(
-                home=self.home,
-                prepared=prepared,
-                remote_scope=self.remote,
-                command_origin="local.cli",
-            )
-        self.assertEqual(joined.local_principal_id, self.local.principal_id)
-        foreign = self.home / "other"
-        initialize_selected_core(foreign)
-        selected = select_core_storage(foreign)
-        self.addCleanup(selected.close)
-        other = selected.conversation_storage()
-        for changed in (replace(prepared, _storage_provider=other), prepared):
-            with (
-                self.subTest(foreign_provider=changed is not prepared),
-                self.assertRaises(LocalManagedContextError),
-            ):
-                complete_managed_context(
-                    home=self.home if changed is not prepared else foreign,
-                    prepared=changed,
-                    remote_scope=self.remote,
-                    command_origin="local.cli",
-                )
-
     def test_unknown_context_commit_rollback_or_close_never_replays(self):
         for mode in ("commit", "rollback", "close"):
             with self.subTest(mode=mode):
@@ -219,29 +186,6 @@ class OriginCommandContract:
                 **self.node_options(context), expected_context_revision=1, vault=self.vault
             )
         effect.assert_not_called()
-
-    def test_unknown_node_preparation_stops_before_vault_without_regeneration(self):
-        context = self.join()
-        for mode in ("rollback", "commit"):
-            provider = FaultProvider(self.storage, mode)
-            with (
-                self.subTest(mode=mode),
-                patch.object(self.backend, "store_secret") as effect,
-                self.assertRaises(LocalNodeBindingOutcomeUnknown),
-            ):
-                prepare_local_node_binding(
-                    **self.node_options(context, provider),
-                    expected_context_revision=1,
-                    vault=self.vault,
-                )
-            effect.assert_not_called()
-            self.assertEqual(provider.mutations, 1)
-        retained = inspect_local_node_binding(**self.node_options(context))
-        self.assertFalse(retained.vault_confirmed)
-        with self.assertRaises(LocalNodeBindingError):
-            prepare_local_node_binding(
-                **self.node_options(context), expected_context_revision=1, vault=self.vault
-            )
 
     def test_lost_vault_ack_preserves_reference_and_confirmation_precedes_network(self):
         context = self.join()

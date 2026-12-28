@@ -5,8 +5,7 @@ import os
 import unittest
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import asdict, replace
-from types import SimpleNamespace
+from dataclasses import asdict
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -22,16 +21,13 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
 )
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID,
-    ToolOperationApproval,
 )
 from branespace.kernel.domain.tools.agent.authority.delegation_records import (
     TOOL_DELEGATION_PUBLISHED_EVENT,
     ToolDelegationPublication,
 )
-from branespace.kernel.domain.tools.agent.execution.operations import ToolInvocationReservation
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.kernel.ports.tools.approvals import ToolDelegationPersistenceError
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_schemas import (
@@ -137,19 +133,6 @@ class DelegatedTypedToolCoordinatorTests(unittest.TestCase):
             reservations[0]["allowance_digest"], publications[0].payload["allowance_digest"]
         )
 
-    def test_unlisted_request_has_no_tool_move_or_operation_prompt(self):
-        self.responses[0]["proposal"]["arguments_json"] = (
-            '{"document_id":"outside-the-approved-set"}'
-        )
-        result = self.execute()
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        self.assertEqual(result.response["move_count"], 2)
-        self.assertEqual(self.displays, [])
-        events = self.f.owner.harness.events.list_events()
-        self.assertFalse(
-            any(event.event_type == "kernel.agent_tool.invocation.reserved" for event in events)
-        )
-
 
 class SelectedDelegationContract(SelectedWorkerFixture):
     consume = SelectedLaunchContract.consume
@@ -245,12 +228,6 @@ class SelectedDelegationContract(SelectedWorkerFixture):
             [event.payload["to_state"] for event in approvals], ["approved", "consumed"]
         )
 
-    def test_unlisted_request_does_not_reserve_a_tool_operation(self):
-        turn = self.run_requests(["outside-the-approved-set"])
-        self.assertEqual(turn.state.value, "completed", turn.reason_code)
-        self.assertEqual(len(self.native_events(TOOL_DELEGATION_PUBLISHED_EVENT)), 1)
-        self.assertEqual(self.native_events("kernel.agent_tool.invocation.reserved"), ())
-
     def test_fresh_native_history_rejects_other_run_deadline_and_changed_parent(self):
         turn = self.run_requests(["outside-the-approved-set"])
         self.assertEqual(turn.state.value, "completed", turn.reason_code)
@@ -276,41 +253,6 @@ class SelectedDelegationContract(SelectedWorkerFixture):
                 ):
                     store.publish(scope=scope, publication=changed)
         self.assertEqual(self.native_events(TOOL_DELEGATION_PUBLISHED_EVENT), (event,))
-
-    def test_historical_read_reconstructs_full_allowance_usage(self):
-        self.run_requests(["approved-document"])
-        (fact,) = self.native_events("kernel.agent_tool.invocation.reserved")
-        reservation = ToolInvocationReservation.from_reserved_fact(fact.payload)
-        approval = ToolOperationApproval(
-            reservation.approval.payload
-            | {"approval_id": str(uuid4()), "proposal_id": str(uuid4()), "call_ordinal": 2}
-        )
-        extra = ToolInvocationReservation(
-            reservation.payload
-            | {name: str(uuid4()) for name in ("invocation_id", "move_id", "nonce")}
-            | {"approved_record": approval.payload}
-        )
-        with self.reopen().session() as session:
-            with session.read_snapshot():
-                session.tool_approvals.delegations.require_operation(reservation.approval)
-                foreign = ToolOperationApproval(
-                    reservation.approval.payload | {"run_id": str(uuid4())}
-                )
-                with self.assertRaises(ValueError):
-                    session.tool_approvals.delegations.require_operation(foreign)
-            with session.transaction():
-                session.events.append(
-                    event_type="kernel.agent_tool.invocation.reserved",
-                    source="kernel.agent_tools",
-                    actor_id=extra.approval.actor_id,
-                    payload=extra.reserved_fact(),
-                )
-        with (
-            self.reopen().session(readonly=True) as session,
-            session.read_snapshot(),
-            self.assertRaisesRegex(ToolDelegationPersistenceError, "tool_allowance_count_exceeded"),
-        ):
-            session.tool_approvals.delegations.require_operation(reservation.approval)
 
     def test_publication_failure_rolls_back_before_any_model_or_tool_effect(self):
         with self.reopen().session() as session:
@@ -357,38 +299,6 @@ class SelectedDelegationContract(SelectedWorkerFixture):
         self.assertEqual(len(self.native_events(TOOL_DELEGATION_PUBLISHED_EVENT)), 1)
         self.assertEqual(self.native_events("kernel.agent_tool.invocation.reserved"), ())
         self.assertEqual(self.source.requests(), [])
-
-    def test_publication_rejects_foreign_history_and_session_participants(self):
-        publish = coordinator.publish_function_tool_delegations
-        attempted = []
-
-        def changed(custody, **values):
-            claim = values["claim"]
-            wrong = replace(
-                claim._history, identity=replace(claim._history.identity, store_id=str(uuid4()))
-            )
-            values["claim"] = SimpleNamespace(
-                binding=claim.binding, job=claim.job, run=claim.run, _history=wrong
-            )
-            attempted.append("foreign history")
-            return publish(custody, **values)
-
-        with patch.object(coordinator, "publish_function_tool_delegations", changed):
-            turn = self.run_requests(["approved-document"])
-        self.assertEqual(turn.state.value, "outcome_unknown")
-        self.assertEqual(attempted, ["foreign history"])
-        self.assertEqual(self.native_events(TOOL_DELEGATION_PUBLISHED_EVENT), ())
-        self.assertEqual(self.source.requests(), [])
-        with self.reopen().session() as first, self.reopen().session(readonly=True) as second:
-            with first.transaction() as scope, self.assertRaises(TransactionScopeError):
-                second.tool_approvals.delegations.publish(scope=scope, publication=None)
-            with patch.object(
-                first.tool_approvals, "_delegations", second.tool_approvals.delegations
-            ):
-                with self.assertRaises(TransactionScopeError), first.transaction():
-                    self.fail("A foreign allowance store entered the transaction")
-                with self.assertRaises(TransactionScopeError), first.read_snapshot():
-                    self.fail("A foreign allowance store entered the read snapshot")
 
 
 class SQLiteSelectedDelegationTests(SelectedDelegationContract, unittest.TestCase):

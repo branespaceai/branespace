@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import sqlite3
-import subprocess
-import sys
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -162,15 +160,6 @@ def _provider_payload(
     return payload
 
 
-def _provider_invoking_runtime(runtime, *, payloads: list[object]):
-    def invoke(**kwargs: object) -> CapabilityProviderInvocationResult:
-        payloads.append(kwargs["payload"])
-        response = runtime.handle_semantic_neighborhood_rank(_ProviderRequest(kwargs["payload"]))
-        return _provider_invocation_result(kwargs, response)
-
-    return invoke
-
-
 def _provider_invocation_result(
     kwargs: dict[str, object],
     response: object,
@@ -197,18 +186,6 @@ def _spatial_http_client(endpoint: AppSpatialSemanticNeighborhoodEndpoint) -> Te
             )
         )
     )
-
-
-def _all_mapping_keys(value: object) -> tuple[str, ...]:
-    keys: list[str] = []
-    if isinstance(value, dict):
-        for key, child in value.items():
-            keys.append(str(key))
-            keys.extend(_all_mapping_keys(child))
-    elif isinstance(value, list):
-        for child in value:
-            keys.extend(_all_mapping_keys(child))
-    return tuple(keys)
 
 
 def _request_payload(
@@ -360,23 +337,6 @@ def _service_with_admitted_test_provider(
         provider_durable_lifecycle_inspector=(_inspect_admitted_test_provider_lifecycle),
         **service_kwargs,
     )
-
-
-def _run_branespace_cli(*arguments: str) -> subprocess.CompletedProcess[str]:
-    completed = subprocess.run(
-        (sys.executable, "-m", "branespace", *arguments),
-        cwd=CORE_PLUGIN_SOURCE_ROOT.parent,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=15.0,
-    )
-    if completed.returncode != 0:
-        raise AssertionError(
-            "out-of-process branespace command failed: "
-            f"stdout={completed.stdout!r}, stderr={completed.stderr!r}"
-        )
-    return completed
 
 
 @contextmanager

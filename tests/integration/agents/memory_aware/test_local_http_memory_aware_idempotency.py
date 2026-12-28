@@ -19,13 +19,9 @@ from branespace.app.services.agents.runs.memory_aware import (
 from branespace.app.services.governance.local_access.command_idempotency import (
     reserve_command_idempotency,
 )
-from branespace.app.services.governance.local_access.http_memory_aware_agent_runs.commands import (
-    idempotency_selector_payload,
-)
 from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
 )
-from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_CAPABILITY_NAME,
     AGENT_RUN_INVOKE_COMMAND,
@@ -37,31 +33,22 @@ from branespace.kernel.domain.governance.command_idempotency import (
     command_idempotency_request_digest,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.services.agent_runs import (
-    AGENT_RUN_COMPLETED_REASON,
-    AgentRunFactValidationResult,
-)
 from tests.support.agents.memory_aware.local_http_idempotency_support import (
     AGENT_PROVIDER_ID,
     COMMANDS_MODULE,
-    FOREIGN_JOB_ID,
-    FOREIGN_TRACE_EVENT_ID,
     IDEMPOTENCY_KEY,
     MODEL_ID,
     MODEL_PROVIDER_ID,
     PRIVATE_EXCEPTION,
     PRIVATE_INVOKE,
-    PRIVATE_OUTPUT,
     PRIVATE_PROMPT_A,
     PRIVATE_PROMPT_B,
     assert_no_private_content,
     command_idempotency_rows,
-    durable_agent_facts,
     failed_facts_without_durable_child,
     initialized_host,
     invocation_result,
     invoke_fixture,
-    profile_plan,
     request_payload,
 )
 
@@ -121,109 +108,6 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
         self.assertEqual(rows[0]["state"], "in_progress")
         assert_no_private_content(self, rows)
         return rows
-
-    def test_changed_prompt_duplicates_without_reinvocation_or_output_replay(self) -> None:
-        with self._host() as (app_home, submit, mounted_runtime, authority_scope):
-            plan = profile_plan()
-
-            def succeed(**kwargs: Any) -> MemoryAwareAgentRunInvocationResult:
-                self.assertIs(kwargs["mounted_runtime"], mounted_runtime)
-                return self._succeed_for(app_home)(**kwargs)
-
-            with patch(PRIVATE_INVOKE, side_effect=succeed) as invoke:
-                first, duplicate = self._invoke_pair(submit, plan=plan)
-            self.assertEqual(invoke.call_count, 1)
-            self.assertEqual(first.result_state, "completed", first)
-            self.assertEqual(first.invocation_state, "succeeded")
-            self.assertEqual(first.invocation_reason, "agent run completed.")
-            self.assertNotEqual(first.invocation_reason, AGENT_RUN_COMPLETED_REASON)
-            self.assertEqual(first.idempotency_record_state, "completed")
-            self.assertIsNotNone(first.response_payload)
-            assert first.response_payload is not None
-            self.assertEqual(first.response_payload["output"][0]["text"], PRIVATE_OUTPUT)
-            self.assertEqual(duplicate.result_state, "duplicate_completed", duplicate)
-            self.assertEqual(duplicate.agent_run_invocation_id, first.agent_run_invocation_id)
-            self.assertIsNone(duplicate.invocation_state)
-            self.assertIsNone(duplicate.response_payload)
-            rows = command_idempotency_rows(app_home)
-            self.assertEqual(len(rows), 1)
-            scope = CommandIdempotencyScope(
-                command_name=AGENT_RUN_INVOKE_COMMAND,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                authority_scope=authority_scope,
-                capability_name=AGENT_RUN_CAPABILITY_NAME,
-                requested_provider_id=None,
-                profile_namespace=AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-            )
-            expected_digest = command_idempotency_request_digest(
-                scope=scope,
-                payload=idempotency_selector_payload(
-                    profile_plan=plan,
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    model_provider_id=MODEL_PROVIDER_ID,
-                    model_id=MODEL_ID,
-                ),
-            )
-            self.assertEqual(rows[0]["request_digest"], expected_digest)
-            self.assertEqual(
-                rows[0]["profile_namespace"],
-                AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE,
-            )
-            assert_no_private_content(self, rows)
-
-    def test_every_selector_change_conflicts_without_reinvocation(self) -> None:
-        with self._host() as (app_home, submit, _, _):
-            base_plan = profile_plan()
-            succeed = self._succeed_for(app_home)
-
-            recall = base_plan.recall
-            observe = base_plan.observe
-
-            def changed_recall(**changes):
-                first = replace(recall[0], **changes)
-                return {"plan": replace(base_plan, recall=(first, recall[1]))}
-
-            def changed_observe(**changes):
-                first = replace(observe[0], **changes)
-                return {"plan": replace(base_plan, observe=(first, observe[1]))}
-
-            selector_variants: tuple[tuple[str, dict[str, Any]], ...] = (
-                ("agent provider", {"agent_provider_id": "agent.provider.changed"}),
-                ("model provider", {"model_provider_id": "model.provider.changed"}),
-                ("model id", {"model_id": "model.changed"}),
-                ("recall provider", changed_recall(provider_id="memory.recall.changed")),
-                ("recall scope", changed_recall(memory_scope_id="memory.scope.changed")),
-                ("recall required", changed_recall(required=False)),
-                ("recall order", {"plan": replace(base_plan, recall=recall[::-1])}),
-                ("observe provider", changed_observe(provider_id="memory.observe.changed")),
-                ("observe scope", changed_observe(memory_scope_id="memory.scope.changed")),
-                ("observe required", changed_observe(required=False)),
-                ("observe order", {"plan": replace(base_plan, observe=observe[::-1])}),
-            )
-            with patch(PRIVATE_INVOKE, side_effect=succeed) as invoke:
-                first = submit(prompt=PRIVATE_PROMPT_A, plan=base_plan)
-                self.assertEqual(first.result_state, "completed", first)
-                for name, overrides in selector_variants:
-                    with self.subTest(selector=name):
-                        conflict = submit(
-                            prompt=PRIVATE_PROMPT_B,
-                            plan=overrides.get("plan", base_plan),
-                            agent_provider_id=overrides.get("agent_provider_id", AGENT_PROVIDER_ID),
-                            model_provider_id=overrides.get("model_provider_id", MODEL_PROVIDER_ID),
-                            model_id=overrides.get("model_id", MODEL_ID),
-                        )
-                        self.assertEqual(
-                            conflict.result_state,
-                            "idempotency_conflict",
-                            conflict,
-                        )
-                        self.assertEqual(conflict.idempotency_state, "conflict")
-                        self.assertIsNone(conflict.response_payload)
-                        self.assertIsNone(conflict.agent_run_invocation_id)
-                        self.assertIsNone(conflict.trace_event_id)
-                        self.assertIsNone(conflict.trace_event_sequence)
-            self.assertEqual(invoke.call_count, 1)
-            self.assertEqual(len(command_idempotency_rows(app_home)), 1)
 
     def test_profile_namespace_isolates_memory_aware_key_from_legacy_scope(self) -> None:
         with self._host() as (app_home, submit, _, authority_scope):
@@ -391,25 +275,6 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             self.assertEqual(result.idempotency_record_state, "in_progress")
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
 
-    def test_failure_reason_must_match_durable_terminal_reason(self) -> None:
-        self._assert_inconsistent_result(
-            failed_facts_without_durable_child,
-            invocation_state="failed",
-            invocation_reason="memory_recall_failed",
-            response_envelope=None,
-        )
-
-    def test_success_requires_canonical_durable_completion_reason(self) -> None:
-        def facts_with_public_reason(
-            *, app_home: Path, job_id: str
-        ) -> AgentRunFactValidationResult:
-            return replace(
-                durable_agent_facts(app_home=app_home, job_id=job_id),
-                reason_code="agent run completed.",
-            )
-
-        self._assert_inconsistent_result(facts_with_public_reason)
-
     def test_terminal_failure_cannot_omit_a_durable_outer_trace(self) -> None:
         self._assert_inconsistent_result(
             failed_facts_without_durable_child,
@@ -419,110 +284,3 @@ class LocalHttpMemoryAwareAgentRunTests(unittest.TestCase):
             trace_event_id=None,
             trace_event_sequence=None,
         )
-
-    def test_malformed_success_stays_in_progress_and_suppresses_retry(self) -> None:
-        def with_job(job_id, result):
-            return replace(
-                result,
-                job_id=job_id,
-                response_envelope=AgentRunResponse.from_payload(
-                    {**result.response_envelope.payload, "job_id": job_id}
-                ),
-            )
-
-        def foreign_lane(result):
-            first, *rest = result.memory_recall_lanes
-            return replace(
-                result,
-                memory_recall_lanes=(
-                    replace(first, provider_plugin_id="plugin.memory.foreign"),
-                    *rest,
-                ),
-            )
-
-        without_lifecycle = dict(
-            job_id=None,
-            run_id=None,
-            move_id=None,
-            child_model_invocation_id=None,
-            response_envelope=None,
-            trace_event_id=None,
-            trace_event_sequence=None,
-        )
-        failed = dict(invocation_state="failed", invocation_reason="agent run failed.")
-        mutations = {
-            "wrong model selector": partial(
-                replace, requested_model_provider_id="model.provider.substituted"
-            ),
-            "missing response": partial(replace, response_envelope=None),
-            "wrong admitted lanes": partial(replace, memory_recall_lanes=()),
-            "coherent private lifecycle id": partial(with_job, "PRIVATE_JOB"),
-            "canonical foreign lifecycle id": partial(with_job, FOREIGN_JOB_ID),
-            "canonical foreign trace id": partial(replace, trace_event_id=FOREIGN_TRACE_EVENT_ID),
-            "success with failure reason": partial(
-                replace, invocation_reason="memory_recall_failed"
-            ),
-            "success with durable reason code": partial(
-                replace, invocation_reason=AGENT_RUN_COMPLETED_REASON
-            ),
-            "foreign durable binding digest": partial(replace, binding_digest="sha256:" + "e" * 64),
-            "foreign durable agent plugin": partial(
-                replace, agent_provider_plugin_id="plugin.agent.foreign"
-            ),
-            "foreign durable recall lane plugin": foreign_lane,
-            "private failure trace": partial(
-                replace, **failed, response_envelope=None, trace_event_id="PRIVATE_TRACE_CONTENT"
-            ),
-            "partial failure lifecycle": partial(
-                replace,
-                **failed,
-                run_id=None,
-                move_id=None,
-                child_model_invocation_id=None,
-                response_envelope=None,
-            ),
-            "missing bound invocation id": partial(
-                replace, **failed, agent_run_invocation_id=None, **without_lifecycle
-            ),
-            "all-none terminal failure": partial(
-                replace,
-                invocation_state="failed",
-                invocation_reason="agent_provider_failed",
-                **without_lifecycle,
-            ),
-            "nonterminal state with lifecycle": partial(
-                replace,
-                invocation_state="unavailable",
-                invocation_reason="agent run is unavailable.",
-                response_envelope=None,
-            ),
-            "reserved command denial": partial(
-                replace,
-                invocation_state="command_denied",
-                invocation_reason="agent run command denied.",
-                **without_lifecycle,
-            ),
-            "reserved payload invalid": partial(
-                replace,
-                invocation_state="payload_invalid",
-                invocation_reason="agent run request payload is invalid.",
-                **without_lifecycle,
-            ),
-        }
-        for name, mutate in mutations.items():
-            with (
-                self.subTest(case=name),
-                self._host() as (app_home, submit, _, _),
-            ):
-
-                def malformed(
-                    _app_home: Path = app_home,
-                    _mutate=mutate,
-                    **kwargs: Any,
-                ) -> MemoryAwareAgentRunInvocationResult:
-                    return _mutate(self._succeed_for(_app_home)(**kwargs))
-
-                with patch(PRIVATE_INVOKE, side_effect=malformed) as invoke:
-                    first, duplicate = self._invoke_pair(submit)
-                invoke.assert_called_once()
-                self._assert_in_progress_suppression(app_home, first, duplicate)

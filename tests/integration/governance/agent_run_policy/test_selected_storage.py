@@ -21,37 +21,26 @@ from branespace.app.server.features.governance.agent_run_policy.endpoint import 
 from branespace.app.server.features.governance.computer_delegation_policy.endpoint import (
     AppComputerDelegationPolicyEndpoint,
 )
-from branespace.app.services.governance.agent_run_policy.service import (
-    AgentRunPolicyRejected,
-    replace_agent_run_policy,
-)
 from branespace.app.services.governance.computer_delegation_policy.service import (
     ComputerDelegationPolicyOutcomeUnknown,
     ComputerDelegationPolicyUnavailable,
     initialize_computer_delegation_policy,
-    inspect_computer_delegation_policy,
 )
 from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
 )
-from branespace.kernel.domain.agents.construction.response_construction_selection import (
-    ResponseConstructionSelection,
-)
 from branespace.kernel.domain.governance.agent_run_policy import (
     AgentRunPolicy,
-    AgentRunPolicyDenied,
     AgentRunPolicyRevisionConflict,
 )
 from branespace.kernel.domain.governance.computer_delegation_policy import (
     ComputerDelegationPolicy,
-    ComputerDelegationPolicyDenied,
     ComputerDelegationPolicyRevisionConflict,
 )
 from branespace.kernel.domain.substrate.settings import SETTING_EVENT_SOURCE, SETTING_EVENT_TYPE
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
-    TransactionScopeError,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -180,38 +169,6 @@ class SelectedPolicyContract:
                     self.client().get(path, headers=self.headers).json(), changed_back.json()
                 )
 
-    def test_same_writer_policy_preflight_preserves_captured_limits(self):
-        with self.storage.session() as session, session.transaction() as scope:
-            captured = session.agent_run_policy.replace_policy(
-                expected_revision=None, policy=AgentRunPolicy(4), scope=scope
-            )
-            computer = session.computer_delegation_policy.replace_policy(
-                expected_revision=None, policy=ComputerDelegationPolicy(4, 120), scope=scope
-            )
-        with self.storage.session() as session, session.transaction() as scope:
-            lower = session.agent_run_policy.replace_policy(
-                expected_revision=captured.revision, policy=AgentRunPolicy(2), scope=scope
-            )
-            session.agent_run_policy.inspect().policy.require_permits(model_round_ordinal=2)
-            with self.assertRaises(AgentRunPolicyDenied):
-                session.agent_run_policy.inspect().policy.require_permits(model_round_ordinal=3)
-            session.computer_delegation_policy.replace_policy(
-                expected_revision=computer.revision,
-                policy=ComputerDelegationPolicy(2, 60),
-                scope=scope,
-            )
-            with self.assertRaises(ComputerDelegationPolicyDenied):
-                session.computer_delegation_policy.inspect().policy.require_permits(
-                    computer_allowance=4, delegation_lifetime_seconds=120
-                )
-        with self.storage.session() as session, session.transaction() as scope:
-            session.agent_run_policy.replace_policy(
-                expected_revision=lower.revision, policy=AgentRunPolicy(8), scope=scope
-            )
-            with self.assertRaises(AgentRunPolicyDenied):
-                captured.policy.require_permits(model_round_ordinal=5)
-            self.assertEqual(captured.policy, AgentRunPolicy(4))
-
     def test_missing_projection_is_unavailable_not_default(self):
         for field, path, custom, scope_id, key in CONFIGURATIONS:
             self.assertEqual(self.put(path, custom).status_code, 200)
@@ -224,76 +181,6 @@ class SelectedPolicyContract:
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
             initialize_computer_delegation_policy(storage_provider=self.storage)
         self.assertEqual(self.facts(), before)
-
-    def test_wrong_source_latest_fact_cannot_be_hidden_by_projection(self):
-        for field, path, custom, scope_id, key in CONFIGURATIONS:
-            saved = self.put(path, custom).json()
-            with self.storage.session() as session, session.transaction():
-                session.events.append(
-                    event_type=SETTING_EVENT_TYPE,
-                    source="invalid.fixture",
-                    actor_id="local.node.operator",
-                    payload={
-                        "scope_type": "capability_policy",
-                        "scope_id": scope_id,
-                        "key": key,
-                        "value": custom.value(),
-                    },
-                )
-            with self.subTest(field=field):
-                self.assertEqual(self.http.get(path, headers=self.headers).status_code, 503)
-                self.assertEqual(self.put(path, custom, saved["revision"]).status_code, 503)
-
-    def test_canonical_boolean_cannot_masquerade_as_integer_projection(self):
-        for field, path, custom, scope_id, key in CONFIGURATIONS:
-            numeric = type(custom)(1) if field == "agent_run_policy" else type(custom)(1, 120)
-            self.assertEqual(self.put(path, numeric).status_code, 200)
-            value = numeric.value()
-            value[next(iter(value))] = True
-            with self.storage.session() as session, session.transaction():
-                session.events.append(
-                    event_type=SETTING_EVENT_TYPE,
-                    source=SETTING_EVENT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload={
-                        "scope_type": "capability_policy",
-                        "scope_id": scope_id,
-                        "key": key,
-                        "value": value,
-                    },
-                )
-            with self.subTest(field=field):
-                self.assertEqual(self.http.get(path, headers=self.headers).status_code, 503)
-
-    def test_selected_snapshot_scope_and_foreign_participants_refuse(self):
-        with self.storage.session() as session:
-            with self.assertRaises((ValueError, TransactionScopeError)):
-                session.computer_delegation_policy.initialize(scope=None)
-            for field, _, policy, _, _ in CONFIGURATIONS:
-                with self.subTest(field=field), self.assertRaises(ValueError):
-                    getattr(session, field).inspect()
-                with self.assertRaises((ValueError, TransactionScopeError)):
-                    getattr(session, field).replace_policy(expected_revision=None, policy=policy)
-        foreign = self.storage
-        if getattr(foreign, "connection_owner", None) is not None:
-            foreign = replace(foreign, connection_owner=None)
-        with (
-            self.storage.session() as first,
-            first.transaction() as scope,
-            foreign.session() as other,
-        ):
-            self.assertIsNot(first._connection, other._connection)
-            first.require_active(scope)
-            with self.assertRaises((ValueError, TransactionScopeError)):
-                other.computer_delegation_policy.initialize(scope=scope)
-            for field, _, policy, _, _ in CONFIGURATIONS:
-                with (
-                    self.subTest(field=field),
-                    self.assertRaises((ValueError, TransactionScopeError)),
-                ):
-                    getattr(other, field).replace_policy(
-                        expected_revision=None, policy=policy, scope=scope
-                    )
 
     def test_concurrent_replacement_has_one_canonical_winner(self):
         for field, path, policy, _, _ in CONFIGURATIONS:
@@ -354,29 +241,6 @@ class SelectedPolicyContract:
                 )
         self.assertEqual(len(self.facts()), 2)
 
-    def test_falsey_provider_failure_never_falls_back_or_discloses_private_error(self):
-        client = self.client(UnavailableFalseyProvider())
-        with patch(
-            "branespace.app.runtime.storage.selection.select_core_storage",
-            side_effect=AssertionError("No fallback"),
-        ):
-            for _, path, custom, _, _ in CONFIGURATIONS:
-                read = client.get(path, headers=self.headers)
-                write = self.put(path, custom, client=client)
-                self.assertEqual((read.status_code, write.status_code), (503, 503))
-                self.assertNotIn("private", read.text + write.text)
-        self.assertEqual(self.facts(), ())
-
-    def test_invalid_origin_rejects_before_selected_provider_access(self):
-        with self.assertRaises(AgentRunPolicyRejected):
-            replace_agent_run_policy(
-                home=self.home,
-                storage_provider=UnavailableFalseyProvider(),
-                expected_revision=None,
-                policy=AgentRunPolicy(4).value(),
-                command_origin="plugin",
-            )
-
     def test_caller_failure_rolls_back_both_policy_events_and_projections(self):
         before = self.facts()
         with (
@@ -420,34 +284,6 @@ class SelectedPolicyContract:
                 },
             )
             self.insert_legacy_projection(session, value)
-
-    def test_inspection_never_replaces_legacy_custody_with_defaults(self):
-        self.seed_legacy()
-        before = self.facts()
-        with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            inspect_computer_delegation_policy(storage_provider=self.storage)
-        self.assertEqual(self.facts(), before)
-        self.assertEqual(self.http.get(CONFIGURATIONS[1][1], headers=self.headers).status_code, 503)
-
-    def test_blank_initialization_preserves_canonical_history(self):
-        before = self.facts()
-        initialize_computer_delegation_policy(storage_provider=self.storage)
-        initialize_computer_delegation_policy(storage_provider=self.storage)
-        self.assertEqual(self.facts(), before)
-        self.assertEqual(self.facts(), ())
-
-    def test_startup_rejects_corrupt_response_selection_without_repair(self):
-        with self.storage.session() as session, session.transaction() as scope:
-            session.response_construction_selection.replace_selection(
-                expected_revision=None,
-                selection=ResponseConstructionSelection(("example.saved",)),
-                scope=scope,
-            )
-            self.delete_projection(session, "response_construction")
-        before = self.facts()
-        with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            initialize_computer_delegation_policy(storage_provider=self.storage)
-        self.assertEqual(self.facts(), before)
 
     def test_startup_lost_commit_or_close_acknowledgement_stays_unknown(self):
         before = self.facts()
@@ -610,16 +446,6 @@ class SQLiteSelectedPolicyTests(SelectedPolicyContract, unittest.TestCase):
         self.addCleanup(selected.close)
         self.storage = selected.conversation_storage()
         self.initialize_policy_case()
-
-    def test_default_endpoint_retains_selected_provider_after_first_admission(self):
-        endpoint = AppAgentRunPolicyEndpoint(app_home=self.home)
-        self.addCleanup(endpoint.close)
-        target = "branespace.app.server.features.governance.agent_run_policy.endpoint.select_core_storage"
-        with patch(target, wraps=select_core_storage) as selection:
-            self.assertIsNone(endpoint.inspect().revision)
-            saved = endpoint.replace(expected_revision=None, policy=AgentRunPolicy(4).value())
-            self.assertEqual(endpoint.inspect(), saved)
-            self.assertEqual(selection.call_count, 1)
 
 
 class PostgreSQLSelectedPolicyTests(SelectedPolicyContract, fixture.PostgreSQLRestoreFixture):

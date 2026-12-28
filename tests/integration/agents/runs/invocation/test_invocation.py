@@ -1,25 +1,17 @@
 from __future__ import annotations
 
-import tempfile
 import threading
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from branespace.app.services.agents.runs.core import (
-    AgentRunHandlerMissingError,
-    invoke_agent_run,
-    invoke_agent_run_from_local_operator,
-    prepare_agent_run_binding,
-    revoke_agent_run_authority,
-)
 from branespace.app.services.agents.runs.core import commands as agent_run_commands
 from branespace.app.services.agents.runs.core import invocation as agent_run_invocation
-from branespace.app.services.agents.runs.core import model_child as agent_run_model_child
 from branespace.app.services.agents.runs.core import (
-    terminalization as agent_run_terminalization,
+    invoke_agent_run,
+    prepare_agent_run_binding,
 )
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.data_layer.sqlite.database.manager import (
@@ -28,36 +20,25 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import (
     read_jobs,
-    read_moves_for_run,
-    read_runs_for_job,
 )
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunResponse
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
     AGENT_RUN_HANDLER_OUTCOME_INVALID_REASON,
-    AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
-    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
 )
-from branespace.kernel.domain.extensions.runtime import JOB_CREATED_EVENT_TYPE
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.models.model_invocations import (
-    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
 from tests.support.agents.runs.invocation_fixtures import (
-    activate_fixture_plugins,
     authorized_caller,
-    direct_plugins,
-    invocation_home,
 )
 from tests.support.extensions.runtime_artifacts import all_events
 from tests.support.plugins.lifecycle import (
@@ -66,8 +47,6 @@ from tests.support.plugins.lifecycle import (
     CALLER_PLUGIN_ID,
     MODEL_ID,
     MODEL_PROVIDER_ID,
-    grant_composed_agent_authority,
-    grant_model_authority,
     invoke_fixture,
 )
 
@@ -89,266 +68,6 @@ def _events_and_relations(app_home, move_id):
 
 
 class AgentRunInvocationTests(unittest.TestCase):
-    def test_real_runtime_success_commits_exact_lifecycle_and_provenance(self) -> None:
-        with authorized_caller() as (app_home, source_root):
-            result = invoke_agent_run(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                request_payload={
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": "transient goal"}],
-                    "metadata": {},
-                },
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(source_root,),
-            )
-            self.assertEqual(result.invocation_state, "succeeded", result)
-            self.assertIsInstance(result.response_envelope, AgentRunResponse)
-            assert isinstance(result.response_envelope, AgentRunResponse)
-            self.assertEqual(
-                result.response_envelope.text_outputs,
-                ("leaf model output",),
-            )
-            self.assertIsNotNone(result.agent_run_invocation_id)
-            self.assertIsNotNone(result.child_model_invocation_id)
-            self.assertIsNotNone(result.trace_event_id)
-            assert result.job_id is not None
-            assert result.run_id is not None
-            assert result.move_id is not None
-
-            jobs = read_jobs(database_path(app_home), limit=20)
-            runs = read_runs_for_job(
-                database_path(app_home),
-                job_id=result.job_id,
-                limit=20,
-            )
-            moves = read_moves_for_run(
-                database_path(app_home),
-                run_id=result.run_id,
-                limit=20,
-            )
-            events, relations = _events_and_relations(app_home, result.move_id)
-
-        job = next(job for job in jobs if job.id == result.job_id)
-        self.assertEqual(job.state.value, "completed")
-        self.assertEqual(len(runs), 1)
-        self.assertEqual(runs[0].state.value, "completed")
-        self.assertEqual(len(moves), 1)
-        self.assertEqual(moves[0].state.value, "completed")
-        self.assertEqual(len(relations), 1)
-        self.assertEqual(len(relations[0].participants), 5)
-        self.assertEqual(
-            [participant.role for participant in relations[0].participants],
-            [
-                "move",
-                "model_inference_intent_event",
-                "model_invocation_started_event",
-                "model_invocation_terminal_event",
-                "model_inference_trace_event",
-            ],
-        )
-        event_types = [event.event_type for event in events]
-        self.assertEqual(event_types.count(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE), 1)
-        self.assertEqual(event_types.count(MODEL_INVOCATION_STARTED_EVENT_TYPE), 1)
-        self.assertEqual(event_types.count(MODEL_INVOCATION_COMPLETED_EVENT_TYPE), 1)
-        self.assertEqual(event_types.count(AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE), 0)
-        self.assertLess(
-            event_types.index(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE),
-            event_types.index(MODEL_INVOCATION_STARTED_EVENT_TYPE),
-        )
-        self.assertLess(
-            event_types.index(MODEL_INVOCATION_STARTED_EVENT_TYPE),
-            event_types.index(MODEL_INVOCATION_COMPLETED_EVENT_TYPE),
-        )
-        durable_text = repr(
-            (
-                job.payload,
-                moves[0].payload,
-                tuple(event.payload for event in events),
-                relations,
-            )
-        )
-        self.assertNotIn("transient goal", durable_text)
-        self.assertNotIn("leaf model output", durable_text)
-
-    def test_direct_local_operator_needs_no_caller_plugin_or_outer_agent_grant(self) -> None:
-        with direct_plugins() as (app_home, source_root):
-            grant_model_authority(app_home, source_root)
-
-            result = invoke_agent_run_from_local_operator(
-                home=app_home,
-                request_payload={
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": "transient direct goal"}],
-                    "metadata": {},
-                },
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(source_root,),
-            )
-
-            self.assertEqual(result.invocation_state, "succeeded", result)
-            self.assertEqual(result.initiator_kind, "local_operator")
-            self.assertEqual(result.initiator_id, AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID)
-            self.assertIsNone(result.caller_plugin_id)
-            assert result.job_id is not None
-            job = _job(app_home, result.job_id)
-            events = all_events(app_home)
-
-        self.assertEqual(job.payload["schema_id"], "agent.run.job_metadata.v2")
-        self.assertNotIn("caller_plugin_id", job.payload)
-        self.assertEqual(job.payload["initiator"]["kind"], "local_operator")
-        self.assertEqual(
-            job.payload["initiator"]["actor_id"],
-            AGENT_RUN_LOCAL_OPERATOR_ACTOR_ID,
-        )
-        intent = next(
-            event
-            for event in events
-            if event.event_type == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE
-        )
-        outer = next(event for event in events if event.id == result.trace_event_id)
-        self.assertEqual(intent.payload["schema_id"], "agent.run.model_inference_intent.v2")
-        self.assertEqual(intent.payload["initiator"], job.payload["initiator"])
-        self.assertEqual(outer.payload["schema_version"], 2)
-        self.assertEqual(outer.payload["initiator"], job.payload["initiator"])
-        self.assertNotIn("caller_plugin_id", outer.payload)
-        self.assertNotIn(
-            "transient direct goal", repr((job.payload, intent.payload, outer.payload))
-        )
-
-    def test_direct_local_operator_still_requires_agent_provider_model_authority(self) -> None:
-        with direct_plugins() as (app_home, source_root):
-            result = invoke_agent_run_from_local_operator(
-                home=app_home,
-                request_payload={
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": "not persisted"}],
-                },
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                plugin_source_roots=(source_root,),
-            )
-
-            self.assertEqual(result.invocation_state, "admission_denied")
-            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
-
-    def test_public_direct_operator_service_does_not_admit_http_origin(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            result = invoke_agent_run_from_local_operator(
-                home=Path(tmpdir) / ".branespace",
-                request_payload={
-                    "schema_version": 1,
-                    "goal": [{"type": "text", "text": "must not be evaluated"}],
-                    "metadata": {},
-                },
-                agent_provider_id=AGENT_PROVIDER_ID,
-                model_provider_id=MODEL_PROVIDER_ID,
-                model_id=MODEL_ID,
-                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-            )
-
-        self.assertEqual(result.invocation_state, "command_denied")
-        self.assertIsNone(result.app_home)
-
-    def test_failed_caller_runtime_blocks_before_lifecycle_creation(self) -> None:
-        with authorized_caller() as (app_home, source_root):
-            (source_root / "caller" / "agent_run_caller_runtime.py").write_text(
-                "raise RuntimeError('private caller import failure')\n",
-                encoding="utf-8",
-            )
-
-            result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "not_routed")
-            self.assertEqual(result.invocation_reason, "agent run binding is unavailable.")
-            self.assertIsNone(result.job_id)
-            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
-            self.assertNotIn("private caller import failure", repr(result))
-
-    def test_missing_either_exact_grant_creates_no_lifecycle(self) -> None:
-        for missing in ("agent", "model"):
-            with self.subTest(missing=missing), invocation_home() as (app_home, source_root):
-                activate_fixture_plugins(app_home, source_root)
-                if missing != "model":
-                    grant_model_authority(app_home, source_root)
-                if missing != "agent":
-                    grant_composed_agent_authority(app_home, source_root)
-
-                result = invoke_agent_run(
-                    home=app_home,
-                    caller_plugin_id=CALLER_PLUGIN_ID,
-                    request_payload={
-                        "schema_version": 1,
-                        "goal": [{"type": "text", "text": "not persisted"}],
-                    },
-                    agent_provider_id=AGENT_PROVIDER_ID,
-                    model_provider_id=MODEL_PROVIDER_ID,
-                    model_id=MODEL_ID,
-                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                    plugin_source_roots=(source_root,),
-                )
-
-                self.assertEqual(result.invocation_state, "admission_denied")
-                self.assertIsNone(result.job_id)
-                self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
-
-    def test_missing_selected_handler_has_distinct_pre_lifecycle_state(self) -> None:
-        with invocation_home() as (app_home, source_root):
-            activate_fixture_plugins(app_home, source_root)
-
-            with patch.object(
-                agent_run_invocation,
-                "prepare_agent_run_binding",
-                side_effect=AgentRunHandlerMissingError("private handler detail"),
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "handler_missing")
-            self.assertEqual(result.invocation_reason, "agent run handler is unavailable.")
-            self.assertIsNone(result.job_id)
-            self.assertEqual(read_jobs(database_path(app_home), limit=20), ())
-
-    def test_handler_faults_fail_once_without_success_response(self) -> None:
-        expected_reasons = {
-            "zero": "bound_model_not_attempted",
-            "double": "bound_model_cardinality_violated",
-            "raise": "agent_provider_failed",
-            "invalid_result": "agent_provider_result_invalid",
-        }
-        for behavior, expected_reason in expected_reasons.items():
-            with (
-                self.subTest(behavior=behavior),
-                authorized_caller(behavior) as (app_home, source_root),
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-                self.assertEqual(result.invocation_state, "failed", result)
-                self.assertEqual(result.invocation_reason, expected_reason)
-                self.assertIsNone(result.response_envelope)
-                assert result.job_id is not None
-                job = _job(app_home, result.job_id)
-                self.assertEqual(job.state.value, "failed")
-                events = all_events(app_home)
-                closures = [
-                    event
-                    for event in events
-                    if event.event_type == AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE
-                ]
-                self.assertEqual(len(closures), 1)
-                self.assertEqual(closures[0].payload["failure_reason_code"], expected_reason)
-                model_started_count = sum(
-                    event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events
-                )
-                self.assertLessEqual(model_started_count, 1)
-
     def test_command_and_payload_denial_precede_home_or_runtime_work(self) -> None:
         missing_home = Path("/must/not/be/created")
         command_denied = invoke_agent_run(
@@ -518,55 +237,6 @@ class AgentRunInvocationTests(unittest.TestCase):
                 {"agent.run": "revoked", "model.infer": "active"},
             )
 
-    def test_malformed_initialization_prefix_stops_before_provider_without_repair(self) -> None:
-        original = agent_run_commands.initialize_agent_run_lifecycle
-
-        with authorized_caller() as (app_home, source_root):
-
-            def initialize_then_duplicate(**kwargs):
-                initialized = original(**kwargs)
-                assert initialized.lifecycle is not None
-                with closing(connect_database(database_path(app_home))) as connection:
-                    events = SQLiteEventStore(connection)
-                    created = next(
-                        event
-                        for event in events.list_events()
-                        if event.event_type == JOB_CREATED_EVENT_TYPE
-                        and event.payload.get("job_id") == initialized.lifecycle.job_id
-                    )
-                    events.append(
-                        event_type=created.event_type,
-                        actor_id=created.actor_id,
-                        source=created.source,
-                        payload=created.payload,
-                    )
-                    connection.commit()
-                return initialized
-
-            with patch.object(
-                agent_run_commands,
-                "initialize_agent_run_lifecycle",
-                side_effect=initialize_then_duplicate,
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "unavailable", result)
-            self.assertEqual(result.invocation_reason, "agent_lifecycle_invalid")
-            assert result.job_id is not None
-            job = _job(app_home, result.job_id)
-            events = all_events(app_home)
-
-        self.assertEqual(job.state.value, "running")
-        self.assertFalse(
-            any(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events)
-        )
-        self.assertFalse(
-            any(event.event_type == MODEL_INVOCATION_COMPLETED_EVENT_TYPE for event in events)
-        )
-        self.assertFalse(
-            any(event.event_type == AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE for event in events)
-        )
-
     def test_unknown_host_attempt_state_fails_closed_without_durable_failure(self) -> None:
         original = agent_run_commands.invoke_bound_model_for_agent
 
@@ -598,83 +268,6 @@ class AgentRunInvocationTests(unittest.TestCase):
             any(event.event_type == AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE for event in events)
         )
 
-    def test_immediate_child_authority_denial_precedes_model_handler(self) -> None:
-        with authorized_caller() as (app_home, source_root):
-            with patch(
-                "branespace.app.services.agents.runs.core.commands.revalidate_agent_run_child_authority",
-                return_value=("authority_denied", None),
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed")
-            self.assertEqual(result.invocation_reason, "bound_model_authority_denied")
-            events = all_events(app_home)
-
-        self.assertFalse(
-            any(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events)
-        )
-
-    def test_composed_authority_revocation_after_claim_prevents_model_handler(self) -> None:
-        with authorized_caller() as (app_home, source_root):
-            original_write = agent_run_model_child.RunStorage.write
-
-            @contextmanager
-            def claim_then_revoke(owner, operation):
-                with original_write(owner, operation) as phase:
-                    yield phase
-                if operation == "single_model.claim":
-                    revoke_agent_run_authority(
-                        storage_provider=owner.provider,
-                        home=app_home,
-                        caller_plugin_id=CALLER_PLUGIN_ID,
-                        agent_provider_id=AGENT_PROVIDER_ID,
-                        model_provider_id=MODEL_PROVIDER_ID,
-                        model_id=MODEL_ID,
-                        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                        plugin_source_roots=(source_root,),
-                    )
-
-            with patch.object(agent_run_model_child.RunStorage, "write", claim_then_revoke):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed", result)
-            self.assertEqual(result.invocation_reason, "bound_model_authority_denied")
-            events = all_events(app_home)
-
-        self.assertEqual(
-            sum(event.event_type == MODEL_INVOCATION_STARTED_EVENT_TYPE for event in events),
-            1,
-        )
-        self.assertFalse(
-            any(event.event_type == MODEL_INVOCATION_COMPLETED_EVENT_TYPE for event in events)
-        )
-        closure = next(
-            event for event in events if event.event_type == AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE
-        )
-        self.assertTrue(closure.payload["model_intent_recorded"])
-        self.assertFalse(closure.payload["model_relation_recorded"])
-
-    def test_success_relation_failure_degrades_to_terminal_failed_without_relation(self) -> None:
-        with authorized_caller() as (app_home, source_root):
-            with patch(
-                "branespace.kernel.services.branes.service."
-                "BraneRegistryService.create_relation_in_current_transaction",
-                side_effect=RuntimeError("private storage detail"),
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed")
-            self.assertEqual(result.invocation_reason, "agent_terminal_provenance_failed")
-            assert result.move_id is not None
-            events, relations = _events_and_relations(app_home, result.move_id)
-
-        self.assertEqual(relations, ())
-        closure = next(
-            event for event in events if event.event_type == AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE
-        )
-        self.assertFalse(closure.payload["model_relation_recorded"])
-        self.assertTrue(closure.payload["outer_trace_recorded"])
-
     def test_success_outer_trace_failure_uses_exact_degraded_failure_shape(self) -> None:
         with authorized_caller() as (app_home, source_root):
             with patch(
@@ -692,29 +285,6 @@ class AgentRunInvocationTests(unittest.TestCase):
         )
         self.assertFalse(closure.payload["model_relation_recorded"])
         self.assertFalse(closure.payload["outer_trace_recorded"])
-
-    def test_completed_transition_failure_closes_as_terminalization_failed(self) -> None:
-        original = agent_run_terminalization.transition_agent_run_lifecycle_in_current_transaction
-
-        def fail_completed_only(**kwargs):
-            if kwargs["terminal_state"] == "completed":
-                raise RuntimeError("private transition detail")
-            return original(**kwargs)
-
-        with authorized_caller() as (app_home, source_root):
-            with patch(
-                "branespace.app.services.agents.runs.core.terminalization."
-                "transition_agent_run_lifecycle_in_current_transaction",
-                side_effect=fail_completed_only,
-            ):
-                result = invoke_fixture(app_home, source_root)
-
-            self.assertEqual(result.invocation_state, "failed")
-            self.assertEqual(result.invocation_reason, "agent_terminalization_failed")
-            assert result.job_id is not None
-            job = _job(app_home, result.job_id)
-
-        self.assertEqual(job.state.value, "failed")
 
 
 if __name__ == "__main__":

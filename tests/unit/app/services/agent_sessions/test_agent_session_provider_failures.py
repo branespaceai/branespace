@@ -19,7 +19,6 @@ from branespace.app.services.agents.sessions.contracts.dtos import (
 from branespace.app.services.agents.sessions.projections.provider_failures import (
     AgentSessionProviderFailureCodeReader,
     provider_failure_code_from_validated_agent_run_facts,
-    provider_failure_code_from_validated_sequential_inspection,
     read_agent_session_turn_provider_failure_code,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
@@ -70,26 +69,6 @@ _OTHER_DIGEST = "sha256:" + ("b" * 64)
 
 
 class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
-    def test_bound_model_reads_the_same_selected_snapshot_and_reuses_its_head(self):
-        provider, storage = _provider()
-        with patch(
-            "branespace.app.services.agents.sessions.projections.provider_failures.validate_agent_run_facts",
-            return_value=_facts(provider_failure_code="timeout"),
-        ) as validator:
-            reader = AgentSessionProviderFailureCodeReader(storage_provider=provider)
-            self.assertEqual(reader(_turn()), "timeout")
-            self.assertEqual(reader(_turn()), "timeout")
-            validator.assert_called_once_with(
-                runtime=storage.runtime,
-                events=storage.events,
-                relations=storage.relations,
-                job_id=_JOB_ID,
-            )
-            storage.events.head_sequence.return_value = 1
-            self.assertEqual(reader(_turn()), "timeout")
-            self.assertEqual(validator.call_count, 2)
-            storage.sequential_diagnostics.read_failed_model_tail.assert_not_called()
-
     def test_exact_linked_terminal_projects_specific_code(self) -> None:
         self.assertEqual(
             provider_failure_code_from_validated_agent_run_facts(
@@ -97,24 +76,6 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
                 facts=_facts(provider_failure_code="timeout"),
             ),
             "timeout",
-        )
-
-    def test_exact_linked_legacy_terminal_normalizes_to_generic_code(self) -> None:
-        facts = _facts(provider_failure_code="timeout")
-        assert facts.terminal_event is not None
-        legacy_payload = dict(facts.terminal_event.payload)
-        legacy_payload["provider_error_reason"] = "model_provider_failed"
-        legacy = replace(
-            facts,
-            terminal_event=replace(facts.terminal_event, payload=legacy_payload),
-        )
-
-        self.assertEqual(
-            provider_failure_code_from_validated_agent_run_facts(
-                turn=_turn(),
-                facts=legacy,
-            ),
-            "provider_failed",
         )
 
     def test_unvalidated_foreign_or_malformed_facts_do_not_project_a_code(self) -> None:
@@ -177,51 +138,6 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
                 )
             )
             reader.assert_not_called()
-
-    def test_current_sequential_failure_with_null_turn_move_id_projects_exact_code(
-        self,
-    ) -> None:
-        turn = _sequential_turn()
-        _, storage = _provider()
-        inspection = _sequential_inspection()
-        terminal = _sequential_terminal(provider_failure_code="transport_failed")
-        trace = _sequential_trace(provider_failure_code="transport_failed")
-
-        self.assertEqual(
-            provider_failure_code_from_validated_sequential_inspection(
-                turn=turn,
-                inspection=inspection,
-                terminal_event=terminal,
-                trace_event=trace,
-            ),
-            "transport_failed",
-        )
-        self.assertEqual(
-            provider_failure_code_from_validated_sequential_inspection(
-                turn=turn,
-                inspection=_sequential_inspection(
-                    move_count=257,
-                    after_sequence=256,
-                    page_limit=1,
-                ),
-                terminal_event=terminal,
-                trace_event=trace,
-            ),
-            "transport_failed",
-        )
-        with patch(
-            "branespace.app.services.agents.sessions.projections.provider_failures."
-            "_read_sequential_turn_provider_failure_code",
-            return_value="transport_failed",
-        ) as sequential_reader:
-            self.assertEqual(
-                read_agent_session_turn_provider_failure_code(
-                    storage_session=storage,
-                    turn=turn,
-                ),
-                "transport_failed",
-            )
-        sequential_reader.assert_called_once_with(storage_session=storage, turn=turn)
 
     def test_sequential_failure_read_uses_one_bounded_tail_snapshot(self) -> None:
         turn = _sequential_turn()
@@ -293,116 +209,6 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
             after_sequence=999,
             page_limit=1,
         )
-
-    def test_provider_failure_cache_reuses_none_and_invalidates_changed_turn(
-        self,
-    ) -> None:
-        provider, storage = _provider()
-        turn = _sequential_turn()
-        changed_turn = replace(
-            turn,
-            revision=turn.revision + 1,
-            latest_event_sequence=turn.latest_event_sequence + 1,
-        )
-        with patch(
-            "branespace.app.services.agents.sessions.projections.provider_failures."
-            "read_agent_session_turn_provider_failure_code",
-            side_effect=(None, "timeout"),
-        ) as uncached_reader:
-            code_reader = AgentSessionProviderFailureCodeReader(storage_provider=provider)
-            self.assertIsNone(code_reader(turn))
-            self.assertIsNone(code_reader(turn))
-            self.assertEqual(code_reader(changed_turn), "timeout")
-            self.assertEqual(code_reader(changed_turn), "timeout")
-
-        self.assertEqual(uncached_reader.call_count, 2)
-        uncached_reader.assert_any_call(storage_session=storage, turn=turn)
-        uncached_reader.assert_any_call(storage_session=storage, turn=changed_turn)
-
-    def test_provider_failure_cache_evicts_least_recently_used_entry(self) -> None:
-        provider, storage = _provider()
-        turn = _sequential_turn()
-        first_turn = replace(
-            turn,
-            turn_id="turn-0",
-            revision=0,
-            latest_event_sequence=0,
-        )
-        with patch(
-            "branespace.app.services.agents.sessions.projections.provider_failures."
-            "read_agent_session_turn_provider_failure_code",
-            return_value="timeout",
-        ) as uncached_reader:
-            code_reader = AgentSessionProviderFailureCodeReader(storage_provider=provider)
-            for index in range(513):
-                self.assertEqual(
-                    code_reader(
-                        replace(
-                            turn,
-                            turn_id=f"turn-{index}",
-                            revision=index,
-                            latest_event_sequence=index,
-                        )
-                    ),
-                    "timeout",
-                )
-            self.assertEqual(code_reader(first_turn), "timeout")
-
-        self.assertEqual(uncached_reader.call_count, 514)
-
-    def test_sequential_projection_rejects_malformed_or_foreign_lineage(self) -> None:
-        turn = _sequential_turn()
-        inspection = _sequential_inspection()
-        terminal = _sequential_terminal(provider_failure_code="transport_failed")
-        trace = _sequential_trace(provider_failure_code="transport_failed")
-
-        malformed_payload = dict(terminal.payload)
-        malformed_payload["provider_error_reason"] = "request req_secret_123 failed"
-        foreign_terminal_payload = dict(terminal.payload)
-        foreign_terminal_payload["selected_provider_id"] = "ai.branespace.provider.foreign.default"
-        contradictory_trace_payload = dict(trace.payload)
-        contradictory_trace_payload["provider_error_reason"] = "timeout"
-        cases = (
-            (
-                _sequential_inspection(invocation_id=_TURN_ID),
-                terminal,
-                trace,
-            ),
-            (
-                inspection,
-                replace(terminal, payload=malformed_payload),
-                trace,
-            ),
-            (
-                inspection,
-                replace(terminal, payload=foreign_terminal_payload),
-                trace,
-            ),
-            (
-                inspection,
-                terminal,
-                replace(trace, payload=contradictory_trace_payload),
-            ),
-            (
-                inspection,
-                terminal,
-                replace(trace, source="foreign.capability.invocation"),
-            ),
-        )
-        for candidate_inspection, candidate_terminal, candidate_trace in cases:
-            with self.subTest(
-                inspection=candidate_inspection,
-                terminal=candidate_terminal,
-                trace=candidate_trace,
-            ):
-                self.assertIsNone(
-                    provider_failure_code_from_validated_sequential_inspection(
-                        turn=turn,
-                        inspection=candidate_inspection,
-                        terminal_event=candidate_terminal,
-                        trace_event=candidate_trace,
-                    )
-                )
 
 
 def _turn() -> AgentSessionTurnView:

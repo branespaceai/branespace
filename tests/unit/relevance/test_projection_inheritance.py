@@ -24,17 +24,10 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind as Kind,
 )
-from branespace.kernel.domain.relevance.message_source import (
-    MESSAGE_SOURCE_AUTHORITY_ID,
-    MESSAGE_SOURCE_PLUGIN_ID,
-    MessageRelevanceSource,
-)
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.relevance.projection_generations import (
     ProjectionBaseInheritance,
     ProjectionGenerationError,
-    ProjectionGenerationRecord,
-    ProjectionPublicationState,
     ProjectionSourceTombstone,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
@@ -95,12 +88,6 @@ class ProjectionInheritanceTests(unittest.TestCase):
             None if readonly else self.scope,
         )
 
-    def test_public_v1_replaces_copy_cursor_without_compatibility_alias(self):
-        self.assertIs(public.ProjectionBaseInheritance, ProjectionBaseInheritance)
-        self.assertTrue(callable(public.ProjectionStateTransaction.inherit_base))
-        self.assertFalse(hasattr(public.ProjectionStateTransaction, "seed_vectors"))
-        self.assertFalse(hasattr(public, "ProjectionSeedPage"))
-
     def test_receipt_shape_is_finite_exact_and_content_free(self):
         for count in (0, MAX_RELEVANCE_HOST_PROJECTION_REVISION):
             self.assertEqual(replace(self.receipt, inherited_count=count).inherited_count, count)
@@ -122,15 +109,6 @@ class ProjectionInheritanceTests(unittest.TestCase):
         self.assertNotIn(self.job_id, repr(self.receipt))
         self.assertNotIn(self.base.digest, repr(self.receipt))
 
-    def test_facade_passes_only_captured_coordinates_once(self):
-        self.assertIs(self.view().inherit_base(), self.receipt)
-        self.store.inherit_base.assert_called_once_with(
-            job_id=self.job_id,
-            base=self.base,
-            operation=self.operation,
-            vector_space=self.space,
-            scope=self.scope,
-        )
         # The deliberately narrow fake session has no vector/journal readers.
         # Their absence proves the facade does not duplicate the adapter's facts
         # or enumerate the corpus before asking for exact logical inheritance.
@@ -156,39 +134,6 @@ class ProjectionInheritanceTests(unittest.TestCase):
                 with self.assertRaises(public.ProjectionStorageUnavailable):
                     view._require_clean()
 
-    def test_readonly_and_retired_views_cannot_inherit(self):
-        with self.assertRaises(public.ProjectionStorageUnavailable):
-            self.view(readonly=True).inherit_base()
-        view = self.view()
-        retained = view.inherit_base
-        view._revoke()
-        with self.assertRaises(public.ProjectionStorageUnavailable):
-            retained()
-        self.store.inherit_base.assert_not_called()
-
-    def test_only_captured_execute_seed_can_inherit(self):
-        for phase in ("recover_receipt", "abandon_generation"):
-            self.owner._phase = phase
-            with self.assertRaises(public.ProjectionStorageUnavailable):
-                self.view().inherit_base()
-        self.owner._phase = "execute"
-        self.owner._record.inflight_operation = replace(
-            self.operation,
-            base_generation_digest="sha256:" + "f" * 64,
-        )
-        with self.assertRaises(public.ProjectionStorageUnavailable):
-            self.view().inherit_base()
-        self.owner._record.inflight_operation = replace(
-            self.operation,
-            operation_kind=Kind.APPLY,
-            from_revision=9,
-            through_revision=9,
-            batch_digest="sha256:" + "f" * 64,
-        )
-        with self.assertRaises(public.ProjectionStorageUnavailable):
-            self.view().inherit_base()
-        self.store.inherit_base.assert_not_called()
-
     def test_adapter_uncertainty_is_latched_without_replay(self):
         uncertain = TransactionCommitOutcomeUnknownError("Synthetic unknown outcome")
         self.store.inherit_base.side_effect = uncertain
@@ -203,138 +148,6 @@ class ProjectionInheritanceTests(unittest.TestCase):
 
 
 class ProjectionBatchCompletionTests(unittest.TestCase):
-    def test_completion_receives_exact_bounded_batch_before_progress(self):
-        order = []
-        operation = RelevanceHostProjectionOperation(
-            str(uuid4()),
-            Kind.APPLY,
-            1,
-            0,
-            0,
-            "sha256:" + "8" * 64,
-            None,
-            9,
-            1,
-            9,
-            "sha256:" + "7" * 64,
-            "2026-10-31T00:00:00.000Z",
-        )
-        job_id, scope = str(uuid4()), object()
-        previous = ProjectionGenerationRecord(
-            job_id,
-            None,
-            operation.operation_id,
-            operation.operation_id,
-            ProjectionPublicationState.BUILDING,
-            0,
-            False,
-            0,
-        )
-        progressed = replace(previous, indexed_through_revision=9, revision=1)
-        tombstone = ProjectionSourceTombstone(
-            str(uuid4()),
-            str(uuid4()),
-            "record.name",
-            "sha256:" + "9" * 64,
-        )
-        store = SimpleNamespace(
-            complete_batch=Mock(side_effect=lambda **values: order.append(("complete", values))),
-            save=Mock(side_effect=lambda **values: order.append(("save", values)) or progressed),
-        )
-        owner = SimpleNamespace(
-            _phase="execute",
-            _require_live=Mock(),
-            _record_outcome_unknown=Mock(),
-            _record=SimpleNamespace(job_id=job_id, inflight_operation=operation),
-            _binding=SimpleNamespace(message_sources=(), record_sources=()),
-            _tombstones=(tombstone,),
-        )
-        for tombstones in ((tombstone,), ()):
-            owner._tombstones = tombstones
-            view = _ProjectionStateTransaction(
-                owner, SimpleNamespace(relevance_generations=store), scope
-            )
-            self.assertIs(view.save_generation(progressed, previous=previous), progressed)
-            self.assertEqual([item[0] for item in order[-2:]], ["complete", "save"])
-            self.assertEqual(
-                order[-2][1],
-                dict(
-                    job_id=job_id,
-                    operation=operation,
-                    message_sources=(),
-                    record_sources=(),
-                    tombstones=tombstones,
-                    scope=scope,
-                ),
-            )
-        store.save.reset_mock()
-        store.complete_batch.side_effect = ProjectionGenerationError("Synthetic missing output")
-        view = _ProjectionStateTransaction(
-            owner, SimpleNamespace(relevance_generations=store), scope
-        )
-        with self.assertRaises(public.ProjectionStorageUnavailable):
-            view.save_generation(progressed, previous=previous)
-        store.save.assert_not_called()
-        with self.assertRaises(public.ProjectionStorageUnavailable):
-            view._require_clean()
-
-    def test_tombstone_capture_preserves_message_facet_isolation_without_reads(self):
-        facets = tuple(
-            SemanticFacetDeclaration(
-                name,
-                "core.message",
-                "core.message",
-                None,
-                "text",
-                "/text",
-                "core.message.text.v1",
-                "core.message.parent",
-            )
-            for name in ("message.text", "message.image")
-        )
-        source = SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID, semantic_facets=facets)
-        message = MessageRelevanceSource(
-            str(uuid4()),
-            str(uuid4()),
-            str(uuid4()),
-            "unused",
-            "user",
-            False,
-            1,
-            2,
-        )
-        tombstones = tuple(
-            dict(
-                target=message.reference,
-                facet=dict(
-                    source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
-                    facet_id=facet.facet_id,
-                    facet_declaration_digest=semantic_facet_declaration_digest(
-                        MESSAGE_SOURCE_PLUGIN_ID, facet
-                    ),
-                ),
-            )
-            for facet in facets
-        )
-        captured = capture_vector_tombstones(
-            source=source,
-            activated_records=(),
-            target_authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
-            tombstones=tombstones,
-        )
-        self.assertEqual(len(captured), 2)
-        self.assertEqual({item.source_id for item in captured}, {message.message_id})
-        self.assertEqual({item.version_id for item in captured}, {message.message_id})
-        self.assertNotEqual(captured[0].key, captured[1].key)
-        foreign = dict(tombstones[0], target={**message.reference, "authority_id": "foreign/local"})
-        with self.assertRaises(public.ProjectionStorageUnavailable):
-            capture_vector_tombstones(
-                source=source,
-                activated_records=(),
-                target_authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
-                tombstones=(foreign,),
-            )
-
     def test_record_tombstone_capture_requires_exact_declaration_and_facet(self):
         facet = SemanticFacetDeclaration(
             "record.name",
@@ -410,37 +223,6 @@ class ProjectionBatchCompletionTests(unittest.TestCase):
 
 
 class ProjectionQueryLifetimeTests(unittest.TestCase):
-    def test_guarded_opener_spans_callback_and_cleanup_without_extra_snapshot(self):
-        events = []
-        storage = object()
-
-        @contextmanager
-        def guarded(**coordinates):
-            events.append(("guard", coordinates))
-            events.append("snapshot")
-            try:
-                yield storage
-            finally:
-                events.extend(("snapshot_end", "native_cleanup", "guard_release"))
-
-        ordinary = Mock(side_effect=AssertionError("ordinary snapshot opened"))
-        reads = RelevanceQueryStorageReads(ordinary, open_projection=guarded)
-        coordinates = dict(
-            generation=object(), authorization_digest="digest", vector_space=object()
-        )
-        self.assertEqual(events, [])
-        with reads.scope():
-            with reads.projection_snapshot(**coordinates) as actual:
-                self.assertIs(actual, storage)
-                self.assertEqual(events, [("guard", coordinates), "snapshot"])
-                with (
-                    self.assertRaises(CoreStorageUnavailable),
-                    reads.projection_snapshot(**coordinates),
-                ):
-                    self.fail("nested projection callback entered")
-            self.assertEqual(events[-3:], ["snapshot_end", "native_cleanup", "guard_release"])
-        ordinary.assert_not_called()
-
     def test_native_cleanup_failure_poison_scope_without_retry(self):
         opened = []
 

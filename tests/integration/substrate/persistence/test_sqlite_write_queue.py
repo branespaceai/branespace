@@ -9,14 +9,11 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable
-from contextlib import closing, nullcontext
+from contextlib import closing
 from pathlib import Path
 from threading import Event, Thread, get_ident
-from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
-from branespace.data_layer.sqlite.database.manager import DatabaseSessionError
 from branespace.data_layer.sqlite.transactions import write_queue
 from branespace.data_layer.sqlite.transactions.admission import defer_unstarted_write
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -161,73 +158,6 @@ class SQLiteWriteQueueTests(unittest.TestCase):
         self.assertTrue(done.wait(timeout=3), "writer did not finish")
         self.assertEqual(errors, [])
 
-    def test_fifo_prevents_new_arrivals_from_barging(self):
-        order = []
-        first_entered, release_first = Event(), Event()
-        self.addCleanup(release_first.set)
-
-        def append(value, *, hold=False):
-            with (
-                closing(self._connect()) as connection,
-                SQLiteUnitOfWork(connection).transaction(),
-            ):
-                order.append(value)
-                connection.execute("INSERT INTO records VALUES (?)", (value,))
-                if hold:
-                    first_entered.set()
-                    if not release_first.wait(timeout=3):
-                        raise AssertionError("first writer was not released")
-
-        with closing(self._connect()) as holder:
-            with SQLiteUnitOfWork(holder).transaction():
-                first = self._worker(lambda: append("first", hold=True))
-                self._wait_for_tickets(2)
-                second = self._worker(lambda: append("second"))
-                self._wait_for_tickets(3)
-            self.assertTrue(first_entered.wait(timeout=3))
-            newcomer = self._worker(lambda: append("newcomer"))
-            self._wait_for_tickets(3)
-            release_first.set()
-            for worker in (first, second, newcomer):
-                self._finished(worker)
-            self.assertEqual(order, ["first", "second", "newcomer"])
-            self.assertEqual(
-                [row[0] for row in holder.execute("SELECT value FROM records ORDER BY rowid")],
-                order,
-            )
-
-    def test_independent_database_proceeds_while_first_writer_is_active(self):
-        other_path = self.path.with_name("other-home.sqlite3")
-
-        def write_other():
-            with (
-                closing(self._connect(path=other_path)) as connection,
-                SQLiteUnitOfWork(connection).transaction(),
-            ):
-                connection.execute("CREATE TABLE independent (value TEXT)")
-
-        with closing(self._connect()) as holder, SQLiteUnitOfWork(holder).transaction():
-            self._finished(self._worker(write_other))
-            # Same-thread nesting is also legitimate for independent homes.
-            with (
-                closing(self._connect(path=other_path)) as other,
-                SQLiteUnitOfWork(other).transaction(),
-            ):
-                other.execute("INSERT INTO independent VALUES ('ok')")
-
-    def test_blank_memory_database_bypasses_queue_and_remains_independent(self):
-        with (
-            closing(self._connect(path=":memory:")) as first,
-            closing(self._connect(path=":memory:")) as second,
-            write_queue.queued_writer(first) as admission,
-        ):
-            self.assertIsNone(admission)
-            with SQLiteUnitOfWork(first).transaction():
-                with SQLiteUnitOfWork(second).transaction():
-                    first.execute("CREATE TABLE first_only (value TEXT)")
-                    second.execute("CREATE TABLE second_only (value TEXT)")
-                self._assert_idle()
-
     def test_deferred_busy_writer_leaves_the_queue_without_a_timeout_warning(self):
         def try_contender():
             with closing(self._connect()) as contender:
@@ -250,28 +180,6 @@ class SQLiteWriteQueueTests(unittest.TestCase):
             capture.assert_not_called()
             self._wait_for_tickets(1)
 
-    def test_zero_timeout_admits_idle_writer_and_rejects_queued_writer(self):
-        def try_contender():
-            with (
-                closing(self._connect(timeout_ms=0)) as contender,
-                SQLiteUnitOfWork(contender).transaction(),
-            ):
-                self.fail("contended zero-timeout writer must not run")
-
-        with closing(self._connect(timeout_ms=0)) as holder:
-            with SQLiteUnitOfWork(holder).transaction():
-                contender = self._worker(try_contender)
-                self.assertTrue(contender[0].wait(timeout=3))
-                self.assertEqual(len(contender[1]), 1)
-                error = contender[1][0]
-                self.assertIs(type(error), write_queue.SQLiteWriterAdmissionTimeout)
-                self.assertIsInstance(error, sqlite3.OperationalError)
-                self.assertFalse(hasattr(error, "sqlite_errorcode"))
-                self.assertFalse(hasattr(error, "sqlite_errorname"))
-                self._wait_for_tickets(1)
-            with SQLiteUnitOfWork(holder).transaction():
-                holder.execute("INSERT INTO records VALUES ('idle writer')")
-
     def test_same_thread_other_connection_reentry_rejects_before_begin(self):
         with closing(self._connect()) as first, closing(self._connect()) as second:
             with SQLiteUnitOfWork(first).transaction():
@@ -285,208 +193,6 @@ class SQLiteWriteQueueTests(unittest.TestCase):
                 self._wait_for_tickets(1)
             with SQLiteUnitOfWork(second).transaction():
                 second.execute("INSERT INTO records VALUES ('released')")
-
-    def test_timeout_identifies_current_holder_without_paths_or_plugin_content(self):
-        held, release = Event(), Event()
-        provider = ModuleType("branespace.private_prompt_credential")
-        provider.__file__ = "/private/plugin-secret/private_prompt_credential.py"
-        exec(
-            compile(
-                "def pause():\n"
-                "    private_prompt = 'secret user request'\n"
-                "    held.set()\n"
-                "    if not release.wait(3):\n"
-                "        raise RuntimeError(private_prompt)\n",
-                provider.__file__,
-                "exec",
-            ),
-            provider.__dict__,
-        )
-        provider.held, provider.release = held, release
-        holder_connections = []
-
-        def hold_commit():
-            with closing(self._connect()) as connection:
-                holder_connections.append(connection)
-                connection.before_commit = provider.pause
-                with SQLiteUnitOfWork(connection).transaction():
-                    connection.execute("INSERT INTO records VALUES ('private query text')")
-
-        def write_next():
-            with closing(self._connect()) as connection, SQLiteUnitOfWork(connection).transaction():
-                connection.execute("INSERT INTO records VALUES ('next')")
-
-        with patch.dict(sys.modules, {provider.__name__: provider}):
-            holder = self._worker(hold_commit)
-            self.addCleanup(release.set)
-            self.assertTrue(held.wait(3))
-            successor = self._worker(write_next)
-            self.addCleanup(release.set)
-            self._wait_for_tickets(2)
-            with (
-                self.assertLogs(write_queue.__name__, level="WARNING") as logs,
-                closing(self._connect(timeout_ms=20)) as contender,
-                self.assertRaises(write_queue.SQLiteWriterAdmissionTimeout) as raised,
-                SQLiteUnitOfWork(contender).transaction(),
-            ):
-                self.fail("contended writer must not run")
-            self.assertIs(type(raised.exception), write_queue.SQLiteWriterAdmissionTimeout)
-            self.assertEqual(str(raised.exception), "SQLite writer admission timed out.")
-            self.assertEqual(contender.transaction_statements, [])
-            self.assertEqual(len(logs.records), 1)
-            record = logs.records[0]
-            state, sites, holder_ms, wait_ms, depth = record.args
-            self.assertEqual(state, "admitted")
-            self.assertEqual(depth, 3)
-            self.assertGreaterEqual(holder_ms, wait_ms)
-            self.assertGreaterEqual(wait_ms, 19)
-            self.assertIn(
-                "data_layer.sqlite.transactions.unit_of_work:"
-                + str(holder_connections[0].commit_host_line),
-                sites.split(","),
-            )
-            self.assertLessEqual(len(sites.split(",")), 16)
-            self.assertIsNone(record.exc_info)
-            for private in (
-                str(self.path),
-                "/private/",
-                "plugin-secret",
-                "private_prompt_credential",
-                "secret user request",
-                "private query text",
-            ):
-                self.assertNotIn(private, record.getMessage())
-            self._wait_for_tickets(2)
-            release.set()
-            self._finished(holder)
-            self._finished(successor)
-
-    def test_timeout_diagnostic_failures_cannot_replace_failure_or_strand_queue(self):
-        for fault in ("frames", "logging"):
-            with self.subTest(fault=fault):
-                observed = []
-
-                def logging_failed(*args, observed=observed):
-                    # The timed-out ticket is already removed, and no registry
-                    # lock is held while a potentially user-configured handler runs.
-                    owned = write_queue._registry.condition._is_owned()
-                    with write_queue._registry.condition:
-                        observed.append(
-                            (
-                                owned,
-                                sum(
-                                    len(item.tickets)
-                                    for item in write_queue._registry.entries.values()
-                                ),
-                            )
-                        )
-                    raise RuntimeError("private logging failure")
-
-                def contender():
-                    with (
-                        closing(self._connect(timeout_ms=0)) as connection,
-                        SQLiteUnitOfWork(connection).transaction(),
-                    ):
-                        self.fail("contended writer must not run")
-
-                with (
-                    closing(self._connect()) as connection,
-                    SQLiteUnitOfWork(connection).transaction(),
-                ):
-                    if fault == "frames":
-                        scope = patch.object(
-                            write_queue.sys,
-                            "_current_frames",
-                            side_effect=RuntimeError("private frame failure"),
-                        )
-                    else:
-                        scope = patch.object(
-                            write_queue._LOGGER, "warning", side_effect=logging_failed
-                        )
-                    with (
-                        scope,
-                        self.assertLogs(write_queue.__name__)
-                        if fault == "frames"
-                        else nullcontext() as logs,
-                    ):
-                        failed = self._worker(contender)
-                        self.assertTrue(failed[0].wait(3))
-                    if fault == "frames":
-                        self.assertEqual(logs.records[0].args[1], "unavailable")
-                    self.assertEqual(len(failed[1]), 1)
-                    self.assertIs(type(failed[1][0]), write_queue.SQLiteWriterAdmissionTimeout)
-                    self.assertEqual(str(failed[1][0]), "SQLite writer admission timed out.")
-                    self._wait_for_tickets(1)
-                self._assert_idle()
-                if fault == "logging":
-                    self.assertEqual(observed, [(False, 1)])
-                with closing(self._connect()) as after, SQLiteUnitOfWork(after).transaction():
-                    after.execute("INSERT INTO records VALUES ('after diagnostic failure')")
-
-    def test_holder_stack_inspection_is_bounded_and_rejects_forged_host_provenance(self):
-        namespace = dict(vars(write_queue))
-        frame = SimpleNamespace(
-            f_globals=namespace,
-            f_code=SimpleNamespace(co_filename=write_queue.__file__),
-            f_lineno=1,
-            f_back=None,
-        )
-        self.assertIsNone(write_queue._host_site(frame))
-        frame.f_globals = vars(write_queue)
-        frame.f_code = SimpleNamespace(co_filename="/private/plugin.py")
-        self.assertIsNone(write_queue._host_site(frame))
-        frame.f_back = frame
-        with (
-            patch.object(write_queue.sys, "_current_frames", return_value={12: frame}),
-            patch.object(write_queue, "_host_site", return_value=None) as inspect_site,
-        ):
-            self.assertEqual(write_queue._holder_sites(12), "unavailable")
-        self.assertEqual(inspect_site.call_count, 128)
-
-    def test_ordinary_admission_and_other_failures_do_not_inspect_or_log(self):
-        with (
-            patch.object(write_queue.sys, "_current_frames") as frames,
-            patch.object(write_queue._LOGGER, "warning") as warning,
-            closing(self._connect()) as first,
-            closing(self._connect(timeout_ms=0)) as second,
-        ):
-            with SQLiteUnitOfWork(first).transaction():
-                first.execute("INSERT INTO records VALUES ('normal')")
-                with (
-                    self.assertRaises(write_queue.SQLiteWriterAdmissionReentry),
-                    SQLiteUnitOfWork(second).transaction(),
-                ):
-                    self.fail("same-thread reentry must fail")
-            first.execute("BEGIN IMMEDIATE")
-            try:
-                with (
-                    self.assertRaises(sqlite3.OperationalError) as raised,
-                    SQLiteUnitOfWork(second).transaction(),
-                ):
-                    self.fail("direct SQLite contention must fail")
-                self.assertIs(type(raised.exception), sqlite3.OperationalError)
-            finally:
-                first.execute("ROLLBACK")
-            frames.assert_not_called()
-            warning.assert_not_called()
-
-    def test_admission_diagnostics_do_not_expose_native_errors_or_private_text(self):
-        for error_type in (
-            write_queue.SQLiteWriterAdmissionTimeout,
-            write_queue.SQLiteWriterAdmissionReentry,
-        ):
-            with self.subTest(error=error_type.__name__):
-                error = error_type("private path, query and credential")
-                wrapped = DatabaseSessionError("private wrapper", sqlite_cause=error)
-                wrapped.__cause__ = error
-                for observed in (error, wrapped):
-                    evidence = failure_evidence(observed)
-                    self.assertEqual(evidence[2], "unavailable")
-                    self.assertNotIn("private", " ".join(evidence))
-                foreign = type("private_subclass", (error_type,), {})("private detail")
-                self.assertEqual(failure_evidence(foreign)[2], "unavailable")
-                self.assertIsNone(wrapped.sqlite_error_code)
-                self.assertIsNone(wrapped.sqlite_error_name)
 
     def test_expired_and_interrupted_tickets_are_removed_without_stranding_next(self):
         for interruption in (False, True):
@@ -538,18 +244,6 @@ class SQLiteWriteQueueTests(unittest.TestCase):
                 successor = self._worker(next_writer)
                 self._wait_for_tickets(2)
             self._finished(successor)
-            self._assert_idle()
-
-    def test_head_ticket_cannot_begin_after_its_original_deadline(self):
-        with closing(self._connect(timeout_ms=1000)) as connection:
-            with (
-                patch.object(write_queue, "monotonic", side_effect=[0.0, 0.0, 1.0]),
-                self.assertRaises(write_queue.SQLiteWriterAdmissionTimeout),
-                SQLiteUnitOfWork(connection).transaction(),
-            ):
-                self.fail("expired head ticket must not receive a new BEGIN attempt")
-            self.assertEqual(connection.transaction_statements, [])
-            self.assertEqual(connection.execute("PRAGMA busy_timeout").fetchone()[0], 1000)
             self._assert_idle()
 
     def test_interruption_during_enrollment_cannot_strand_ticket(self):

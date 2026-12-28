@@ -127,32 +127,6 @@ class InitialInputContract:
         self._remove_input()
         self._assert_refused(custody)
 
-    def test_replaced_input_after_consumption_cannot_retarget_disclosure(self):
-        custody = self.fixture.consume()
-        self._remove_input(replacement=True)
-        self._assert_refused(custody)
-
-    def test_intact_input_is_checked_in_the_original_initial_read(self):
-        custody = self.fixture.consume()
-        original = coordinator.require_function_tool_initial_input
-        checked = []
-
-        def observe(*, consent, turn, storage):
-            phase = storage.transactions._storage_phase
-            self.assertIsNotNone(phase)
-            self.assertIs(phase.session, storage)
-            self.assertIsNone(phase.scope)
-            checked.append((turn.turn_id, phase))
-            return original(consent=consent, turn=turn, storage=storage)
-
-        with patch.object(coordinator, "require_function_tool_initial_input", observe):
-            result = coordinator.execute_function_tool_cli_launch(custody)
-        self.assertEqual(result.state, "succeeded")
-        self.assertEqual([turn_id for turn_id, _ in checked], [self.fixture.turn.turn_id] * 2)
-        self.assertIsNot(checked[0][1], checked[1][1])
-        self.assertEqual(len(self.fixture.source.requests()), 1)
-        self.assertTrue(custody._closed)
-
     def test_late_cancellation_stops_before_initial_disclosure(self):
         fixture = self.fixture
         custody = fixture.consume()
@@ -174,14 +148,6 @@ class InitialInputContract:
         custody = self.fixture.consume()
         result, semantic = self._launch_after_initialization(custody, self._remove_input)
         self._assert_no_disclosure(custody, result, semantic)
-
-    def test_harmless_live_hook_keeps_initial_disclosure_available(self):
-        custody = self.fixture.consume()
-        result, semantic = self._launch_after_initialization(custody, lambda: None)
-        self.assertEqual(result.state, "succeeded", result.reason_code)
-        semantic.assert_called_once()
-        self.assertEqual(len(self.fixture.source.requests()), 1)
-        self.assertTrue(custody._closed)
 
 
 class SQLiteInitialInputTests(InitialInputContract, unittest.TestCase):

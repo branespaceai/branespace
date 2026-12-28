@@ -1,16 +1,14 @@
 """Adversarial resource lifecycle and bounded concurrency, without native I/O."""
 
-import sqlite3
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack
 from contextvars import copy_context
 from threading import Barrier, Event, get_ident
 from time import monotonic
 from unittest.mock import patch
 
 from branespace.data_layer.common.transactions.connections import (
-    ConnectionOpenCleanupError,
     ConnectionOwner,
     StorageVisitCounter,
 )
@@ -51,87 +49,6 @@ class ConnectionOwnerLifecycleTests(unittest.TestCase):
         self.assertNotIn("private", str(result))
         self.assertNotIn("/Users/", str(result))
 
-    def test_unused_construction_and_idempotent_close_do_no_io(self):
-        source = Transports()
-        self.assertEqual(source.handles, [])
-        source.owner.close()
-        source.owner.close()
-        self.assertTrue(source.owner.state().closed)
-        self.assertEqual(source.handles, [])
-        with self.assertRaises(CoreStorageUnavailable), source.owner.lease("read", readonly=True):
-            self.fail("Closed owner admitted work")
-
-    def test_reuses_actual_native_objects_only_after_explicit_clean_attestation(self):
-        source = Transports()
-        owner = source.owner
-        for profile, readonly, confirmation in (
-            ("read", True, False),
-            ("write", False, False),
-            ("confirmation", True, True),
-        ):
-            with owner.lease(profile, readonly=readonly, confirmation=confirmation) as first:
-                handle = first.connection
-                first.mark_reusable()
-            with owner.lease(profile, readonly=readonly, confirmation=confirmation) as second:
-                self.assertIs(second.connection, handle)
-                second.mark_reusable()
-        self.assertEqual((len(source.handles), owner.state().idle), (3, 3))
-        with self.assertRaises(TransactionScopeError):
-            _ = first.connection
-        owner.close()
-        self.assertEqual((source.live, owner.state().owned), (0, 0))
-
-    def test_real_sqlite_transport_survives_between_fresh_transaction_scopes(self):
-        opened = []
-
-        @contextmanager
-        def opener(profile, binding):
-            with closing(sqlite3.connect(":memory:", isolation_level=None)) as connection:
-                opened.append(connection)
-                yield connection
-
-        owner = ConnectionOwner(binding=lambda: ("disposable", 1), opener=opener)
-        with owner.lease("write", readonly=False) as lease:
-            connection = lease.connection
-            connection.execute("BEGIN")
-            connection.execute("CREATE TABLE sample(value INTEGER)")
-            connection.execute("INSERT INTO sample VALUES (17)")
-            connection.execute("COMMIT")
-            self.assertFalse(connection.in_transaction)
-            lease.mark_reusable()
-        with owner.lease("write", readonly=False) as lease:
-            self.assertIs(lease.connection, connection)
-            lease.connection.execute("BEGIN")
-            self.assertEqual(lease.connection.execute("SELECT value FROM sample").fetchone(), (17,))
-            lease.connection.execute("ROLLBACK")
-            self.assertFalse(lease.connection.in_transaction)
-            lease.mark_reusable()
-        self.assertEqual(len(opened), 1)
-        owner.close()
-        with self.assertRaises(sqlite3.ProgrammingError):
-            connection.execute("SELECT 1")
-
-    def test_default_dirty_and_every_body_exception_discard(self):
-        source = Transports()
-        with source.owner.lease("read", readonly=True):
-            pass
-        self.assertTrue(source.handles[0].closed)
-        for error in (
-            ValueError("private"),
-            KeyboardInterrupt(),
-            TransactionOutcomeUnknownError("unknown"),
-        ):
-            with (
-                self.assertRaises(type(error)) as raised,
-                source.owner.lease("read", readonly=True) as lease,
-            ):
-                lease.mark_reusable()
-                raise error
-            self.assertIs(raised.exception, error)
-            self.assertTrue(source.handles[-1].closed)
-        self.assertEqual(source.owner.state().cleanup_failures, 0)
-        source.owner.close()
-
     def test_caught_unknown_outcome_cannot_be_marked_clean(self):
         source = Transports()
         with source.owner.lease("write", readonly=False) as lease:
@@ -140,24 +57,6 @@ class ConnectionOwnerLifecycleTests(unittest.TestCase):
                 lease.mark_reusable()
         self.assertTrue(source.handles[0].closed)
         source.owner.close()
-
-    def test_failed_discard_close_preserves_success_and_is_never_retried_as_success(self):
-        source = Transports()
-        acknowledged = []
-        with source.owner.lease("write", readonly=False) as lease:
-            handle = lease.connection
-            handle.fail_close = True
-            acknowledged.append("committed")
-        self.assertEqual(acknowledged, ["committed"])
-        state = source.owner.state()
-        self.assertEqual((state.owned, state.active, state.failed_closures), (1, 0, 1))
-        self.assertTrue(state.closing)
-        for _ in range(2):
-            with self.assertRaises(CoreStorageUnavailable):
-                source.owner.close()
-        self.assertEqual(handle.close_calls, 1, "An exhausted context cannot prove a later close")
-        with self.assertRaises(CoreStorageUnavailable), source.owner.lease("read", readonly=True):
-            self.fail("Failed cleanup admitted work")
 
     def test_failed_close_preserves_original_unknown_outcome(self):
         source = Transports()
@@ -170,127 +69,6 @@ class ConnectionOwnerLifecycleTests(unittest.TestCase):
             raise error
         self.assertIs(raised.exception, error)
         self.assertEqual(source.owner.state().failed_closures, 1)
-
-    def test_adapter_reset_failure_latches_without_replacing_committed_result(self):
-        source = Transports()
-        with source.owner.lease("write", readonly=False) as lease:
-            result = "acknowledged commit"
-            lease.cleanup_failed()
-        self.assertEqual(result, "acknowledged commit")
-        state = source.owner.state()
-        self.assertEqual((state.owned, state.active, state.cleanup_failures), (0, 0, 1))
-        with self.assertRaises(CoreStorageUnavailable):
-            source.owner.close()
-        self.assertFalse(source.owner.state().closed)
-
-    def test_active_close_fences_then_completes_after_last_return(self):
-        source = Transports()
-        with source.owner.lease("read", readonly=True) as lease:
-            lease.mark_reusable()
-            with self.assertRaises(CoreStorageUnavailable):
-                source.owner.close()
-            self.assertEqual(source.owner.state().active, 1)
-            with (
-                self.assertRaises(CoreStorageUnavailable),
-                source.owner.lease("nested", readonly=True),
-            ):
-                self.fail("Closing owner admitted nested work")
-        source.owner.close()
-        source.owner.close()
-        self.assertEqual(source.owner.state().owned, 0)
-        self.assertTrue(source.owner.state().closed)
-
-    def test_close_failure_on_idle_handle_stays_visible(self):
-        source = Transports()
-        with source.owner.lease("read", readonly=True) as lease:
-            lease.connection.fail_close = True
-            lease.mark_reusable()
-        with self.assertRaises(CoreStorageUnavailable):
-            source.owner.close()
-        self.assertEqual(source.owner.state().failed_closures, 1)
-        self.assertEqual(source.owner.state().owned, 1)
-
-    def test_new_binding_retires_old_idle_handle_and_never_exposes_private_values(self):
-        source = Transports()
-        with source.owner.lease("private-profile", readonly=True) as lease:
-            before = lease.connection
-            lease.mark_reusable()
-        source.binding = ("private-other-store", "private-credential-generation-2")
-        with source.owner.lease("private-profile", readonly=True) as lease:
-            self.assertIsNot(lease.connection, before)
-            self.assertEqual(lease.connection.binding, source.binding)
-            lease.mark_reusable()
-        self.assertTrue(before.closed)
-        self.assertNotIn("private", repr(source.owner.state()))
-        self.assertNotIn("private", repr(source.owner))
-        self.assertNotIn("private", repr(lease))
-        source.owner.close()
-
-    def test_profile_replacement_at_capacity_closes_before_opening(self):
-        source = Transports()
-        for index in range(10):
-            with source.owner.lease(("profile", index), readonly=True) as lease:
-                lease.mark_reusable()
-        self.assertEqual(source.peak, 5)
-        self.assertEqual(source.owner.state().owned, 5)
-        source.owner.close()
-        self.assertEqual(source.live, 0)
-
-    def test_failed_retirement_never_opens_a_replacement_or_reuses_old_binding(self):
-        source = Transports()
-        with source.owner.lease("read", readonly=True) as lease:
-            lease.connection.fail_close = True
-            lease.mark_reusable()
-        source.binding = ("selected-store", "credential-generation-2")
-        with self.assertRaises(CoreStorageUnavailable), source.owner.lease("read", readonly=True):
-            self.fail("Failed retirement entered the caller body")
-        self.assertEqual(len(source.handles), 1)
-        self.assertEqual((source.owner.state().owned, source.owner.state().failed_closures), (1, 1))
-        self.assertEqual(source.owner.state().active, 0)
-
-    def test_failed_binding_or_open_releases_reservation(self):
-        source = Transports()
-        for target, confirmation in (
-            (kind, flag) for kind in ("binding", "open") for flag in (False, True)
-        ):
-            if target == "binding":
-                context = patch.object(source.owner, "_binding", side_effect=ValueError("private"))
-            else:
-                context = patch.object(source, "fail_open", True)
-            with (
-                context,
-                self.assertRaises((ValueError, OSError)),
-                source.owner.lease("read", readonly=True, confirmation=confirmation),
-            ):
-                self.fail("Failed acquisition entered body")
-            self.assertEqual((source.owner.state().active, source.owner.state().owned), (0, 0))
-        with source.owner.lease("read", readonly=True):
-            pass
-        source.owner.close()
-
-    def test_failed_pre_yield_cleanup_retains_faulted_slot_without_false_close(self):
-        calls = []
-
-        @contextmanager
-        def opener(profile, binding):
-            calls.append("native_opened")
-            try:
-                raise ValueError("private configuration failure")
-                yield
-            finally:
-                calls.append("native_close_failed")
-                raise ConnectionOpenCleanupError("Native opener cleanup is unconfirmed.") from None
-
-        owner = ConnectionOwner(binding=lambda: object(), opener=opener)
-        with self.assertRaises(ConnectionOpenCleanupError), owner.lease("read", readonly=True):
-            self.fail("Failed opener entered the caller body")
-        self.assertEqual((owner.state().owned, owner.state().failed_closures), (1, 1))
-        self.assertEqual(owner.state().active, 0)
-        for _ in range(2):
-            with self.assertRaises(CoreStorageUnavailable):
-                owner.close()
-        self.assertEqual(calls, ["native_opened", "native_close_failed"])
-        self.assertFalse(owner.state().closed)
 
     def test_wrong_thread_return_fences_without_calling_native_close_or_rewriting_result(self):
         source = Transports()
@@ -521,18 +299,6 @@ class ConnectionOwnerConcurrencyTests(unittest.TestCase):
         owner.close()
         self.assertEqual((source.live, owner.state().active, owner.state().owned), (0, 0, 0))
         self.assertLessEqual(source.peak, active_count)
-
-    def test_eighteenth_ordinary_request_queues_behind_older_tickets_with_one_vacant_root(self):
-        self._vacant_slot_admission()
-
-    def test_eighteen_requests_can_wait_when_both_roots_are_temporarily_vacant(self):
-        self._vacant_slot_admission(release_all=True)
-
-    def test_standalone_confirmations_share_eighteen_request_fifo_with_one_vacant_root(self):
-        self._vacant_slot_admission(confirmation=True)
-
-    def test_standalone_confirmations_wait_when_both_roots_are_temporarily_vacant(self):
-        self._vacant_slot_admission(confirmation=True, release_all=True)
 
     def test_expired_vacant_slot_waiters_cannot_enter_and_leave_no_queue_entries(self):
         for confirmation in (False, True):

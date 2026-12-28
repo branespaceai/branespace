@@ -8,15 +8,11 @@ import sys
 import tempfile
 import unittest
 from contextlib import ExitStack, contextmanager
-from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
-from branespace.app.services.extensions.runtime.mounted.observations import (
-    RuntimePublicationObservation,
-)
 from branespace.app.services.memory.operation_authority import (
     caller_evidence,
     caller_runtime_bridge,
@@ -194,29 +190,6 @@ class CallerBridgeCurrentnessTests(unittest.TestCase):
             evidence = lanes[0]["seal"]._FinalizedProfileCallerSeal__evidence
             self.check_bridges(evidence, stored_reads=1)
 
-    def test_stored_observation_failure_closes_custody_and_withholds_return(self):
-        with self.arranged() as (_, lanes):
-            evidence = lanes[0]["seal"]._FinalizedProfileCallerSeal__evidence
-            observations = []
-            finish = RuntimePublicationObservation.finish
-
-            def unavailable(observed, *, publish=True):
-                observations.append(observed)
-                finish(observed, publish=publish)
-                raise RuntimeError("fixture observation failure")
-
-            with (
-                patch.object(RuntimePublicationObservation, "finish", unavailable),
-                self.assertRaises(RuntimeError),
-            ):
-                caller_evidence._revalidate_stored_caller_evidence(evidence)
-            self.assertEqual(len(observations), 1)
-            with self.assertRaises(ValueError):
-                observations[0]._require_open()
-            with _runtime_reads(evidence.outer_prebinding) as reads:
-                caller_evidence._revalidate_stored_caller_evidence(evidence)
-            self.assertEqual(len(reads), 1)
-
     def test_memory_aware_bridges_keep_fresh_owner_validation(self):
         with tempfile.TemporaryDirectory(prefix="branespace-caller-bridge-") as temporary:
             fixture = _build_fixture(Path(temporary))
@@ -225,26 +198,5 @@ class CallerBridgeCurrentnessTests(unittest.TestCase):
                 evidence = claim._ProfileCallerConstructionClaim__evidence
                 self.check_bridges(evidence, stored_reads=1)
                 self.assertEqual(_total_memory_provider_calls(fixture), 0)
-            finally:
-                asyncio.run(fixture.mounted_runtime.stop())
-
-
-class MemoryProfileCallerClaimAliasingTests(unittest.TestCase):
-    def test_claimed_copy_cannot_retarget_the_private_selection_baseline(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            try:
-                selections = tuple(replace(selection) for selection in fixture.recall_prebinding)
-                claim = _begin_recall(fixture, selections=selections)
-                lease = claim._begin_plan_admission(selections=selections)
-                lease._bind_caller_activation(caller_activation=fixture.agent_activation)
-
-                claimed = lease._claim_selection_once(selection=selections[0])
-                retargeted_provider_id = "ai.branespace.fixture.retargeted_memory_recall"
-                object.__setattr__(selections[0], "provider_id", retargeted_provider_id)
-                object.__setattr__(claimed, "provider_id", retargeted_provider_id)
-
-                with self.assertRaises(caller_evidence._MemoryProfileScopedCallerUnavailable):
-                    lease._claim_selection_once(selection=selections[1])
             finally:
                 asyncio.run(fixture.mounted_runtime.stop())

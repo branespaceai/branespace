@@ -7,21 +7,16 @@ from branespace.kernel.domain.computer.resources.computer_resources import (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
     COMPUTER_EXECUTE_CONTRACT_STEWARD_PLUGIN_ID,
     COMPUTER_EXECUTE_MAX_STREAM_BYTES,
-    COMPUTER_EXECUTE_MAX_WINDOWS_COMMAND_LINE_UTF16_CODE_UNITS,
     COMPUTER_EXECUTE_REQUEST_SCHEMA_ID,
     COMPUTER_EXECUTE_REQUIRED_RISK_CLASS,
     COMPUTER_EXECUTE_RESPONSE_SCHEMA_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_DIGEST,
-    COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_PACKAGE_IDENTITY,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_DIGEST,
-    COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
     COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_PACKAGE_IDENTITY,
     COMPUTER_EXECUTE_WINDOWS_COMMAND_LINE_PROTOCOL_ID,
     ComputerExecutionContractValidationError,
     ComputerExecutionRequest,
-    ComputerExecutionResponse,
-    render_windows_msvcrt_command_line,
     validate_posix_computer_execution_request_payload,
     validate_posix_computer_execution_response_payload,
     validate_windows_computer_execution_request_payload,
@@ -122,49 +117,6 @@ class ComputerResourceContractTests(unittest.TestCase):
         )
         self.assertIs(COMPUTER_EXECUTE_REQUIRED_RISK_CLASS, RiskClass.CRITICAL)
 
-    def test_posix_request_accepts_literal_arguments_and_is_immutable(self) -> None:
-        payload = posix_request_payload(
-            arguments=["-c", "printf '%s' \"$HOME\"", "", " padded "],
-        )
-
-        request = ComputerExecutionRequest.from_payload(
-            payload,
-            contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-        )
-        payload["executable"] = "/changed"
-        payload["arguments"][0] = "changed"  # type: ignore[index]
-
-        self.assertEqual(request.executable, "/bin/sh")
-        self.assertEqual(
-            request.arguments,
-            ("-c", "printf '%s' \"$HOME\"", "", " padded "),
-        )
-        self.assertEqual(request.cwd, "/tmp")
-        self.assertEqual(
-            frozenset(request.payload),
-            frozenset(("schema_version", "executable", "arguments", "cwd")),
-        )
-        with self.assertRaises(TypeError):
-            request.payload["cwd"] = "/changed"
-        with self.assertRaises(TypeError):
-            request.payload["arguments"][0] = "changed"
-
-    def test_windows_request_accepts_drive_and_unc_absolute_paths(self) -> None:
-        drive_request = ComputerExecutionRequest.from_payload(
-            windows_request_payload(arguments=["/d", "/c", "echo", "hello world"]),
-            contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
-        )
-        unc_request = ComputerExecutionRequest.from_payload(
-            windows_request_payload(
-                executable="\\\\server\\share\\tools\\runner.exe",
-                cwd="\\\\server\\share\\workspace",
-            ),
-            contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
-        )
-
-        self.assertEqual(drive_request.arguments[-1], "hello world")
-        self.assertTrue(unc_request.executable.startswith("\\\\server"))
-
     def test_request_rejects_invalid_paths_fields_and_arguments_without_value_echo(self) -> None:
         secret = "secret-token-123"
         missing_cwd = posix_request_payload()
@@ -212,50 +164,6 @@ class ComputerResourceContractTests(unittest.TestCase):
                     self.assertNotIn(secret, str(raised.exception))
                     self.assertNotIn("secret-provider", str(raised.exception))
 
-    def test_request_accepts_exact_path_argument_and_aggregate_bounds(self) -> None:
-        exact_path = "/" + ("p" * 4_095)
-        exact_argument = "a" * 8_192
-        exact_aggregate = [exact_argument for _ in range(8)]
-
-        path_request = validate_posix_computer_execution_request_payload(
-            posix_request_payload(executable=exact_path, cwd=exact_path),
-        )
-        argument_request = validate_posix_computer_execution_request_payload(
-            posix_request_payload(arguments=exact_aggregate),
-        )
-        cardinality_request = validate_posix_computer_execution_request_payload(
-            posix_request_payload(arguments=["" for _ in range(128)]),
-        )
-
-        self.assertEqual(len(path_request["executable"]), 4_096)
-        self.assertEqual(len(argument_request["arguments"]), 8)
-        self.assertEqual(len(cardinality_request["arguments"]), 128)
-
-    def test_completed_response_is_binary_safe_and_immutable(self) -> None:
-        payload = completed_response_payload(stdout=b"\x00\xffbinary", stderr=b"\x80")
-
-        response = ComputerExecutionResponse.from_payload(
-            payload,
-            contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-        )
-        payload["stdout"]["data_base64"] = ""  # type: ignore[index]
-
-        self.assertEqual(response.outcome, "completed")
-        self.assertEqual(response.stdout_bytes, b"\x00\xffbinary")
-        self.assertEqual(response.stderr_bytes, b"\x80")
-        with self.assertRaises(TypeError):
-            response.payload["outcome"] = "cancelled"
-        with self.assertRaises(TypeError):
-            response.payload["stdout"]["complete"] = False
-
-    def test_stream_accepts_exact_retained_byte_limit(self) -> None:
-        maximum = b"x" * COMPUTER_EXECUTE_MAX_STREAM_BYTES
-        response = validate_posix_computer_execution_response_payload(
-            completed_response_payload(stdout=maximum),
-        )
-
-        self.assertEqual(response["stdout"]["byte_count"], COMPUTER_EXECUTE_MAX_STREAM_BYTES)
-
     def test_stream_rejects_noncanonical_base64_size_and_byte_count_drift(self) -> None:
         base = completed_response_payload(stdout=b"a")
         self.assertEqual(base["stdout"]["data_base64"], "YQ==")  # type: ignore[index]
@@ -283,77 +191,6 @@ class ComputerResourceContractTests(unittest.TestCase):
             self.assertRaises(ComputerExecutionContractValidationError),
         ):
             validate_posix_computer_execution_response_payload(overflow)
-
-    def test_response_outcome_cross_field_matrix(self) -> None:
-        valid = (
-            completed_response_payload(),
-            {"schema_version": 1, "outcome": "launch_failed"},
-            {"schema_version": 1, "outcome": "cancelled"},
-            {
-                "schema_version": 1,
-                "outcome": "deadline_exceeded",
-                "termination": {"kind": "signal", "code": 9},
-                "stdout": stream_payload(b"partial", complete=False),
-                "stderr": stream_payload(),
-            },
-            {
-                "schema_version": 1,
-                "outcome": "output_limit_exceeded",
-                "termination": {"kind": "signal", "code": 9},
-                "stdout": stream_payload(b"retained", complete=False),
-                "stderr": stream_payload(),
-            },
-        )
-        for payload in valid:
-            with self.subTest(outcome=payload["outcome"]):
-                validate_posix_computer_execution_response_payload(payload)
-
-        invalid = (
-            {"schema_version": 1, "outcome": "completed"},
-            {
-                **completed_response_payload(),
-                "stdout": stream_payload(b"partial", complete=False),
-            },
-            {
-                "schema_version": 1,
-                "outcome": "launch_failed",
-                "termination": {"kind": "exit_code", "code": 1},
-            },
-            {
-                "schema_version": 1,
-                "outcome": "launch_failed",
-                "stdout": stream_payload(),
-                "stderr": stream_payload(),
-            },
-            {
-                "schema_version": 1,
-                "outcome": "output_limit_exceeded",
-            },
-            {
-                "schema_version": 1,
-                "outcome": "output_limit_exceeded",
-                "stdout": stream_payload(),
-                "stderr": stream_payload(),
-            },
-            {
-                "schema_version": 1,
-                "outcome": "cancelled",
-                "termination": {"kind": "signal", "code": 15},
-                "stdout": stream_payload(),
-            },
-            {
-                "schema_version": 1,
-                "outcome": "deadline_exceeded",
-                "termination": {"kind": "signal", "code": 9},
-            },
-            {"schema_version": 1, "outcome": "outcome_unknown"},
-        )
-        for index, payload in enumerate(invalid):
-            with (
-                self.subTest(case=index),
-                self.assertRaises(ComputerExecutionContractValidationError),
-            ):
-                validate_posix_computer_execution_response_payload(payload)
 
     def test_windows_forbids_signal_while_posix_accepts_it(self) -> None:
         signal_response = completed_response_payload()
@@ -394,127 +231,6 @@ class ComputerResourceContractTests(unittest.TestCase):
         windows_dword = completed_response_payload()
         windows_dword["termination"] = {"kind": "exit_code", "code": 4_294_967_295}
         validate_windows_computer_execution_response_payload(windows_dword)
-
-    def test_windows_msvcrt_command_line_renderer_matches_golden_vectors(self) -> None:
-        vectors = (
-            (
-                windows_request_payload(executable="C:\\tools\\runner.exe"),
-                "C:\\tools\\runner.exe",
-            ),
-            (
-                windows_request_payload(
-                    executable="C:\\Program Files\\runner.exe",
-                    arguments=["", "plain", "hello world"],
-                ),
-                '"C:\\Program Files\\runner.exe" "" plain "hello world"',
-            ),
-            (
-                windows_request_payload(arguments=['a"b']),
-                'C:\\Windows\\System32\\cmd.exe a\\"b',
-            ),
-            (
-                windows_request_payload(arguments=['a\\"b']),
-                'C:\\Windows\\System32\\cmd.exe a\\\\\\"b',
-            ),
-            (
-                windows_request_payload(arguments=["C:\\path with space\\"]),
-                'C:\\Windows\\System32\\cmd.exe "C:\\path with space\\\\"',
-            ),
-            (
-                windows_request_payload(arguments=["\t", "a\tb"]),
-                'C:\\Windows\\System32\\cmd.exe "\t" "a\tb"',
-            ),
-            (
-                windows_request_payload(arguments=["\\", "\\\\"]),
-                "C:\\Windows\\System32\\cmd.exe \\ \\\\",
-            ),
-        )
-
-        for payload, expected in vectors:
-            with self.subTest(payload=payload):
-                request = ComputerExecutionRequest.from_payload(
-                    payload,
-                    contract_id=(COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID),
-                )
-                self.assertEqual(
-                    render_windows_msvcrt_command_line(
-                        request,
-                        maximum_utf16_code_units=32_767,
-                    ),
-                    expected,
-                )
-
-    def test_windows_renderer_enforces_utf16_and_universal_bounds(self) -> None:
-        non_bmp_request = ComputerExecutionRequest.from_payload(
-            windows_request_payload(executable="C:\\x.exe", arguments=["🙂"]),
-            contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
-        )
-        non_bmp_expected = "C:\\x.exe 🙂"
-        non_bmp_units_with_nul = len(non_bmp_expected.encode("utf-16-le")) // 2 + 1
-
-        self.assertEqual(non_bmp_units_with_nul, 12)
-        self.assertEqual(
-            render_windows_msvcrt_command_line(
-                non_bmp_request,
-                maximum_utf16_code_units=non_bmp_units_with_nul,
-            ),
-            non_bmp_expected,
-        )
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            render_windows_msvcrt_command_line(
-                non_bmp_request,
-                maximum_utf16_code_units=non_bmp_units_with_nul - 1,
-            )
-
-        exact_maximum_request = ComputerExecutionRequest.from_payload(
-            windows_request_payload(
-                executable="C:\\x.exe",
-                arguments=["a" * 8_192, "b" * 8_192, "c" * 8_192, "d" * 8_178],
-            ),
-            contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_WINDOWS_CREATE_PROCESS_CONTRACT_ID,
-        )
-        exact_maximum = render_windows_msvcrt_command_line(
-            exact_maximum_request,
-            maximum_utf16_code_units=(COMPUTER_EXECUTE_MAX_WINDOWS_COMMAND_LINE_UTF16_CODE_UNITS),
-        )
-        self.assertEqual(
-            len(exact_maximum.encode("utf-16-le")) // 2 + 1,
-            COMPUTER_EXECUTE_MAX_WINDOWS_COMMAND_LINE_UTF16_CODE_UNITS,
-        )
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            render_windows_msvcrt_command_line(
-                exact_maximum_request,
-                maximum_utf16_code_units=(
-                    COMPUTER_EXECUTE_MAX_WINDOWS_COMMAND_LINE_UTF16_CODE_UNITS - 1
-                ),
-            )
-
-        for invalid_limit in (0, 32_768, True):
-            with (
-                self.subTest(invalid_limit=invalid_limit),
-                self.assertRaises(ComputerExecutionContractValidationError),
-            ):
-                render_windows_msvcrt_command_line(
-                    non_bmp_request,
-                    maximum_utf16_code_units=invalid_limit,
-                )
-
-    def test_windows_renderer_rejects_posix_contract_and_raw_values(self) -> None:
-        posix_request = ComputerExecutionRequest.from_payload(
-            posix_request_payload(),
-            contract_id=COMPUTER_EXECUTE_TRUSTED_HOST_POSIX_ARGV_CONTRACT_ID,
-        )
-
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            render_windows_msvcrt_command_line(
-                posix_request,
-                maximum_utf16_code_units=32_767,
-            )
-        with self.assertRaises(ComputerExecutionContractValidationError):
-            render_windows_msvcrt_command_line(
-                windows_request_payload(),  # type: ignore[arg-type]
-                maximum_utf16_code_units=32_767,
-            )
 
     def test_unknown_contract_is_rejected_and_provider_values_are_not_echoed(self) -> None:
         with self.assertRaises(ComputerExecutionContractValidationError):

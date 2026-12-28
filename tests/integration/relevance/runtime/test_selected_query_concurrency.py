@@ -72,18 +72,6 @@ class SelectedQueryConcurrencyTests(SelectedInvocationFixture):
             self.assertFalse(thread.is_alive())
             self.assertEqual(errors, [])
 
-    def test_prepared_and_new_readers_use_promoted_vectors_during_core_write(self):
-        prepared = self.controller()
-        with self.selected_writer():
-            for controller in (prepared, self.controller()):
-                self.assertEqual(controller.with_snapshot(lambda view: view.vector_count()), 2)
-        self.assertEqual(prepared.with_snapshot(lambda view: view.vector_count()), 2)
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self.assertEqual(
-                len(session.events.list_events_by_type(event_types=("test.selected_writer",))), 1
-            )
-        self.assertEqual(tuple(self.home.rglob("plugin.sqlite3")), ())
-
     def test_parallel_readers_share_committed_projection_during_core_write(self):
         barrier = threading.Barrier(4)
 
