@@ -125,15 +125,8 @@ class AgentSessionAttachmentResponse(BaseModel):
         cls,
         value: AgentSessionAttachmentProjection,
     ) -> AgentSessionAttachmentResponse:
-        return cls(
-            position=value.position,
-            artifact_id=value.artifact_id,
-            artifact_version_id=value.artifact_version_id,
-            content_object_id=value.content_object_id,
-            display_name=value.display_name,
-            media_type=value.media_type,
-            size_bytes=value.size_bytes,
-        )
+        fields = AgentSessionAttachmentResponse.model_fields
+        return cls(**{name: getattr(value, name) for name in fields})
 
 
 class AgentSessionInputAttachmentResponse(AgentSessionAttachmentResponse):
@@ -163,15 +156,8 @@ class AgentSessionOutputArtifactResponse(BaseModel):
         cls,
         value: AgentSessionOutputArtifactProjection,
     ) -> AgentSessionOutputArtifactResponse:
-        return cls(
-            position=value.position,
-            artifact_id=value.artifact_id,
-            artifact_version_id=value.artifact_version_id,
-            content_object_id=value.content_object_id,
-            display_name=value.display_name,
-            media_type=value.media_type,
-            size_bytes=value.size_bytes,
-        )
+        fields = AgentSessionOutputArtifactResponse.model_fields
+        return cls(**{name: getattr(value, name) for name in fields})
 
 
 class AgentSessionSelectionResponse(BaseModel):
@@ -189,16 +175,8 @@ class AgentSessionSelectionResponse(BaseModel):
         cls,
         value: AgentSessionSelectionProjection,
     ) -> AgentSessionSelectionResponse:
-        return cls(
-            preset_id=value.preset_id,
-            preset_revision=value.preset_revision,
-            preset_display_name=value.preset_display_name,
-            agent_provider_id=value.agent_provider_id,
-            agent_provider_plugin_id=value.agent_provider_plugin_id,
-            model_provider_id=value.model_provider_id,
-            model_provider_plugin_id=value.model_provider_plugin_id,
-            model_id=value.model_id,
-        )
+        fields = AgentSessionSelectionResponse.model_fields
+        return cls(**{name: getattr(value, name) for name in fields})
 
 
 class AgentSessionSummaryResponse(BaseModel):
@@ -219,19 +197,8 @@ class AgentSessionSummaryResponse(BaseModel):
         cls,
         value: AgentSessionSummaryProjection,
     ) -> AgentSessionSummaryResponse:
-        return cls(
-            session_id=value.session_id,
-            title=value.title,
-            created_at=value.created_at,
-            updated_at=value.updated_at,
-            turn_count=value.turn_count,
-            latest_turn_id=value.latest_turn_id,
-            latest_turn_state=value.latest_turn_state,
-            active_turn_id=value.active_turn_id,
-            active_turn_state=value.active_turn_state,
-            archived=value.archived,
-            revision=value.revision,
-        )
+        fields = AgentSessionSummaryResponse.model_fields
+        return cls(**{name: getattr(value, name) for name in fields})
 
 
 class ContextCompactionResponse(BaseModel):
