@@ -20,6 +20,23 @@ def _connection_id(stdout: str) -> str:
     return line.removeprefix("connection_id: ")
 
 
+def _onboard_args(home: Path, source: Path) -> list[str]:
+    return [
+        "connections",
+        "onboard",
+        "--home",
+        str(home),
+        "--plugin-source-root",
+        str(source),
+        "--connection-type-id",
+        OPENAI_CONNECTION_TYPE_ID,
+        "--display-name",
+        "OpenAI personal",
+        "--settings-json",
+        "{}",
+    ]
+
+
 class BranespaceCliTests(LocalCliTestCase):
     def test_recovery_selection_releases_startup_custody_before_dispatch(self) -> None:
         from importlib import import_module
@@ -194,169 +211,75 @@ class BranespaceCliTests(LocalCliTestCase):
                 ),
                 patch("sys.stdin", io.StringIO('{"api_key":"sk-test"}')),
             ):
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "connections",
-                        "onboard",
-                        "--home",
-                        str(app_home),
-                        "--plugin-source-root",
-                        str(plugin_source_root),
-                        "--connection-type-id",
-                        OPENAI_CONNECTION_TYPE_ID,
-                        "--display-name",
-                        "OpenAI personal",
-                        "--settings-json",
-                        "{}",
-                        "--secret-values-json-stdin",
-                    ]
+                stdout = self.assert_cli_success(
+                    [*_onboard_args(app_home, plugin_source_root), "--secret-values-json-stdin"]
                 )
 
-        self.assertEqual(code, 0, stdout + stderr)
-        self.assertEqual(stderr, "")
         self.assertIn("Created connection", stdout)
         self.assertIn("os:conn_", stdout)
-        self.assertNotIn("sk-test", stdout + stderr)
+        self.assertNotIn("sk-test", stdout)
         connection_id = _connection_id(stdout)
         self.assertEqual(
             vault.revealed_calls(),
             (("store", f"os:{connection_id}.api_key", "sk-test"),),
         )
 
+    def _assert_secret_rejected(self, args: list[str], raw_token: str) -> None:
+        code, stdout, stderr = self.run_cli(args)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(stdout, "")
+        self.assertNotIn(raw_token, stdout + stderr)
+
+    def _assert_onboard_rejected(self, raw_token: str, *suffix: str) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source = conformance_plugin_directory("provider.openai").parent
+            args = _onboard_args(Path(tmpdir) / ".branespace", source)
+            self._assert_secret_rejected([*args, *suffix], raw_token)
+
     def test_connections_onboard_parser_errors_do_not_echo_mistaken_secret_argv(
         self,
     ) -> None:
         raw_token = "sk-parser-raw-token"
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            code, stdout, stderr = self.run_cli(
-                [
-                    "connections",
-                    "onboard",
-                    "--home",
-                    str(app_home),
-                    "--plugin-source-root",
-                    str(conformance_plugin_directory("provider.openai").parent),
-                    "--connection-type-id",
-                    "ai.branespace.provider.openai.connection.account",
-                    "--display-name",
-                    "OpenAI personal",
-                    "--settings-json",
-                    "{}",
-                    "--secret-values-json-stdin",
-                    raw_token,
-                ]
-            )
-
-        self.assertNotEqual(code, 0)
-        self.assertEqual(stdout, "")
-        self.assertNotIn(raw_token, stdout + stderr)
+        self._assert_onboard_rejected(raw_token, "--secret-values-json-stdin", raw_token)
 
     def test_connections_onboard_inline_stdin_flag_value_does_not_echo_secret(
         self,
     ) -> None:
         raw_token = "sk-inline-raw-token"
-        stdin_flags = (
-            f"--secret-values-json-stdin={raw_token}",
-            f"--secret-values-json={raw_token}",
-        )
-        for stdin_flag in stdin_flags:
-            with self.subTest(stdin_flag=stdin_flag), tempfile.TemporaryDirectory() as tmpdir:
-                app_home = Path(tmpdir) / ".branespace"
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "connections",
-                        "onboard",
-                        "--home",
-                        str(app_home),
-                        "--plugin-source-root",
-                        str(conformance_plugin_directory("provider.openai").parent),
-                        "--connection-type-id",
-                        "ai.branespace.provider.openai.connection.account",
-                        "--display-name",
-                        "OpenAI personal",
-                        "--settings-json",
-                        "{}",
-                        stdin_flag,
-                    ]
-                )
-
-                self.assertNotEqual(code, 0)
-                self.assertEqual(stdout, "")
-                self.assertNotIn(raw_token, stdout + stderr)
+        for flag in ("--secret-values-json-stdin", "--secret-values-json"):
+            with self.subTest(flag=flag):
+                self._assert_onboard_rejected(raw_token, f"{flag}={raw_token}")
 
     def test_secrets_store_update_delete_read_values_from_stdin_without_echoing_them(
         self,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = Path(tmpdir) / ".branespace"
-            secret_ref = "os:cli.api_key"
-            vault = RecordingSecretVault()
-            self.init_cli_home(app_home)
-
-            with patch(
+        secret_ref = "os:cli.api_key"
+        vault = RecordingSecretVault()
+        with (
+            self.initialized_cli_home() as home,
+            patch(
                 "branespace.app.services.governance.secrets.composition.default_secret_vault_registry",
                 return_value=vault,
+            ),
+        ):
+            for action, value, message, event in (
+                ("store", "sk-store", "Stored secret", "kernel.secret.stored"),
+                ("update", "sk-update", "Updated secret", "kernel.secret.updated"),
+                ("delete", None, "Deleted secret", "kernel.secret.deleted"),
             ):
-                with patch("sys.stdin", io.StringIO("sk-store")):
-                    store_code, store_stdout, store_stderr = self.run_cli(
-                        [
-                            "secrets",
-                            "store",
-                            "--home",
-                            str(app_home),
-                            "--secret-ref",
-                            secret_ref,
-                            "--secret-value-stdin",
-                        ]
-                    )
-                with patch("sys.stdin", io.StringIO("sk-update")):
-                    update_code, update_stdout, update_stderr = self.run_cli(
-                        [
-                            "secrets",
-                            "update",
-                            "--home",
-                            str(app_home),
-                            "--secret-ref",
-                            secret_ref,
-                            "--secret-value-stdin",
-                        ]
-                    )
-                delete_code, delete_stdout, delete_stderr = self.run_cli(
-                    [
-                        "secrets",
-                        "delete",
-                        "--home",
-                        str(app_home),
-                        "--secret-ref",
-                        secret_ref,
-                    ]
-                )
+                args = ["secrets", action, "--home", str(home), "--secret-ref", secret_ref]
+                if value is None:
+                    stdout = self.assert_cli_success(args)
+                else:
+                    with patch("sys.stdin", io.StringIO(value)):
+                        stdout = self.assert_cli_success([*args, "--secret-value-stdin"])
+                self.assertIn(message, stdout)
+                self.assertIn(f"secret_ref: {secret_ref}", stdout)
+                self.assertIn("namespace: os", stdout)
+                self.assertIn(f"event_type: {event}", stdout)
+                self.assertNotIn("sk-store", stdout)
+                self.assertNotIn("sk-update", stdout)
 
-        self.assertEqual(store_code, 0, store_stdout + store_stderr)
-        self.assertEqual(store_stderr, "")
-        self.assertIn("Stored secret", store_stdout)
-        self.assertIn(f"secret_ref: {secret_ref}", store_stdout)
-        self.assertIn("namespace: os", store_stdout)
-        self.assertIn("event_type: kernel.secret.stored", store_stdout)
-        self.assertNotIn("sk-store", store_stdout + store_stderr)
-
-        self.assertEqual(update_code, 0, update_stdout + update_stderr)
-        self.assertEqual(update_stderr, "")
-        self.assertIn("Updated secret", update_stdout)
-        self.assertIn(f"secret_ref: {secret_ref}", update_stdout)
-        self.assertIn("namespace: os", update_stdout)
-        self.assertIn("event_type: kernel.secret.updated", update_stdout)
-        self.assertNotIn("sk-update", update_stdout + update_stderr)
-
-        self.assertEqual(delete_code, 0, delete_stdout + delete_stderr)
-        self.assertEqual(delete_stderr, "")
-        self.assertIn("Deleted secret", delete_stdout)
-        self.assertIn(f"secret_ref: {secret_ref}", delete_stdout)
-        self.assertIn("namespace: os", delete_stdout)
-        self.assertIn("event_type: kernel.secret.deleted", delete_stdout)
-        self.assertNotIn("sk-store", delete_stdout + delete_stderr)
-        self.assertNotIn("sk-update", delete_stdout + delete_stderr)
         self.assertEqual(
             vault.revealed_calls(),
             (
@@ -368,7 +291,7 @@ class BranespaceCliTests(LocalCliTestCase):
 
     def test_secrets_parser_errors_do_not_echo_mistaken_secret_argv(self) -> None:
         raw_token = "sk-parser-raw-token"
-        code, stdout, stderr = self.run_cli(
+        self._assert_secret_rejected(
             [
                 "secrets",
                 "store",
@@ -376,36 +299,25 @@ class BranespaceCliTests(LocalCliTestCase):
                 "os:cli.api_key",
                 "--secret-value-stdin",
                 raw_token,
-            ]
+            ],
+            raw_token,
         )
-
-        self.assertNotEqual(code, 0)
-        self.assertEqual(stdout, "")
-        self.assertNotIn(raw_token, stdout + stderr)
 
     def test_secrets_inline_stdin_flag_values_do_not_echo_secret(self) -> None:
         raw_token = "sk-inline-raw-token"
-        cases = (
-            ("store", f"--secret-value-stdin={raw_token}"),
-            ("store", f"--secret-value={raw_token}"),
-            ("update", f"--secret-value-stdin={raw_token}"),
-            ("update", f"--secret-value={raw_token}"),
-        )
-        for subcommand, stdin_flag in cases:
-            with self.subTest(subcommand=subcommand):
-                code, stdout, stderr = self.run_cli(
-                    [
-                        "secrets",
-                        subcommand,
-                        "--secret-ref",
-                        "os:cli.api_key",
-                        stdin_flag,
-                    ]
-                )
-
-                self.assertNotEqual(code, 0)
-                self.assertEqual(stdout, "")
-                self.assertNotIn(raw_token, stdout + stderr)
+        for action in ("store", "update"):
+            for flag in ("--secret-value-stdin", "--secret-value"):
+                with self.subTest(action=action, flag=flag):
+                    self._assert_secret_rejected(
+                        [
+                            "secrets",
+                            action,
+                            "--secret-ref",
+                            "os:cli.api_key",
+                            f"{flag}={raw_token}",
+                        ],
+                        raw_token,
+                    )
 
     def test_connections_update_disable_delete_lifecycle_escapes_strings(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -432,15 +344,17 @@ class BranespaceCliTests(LocalCliTestCase):
                     '{"api_key":"os:openai.team"}',
                 ]
             )
-            disable_stdout = self.assert_cli_success(
-                ["connections", "disable", connection_id, "--home", str(app_home)]
-            )
-            delete_stdout = self.assert_cli_success(
-                ["connections", "delete", connection_id, "--home", str(app_home)]
-            )
-            inspect_stdout = self.assert_cli_success(
-                ["connections", "inspect", connection_id, "--home", str(app_home)]
-            )
+            for action, expected, status in (
+                ("disable", "Disabled connection", "disabled"),
+                ("delete", "Deleted connection", "deleted"),
+                ("inspect", connection_id, "deleted"),
+            ):
+                stdout = self.assert_cli_success(
+                    ["connections", action, connection_id, "--home", str(app_home)]
+                )
+                self.assertIn(expected, stdout)
+                self.assertIn(f"status: {status}", stdout)
+                self.assertIn('display_name: "OpenAI\\nteam"', stdout)
 
         self.assertIn('Updated connection: "OpenAI\\nteam"', update_stdout)
         self.assertIn('display_name: "OpenAI\\nteam"', update_stdout)
@@ -449,18 +363,6 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertIn('  "api_key": "os:openai.team"', update_stdout)
         self.assertNotIn("\nteam", update_stdout)
         self.assertNotIn("\nadmin", update_stdout)
-
-        self.assertIn("Disabled connection", disable_stdout)
-        self.assertIn("status: disabled", disable_stdout)
-        self.assertIn('display_name: "OpenAI\\nteam"', disable_stdout)
-
-        self.assertIn("Deleted connection", delete_stdout)
-        self.assertIn("status: deleted", delete_stdout)
-        self.assertIn('display_name: "OpenAI\\nteam"', delete_stdout)
-
-        self.assertIn(connection_id, inspect_stdout)
-        self.assertIn("status: deleted", inspect_stdout)
-        self.assertIn('display_name: "OpenAI\\nteam"', inspect_stdout)
 
     def test_connection_json_map_output_escapes_keys_and_values(self) -> None:
         stdout = io.StringIO()
