@@ -152,28 +152,52 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self.assertFalse(database_path(app_home).exists())
         self.assertNotIn("not-json", response.text)
 
-    def test_post_rejects_body_spoofed_command_origin_and_idempotency_fields(
-        self,
-    ) -> None:
+    def test_post_rejects_invalid_invocations_before_side_effects(self) -> None:
         app_home = activate_probe(initialized_home(self.new_root()))
+        before = event_ids(app_home)
+
+        def assert_invalid(response):
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(command_idempotency_rows(app_home), ())
+            self.assertEqual(capability_invocation_trace_events(app_home), ())
+            self.assertEqual(event_ids(app_home), before)
 
         response = post_invocation(
             self._mounted_client(app_home),
-            {
-                "caller_plugin_id": CALLER_PLUGIN_ID,
-                "capability_name": CAPABILITY_NAME,
-                "payload": {},
+            valid_request_body(payload={})
+            | {
                 "command_origin": "local.cli",
                 "idempotency_key": "request-1",
                 "secret_token_123": "must-not-echo",
             },
         )
-
-        self.assertEqual(response.status_code, 422)
+        assert_invalid(response)
         self.assertNotIn("system.provider_probe", response.text)
         self.assertNotIn("secret_token_123", response.text)
         self.assertNotIn("must-not-echo", response.text)
-        self.assertEqual(len(command_idempotency_rows(app_home)), 0)
+
+        client = self._mounted_client(app_home, raise_server_exceptions=False)
+        cases = (
+            ("caller_plugin_id", ""),
+            ("caller_plugin_id", " padded.caller "),
+            ("capability_name", ""),
+            ("capability_name", " padded.capability "),
+        )
+        for field_name, value in cases:
+            with self.subTest(field_name=field_name, value=value):
+                body = valid_request_body(payload={})
+                body[field_name] = value
+                assert_invalid(post_invocation(client, body))
+
+        with self.subTest(case="missing payload"):
+            body = {"caller_plugin_id": CALLER_PLUGIN_ID, "capability_name": CAPABILITY_NAME}
+            assert_invalid(post_invocation(client, body))
+
+        with self.subTest(case="oversized idempotency key"):
+            headers = {**AUTHORIZATION, "Idempotency-Key": "x" * (MAX_IDEMPOTENCY_KEY_LENGTH + 1)}
+            assert_invalid(
+                client.post(INVOCATIONS, headers=headers, json=valid_request_body(payload={}))
+            )
 
     def test_post_ready_first_attempt_invokes_and_returns_response_envelope(
         self,
@@ -192,17 +216,13 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self.assertEqual(body["response_envelope"]["data"]["probe"], "system.provider_probe")
         self.assertNotIn("payload-secret-456", response.text)
 
-    def test_post_permission_gate_before_grant_denies_without_idempotency_or_trace(
-        self,
-    ) -> None:
+    def test_post_permission_gate_denies_before_grant_and_after_revoke(self) -> None:
         app_home = initialized_permission_gate_home(self.new_root())
         self._assert_gate_denied(app_home, "deny-secret-456")
-
-    def test_post_permission_gate_after_revoke_denies_without_idempotency_or_trace(
-        self,
-    ) -> None:
-        app_home = initialized_permission_gate_home(self.new_root())
         grant_and_revoke_permission_gate(app_home)
+        self.assertEqual(
+            event_types(app_home)[-2:], ("kernel.permission.granted", "kernel.permission.revoked")
+        )
         self._assert_gate_denied(app_home, "revoked-secret-456")
 
     def _assert_gate_denied(self, app_home, secret):
@@ -442,58 +462,6 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self.assertIsNone(body["invocation_state"])
         self.assertFalse(app_home.exists())
         self.assertFalse(database_path(app_home).exists())
-
-    def _assert_invalid(self, response, app_home):
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(len(command_idempotency_rows(app_home)), 0)
-        self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
-
-    def test_post_invalid_caller_and_capability_strings_reject_before_side_effects(
-        self,
-    ) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-        client = self._mounted_client(app_home, raise_server_exceptions=False)
-        before = event_ids(app_home)
-        cases = (
-            ("caller_plugin_id", ""),
-            ("caller_plugin_id", " padded.caller "),
-            ("capability_name", ""),
-            ("capability_name", " padded.capability "),
-        )
-        for field_name, value in cases:
-            with self.subTest(field_name=field_name, value=value):
-                body = valid_request_body(payload={})
-                body[field_name] = value
-                self._assert_invalid(post_invocation(client, body), app_home)
-                self.assertEqual(event_ids(app_home), before)
-
-    def test_post_missing_payload_rejects_before_side_effects(self) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-
-        response = post_invocation(
-            self._mounted_client(app_home, raise_server_exceptions=False),
-            {
-                "caller_plugin_id": CALLER_PLUGIN_ID,
-                "capability_name": CAPABILITY_NAME,
-            },
-        )
-
-        self._assert_invalid(response, app_home)
-
-    def test_post_too_long_idempotency_key_rejects_before_side_effects(self) -> None:
-        app_home = activate_probe(initialized_home(self.new_root()))
-        headers = {
-            **AUTHORIZATION,
-            "Idempotency-Key": "x" * (MAX_IDEMPOTENCY_KEY_LENGTH + 1),
-        }
-
-        response = self._mounted_client(app_home, raise_server_exceptions=False).post(
-            INVOCATIONS,
-            headers=headers,
-            json=valid_request_body(payload={}),
-        )
-
-        self._assert_invalid(response, app_home)
 
     def test_post_provider_failure_returns_bounded_diagnostics(self) -> None:
         app_home, plugin_source_root = failing_invocation_home(self.new_root())
