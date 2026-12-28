@@ -13,6 +13,7 @@ from branespace.data_layer.postgresql.database.catalog import require_catalog
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.models import native_vector_provisioning as steps
 from branespace.data_layer.postgresql.models.native_vector_layout import from_native
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutOutcomeUnknown
 from tests.integration.substrate.restore.native_vectors.fixture import NativeRecoveryFixture
 
 
@@ -74,19 +75,21 @@ class PostgreSQLVectorRecoveryTests(NativeRecoveryFixture, unittest.TestCase):
     def test_unacknowledged_table_grant_and_index_remain_unacknowledged(self):
         original = steps.execute_ddl
         expected = []
-        for prefix in ("CREATE TABLE", "GRANT ", "CREATE INDEX"):
+        for prefix in ("DO $tracked_table$", "GRANT ", "CREATE INDEX"):
             request, _, _ = self.initial_request()
+            fault = TimeoutError("synthetic lost acknowledgement")
 
-            def lose(connection, statement, prefix=prefix):
+            def lose(connection, statement, prefix=prefix, fault=fault):
                 original(connection, statement)
                 if statement.as_string(connection).startswith(prefix):
-                    raise TimeoutError("synthetic lost acknowledgement")
+                    raise fault
 
             with (
                 patch.object(steps, "execute_ddl", side_effect=lose),
-                self.assertRaises(TimeoutError),
+                self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
             ):
                 self.provisioner.prepare_initial_layout(request)
+            self.assertIs(raised.exception.__cause__, fault)
             expected.append(request)
         self.begin_recovery()
         with open_connection(self.operator) as connection:
@@ -113,19 +116,21 @@ class PostgreSQLVectorRecoveryTests(NativeRecoveryFixture, unittest.TestCase):
 
     def test_entered_steps_without_native_effect_remain_absent(self):
         original = steps.execute_ddl
-        for prefix in ("CREATE TABLE", "GRANT ", "CREATE INDEX"):
+        for prefix in ("DO $tracked_table$", "GRANT ", "CREATE INDEX"):
             request, _, _ = self.initial_request()
+            fault = TimeoutError("synthetic uncertain dispatch before effect")
 
-            def fail_before(connection, statement, prefix=prefix):
+            def fail_before(connection, statement, prefix=prefix, fault=fault):
                 if statement.as_string(connection).startswith(prefix):
-                    raise TimeoutError("synthetic uncertain dispatch before effect")
+                    raise fault
                 original(connection, statement)
 
             with (
                 patch.object(steps, "execute_ddl", side_effect=fail_before),
-                self.assertRaises(TimeoutError),
+                self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
             ):
                 self.provisioner.prepare_initial_layout(request)
+            self.assertIs(raised.exception.__cause__, fault)
         self.begin_recovery()
         artifact = self.capture()
         before = self.manifest()

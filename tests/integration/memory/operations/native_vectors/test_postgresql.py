@@ -22,6 +22,7 @@ from branespace.data_layer.postgresql.models import native_vector_provisioning a
 from branespace.data_layer.postgresql.runtime.privileges import grant_runtime_access
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.memory.corpus import MemoryCorpusStorageError, MemoryForgetAction
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutOutcomeUnknown
 from tests.integration.memory.operations.native_vectors.postgresql_fixture import (
     PostgreSQLMemoryFixture,
 )
@@ -74,21 +75,23 @@ class PostgreSQLInitialMemoryTests(PostgreSQLMemoryFixture, unittest.TestCase):
             )
 
     def test_lost_ack_for_each_ddl_step_reconciles_without_replay(self):
-        for prefix, remaining in (("CREATE TABLE", 2), ("GRANT ", 1), ("CREATE INDEX", 0)):
+        for prefix, remaining in (("DO $tracked_table$", 2), ("GRANT ", 1), ("CREATE INDEX", 0)):
             with self.subTest(prefix=prefix):
                 request, items, _ = self.initial_request()
                 original = steps.execute_ddl
+                fault = TimeoutError("synthetic acknowledgement loss")
 
-                def lose(connection, statement, original=original, prefix=prefix):
+                def lose(connection, statement, original=original, prefix=prefix, fault=fault):
                     original(connection, statement)
                     if statement.as_string(connection).startswith(prefix):
-                        raise TimeoutError("synthetic acknowledgement loss")
+                        raise fault
 
                 with (
                     patch.object(steps, "execute_ddl", side_effect=lose),
-                    self.assertRaises(TimeoutError),
+                    self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
                 ):
                     self.provisioner.prepare_initial_layout(request)
+                self.assertIs(raised.exception.__cause__, fault)
                 with self.assertRaises(MemoryCorpusStorageError):
                     self.retain_initial(request, items)
                 self.assert_reserved(request)
@@ -106,16 +109,16 @@ class PostgreSQLInitialMemoryTests(PostgreSQLMemoryFixture, unittest.TestCase):
 
     def test_unknown_absence_and_catalog_drift_do_not_authorize_recreation(self):
         request, _, _ = self.initial_request()
+        fault = TimeoutError("synthetic before dispatch")
         with (
-            patch.object(
-                steps, "execute_ddl", side_effect=TimeoutError("synthetic before dispatch")
-            ),
-            self.assertRaises(TimeoutError),
+            patch.object(steps, "execute_ddl", side_effect=fault),
+            self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
         ):
             self.provisioner.prepare_initial_layout(request)
+        self.assertIs(raised.exception.__cause__, fault)
         with (
             patch.object(steps, "execute_ddl", side_effect=AssertionError("replayed")),
-            self.assertRaisesRegex(CoreStorageUnavailable, "outcome is unresolved"),
+            self.assertRaisesRegex(NativeVectorLayoutOutcomeUnknown, "outcome is unresolved"),
         ):
             self.provisioner.prepare_initial_layout(request)
         request, items, _ = self.initial_request()
