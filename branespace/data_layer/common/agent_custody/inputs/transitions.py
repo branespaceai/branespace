@@ -8,14 +8,25 @@ from branespace.data_layer.common.agent_custody.graph_sets.events import (
     original_event_store,
 )
 from branespace.data_layer.common.agent_custody.graph_sets.write import RelationProjectionWriter
+from branespace.data_layer.common.agent_custody.inputs.personal_reads import next_control
 from branespace.data_layer.common.agent_custody.turns.graph import _Native
-from branespace.data_layer.common.transactions.phase import StorageObservationPhase
+from branespace.data_layer.common.transactions import operation_fragment
+from branespace.data_layer.common.transactions.observations import prompt_domain_command
+from branespace.data_layer.common.transactions.phase import (
+    StorageObservationPhase,
+    repository_write,
+)
+from branespace.kernel.domain.agents.sessions.managed_pending_inputs import CONTROL_EVENT
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_EVENT,
     INPUT_SOURCE,
+    MAX_PENDING_INPUTS,
     PendingInput,
     PendingInputConflict,
+    require_pending_input_content,
+    require_personal_input_change,
 )
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 
 def input_column(dialect, name):
@@ -415,3 +426,113 @@ def _link_document(link):
         ((link["relation_id"], link["source_event_id"], draft),), ()
     )
     return document
+
+
+def set_control(store, session_id, *, expected_revision, paused, reviewed_turn_id, project):
+    value = next_control(
+        store,
+        session_id,
+        expected_revision=expected_revision,
+        paused=paused,
+        reviewed_turn_id=reviewed_turn_id,
+    )
+    with store._atomic():
+        with repository_write(store, store._scope, prompt_unchanged=("catalog", "authorization")):
+            event = store._events.append(
+                event_type=CONTROL_EVENT,
+                source=INPUT_SOURCE,
+                actor_id="local.node.operator",
+                payload={**value, "history_id": store._require().history_id},
+            )
+            project(
+                store._connection,
+                store._transactions,
+                "conversation_input_controls",
+                {
+                    "session_id": session_id,
+                    "revision": value["revision"],
+                    "paused": int(paused),
+                    "reviewed_turn_id": reviewed_turn_id,
+                    "latest_event_id": event.id,
+                    "history_id": store._require().history_id,
+                },
+                keys=("history_id", "session_id"),
+            )
+        return store.control(session_id)
+
+
+def put(store, record, previous, content, *, capture_preserved_domains, project_input):
+    store._owner(record.session_id)
+    require_personal_input_change(record, previous)
+    record = PendingInput(**to_json_compatible(record.payload()))
+    if previous is not None:
+        previous = PendingInput(**to_json_compatible(previous.payload()))
+    require_pending_input_content(record, previous, content)
+    if store.get(record.input_id) != previous:
+        raise PendingInputConflict("Personal input changed. Refresh before editing.")
+    if previous is None and len(store.list(record.session_id)) >= MAX_PENDING_INPUTS:
+        raise PendingInputConflict("Personal queue is full.")
+    if record.target_turn_id is not None:
+        target = store.get_turn(record.target_turn_id)
+        if target is None or target.conversation_id != record.session_id:
+            raise PendingInputConflict("Steering target belongs to another conversation.")
+    preserved = capture_preserved_domains(store)
+    group_links = (
+        previous is None and bool(preserved) and store._input_reads.group_creation_links(store)
+    )
+    state_event = prepare_state_write(store, record, previous, content, preserved)
+    with operation_fragment(store._transactions, store._atomic):
+        if state_event is not None:
+            with repository_write(store, store._scope, prompt_unchanged=preserved):
+                write_state(store, record, previous, state_event)
+            return acknowledge_state(store, record, previous, state_event)
+        with repository_write(store, store._scope, prompt_unchanged=preserved):
+            event, graph_written, published, input_written, capture = store._append_input_graph(
+                record,
+                previous,
+                grouped=group_links,
+                content=content,
+            )
+        phase = store._transactions._storage_phase
+        from branespace.data_layer.common.transactions.observations import (
+            fixed_writer_reads_excluded,
+        )
+
+        verify_capture = input_written and fixed_writer_reads_excluded(phase.session)
+        cut = phase.read_checkpoint(store._scope) if verify_capture else None
+        if content is not None:
+            # This exact personal envelope was detached and checked above.
+            # Only its fixed content/snapshot writers inherit these domains.
+            with prompt_domain_command(
+                store._transactions,
+                preserved=preserved,
+                fragments=(store._content, store._commands, store._steering),
+            ):
+                if record.mode == "steer":
+                    store._steering.publish(
+                        brane_id=record.input_id, raw=content, scope=store._scope
+                    )
+                elif published is not None:
+                    kwargs = {"capture": capture} if verify_capture and capture is not None else {}
+                    store._commands.capture_published(
+                        brane_id=record.input_id,
+                        stored=published,
+                        raw=content,
+                        scope=store._scope,
+                        **kwargs,
+                    )
+                else:
+                    store._commands.publish(
+                        brane_id=record.input_id, raw=content, scope=store._scope
+                    )
+        if input_written:
+            # A hit in normalized command capture is read-only. An unknown
+            # or newly written command takes the original current readback.
+            if verify_capture and phase.read_checkpoint(store._scope) == cut:
+                return record
+            return store.get(record.input_id)
+        with repository_write(store, store._scope, prompt_unchanged=preserved):
+            if not graph_written:
+                store._write_input_links(record, previous, event.id, grouped=group_links)
+            project_input(store, record, previous, event)
+        return store.get(record.input_id)

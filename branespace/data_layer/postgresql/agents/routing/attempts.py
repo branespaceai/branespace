@@ -1,23 +1,23 @@
 """Canonical routing receipts and coherent native lookup projections."""
 
-from branespace.data_layer.common.agent_custody.inputs import routing_store
+from branespace.data_layer.common.agent_custody.inputs import routing_reads, routing_writes
 from branespace.data_layer.common.agent_custody.inputs.routing_reads import (
     RoutingReadAdapter,
-    one_attempt,
-    relation_fields,
-    require_routing_target,
-    scalar_attempt,
-)
-from branespace.data_layer.common.agent_custody.inputs.routing_store import (
     active_record,
     inventory,
-    publish_scalar,
+    one_attempt,
+    relation_fields,
     request_record,
-    reserve_route,
+    require_routing_target,
+    scalar_attempt,
     submitted_record,
     turn_record,
 )
-from branespace.data_layer.common.agent_custody.inputs.routing_writes import publish_route
+from branespace.data_layer.common.agent_custody.inputs.routing_writes import (
+    publish_route,
+    publish_scalar,
+    reserve_route,
+)
 from branespace.data_layer.common.transactions.phase import repository_write
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot, decode
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
@@ -125,7 +125,7 @@ class PostgreSQLRoutingAttemptStore:
     def _active_for_conversation(self, session_id):
         return active_record(self, session_id, "%s")
 
-    pending = routing_store.pending
+    pending = routing_reads.pending
 
     def previous_submission(self, session_id):
         require_correlation_id(session_id)
@@ -137,7 +137,7 @@ class PostgreSQLRoutingAttemptStore:
             raise RoutingAttemptConflict("routing_attempt_reservation_invalid")
         return reserve_route(self, record, scope)
 
-    advance = routing_store.advance
+    advance = routing_writes.advance
 
     def _publish(self, previous, record, scope):
         written = publish_route(self, _ROUTING_READS, previous, record, scope)
@@ -162,10 +162,10 @@ class PostgreSQLRoutingAttemptStore:
         )
 
     require_target = require_routing_target
-    _append = routing_store._append
+    _append = routing_writes._append
     _relation_fields = relation_fields
-    _create_relation = routing_store._create_relation
-    _require_relation = routing_store._require_relation
+    _create_relation = routing_writes._create_relation
+    _require_relation = routing_reads._require_relation
 
 
 _ROUTING_READS = RoutingReadAdapter(

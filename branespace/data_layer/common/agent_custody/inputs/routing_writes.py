@@ -170,4 +170,77 @@ def _document_write(writer, values, nodes, edges, projection):
         )
 
 
+def reserve_route(store, record, scope):
+    previous = store.by_request(record.request_key_digest)
+    if previous is not None:
+        if previous.request_digest != record.request_digest:
+            raise RoutingAttemptConflict("routing_attempt_request_changed")
+        return previous, False
+    if store.active_for_conversation(record.session_id) is not None:
+        raise RoutingAttemptConflict("routing_conversation_busy")
+    return store._publish(None, record, scope), True
+
+
+def advance(self, expected, *, scope=None, **changes):
+    self._writer(scope)
+    # Check the expected revision in the original writer cut before the
+    # projection CAS and canonical post-write receipt.
+    if self.get(expected.attempt_id) != expected:
+        raise RoutingAttemptConflict("routing_attempt_revision_changed")
+    current = expected.advance(**changes)
+    return self._publish(expected, current, scope)
+
+
+def publish_scalar(store, previous, record, encode):
+    """Preserve native fallback order inside the store's repository write."""
+    event = store._append(record)
+    if previous is None:
+        store._branes.create_brane(
+            brane_id=record.attempt_id,
+            brane_type=ROUTING_ATTEMPT_BRANE,
+            source_event_id=event.id,
+        )
+        store._insert(
+            (
+                record.attempt_id,
+                record.session_id,
+                record.request_key_digest,
+                record.state,
+                record.revision,
+                record.turn_id,
+                event.id,
+                encode(record.payload()).decode(),
+            )
+        )
+        store._create_relation(record, "conversation", record.session_id, event.id)
+    else:
+        store._update(
+            (
+                record.state,
+                record.revision,
+                record.turn_id,
+                event.id,
+                encode(record.payload()).decode(),
+                record.attempt_id,
+                previous.revision,
+            )
+        )
+        if record.turn_id is not None:
+            store._create_relation(record, "turn", record.turn_id, event.id)
+    return store.get(record.attempt_id)
+
+
+def _append(self, record):
+    return self._events.append(
+        event_type=ROUTING_ATTEMPT_EVENT,
+        actor_id="local.node.operator",
+        source=ROUTING_ATTEMPT_SOURCE,
+        payload=record.payload(),
+    )
+
+
+def _create_relation(self, record, role, target_id, event_id):
+    self._relations.create_relation(**self._relation_fields(record, role, target_id, event_id))
+
+
 _IMPLEMENTATIONS = capture_command_implementations(globals())

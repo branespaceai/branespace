@@ -524,3 +524,68 @@ class RoutingReadAdapter:
                 read=lambda: row["history_transition_id"] == current_transition,
             )
         return (current, events[-1].sequence) if queue else current
+
+
+_ACTIVE = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
+
+
+def inventory(store, rows):
+    records = tuple(store.get(row["attempt_id"]) for row in rows)
+    if any(record is None for record in records):
+        raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+    return records
+
+
+def request_record(store, digest, bind):
+    predicate = f"request_key_digest = {bind}"
+    record = store._one(store._records(predicate, predicate, (digest,)))
+    if record is not None and record.request_key_digest != digest:
+        raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+    return record
+
+
+def turn_record(store, turn_id, bind):
+    predicate = f"turn_id = {bind}"
+    record = store._one(store._records(predicate, predicate, (turn_id,)))
+    if record is not None and record.turn_id != turn_id:
+        raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+    return record
+
+
+def active_record(store, session_id, bind):
+    return store._one(
+        store._records(
+            f"conversation_id = {bind} AND {_ACTIVE}",
+            f"session_id = {bind} AND {_ACTIVE}",
+            (session_id,),
+        )
+    )
+
+
+def pending(self):
+    records = self._records(_ACTIVE, _ACTIVE, limit=64)
+    if any(record.state not in ROUTING_ACTIVE_STATES for record in records):
+        raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+    return records
+
+
+def submitted_record(store, session_id, bind):
+    record = store._one(
+        store._records(
+            f"conversation_id = {bind} AND state = 'submitted'",
+            f"session_id = {bind} AND state = 'submitted'",
+            (session_id,),
+            limit=1,
+            descending=True,
+        )
+    )
+    if record is not None and (record.session_id != session_id or record.state != "submitted"):
+        raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+    return record
+
+
+def _require_relation(self, record, role, target_id, event_id):
+    fields = self._relation_fields(record, role, target_id, event_id)
+    relation = self._relations.get_relation(fields.pop("relation_id"))
+    if not RoutingReadAdapter.relation_matches(relation, fields):
+        raise RoutingAttemptConflict("routing_attempt_relation_invalid")

@@ -1,6 +1,8 @@
 """Personal queue handoff and receipt operations under the native reader."""
 
+from contextlib import closing
 from functools import wraps
+from threading import get_ident
 
 from branespace.data_layer.common.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
@@ -16,6 +18,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInput,
     PendingInputConflict,
 )
+from branespace.kernel.domain.agents.sessions.personal_turns import require_local_scope
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.runtime.direct_intake import (
@@ -681,3 +684,107 @@ def record_model_context(self, *, turn_id, run_id, invocation_id, input_ids):
             input_ids=list(input_ids),
         ),
     )
+
+
+def require_current(store):
+    store._transactions.require_readable(store._connection)
+    if store._readonly:
+        if not store._reader_active or store._reader_thread != get_ident():
+            raise TransactionScopeError("Personal queue reader requires its active snapshot.")
+    else:
+        store._transactions.require_active_for_connection(
+            store._scope, connection=store._connection
+        )
+        store._transactions.require_writable(store._connection)
+    require_participants(store)
+    if store._operation_admission is not None:
+        return store._operation_admission[0]
+    require_local_scope(store._identities.read(), store._principal_scope)
+    current = store._history.require_current(store._expected_history, scope=store._scope)
+    if current.history_id != current.identity.history_id:
+        raise PendingInputConflict("Personal queue requires initial Core history.")
+    return current
+
+
+def deleted(store, session_id, principal_scope, pending_input):
+    store._require()
+    principal_scope = store._principal_scope if principal_scope is None else principal_scope
+    key = (session_id, principal_scope)
+    cache = {} if store._operation_admission is None else store._operation_admission[2]
+    if key in cache:
+        return cache[key]
+    deletion = store._deletions.get_owned(session_id, principal_scope)
+    if deletion is None:
+        cache[key] = False
+        return False
+    event = store._events.get_event(deletion.deletion_event_id)
+    _, latest = store._history_pair(INPUT_EVENT, "session_id", session_id)
+    row = pending_input()
+    if (
+        row is not None
+        or store._branes.get_brane(session_id) is not None
+        or (latest is not None and latest.sequence >= event.sequence)
+    ):
+        raise PendingInputConflict("Deleted personal queue graph cannot reappear.")
+    cache[key] = True
+    return True
+
+
+def scalar_input(store, input_id, checked, relation_source):
+    if checked is None:
+        return None
+    record, first, latest = checked
+    store._history.require_fact_history(
+        store._require().history_id,
+        first.sequence,
+        last_sequence=latest.sequence,
+        scope=store._scope,
+    )
+    store._require_relation(input_id, "conversation", record.session_id, first.id)
+    for key, value, role in (
+        ("command_object_id", record.command_object_id, "content"),
+        ("turn_id", record.turn_id, "turn"),
+    ):
+        if value is None:
+            continue
+        source = relation_source(key, value)
+        relation_role = store._input_relation_role(source, latest, record, role)
+        store._require_relation(input_id, relation_role, value, source.id)
+        if role == "turn":
+            turn = store.get_turn(value)
+            if turn is None or turn.conversation_id != record.session_id:
+                raise PendingInputConflict("Personal input turn belongs to another conversation.")
+    return record
+
+
+def has_work(candidates):
+    with closing(candidates):
+        for _ in candidates:
+            return True
+    return False
+
+
+def recovery_sessions(store, candidates, adapter):
+    selected_set = adapter.recovery_sessions(store, candidates)
+    if selected_set is not NotImplemented:
+        return selected_set
+    selected = set()
+    for input_id in candidates:
+        validate_uuid("input_id", input_id)
+        first, _ = store._history_pair(INPUT_EVENT, "input_id", input_id)
+        if first is None:
+            raise PendingInputConflict("Personal recovery input provenance is unavailable.")
+        session_id = first.payload.get("session_id")
+        record = recovery_input(store, session_id, input_id)
+        if record is not None:
+            selected.add(session_id)
+    return tuple(sorted(selected))
+
+
+def run_turn(store, run_id, rows):
+    if len(rows) > 1:
+        raise PendingInputConflict("Run has conflicting personal turns.")
+    turn = None if not rows else store.get_turn(rows[0]["turn_id"])
+    if rows and (turn is None or turn.run_id != run_id):
+        raise PendingInputConflict("Run turn projection is unavailable.")
+    return turn

@@ -13,7 +13,7 @@ from psycopg.pq import TransactionStatus
 from branespace.data_layer.common.agent_custody.inputs import (
     handoff,
     personal_facts,
-    personal_queue,
+    transitions,
 )
 from branespace.data_layer.common.agent_custody.inputs.intake_candidates import (
     candidate_inputs as worker_candidates,
@@ -183,7 +183,7 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
                 (session_id,),
             ).fetchone()
 
-        return personal_queue.deleted(self, session_id, principal_scope, pending_input)
+        return handoff.deleted(self, session_id, principal_scope, pending_input)
 
     @contextmanager
     def _atomic(self):
@@ -246,7 +246,7 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
             ).fetchone()
             return None if source_row is None else event_from_row(source_row)
 
-        return personal_queue.scalar_input(self, input_id, checked, relation_source)
+        return handoff.scalar_input(self, input_id, checked, relation_source)
 
     def _require_input_facts(self, record):
         query = (
@@ -287,7 +287,7 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
 
     @_native_operation
     def has_work_candidates(self):
-        return personal_queue.has_work(_work_candidates(self))
+        return handoff.has_work(_work_candidates(self))
 
     @_native_operation
     def sessions(self):
@@ -295,7 +295,7 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
         # before omission; ordinary queue reads keep it visible for review.
         self._require()
         candidates = tuple(_work_candidates(self))
-        return personal_queue.recovery_sessions(self, candidates, _INPUT_READS)
+        return handoff.recovery_sessions(self, candidates, _INPUT_READS)
 
     def _recovery_owner(self, session_id):
         """Classify canonical custody before consulting its mutable owner index."""
@@ -371,7 +371,7 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
 
     @_native_operation
     def put(self, record, *, previous=None, content=None):
-        return personal_queue.put(
+        return transitions.put(
             self,
             record,
             previous,
@@ -410,7 +410,7 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
             input_run_turn_query("postgresql"),
             parameters,
         ).fetchall()
-        return personal_queue.run_turn(self, run_id, rows)
+        return handoff.run_turn(self, run_id, rows)
 
     steering_count = handoff.steering_count
 
