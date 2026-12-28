@@ -60,30 +60,23 @@ def register_model_embedding_target_preset_parsers(
     _add_actor_argument(create_parser)
     create_parser.set_defaults(func=run_model_embedding_presets_create)
 
-    replace_parser = subcommands.add_parser("replace", help="Replace a preset by revision.")
-    replace_parser.add_argument("preset_id")
-    replace_parser.add_argument("--expected-revision", required=True)
-    add_home_argument(replace_parser)
-    _add_document_arguments(replace_parser)
-    _add_actor_argument(replace_parser)
-    replace_parser.set_defaults(func=run_model_embedding_presets_replace)
-
-    delete_parser = subcommands.add_parser("delete", help="Tombstone a preset by revision.")
-    delete_parser.add_argument("preset_id")
-    delete_parser.add_argument("--expected-revision", required=True)
-    add_home_argument(delete_parser)
-    _add_actor_argument(delete_parser)
-    delete_parser.set_defaults(func=run_model_embedding_presets_delete)
-
-    set_default_parser = subcommands.add_parser(
-        "set-default",
-        help="Set the explicit embedding target default.",
-    )
-    set_default_parser.add_argument("preset_id")
-    set_default_parser.add_argument("--expected-revision", required=True)
-    add_home_argument(set_default_parser)
-    _add_actor_argument(set_default_parser)
-    set_default_parser.set_defaults(func=run_model_embedding_presets_set_default)
+    for name, handler, help_text in (
+        ("replace", run_model_embedding_presets_replace, "Replace a preset by revision."),
+        ("delete", run_model_embedding_presets_delete, "Tombstone a preset by revision."),
+        (
+            "set-default",
+            run_model_embedding_presets_set_default,
+            "Set the explicit embedding target default.",
+        ),
+    ):
+        parser = subcommands.add_parser(name, help=help_text)
+        parser.add_argument("preset_id")
+        parser.add_argument("--expected-revision", required=True)
+        add_home_argument(parser)
+        if name == "replace":
+            _add_document_arguments(parser)
+        _add_actor_argument(parser)
+        parser.set_defaults(func=handler)
 
     clear_default_parser = subcommands.add_parser(
         "clear-default",
@@ -217,11 +210,17 @@ def run_model_embedding_presets_clear_default(
     return 0
 
 
+_PRESET_FIELDS = (
+    "display_name",
+    "embedding_provider_id",
+    "embedding_provider_plugin_id",
+    "embedding_model_id",
+)
+
+
 def _add_document_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--display-name", required=True)
-    parser.add_argument("--embedding-provider-id", required=True)
-    parser.add_argument("--embedding-provider-plugin-id", required=True)
-    parser.add_argument("--embedding-model-id", required=True)
+    for field in _PRESET_FIELDS:
+        parser.add_argument("--" + field.replace("_", "-"), required=True)
 
 
 def _add_actor_argument(parser: argparse.ArgumentParser) -> None:
@@ -229,9 +228,4 @@ def _add_actor_argument(parser: argparse.ArgumentParser) -> None:
 
 
 def _document_from_args(args: argparse.Namespace) -> dict[str, str]:
-    return {
-        "display_name": args.display_name,
-        "embedding_provider_id": args.embedding_provider_id,
-        "embedding_provider_plugin_id": args.embedding_provider_plugin_id,
-        "embedding_model_id": args.embedding_model_id,
-    }
+    return {field: getattr(args, field) for field in _PRESET_FIELDS}

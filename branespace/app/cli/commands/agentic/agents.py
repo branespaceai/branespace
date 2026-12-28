@@ -234,39 +234,34 @@ def register_agent_run_composition_preset_parsers(
     add_agent_run_composition_preset_actor_argument(create_parser)
     create_parser.set_defaults(func=run_agent_run_presets_create)
 
-    def add_revision_command(
-        name: str, *, help_text: str, revision_help: str
-    ) -> argparse.ArgumentParser:
+    for name, handler, help_text, revision_help in (
+        (
+            "replace",
+            run_agent_run_presets_replace,
+            "Replace one complete composition preset document by revision.",
+            "Exact revision read before replacement.",
+        ),
+        (
+            "delete",
+            run_agent_run_presets_delete,
+            "Tombstone one composition preset by revision.",
+            "Exact revision read before deletion.",
+        ),
+        (
+            "set-default",
+            run_agent_run_presets_set_default,
+            "Set the explicit model-only composition default by revision.",
+            "Exact active preset revision read before selection.",
+        ),
+    ):
         parser = preset_subcommands.add_parser(name, help=help_text)
         parser.add_argument("preset_id", help="Opaque composition preset id.")
         parser.add_argument("--expected-revision", required=True, help=revision_help)
         add_home_argument(parser)
-        return parser
-
-    replace_parser = add_revision_command(
-        "replace",
-        help_text="Replace one complete composition preset document by revision.",
-        revision_help="Exact revision read before replacement.",
-    )
-    add_agent_run_composition_preset_document_arguments(replace_parser)
-    add_agent_run_composition_preset_actor_argument(replace_parser)
-    replace_parser.set_defaults(func=run_agent_run_presets_replace)
-
-    delete_parser = add_revision_command(
-        "delete",
-        help_text="Tombstone one composition preset by revision.",
-        revision_help="Exact revision read before deletion.",
-    )
-    add_agent_run_composition_preset_actor_argument(delete_parser)
-    delete_parser.set_defaults(func=run_agent_run_presets_delete)
-
-    set_default_parser = add_revision_command(
-        "set-default",
-        help_text="Set the explicit model-only composition default by revision.",
-        revision_help="Exact active preset revision read before selection.",
-    )
-    add_agent_run_composition_preset_actor_argument(set_default_parser)
-    set_default_parser.set_defaults(func=run_agent_run_presets_set_default)
+        if name == "replace":
+            add_agent_run_composition_preset_document_arguments(parser)
+        add_agent_run_composition_preset_actor_argument(parser)
+        parser.set_defaults(func=handler)
 
     clear_default_parser = preset_subcommands.add_parser(
         "clear-default",
@@ -287,31 +282,21 @@ def register_agent_run_composition_preset_parsers(
     clear_default_parser.set_defaults(func=run_agent_run_presets_clear_default)
 
 
+_PRESET_FIELDS = (
+    ("display_name", "Human-readable preset name."),
+    ("agent_provider_id", "Exact active agent provider id intended by the preset."),
+    ("agent_provider_plugin_id", "Exact plugin that must own the intended agent provider."),
+    ("model_provider_id", "Exact leaf model provider id intended by the preset."),
+    ("model_provider_plugin_id", "Exact plugin that must own the intended model provider."),
+    ("model_id", "Exact intended provider model id."),
+)
+
+
 def add_agent_run_composition_preset_document_arguments(
     parser: argparse.ArgumentParser,
 ) -> None:
-    parser.add_argument("--display-name", required=True, help="Human-readable preset name.")
-    parser.add_argument(
-        "--agent-provider-id",
-        required=True,
-        help="Exact active agent provider id intended by the preset.",
-    )
-    parser.add_argument(
-        "--agent-provider-plugin-id",
-        required=True,
-        help="Exact plugin that must own the intended agent provider.",
-    )
-    parser.add_argument(
-        "--model-provider-id",
-        required=True,
-        help="Exact leaf model provider id intended by the preset.",
-    )
-    parser.add_argument(
-        "--model-provider-plugin-id",
-        required=True,
-        help="Exact plugin that must own the intended model provider.",
-    )
-    parser.add_argument("--model-id", required=True, help="Exact intended provider model id.")
+    for field, help_text in _PRESET_FIELDS:
+        parser.add_argument("--" + field.replace("_", "-"), required=True, help=help_text)
 
 
 def add_agent_run_composition_preset_actor_argument(
@@ -670,14 +655,7 @@ def run_agent_run_presets_clear_default(args: argparse.Namespace, *, storage_pro
 def agent_run_composition_preset_document_from_args(
     args: argparse.Namespace,
 ) -> dict[str, str]:
-    return {
-        "display_name": args.display_name,
-        "agent_provider_id": args.agent_provider_id,
-        "agent_provider_plugin_id": args.agent_provider_plugin_id,
-        "model_provider_id": args.model_provider_id,
-        "model_provider_plugin_id": args.model_provider_plugin_id,
-        "model_id": args.model_id,
-    }
+    return {field: getattr(args, field) for field, _ in _PRESET_FIELDS}
 
 
 def run_agent_runs_authority_command(
