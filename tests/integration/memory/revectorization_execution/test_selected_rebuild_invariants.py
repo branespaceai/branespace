@@ -132,6 +132,8 @@ class SelectedRebuildFixture:
 
         self.assertTrue(interrupted)
         self.assertEqual(batches, [self.expected_first_batch])
+        self.assertEqual(len(batches[0]), 8)
+        self.assertEqual(self.model_calls(), 1)
         return job_id, batches
 
     def _dispatch_event_counts(self) -> tuple[int, int]:

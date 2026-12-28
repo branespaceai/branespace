@@ -370,35 +370,12 @@ class OwnershipCheckErrorDeferralTests(SelectedRebuildFixture, unittest.TestCase
     def test_genuinely_interrupted_dispatch_stays_visible_after_transient_lock_error(
         self,
     ) -> None:
-        from branespace.app.services.memory.provider_databases.rebuild_binding import (
-            SelectedMemoryRebuildController,
-        )
         from branespace.app.services.memory.revectorizations.execution import driver as rev_driver
         from branespace.data_layer.common.memory_corpus.coordination import (
             MemoryActiveGenerationFenceUnavailable,
         )
 
-        job_id = self.queue_http()
-        batches: list[tuple[tuple[str, int], ...]] = []
-        original_dispatch = SelectedMemoryRebuildController._dispatch
-        interrupted = False
-
-        def fail_before_commit(controller, session, scope, action, **kwargs):
-            nonlocal interrupted
-            if action == "commit_page" and not interrupted:
-                interrupted = True
-                raise RuntimeError("synthetic interruption before commit_page")
-            return original_dispatch(controller, session, scope, action, **kwargs)
-
-        with (
-            self.target(),
-            patch.object(SelectedMemoryRebuildController, "_dispatch", fail_before_commit),
-        ):
-            self._run_fresh_worker(batches=batches, job_id=job_id)
-
-        self.assertTrue(interrupted)
-        self.assertEqual([len(batch) for batch in batches], [8])
-        self.assertEqual(self.model_calls(), 1)
+        job_id, batches = self._interrupt_before_page_commit()
 
         # Transient lock-inspection failure must defer without repeating the embedding call.
         restarted = self.remount()
@@ -440,31 +417,7 @@ class UserRecoveryPathTests(SelectedRebuildFixture, unittest.TestCase):
     def test_interrupted_rebuild_projects_target_pause_reason_cancel_and_fresh_rebuild(
         self,
     ) -> None:
-        from branespace.app.services.memory.provider_databases.rebuild_binding import (
-            SelectedMemoryRebuildController,
-        )
-
-        job_id = self.queue_http()
-        batches: list[tuple[tuple[str, int], ...]] = []
-        original_dispatch = SelectedMemoryRebuildController._dispatch
-        interrupted = False
-
-        def fail_before_commit(controller, session, scope, action, **kwargs):
-            nonlocal interrupted
-            if action == "commit_page" and not interrupted:
-                interrupted = True
-                raise RuntimeError("synthetic interruption before commit_page")
-            return original_dispatch(controller, session, scope, action, **kwargs)
-
-        with (
-            self.target(),
-            patch.object(SelectedMemoryRebuildController, "_dispatch", fail_before_commit),
-        ):
-            self._run_fresh_worker(batches=batches, job_id=job_id)
-
-        self.assertTrue(interrupted)
-        self.assertEqual([len(batch) for batch in batches], [8])
-        self.assertEqual(self.model_calls(), 1)
+        job_id, batches = self._interrupt_before_page_commit()
 
         # Wake after interruption pauses the job and surfaces the actionable warning.
         with self.target():
