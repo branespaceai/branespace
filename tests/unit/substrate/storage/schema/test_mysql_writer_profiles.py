@@ -1,5 +1,6 @@
 """Wire-free controls for selected MySQL writer structural-profile ownership."""
 
+import re
 import unittest
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
@@ -9,7 +10,7 @@ from uuid import uuid4
 
 import pymysql
 
-from branespace.data_layer.mysql.database import change_tracking, schema
+from branespace.data_layer.mysql.database import change_tracking, migrations, schema
 from branespace.data_layer.mysql.database.connection import MySQLDestination
 from branespace.data_layer.mysql.transactions import connections, unit_of_work
 from branespace.data_layer.mysql.transactions.observations import NativeObservation
@@ -66,9 +67,85 @@ class MySQLWriterDependencyTests(unittest.TestCase):
             ("foreign_view", "VIEW"),
             ("core_trigger_inventory", "BASE TABLE"),
             ("core_initialization_intent", "VIEW"),
+            ("core_schema_migrations", "VIEW"),
+            ("relevance_message_vectors", "BASE TABLE"),
+            ("vector_contract_cutover_guard", "BASE TABLE"),
         ):
             with self.subTest(name=name, kind=kind), self.assertRaises(CoreStorageUnavailable):
                 inventory(name, kind)
+
+    def test_initialization_requires_the_claimed_vector_inventory_at_each_receipt(self):
+        plan = migrations.load_migrations()
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "a" * 64)
+        claim = identity.to_payload() | {
+            "profile": schema.PROOF_PROFILE,
+            "initial_migration_count": len(plan),
+            "migration_checksum": migrations.manifest_digest(plan),
+        }
+        receipts = []
+        catalog = {
+            "core_initialization_intent": "BASE TABLE",
+            "core_schema_migrations": "BASE TABLE",
+        }
+
+        def resume(objects):
+            inventory = [{"name": name, "kind": kind} for name, kind in objects.items()]
+            with (
+                patch.object(schema, "rows", side_effect=(inventory, (claim,))),
+                patch.object(migrations, "rows", return_value=receipts),
+                patch.object(schema, "execute", side_effect=AssertionError("unexpected write")),
+            ):
+                schema._claim(object(), identity, plan)
+
+        # Derive the boundaries from the packaged statements independently of the adapter.
+        transitions = 0
+        names = schema._VECTOR_VIEWS | {"vector_contract_cutover_guard"}
+        for item in plan:
+            change = re.search(
+                r"^(CREATE TABLE|DROP TABLE|CREATE SQL SECURITY INVOKER VIEW) (\w+)\b",
+                item.source,
+                re.MULTILINE,
+            )
+            receipt = dict(
+                version=item.version, name=item.name, checksum=item.checksum, outcome="applied"
+            )
+            if not change or change[2] not in names:
+                receipts.append(receipt)
+                continue
+            with self.subTest(version=item.version):
+                transitions += 1
+                before = catalog.copy()
+                if change[1] == "DROP TABLE":
+                    del catalog[change[2]]
+                else:
+                    catalog[change[2]] = "VIEW" if change[1].endswith("VIEW") else "BASE TABLE"
+                resume(before)
+                with self.assertRaises(CoreStorageUnavailable):
+                    resume(catalog)
+                receipts.append(receipt | {"outcome": "started"})
+                with self.assertRaises(CoreStorageUnavailable):
+                    resume(before)
+                with self.assertRaises(CoreStorageUnavailable):
+                    resume(catalog)
+                receipts[-1] = receipt
+                resume(catalog)
+                with self.assertRaises(CoreStorageUnavailable):
+                    resume(before)
+                with (
+                    patch.dict(claim, store_id=str(uuid4())),
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    resume(catalog)
+                with (
+                    patch.dict(receipts[0], checksum="x" * 64),
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    resume(catalog)
+        self.assertEqual(transitions, 15)
+        resume(catalog)
+        for extra in ("relevance_message_vectors", "vector_contract_cutover_guard", "foreign"):
+            with self.subTest(extra=extra), self.assertRaises(CoreStorageUnavailable):
+                resume(catalog | {extra: "BASE TABLE"})
 
     def read(self, records):
         with patch.object(change_tracking, "rows", return_value=records) as query:

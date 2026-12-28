@@ -22,6 +22,16 @@ from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWor
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable, CoreStoreIdentity
 
 PROOF_PROFILE = "mysql-core-rd-v1"
+# Applied receipts for table creation, table removal and view creation.
+# Migration 0029 leaves a gap between dropping the old tables and publishing views.
+_VECTOR_CUTOVER = {
+    "relevance_message_vectors": ("0010.0005", "0029.0008", "0029.0023"),
+    "relevance_message_lexical_terms": ("0010.0012", "0029.0006", "0029.0025"),
+    "relevance_record_vectors": ("0010.0026", "0029.0009", "0029.0024"),
+    "relevance_record_lexical_terms": ("0010.0027", "0029.0007", "0029.0026"),
+    "vector_contract_cutover_guard": ("0029.0001", "0029.0005", None),
+    "relevance_vector_members": (None, None, "0029.0022"),
+}
 _RECEIPTS = """CREATE TABLE core_schema_migrations (
     version VARCHAR(16) PRIMARY KEY, name VARCHAR(128) NOT NULL,
     checksum CHAR(64) NOT NULL, outcome VARCHAR(8) NOT NULL CHECK (outcome IN ('started','applied'))
@@ -32,21 +42,45 @@ def _initialization_lock(connection, database):
     return session_lock(connection, database, "initialization")
 
 
-def _tables(connection):
+def _tables(connection, *, identity=None, migrations=None):
     # MySQL lists views in TABLES. A familiar name with the wrong kind is foreign.
-    admitted = {"BASE TABLE": _SUBSTRATE_TABLES, "VIEW": _VECTOR_VIEWS}
     objects = rows(
         connection,
         "SELECT TABLE_NAME AS name, TABLE_TYPE AS kind FROM information_schema.TABLES "
         "WHERE TABLE_SCHEMA=DATABASE()",
     )
-    if any(item["name"] not in admitted.get(item["kind"], ()) for item in objects):
+    tables = {item["name"] for item in objects if item["kind"] == "BASE TABLE"}
+    views = {item["name"] for item in objects if item["kind"] == "VIEW"}
+    extra = tables - _SUBSTRATE_TABLES
+    if (
+        len(tables | views) != len(objects)
+        or views - _VECTOR_VIEWS
+        or extra - _VECTOR_CUTOVER.keys()
+    ):
         raise CoreStorageUnavailable("MySQL initialization contains an unrecognized object.")
-    return {item["name"] for item in objects}
+    if {"core_initialization_intent", "core_schema_migrations"} <= tables:
+        if identity is None or migrations is None:
+            raise CoreStorageUnavailable("MySQL initialization requires its exact claim.")
+        _require_initial_claim(connection, identity, migrations)
+        pending = require_migration_history(connection, complete=False, migrations=migrations)
+        applied = {item.version for item in migrations[: len(migrations) - len(pending)]}
+        expected_tables = {
+            name
+            for name, (start, end, _) in _VECTOR_CUTOVER.items()
+            if start in applied and end not in applied
+        }
+        expected_views = {
+            name for name, (_, _, start) in _VECTOR_CUTOVER.items() if start in applied
+        }
+        if extra != expected_tables or views != expected_views:
+            raise CoreStorageUnavailable("MySQL vector inventory differs from applied migrations.")
+    elif extra:
+        raise CoreStorageUnavailable("MySQL initialization contains an unrecognized object.")
+    return tables | views
 
 
 def _claim(connection, identity, migrations):
-    objects = _tables(connection)
+    objects = _tables(connection, identity=identity, migrations=migrations)
     if not objects:
         # InnoDB's atomic CREATE TABLE AS SELECT publishes the target identity
         # with the first object, eliminating the empty-marker ownership gap.
@@ -74,8 +108,8 @@ def _claim(connection, identity, migrations):
         )
     elif "core_initialization_intent" not in objects:
         raise CoreStorageUnavailable("MySQL initialization refuses a foreign database.")
-    _require_initial_claim(connection, identity, migrations)
     if "core_schema_migrations" not in objects:
+        _require_initial_claim(connection, identity, migrations)
         if objects - {"core_initialization_intent"}:
             raise CoreStorageUnavailable("MySQL initialization metadata requires explicit repair.")
         execute(connection, _RECEIPTS)
@@ -112,7 +146,7 @@ def initialize_mysql_core(destination, identity):
         migrations = load_migrations()
         _claim(connection, identity, migrations)
         if (
-            "events" in _tables(connection)
+            "events" in _tables(connection, identity=identity, migrations=migrations)
             and row(connection, "SELECT 1 FROM events LIMIT 1") is not None
         ):
             require_migration_history(connection, complete=True, migrations=migrations)
