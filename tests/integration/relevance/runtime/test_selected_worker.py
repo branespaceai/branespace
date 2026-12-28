@@ -240,10 +240,23 @@ class SelectedWorkerContract(WorkerCurrentInputsContract):
         self.assertEqual((reconciled.created, reconciled.unavailable), (1, 0), reconciled)
         return service, authorization
 
-    def finish(self, service, authorization, *, calls=1):
+    def finish(self, service, authorization, *, calls=1, writers_done=None):
         states = []
         for _ in range(24):
             attempt = service.run_once()
+            if (
+                writers_done is not None
+                and attempt.reason_code == "relevance.maintenance.database_busy"
+            ):
+                # Only the mixed workload has competing writers. Let them finish
+                # once, then advance the same durable job without replaying setup.
+                self.assertEqual((str(attempt.state), attempt.more_work), ("retry", False))
+                self.assertIsNotNone(attempt.job_id)
+                self.assertTrue(writers_done.wait(5))
+                writers_done = None
+                resumed = service.run_once()
+                self.assertEqual(resumed.job_id, attempt.job_id)
+                attempt = resumed
             states.append(str(attempt.state))
             self.assertNotIn(str(attempt.state), ("retry", "outcome_unknown"), attempt)
             if str(attempt.state) == "idle":

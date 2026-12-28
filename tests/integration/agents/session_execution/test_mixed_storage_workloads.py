@@ -6,7 +6,7 @@ import sqlite3
 import unittest
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-from threading import Barrier, Lock
+from threading import Barrier, Event, Lock
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -61,10 +61,10 @@ class MixedStorageWorkloadTests(unittest.TestCase):
             with lock:
                 owners.add(owner)
             with original_lease(owner, *args, **kwargs) as borrowed:
-                self.assertLessEqual(owner.state().owned, 5)
+                owned = owner.state().owned
                 with lock:
                     transports.add(borrowed.connection)
-                    peak_owned = max(peak_owned, owner.state().owned)
+                    peak_owned = max(peak_owned, owned)
                 yield borrowed
 
         def effect_boundary(name):
@@ -127,9 +127,13 @@ class MixedStorageWorkloadTests(unittest.TestCase):
                 # release inventory and the same already-selected Core owner.
                 oauth.roots = (*oauth.roots, relevance.catalog)
                 oauth.remount()
+                # Two ordinary roots and a relief reader, one nested lease each,
+                # plus one confirmation. Check outside leases so a breach cannot
+                # be translated into a provider error.
+                self.assertLessEqual(peak_owned, 7)
+                peak_owned = 0
                 owners.clear()
                 transports.clear()
-                peak_owned = 0
                 dispatches.clear()
                 native_connect = sqlite3.connect
 
@@ -169,7 +173,7 @@ class MixedStorageWorkloadTests(unittest.TestCase):
                 if hasattr(self, "service"):
                     self.service.close()
                 self.assertTrue(relevance.doCleanups())
-        self.assertLessEqual(peak_owned, 5)
+        self.assertLessEqual(peak_owned, 7)
         self.assertTrue(owner.state().closed)
         self.assertEqual(owner.state().owned, 0)
         for connection in transports:
@@ -297,6 +301,7 @@ class MixedStorageWorkloadTests(unittest.TestCase):
                     await self.wait_started(index)
                 self.assertEqual(self.command.peak, 4)
                 barrier = Barrier(6)
+                writers_done = Event()
 
                 def claim():
                     barrier.wait(3)
@@ -308,7 +313,7 @@ class MixedStorageWorkloadTests(unittest.TestCase):
                     service = relevance.composition.maintenance_runtime.service
                     result = service.reconcile()
                     self.assertEqual((result.created, result.unavailable), (1, 0), result)
-                    relevance.finish(service, authorization)
+                    relevance.finish(service, authorization, writers_done=writers_done)
                     relevance.bind_client()
                     relevance.authorize_query()
                     response = relevance.query()
@@ -335,12 +340,19 @@ class MixedStorageWorkloadTests(unittest.TestCase):
                     oauth.assert_durable_current(current)
                     self.assertEqual(len(oauth.sockets), 1)
 
-                results = await asyncio.gather(
-                    asyncio.to_thread(index_and_query),
+                # Drain every thread before releasing the model waits, even on failure.
+                indexing = asyncio.create_task(asyncio.to_thread(index_and_query))
+                writers = await asyncio.gather(
                     asyncio.to_thread(refresh_oauth),
                     *(asyncio.to_thread(claim) for _ in range(4)),
+                    return_exceptions=True,
                 )
-                self.assertEqual(sum(len(claims) for claims in results[2:]), 1)
+                writers_done.set()
+                (indexed,) = await asyncio.gather(indexing, return_exceptions=True)
+                for result in (*writers, indexed):
+                    if isinstance(result, BaseException):
+                        raise result
+                self.assertEqual(sum(len(claims) for claims in writers[1:]), 1)
                 snapshot = scheduler.snapshot()
                 self.assertEqual(len(snapshot), 1)
                 self.assertEqual(len(snapshot[0]["occurrences"]), 1)
