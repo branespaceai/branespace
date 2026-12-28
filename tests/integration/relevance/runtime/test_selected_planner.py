@@ -445,7 +445,7 @@ class SelectedPlannerContract(PlannerStageInputsContract):
     def _revoke_maintenance(self, authorization):
         grant = authorization.maintenance_authority_scope.grant
         with self.storage.session() as session:
-            ScopedPermissionGrantService(
+            return ScopedPermissionGrantService(
                 grants=session.scoped_permissions,
                 events=session.events,
                 transactions=session.transactions,
@@ -475,48 +475,45 @@ class SelectedPlannerContract(PlannerStageInputsContract):
         self.assertFalse(self.call_log.exists())
 
     def test_completion_withholds_ranking_when_grant_changes_after_source_count(self):
+        from branespace.app.services.relevance.runtime import production
+
         self.prepare()
         authorization = self.authorize()
-        provider = self.resolver._storage.provider
-        reader_factory = type(provider).preparation_reader
-        cardinality = self.resolver._source_item_upper_bound
-        counted, revoked = False, False
-        owner = self
+        prepare = production.prepare_provider_plan_request
+        revoked = []
 
-        def count(**values):
-            nonlocal counted
-            result = cardinality(**values)
-            counted = True
+        def revoke_after_count(*args, **kwargs):
+            result = prepare(*args, **kwargs)
+            if count.called:
+                revoked.append(self._revoke_maintenance(authorization))
             return result
-
-        def confirmation_reader(instance):
-            reader = reader_factory(instance)
-            if instance is not provider:
-                return reader
-
-            class Confirm:
-                def observe_current(self, *, cursor):
-                    nonlocal revoked
-                    if counted and not revoked:
-                        owner._revoke_maintenance(authorization)
-                        revoked = True
-                    return reader.observe_current(cursor=cursor)
-
-                def close(self):
-                    reader.close()
-
-            return Confirm()
 
         with self.resolver._embedding_bindings.scope():
             self.complete(authorization)
             with (
-                patch.object(type(provider), "preparation_reader", confirmation_reader),
-                patch.object(self.resolver, "_source_item_upper_bound", count),
+                patch.object(production, "prepare_provider_plan_request", revoke_after_count),
+                patch.object(
+                    self.resolver,
+                    "_source_item_upper_bound",
+                    wraps=self.resolver._source_item_upper_bound,
+                ) as count,
+                patch.object(
+                    self.resolver._embedding_bindings,
+                    "describe_ranking",
+                    wraps=self.resolver._embedding_bindings.describe_ranking,
+                ) as describe,
                 patch.object(self.resolver, "_invoke_planner") as invoke,
-                self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable),
+                self.assertRaisesRegex(
+                    RelevanceHostProjectionMaintenanceUnavailable,
+                    "^relevance maintenance permission is needed$",
+                ),
             ):
                 self.complete(authorization)
-            self.assertTrue(counted and revoked)
+            count.assert_called_once()
+            (result,) = revoked
+            self.assertTrue(result.grant_found)
+            self.assertFalse(result.already_revoked)
+            describe.assert_not_called()
             invoke.assert_not_called()
         self.assertFalse(self.call_log.exists())
 
