@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetError,
@@ -95,14 +97,8 @@ def create_sequential_agent_run_composition_preset(
         memory_scope_id=memory_scope_id,
         computer_resource_reference=computer_resource_reference,
     )
-    return _create_document(
-        home=home,
-        storage_provider=storage_provider,
-        document=document,
-        command_origin=command_origin,
-        actor_id=actor_id,
-        preset_id_factory=preset_id_factory,
-        clock=clock,
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).create(
+        document, preset_id_factory
     )
 
 
@@ -158,14 +154,8 @@ def create_sequential_agent_run_composition_preset_v3(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _create_document(
-        home=home,
-        storage_provider=storage_provider,
-        document=document,
-        command_origin=command_origin,
-        actor_id=actor_id,
-        preset_id_factory=preset_id_factory,
-        clock=clock,
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).create(
+        document, preset_id_factory
     )
 
 
@@ -221,14 +211,8 @@ def create_sequential_agent_run_composition_preset_v4(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _create_document(
-        home=home,
-        storage_provider=storage_provider,
-        document=document,
-        command_origin=command_origin,
-        actor_id=actor_id,
-        preset_id_factory=preset_id_factory,
-        clock=clock,
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).create(
+        document, preset_id_factory
     )
 
 
@@ -284,14 +268,8 @@ def create_sequential_agent_run_composition_preset_v5(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    return _create_document(
-        home=home,
-        storage_provider=storage_provider,
-        document=document,
-        command_origin=command_origin,
-        actor_id=actor_id,
-        preset_id_factory=preset_id_factory,
-        clock=clock,
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).create(
+        document, preset_id_factory
     )
 
 
@@ -336,16 +314,9 @@ def replace_sequential_agent_run_composition_preset(
         memory_scope_id=memory_scope_id,
         computer_resource_reference=computer_resource_reference,
     )
-    with _write(home, storage_provider) as service:
-        result = service.replace(
-            preset_id=preset_id,
-            expected_revision=expected_revision,
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        )
-    return _mutation_result(result)
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).replace(
+        document, preset_id=preset_id, expected_revision=expected_revision
+    )
 
 
 def replace_sequential_agent_run_composition_preset_v3(
@@ -401,16 +372,9 @@ def replace_sequential_agent_run_composition_preset_v3(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    with _write(home, storage_provider) as service:
-        result = service.replace(
-            preset_id=preset_id,
-            expected_revision=expected_revision,
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        )
-    return _mutation_result(result)
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).replace(
+        document, preset_id=preset_id, expected_revision=expected_revision
+    )
 
 
 def replace_sequential_agent_run_composition_preset_v4(
@@ -466,16 +430,9 @@ def replace_sequential_agent_run_composition_preset_v4(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    with _write(home, storage_provider) as service:
-        result = service.replace(
-            preset_id=preset_id,
-            expected_revision=expected_revision,
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        )
-    return _mutation_result(result)
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).replace(
+        document, preset_id=preset_id, expected_revision=expected_revision
+    )
 
 
 def replace_sequential_agent_run_composition_preset_v5(
@@ -531,16 +488,9 @@ def replace_sequential_agent_run_composition_preset_v5(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    with _write(home, storage_provider) as service:
-        result = service.replace(
-            preset_id=preset_id,
-            expected_revision=expected_revision,
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        )
-    return _mutation_result(result)
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).replace(
+        document, preset_id=preset_id, expected_revision=expected_revision
+    )
 
 
 def replace_sequential_agent_run_composition_preset_family_v3(
@@ -601,16 +551,9 @@ def replace_sequential_agent_run_composition_preset_family_v3(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    with _write(home, storage_provider) as service:
-        result = service.replace_family(
-            preset_id=preset_id,
-            expected_revision=expected_revision,
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        )
-    return _mutation_result(result)
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).replace(
+        document, preset_id=preset_id, expected_revision=expected_revision, change_family=True
+    )
 
 
 def replace_sequential_agent_run_composition_preset_family_v4(
@@ -671,16 +614,9 @@ def replace_sequential_agent_run_composition_preset_family_v4(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    with _write(home, storage_provider) as service:
-        result = service.replace_family(
-            preset_id=preset_id,
-            expected_revision=expected_revision,
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        )
-    return _mutation_result(result)
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).replace(
+        document, preset_id=preset_id, expected_revision=expected_revision, change_family=True
+    )
 
 
 def replace_sequential_agent_run_composition_preset_family_v5(
@@ -736,16 +672,9 @@ def replace_sequential_agent_run_composition_preset_family_v5(
         web_search_provider_plugin_id=web_search_provider_plugin_id,
         web_search_model_id=web_search_model_id,
     )
-    with _write(home, storage_provider) as service:
-        result = service.replace_family(
-            preset_id=preset_id,
-            expected_revision=expected_revision,
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        )
-    return _mutation_result(result)
+    return _PresetWriter(home, storage_provider, command_origin, actor_id, clock).replace(
+        document, preset_id=preset_id, expected_revision=expected_revision, change_family=True
+    )
 
 
 def delete_sequential_agent_run_composition_preset(
@@ -834,25 +763,48 @@ def _require_replace(origin: str | None, actor_id: str | None) -> None:
     _require_command(REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND, origin, actor_id)
 
 
-def _create_document(
-    *,
-    home: Path | None,
-    document: SequentialAgentRunCompositionPresetAnyDocument,
-    command_origin: str,
-    actor_id: str | None,
-    preset_id_factory: Callable[[], str],
-    clock: Callable[[], datetime],
-    storage_provider=None,
-) -> SequentialAgentRunCompositionPresetMutationResult:
-    with _write(home, storage_provider) as service:
-        result = service.create(
-            preset_id=preset_id_factory(),
-            document=document,
-            timestamp=_timestamp(clock),
-            command_origin=command_origin,
-            actor_id=actor_id,
-        )
-    return _mutation_result(result)
+@dataclass(frozen=True, slots=True, repr=False)
+class _PresetWriter:
+    home: Path | None
+    storage_provider: ConversationStorageProvider | None
+    command_origin: str
+    actor_id: str | None
+    clock: Callable[[], datetime]
+
+    def create(
+        self,
+        document: SequentialAgentRunCompositionPresetAnyDocument,
+        preset_id_factory: Callable[[], str],
+    ) -> SequentialAgentRunCompositionPresetMutationResult:
+        with _write(self.home, self.storage_provider) as service:
+            result = service.create(
+                preset_id=preset_id_factory(),
+                document=document,
+                timestamp=_timestamp(self.clock),
+                command_origin=self.command_origin,
+                actor_id=self.actor_id,
+            )
+        return _mutation_result(result)
+
+    def replace(
+        self,
+        document: SequentialAgentRunCompositionPresetAnyDocument,
+        *,
+        preset_id: str,
+        expected_revision: str,
+        change_family: bool = False,
+    ) -> SequentialAgentRunCompositionPresetMutationResult:
+        with _write(self.home, self.storage_provider) as service:
+            replace = service.replace_family if change_family else service.replace
+            result = replace(
+                preset_id=preset_id,
+                expected_revision=expected_revision,
+                document=document,
+                timestamp=_timestamp(self.clock),
+                command_origin=self.command_origin,
+                actor_id=self.actor_id,
+            )
+        return _mutation_result(result)
 
 
 @contextmanager
