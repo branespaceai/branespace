@@ -23,8 +23,36 @@ from branespace.kernel.ports.substrate.secrets import (
     SecretBackendUnavailable,
     SecretNamespaceReadOnly,
     SecretNotFound,
+    SecretVault,
 )
 from branespace.kernel.services.secrets.service import SecretService
+
+
+def _assert_rejected_operations(
+    test: unittest.TestCase,
+    vault: SecretVault,
+    ref: SecretRef,
+    error: type[Exception],
+    expected: str,
+    operations: tuple[str, ...] = ("has", "read", "store", "update", "delete"),
+    *,
+    value: str = "stored-value",
+) -> None:
+    actions = {
+        "has": lambda: vault.has_secret(ref),
+        "read": lambda: vault.read_secret(ref),
+        "store": lambda: vault.store_secret(ref, SecretValue(value)),
+        "update": lambda: vault.update_secret(ref, SecretValue(value)),
+        "delete": lambda: vault.delete_secret(ref),
+    }
+    for operation in operations:
+        with test.subTest(operation=operation):
+            with test.assertRaises(error) as context:
+                actions[operation]()
+            message = str(context.exception)
+            test.assertIn(expected, message)
+            test.assertNotIn(ref.name, message)
+            test.assertNotIn(value, message)
 
 
 class NamespaceSecretVaultRegistryTests(unittest.TestCase):
@@ -57,23 +85,7 @@ class NamespaceSecretVaultRegistryTests(unittest.TestCase):
         registry = NamespaceSecretVaultRegistry({"os": RecordingSecretVault()})
         secret_ref = SecretRef(namespace="missing", name="api_key")
 
-        for operation in (
-            lambda: registry.has_secret(secret_ref),
-            lambda: registry.read_secret(secret_ref),
-            lambda: registry.store_secret(secret_ref, SecretValue("stored-value")),
-            lambda: registry.update_secret(secret_ref, SecretValue("stored-value")),
-            lambda: registry.delete_secret(secret_ref),
-        ):
-            with (
-                self.subTest(operation=operation),
-                self.assertRaises(SecretBackendUnavailable) as context,
-            ):
-                operation()
-
-            message = str(context.exception)
-            self.assertIn("missing", message)
-            self.assertNotIn("api_key", message)
-            self.assertNotIn("stored-value", message)
+        _assert_rejected_operations(self, registry, secret_ref, SecretBackendUnavailable, "missing")
 
 
 class SecretServiceVaultOperationTests(unittest.TestCase):
@@ -124,39 +136,17 @@ class ReadOnlySecretVaultTests(unittest.TestCase):
         self.assertTrue(vault.has_secret(secret_ref))
         self.assertEqual(vault.read_secret(secret_ref).reveal(), "read-secret")
 
-        for operation in (
-            lambda: vault.store_secret(secret_ref, SecretValue("stored-value")),
-            lambda: vault.update_secret(secret_ref, SecretValue("stored-value")),
-            lambda: vault.delete_secret(secret_ref),
-        ):
-            with (
-                self.subTest(operation=operation),
-                self.assertRaises(SecretNamespaceReadOnly) as context,
-            ):
-                operation()
-
-            message = str(context.exception)
-            self.assertIn("env", message)
-            self.assertNotIn("API_KEY", message)
-            self.assertNotIn("stored-value", message)
+        _assert_rejected_operations(
+            self, vault, secret_ref, SecretNamespaceReadOnly, "env", ("store", "update", "delete")
+        )
 
     def test_read_only_vault_rejects_wrong_namespace_with_sanitized_error(self) -> None:
         vault = ReadOnlySecretVault(namespace="env", vault=RecordingSecretVault())
         secret_ref = SecretRef(namespace="os", name="API_KEY")
 
-        for operation in (
-            lambda: vault.has_secret(secret_ref),
-            lambda: vault.read_secret(secret_ref),
-        ):
-            with (
-                self.subTest(operation=operation),
-                self.assertRaises(SecretBackendUnavailable) as context,
-            ):
-                operation()
-
-            message = str(context.exception)
-            self.assertIn("os", message)
-            self.assertNotIn("API_KEY", message)
+        _assert_rejected_operations(
+            self, vault, secret_ref, SecretBackendUnavailable, "os", ("has", "read")
+        )
 
 
 class UnavailableSecretVaultTests(unittest.TestCase):
@@ -164,23 +154,7 @@ class UnavailableSecretVaultTests(unittest.TestCase):
         vault = UnavailableSecretVault(namespace="os")
         secret_ref = SecretRef(namespace="os", name="api_key")
 
-        for operation in (
-            lambda: vault.has_secret(secret_ref),
-            lambda: vault.read_secret(secret_ref),
-            lambda: vault.store_secret(secret_ref, SecretValue("stored-value")),
-            lambda: vault.update_secret(secret_ref, SecretValue("stored-value")),
-            lambda: vault.delete_secret(secret_ref),
-        ):
-            with (
-                self.subTest(operation=operation),
-                self.assertRaises(SecretBackendUnavailable) as context,
-            ):
-                operation()
-
-            message = str(context.exception)
-            self.assertIn("os", message)
-            self.assertNotIn("api_key", message)
-            self.assertNotIn("stored-value", message)
+        _assert_rejected_operations(self, vault, secret_ref, SecretBackendUnavailable, "os")
 
 
 class EmptySecretVaultTests(unittest.TestCase):
@@ -438,25 +412,9 @@ class MacOSKeychainSecretVaultTests(unittest.TestCase):
             namespace="dotenv",
             name="conn_0123456789abcdef0123456789abcdef.api_key",
         )
-        raw_secret = "wrong-namespace-secret"
-
-        for operation in (
-            lambda: vault.has_secret(secret_ref),
-            lambda: vault.read_secret(secret_ref),
-            lambda: vault.store_secret(secret_ref, SecretValue(raw_secret)),
-            lambda: vault.update_secret(secret_ref, SecretValue(raw_secret)),
-            lambda: vault.delete_secret(secret_ref),
-        ):
-            with (
-                self.subTest(operation=operation),
-                self.assertRaises(SecretBackendUnavailable) as context,
-            ):
-                operation()
-
-            message = str(context.exception)
-            self.assertIn("os", message)
-            self.assertNotIn(secret_ref.name, message)
-            self.assertNotIn(raw_secret, message)
+        _assert_rejected_operations(
+            self, vault, secret_ref, SecretBackendUnavailable, "os", value="wrong-namespace-secret"
+        )
 
     def test_duplicate_store_leaves_final_value_without_leaking(self) -> None:
         vault, api = self._vault_with_fake_api()
@@ -479,23 +437,15 @@ class MacOSKeychainSecretVaultTests(unittest.TestCase):
             namespace="os",
             name="conn_0123456789abcdef0123456789abcdef.api_key",
         )
-        raw_secret = "missing-keychain-secret"
-
-        for operation in (
-            lambda: vault.read_secret(secret_ref),
-            lambda: vault.update_secret(secret_ref, SecretValue(raw_secret)),
-            lambda: vault.delete_secret(secret_ref),
-        ):
-            with (
-                self.subTest(operation=operation),
-                self.assertRaises(SecretNotFound) as context,
-            ):
-                operation()
-
-            message = str(context.exception)
-            self.assertIn("secret ref is not configured", message)
-            self.assertNotIn(secret_ref.name, message)
-            self.assertNotIn(raw_secret, message)
+        _assert_rejected_operations(
+            self,
+            vault,
+            secret_ref,
+            SecretNotFound,
+            "secret ref is not configured",
+            ("read", "update", "delete"),
+            value="missing-keychain-secret",
+        )
 
     def _vault_with_fake_api(self) -> tuple[object, FakeSecurityAPI]:
         from branespace.bootstrap.adapters.secrets.macos_keychain import (
