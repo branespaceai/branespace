@@ -3,11 +3,10 @@
 import json
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing
 from dataclasses import replace
 from tempfile import TemporaryDirectory
 from threading import Barrier
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -29,14 +28,12 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
     SQLiteComputerDelegationPolicyStore,
 )
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.computer_delegation_policy import (
     MAX_EXACT_INTEGER,
     computer_delegation_policy_from_value,
     computer_delegation_policy_schema,
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.capability_policy import CapabilityPolicyHttpContract
@@ -94,32 +91,15 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
                 "policy_schema": computer_delegation_policy_schema(),
             },
         )
-        self.assertEqual(self.events(), ())
-        saved = self.put(CUSTOM)
-        self.assertEqual(saved.status_code, 200, saved.text)
-        revision = saved.json()["revision"]
-        self.assertGreater(revision, 0)
-        with select_core_storage(self.home) as reopened:
-            recovered = AppComputerDelegationPolicyEndpoint(
-                storage_provider=reopened.conversation_storage()
-            ).inspect()
-        self.assertEqual((recovered.revision, recovered.policy), (revision, CUSTOM))
-        self.assertEqual(self.put(BASELINE).status_code, 409)
-        self.assertEqual(self.put(CUSTOM, revision).json(), saved.json())
-        self.assertEqual(len(self.events()), 1)
-        replaced = self.put(BASELINE, revision)
-        self.assertEqual(replaced.status_code, 200)
-        self.assertGreater(replaced.json()["revision"], revision)
-        self.assertEqual([row[0] for row in self.events()], ["kernel.setting.set"] * 2)
-        payload = json.loads(self.events()[-1][1])
-        self.assertEqual(
-            payload,
-            {
-                "scope_type": "capability_policy",
-                "scope_id": "computer.execute",
-                "key": "run_delegated.v1",
-                "value": BASELINE,
-            },
+
+        def inspect_fresh():
+            with select_core_storage(self.home) as reopened:
+                return AppComputerDelegationPolicyEndpoint(
+                    storage_provider=reopened.conversation_storage()
+                ).inspect()
+
+        self.assert_save_and_replace(
+            inspect_fresh, scope_id="computer.execute", key="run_delegated.v1"
         )
 
     def test_policy_schema_is_read_only_and_matches_owner_validation(self):
@@ -137,9 +117,7 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
             side_effect=ValueError("unavailable schema projection"),
         ):
             response = self.put(CUSTOM)
-        self.assert_unknown(response)
-        self.assertEqual(len(self.events()), 1)
-        self.assertEqual(self.client.get(PATH, headers=HEADERS).json()["policy"], CUSTOM)
+        self.assert_committed_unknown(response)
 
     def test_production_composition_binds_authenticated_policy_to_selected_home(self):
         from branespace.app.server.application.main import create_server_app
@@ -251,18 +229,7 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
         self.assertEqual(self.events(), before)
 
     def test_unknown_commit_is_inspectable_and_never_retried(self):
-        real_transaction = SQLiteUnitOfWork.transaction
-
-        @contextmanager
-        def uncertain(unit, *, defer_unstarted: bool = False):
-            with real_transaction(unit, defer_unstarted=defer_unstarted) as scope:
-                yield scope
-            raise TransactionCommitOutcomeUnknownError("synthetic acknowledgement lost")
-
-        with patch.object(SQLiteUnitOfWork, "transaction", uncertain):
-            response = self.put(CUSTOM)
-        self.assert_unknown(response)
-        self.assertEqual(len(self.events()), 1)
+        self.put_with_lost_commit_acknowledgement()
         with select_core_storage(self.home) as selected:
             inspected = inspect_computer_delegation_policy(
                 storage_provider=selected.conversation_storage()
@@ -288,21 +255,11 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
             self.assertEqual(client.get(PATH, headers=HEADERS).status_code, 503)
 
     def test_post_commit_projection_failure_stays_unknown(self):
-        operation = replace_computer_delegation_policy
-
-        def lost_projection(**arguments):
-            result = operation(**arguments)
-            return SimpleNamespace(revision=result.revision, policy=None)
-
-        with patch(
+        self.assert_lost_projection(
             "branespace.app.server.features.governance.computer_delegation_policy.endpoint."
             "replace_computer_delegation_policy",
-            side_effect=lost_projection,
-        ):
-            response = self.put(CUSTOM)
-        self.assert_unknown(response)
-        self.assertEqual(self.client.get(PATH, headers=HEADERS).json()["policy"], CUSTOM)
-        self.assertEqual(len(self.events()), 1)
+            replace_computer_delegation_policy,
+        )
 
     def test_response_encoding_failure_after_commit_stays_unknown(self):
         with patch(
@@ -310,6 +267,4 @@ class ComputerDelegationPolicyHttpTests(CapabilityPolicyHttpContract, unittest.T
             side_effect=RuntimeError("synthetic encoding failure"),
         ):
             response = self.put(CUSTOM)
-        self.assert_unknown(response)
-        self.assertEqual(len(self.events()), 1)
-        self.assertEqual(self.client.get(PATH, headers=HEADERS).json()["policy"], CUSTOM)
+        self.assert_committed_unknown(response)
