@@ -16,6 +16,24 @@ import {
   setupTrustedShellBootstrapFixtures,
 } from "./trustedShellBootstrapFixtures";
 
+async function armHeldBinding() {
+  const browserBinding = memoryBrowserBindingStore();
+  const active = await activeBrowserBinding();
+  browserBinding.set(active);
+  await browserBinding.store.armManagedRuntimeHold(
+    active,
+    SUPERVISOR_LIFETIME_A,
+    RUNTIME_GENERATION_A,
+    managedRuntimeSubject(),
+  );
+  const reload = (fetchImpl: typeof fetch) =>
+    bootstrapShellSession(
+      { state: "absent" },
+      { fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: browserBinding.store },
+    );
+  return { browserBinding, active, reload };
+}
+
 describe("trusted Web Shell bootstrap", () => {
   setupTrustedShellBootstrapFixtures();
 
@@ -83,29 +101,14 @@ describe("trusted Web Shell bootstrap", () => {
   });
 
   test("keeps a reload fail closed when its durable hold names the renewed runtime generation", async () => {
-    const browserBinding = memoryBrowserBindingStore();
-    const active = await activeBrowserBinding();
-    browserBinding.set(active);
-    await browserBinding.store.armManagedRuntimeHold(
-      active,
-      SUPERVISOR_LIFETIME_A,
-      RUNTIME_GENERATION_A,
-      managedRuntimeSubject(),
-    );
+    const { browserBinding, active, reload } = await armHeldBinding();
     const fetchImpl = renewalOnlyFetch(
       active.bindingId,
       RUNTIME_GENERATION_A,
       SUPERVISOR_LIFETIME_A,
     );
 
-    const result = await bootstrapShellSession(
-      { state: "absent" },
-      {
-        fetchImpl,
-        shellOrigin: SHELL_ORIGIN,
-        browserBindingStore: browserBinding.store,
-      },
-    );
+    const result = await reload(fetchImpl);
 
     expect(result).toEqual({
       state: "runtime_restart_required",
@@ -119,29 +122,14 @@ describe("trusted Web Shell bootstrap", () => {
   });
 
   test("conditionally clears a durable hold only after a new generation verifies the exact plugin", async () => {
-    const browserBinding = memoryBrowserBindingStore();
-    const active = await activeBrowserBinding();
-    browserBinding.set(active);
-    await browserBinding.store.armManagedRuntimeHold(
-      active,
-      SUPERVISOR_LIFETIME_A,
-      RUNTIME_GENERATION_A,
-      managedRuntimeSubject(),
-    );
+    const { browserBinding, active, reload } = await armHeldBinding();
     const fetchImpl = renewalOnlyFetch(
       active.bindingId,
       RUNTIME_GENERATION_B,
       SUPERVISOR_LIFETIME_A,
     );
 
-    const result = await bootstrapShellSession(
-      { state: "absent" },
-      {
-        fetchImpl,
-        shellOrigin: SHELL_ORIGIN,
-        browserBindingStore: browserBinding.store,
-      },
-    );
+    const result = await reload(fetchImpl);
 
     expect(result.state).toBe("redeemed");
     expect(browserBinding.managedRuntimeHold()).toBeUndefined();
@@ -160,15 +148,7 @@ describe("trusted Web Shell bootstrap", () => {
   ])(
     "clears a reloaded activation hold for exact no-entrypoint readback with $label",
     async ({ artifactRevision }) => {
-      const browserBinding = memoryBrowserBindingStore();
-      const active = await activeBrowserBinding();
-      browserBinding.set(active);
-      await browserBinding.store.armManagedRuntimeHold(
-        active,
-        SUPERVISOR_LIFETIME_A,
-        RUNTIME_GENERATION_A,
-        managedRuntimeSubject(),
-      );
+      const { browserBinding, active, reload } = await armHeldBinding();
       const fetchImpl = renewalOnlyFetch(
         active.bindingId,
         RUNTIME_GENERATION_B,
@@ -181,14 +161,7 @@ describe("trusted Web Shell bootstrap", () => {
         },
       );
 
-      const result = await bootstrapShellSession(
-        { state: "absent" },
-        {
-          fetchImpl,
-          shellOrigin: SHELL_ORIGIN,
-          browserBindingStore: browserBinding.store,
-        },
-      );
+      const result = await reload(fetchImpl);
 
       expect(result.state).toBe("redeemed");
       expect(fetchImpl).toHaveBeenCalledTimes(5);
@@ -201,12 +174,7 @@ describe("trusted Web Shell bootstrap", () => {
   );
 
   test.each([null, undefined])("keeps the durable hold when Core correspondence is %s", async (correspondence) => {
-    const browserBinding = memoryBrowserBindingStore();
-    const active = await activeBrowserBinding();
-    browserBinding.set(active);
-    await browserBinding.store.armManagedRuntimeHold(
-      active, SUPERVISOR_LIFETIME_A, RUNTIME_GENERATION_A, managedRuntimeSubject(),
-    );
+    const { browserBinding, active, reload } = await armHeldBinding();
     const fetchInventory = renewalOnlyFetch(
       active.bindingId, RUNTIME_GENERATION_B, SUPERVISOR_LIFETIME_A,
     );
@@ -219,9 +187,7 @@ describe("trusted Web Shell bootstrap", () => {
       return jsonResponse(document, response.status);
     };
 
-    const result = await bootstrapShellSession({ state: "absent" }, {
-      fetchImpl, shellOrigin: SHELL_ORIGIN, browserBindingStore: browserBinding.store,
-    });
+    const result = await reload(fetchImpl);
 
     expect(result.state).toBe("runtime_restart_required");
     expect(browserBinding.managedRuntimeHold()?.holdId).toBe(MANAGED_HOLD_ID);
@@ -229,15 +195,7 @@ describe("trusted Web Shell bootstrap", () => {
   });
 
   test("keeps a new generation locked when readback names the wrong plugin", async () => {
-    const browserBinding = memoryBrowserBindingStore();
-    const active = await activeBrowserBinding();
-    browserBinding.set(active);
-    await browserBinding.store.armManagedRuntimeHold(
-      active,
-      SUPERVISOR_LIFETIME_A,
-      RUNTIME_GENERATION_A,
-      managedRuntimeSubject(),
-    );
+    const { browserBinding, active, reload } = await armHeldBinding();
     const fetchImpl = renewalOnlyFetch(
       active.bindingId,
       RUNTIME_GENERATION_B,
@@ -245,14 +203,7 @@ describe("trusted Web Shell bootstrap", () => {
       "ai.branespace.different",
     );
 
-    const result = await bootstrapShellSession(
-      { state: "absent" },
-      {
-        fetchImpl,
-        shellOrigin: SHELL_ORIGIN,
-        browserBindingStore: browserBinding.store,
-      },
-    );
+    const result = await reload(fetchImpl);
 
     expect(result.state).toBe("runtime_restart_required");
     expect(browserBinding.managedRuntimeHold()?.holdId).toBe(MANAGED_HOLD_ID);
@@ -260,29 +211,14 @@ describe("trusted Web Shell bootstrap", () => {
   });
 
   test("retires the exact hold after a full Branespace restart without claiming command verification", async () => {
-    const browserBinding = memoryBrowserBindingStore();
-    const active = await activeBrowserBinding();
-    browserBinding.set(active);
-    await browserBinding.store.armManagedRuntimeHold(
-      active,
-      SUPERVISOR_LIFETIME_A,
-      RUNTIME_GENERATION_A,
-      managedRuntimeSubject(),
-    );
+    const { browserBinding, active, reload } = await armHeldBinding();
     const fetchImpl = renewalOnlyFetch(
       active.bindingId,
       RUNTIME_GENERATION_B,
       SUPERVISOR_LIFETIME_B,
     );
 
-    const result = await bootstrapShellSession(
-      { state: "absent" },
-      {
-        fetchImpl,
-        shellOrigin: SHELL_ORIGIN,
-        browserBindingStore: browserBinding.store,
-      },
-    );
+    const result = await reload(fetchImpl);
 
     expect(result.state).toBe("redeemed");
     expect(browserBinding.managedRuntimeHold()).toBeUndefined();
@@ -303,17 +239,12 @@ describe("trusted Web Shell bootstrap", () => {
       result.session.invalidate();
     }
 
-    const reloaded = await bootstrapShellSession(
-      { state: "absent" },
-      {
-        fetchImpl: renewalOnlyFetch(
-          active.bindingId,
-          RUNTIME_GENERATION_B,
-          SUPERVISOR_LIFETIME_B,
-        ),
-        shellOrigin: SHELL_ORIGIN,
-        browserBindingStore: browserBinding.store,
-      },
+    const reloaded = await reload(
+      renewalOnlyFetch(
+        active.bindingId,
+        RUNTIME_GENERATION_B,
+        SUPERVISOR_LIFETIME_B,
+      ),
     );
     expect(reloaded.state).toBe("redeemed");
     expect(browserBinding.recoveryNotice()).toBeDefined();
@@ -328,15 +259,7 @@ describe("trusted Web Shell bootstrap", () => {
   });
 
   test("keeps revoked installation custody held until a different supervisor lifetime retires it", async () => {
-    const browserBinding = memoryBrowserBindingStore();
-    const original = await activeBrowserBinding();
-    browserBinding.set(original);
-    await browserBinding.store.armManagedRuntimeHold(
-      original,
-      SUPERVISOR_LIFETIME_A,
-      RUNTIME_GENERATION_A,
-      managedRuntimeSubject(),
-    );
+    const { browserBinding, active: original, reload } = await armHeldBinding();
     await browserBinding.store.clearIfMatches(original.bindingId);
     const replacementPending = await createPendingBrowserBinding(SHELL_ORIGIN);
     const replacement = Object.freeze({
@@ -347,36 +270,26 @@ describe("trusted Web Shell bootstrap", () => {
     });
     browserBinding.set(replacement);
 
-    const sameSupervisor = await bootstrapShellSession(
-      { state: "absent" },
-      {
-        fetchImpl: renewalOnlyFetch(
-          replacement.bindingId,
-          RUNTIME_GENERATION_B,
-          SUPERVISOR_LIFETIME_A,
-          "ai.branespace.example",
-          replacement.installationId,
-        ),
-        shellOrigin: SHELL_ORIGIN,
-        browserBindingStore: browserBinding.store,
-      },
+    const sameSupervisor = await reload(
+      renewalOnlyFetch(
+        replacement.bindingId,
+        RUNTIME_GENERATION_B,
+        SUPERVISOR_LIFETIME_A,
+        "ai.branespace.example",
+        replacement.installationId,
+      ),
     );
     expect(sameSupervisor.state).toBe("runtime_restart_required");
     expect(browserBinding.managedRuntimeHold()?.holdId).toBe(MANAGED_HOLD_ID);
 
-    const restarted = await bootstrapShellSession(
-      { state: "absent" },
-      {
-        fetchImpl: renewalOnlyFetch(
-          replacement.bindingId,
-          RUNTIME_GENERATION_B,
-          SUPERVISOR_LIFETIME_B,
-          "ai.branespace.example",
-          replacement.installationId,
-        ),
-        shellOrigin: SHELL_ORIGIN,
-        browserBindingStore: browserBinding.store,
-      },
+    const restarted = await reload(
+      renewalOnlyFetch(
+        replacement.bindingId,
+        RUNTIME_GENERATION_B,
+        SUPERVISOR_LIFETIME_B,
+        "ai.branespace.example",
+        replacement.installationId,
+      ),
     );
     expect(restarted.state).toBe("redeemed");
     expect(browserBinding.managedRuntimeHold()).toBeUndefined();
@@ -396,15 +309,7 @@ describe("trusted Web Shell bootstrap", () => {
   });
 
   test("does not overwrite an existing durable hold for a sibling page", async () => {
-    const browserBinding = memoryBrowserBindingStore();
-    const active = await activeBrowserBinding();
-    browserBinding.set(active);
-    await browserBinding.store.armManagedRuntimeHold(
-      active,
-      SUPERVISOR_LIFETIME_A,
-      RUNTIME_GENERATION_A,
-      managedRuntimeSubject(),
-    );
+    const { browserBinding, active } = await armHeldBinding();
 
     await expect(
       browserBinding.store.armManagedRuntimeHold(
