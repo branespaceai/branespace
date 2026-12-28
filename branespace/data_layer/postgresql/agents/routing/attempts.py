@@ -1,11 +1,21 @@
 """Canonical routing receipts and coherent native lookup projections."""
 
+from branespace.data_layer.common.agent_custody.inputs import routing_store
 from branespace.data_layer.common.agent_custody.inputs.routing_reads import (
     RoutingReadAdapter,
     one_attempt,
     relation_fields,
     require_routing_target,
     scalar_attempt,
+)
+from branespace.data_layer.common.agent_custody.inputs.routing_store import (
+    active_record,
+    inventory,
+    publish_scalar,
+    request_record,
+    reserve_route,
+    submitted_record,
+    turn_record,
 )
 from branespace.data_layer.common.agent_custody.inputs.routing_writes import publish_route
 from branespace.data_layer.common.transactions.phase import repository_write
@@ -16,10 +26,7 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLRelationStore,
 )
 from branespace.kernel.domain.agents.routing.attempts import (
-    ROUTING_ACTIVE_STATES,
-    ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
-    ROUTING_ATTEMPT_SOURCE,
     RoutingAttempt,
     RoutingAttemptConflict,
 )
@@ -96,10 +103,7 @@ class PostgreSQLRoutingAttemptStore:
                     ORDER BY born {order}, attempt_id {order} LIMIT %s""",
                 (ROUTING_ATTEMPT_EVENT, *values, *values, limit),
             ).fetchall()
-            records = tuple(self.get(row["attempt_id"]) for row in rows)
-            if any(record is None for record in records):
-                raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-            return records
+            return inventory(self, rows)
 
     _one = staticmethod(one_attempt)
 
@@ -108,145 +112,60 @@ class PostgreSQLRoutingAttemptStore:
         if _ROUTING_READS.eligible(self):
             with self._snapshot():
                 return _ROUTING_READS.by_requests(self, (digest,))[0]
-        record = self._one(
-            self._records("request_key_digest = %s", "request_key_digest = %s", (digest,))
-        )
-        if record is not None and record.request_key_digest != digest:
-            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-        return record
+        return request_record(self, digest, "%s")
 
     def for_turn(self, turn_id):
         require_correlation_id(turn_id)
-        record = self._one(self._records("turn_id = %s", "turn_id = %s", (turn_id,)))
-        if record is not None and record.turn_id != turn_id:
-            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-        return record
+        return turn_record(self, turn_id, "%s")
 
     def active_for_conversation(self, session_id):
         require_correlation_id(session_id)
         return _ROUTING_READS.active_for_conversation(self, session_id)
 
     def _active_for_conversation(self, session_id):
-        active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
-        return self._one(
-            self._records(
-                "conversation_id = %s AND " + active,
-                "session_id = %s AND " + active,
-                (session_id,),
-            )
-        )
+        return active_record(self, session_id, "%s")
 
-    def pending(self):
-        active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
-        records = self._records(active, active, limit=64)
-        if any(record.state not in ROUTING_ACTIVE_STATES for record in records):
-            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-        return records
+    pending = routing_store.pending
 
     def previous_submission(self, session_id):
         require_correlation_id(session_id)
-        record = self._one(
-            self._records(
-                "conversation_id = %s AND state = 'submitted'",
-                "session_id = %s AND state = 'submitted'",
-                (session_id,),
-                limit=1,
-                descending=True,
-            )
-        )
-        if record is not None and (record.session_id != session_id or record.state != "submitted"):
-            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-        return record
+        return submitted_record(self, session_id, "%s")
 
     def reserve(self, record, *, scope=None):
         self._writer(scope)
         if type(record) is not RoutingAttempt or record.revision != 1 or record.state != "reserved":
             raise RoutingAttemptConflict("routing_attempt_reservation_invalid")
-        previous = self.by_request(record.request_key_digest)
-        if previous is not None:
-            if previous.request_digest != record.request_digest:
-                raise RoutingAttemptConflict("routing_attempt_request_changed")
-            return previous, False
-        if self.active_for_conversation(record.session_id) is not None:
-            raise RoutingAttemptConflict("routing_conversation_busy")
-        written = publish_route(self, _ROUTING_READS, None, record, scope)
-        if written is not NotImplemented:
-            return written, True
-        with repository_write(self, scope):
-            event = self._append(record)
-            self._branes.create_brane(
-                brane_id=record.attempt_id,
-                brane_type=ROUTING_ATTEMPT_BRANE,
-                source_event_id=event.id,
-            )
-            self._db.execute(
-                """INSERT INTO conversation_routing_attempts
-                (attempt_id, conversation_id, request_key_digest, state, revision, turn_id,
-                 latest_event_id, payload_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
-                (
-                    record.attempt_id,
-                    record.session_id,
-                    record.request_key_digest,
-                    record.state,
-                    record.revision,
-                    record.turn_id,
-                    event.id,
-                    canonical_json_bytes(record.payload()).decode(),
-                ),
-            )
-            self._create_relation(record, "conversation", record.session_id, event.id)
-            return self.get(record.attempt_id), True
+        return reserve_route(self, record, scope)
 
-    def advance(self, expected, *, scope=None, **changes):
-        self._writer(scope)
-        # Read the caller's expected revision in the original writer cut before
-        # entering the mutation. A concurrent change still has to satisfy the
-        # projection CAS and the canonical post-write receipt.
-        if self.get(expected.attempt_id) != expected:
-            raise RoutingAttemptConflict("routing_attempt_revision_changed")
-        current = expected.advance(**changes)
-        written = publish_route(self, _ROUTING_READS, expected, current, scope)
+    advance = routing_store.advance
+
+    def _publish(self, previous, record, scope):
+        written = publish_route(self, _ROUTING_READS, previous, record, scope)
         if written is not NotImplemented:
             return written
         with repository_write(self, scope):
-            event = self._append(current)
-            self._db.execute(
-                """UPDATE conversation_routing_attempts SET state = %s, revision = %s, turn_id = %s,
-                latest_event_id = %s, payload_json = %s WHERE attempt_id = %s AND revision = %s""",
-                (
-                    current.state,
-                    current.revision,
-                    current.turn_id,
-                    event.id,
-                    canonical_json_bytes(current.payload()).decode(),
-                    current.attempt_id,
-                    expected.revision,
-                ),
-            )
-            if current.turn_id is not None:
-                self._create_relation(current, "turn", current.turn_id, event.id)
-            return self.get(current.attempt_id)
+            return publish_scalar(self, previous, record, canonical_json_bytes)
 
-    require_target = require_routing_target
-
-    def _append(self, record):
-        return self._events.append(
-            event_type=ROUTING_ATTEMPT_EVENT,
-            actor_id="local.node.operator",
-            source=ROUTING_ATTEMPT_SOURCE,
-            payload=record.payload(),
+    def _insert(self, values):
+        self._db.execute(
+            """INSERT INTO conversation_routing_attempts
+                (attempt_id, conversation_id, request_key_digest, state, revision, turn_id,
+                 latest_event_id, payload_json) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            values,
         )
 
+    def _update(self, values):
+        self._db.execute(
+            """UPDATE conversation_routing_attempts SET state = %s, revision = %s, turn_id = %s,
+                latest_event_id = %s, payload_json = %s WHERE attempt_id = %s AND revision = %s""",
+            values,
+        )
+
+    require_target = require_routing_target
+    _append = routing_store._append
     _relation_fields = relation_fields
-
-    def _create_relation(self, record, role, target_id, event_id):
-        self._relations.create_relation(**self._relation_fields(record, role, target_id, event_id))
-
-    def _require_relation(self, record, role, target_id, event_id):
-        fields = self._relation_fields(record, role, target_id, event_id)
-        relation = self._relations.get_relation(fields.pop("relation_id"))
-        if not RoutingReadAdapter.relation_matches(relation, fields):
-            raise RoutingAttemptConflict("routing_attempt_relation_invalid")
+    _create_relation = routing_store._create_relation
+    _require_relation = routing_store._require_relation
 
 
 _ROUTING_READS = RoutingReadAdapter(
