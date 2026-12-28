@@ -509,9 +509,7 @@ class SQLiteRecordQueryContextTests(unittest.TestCase):
     def test_record_ownership_loss_blocks_vectors_before_provider_read(self):
         controller, fixture, created = self.bind()
         self.assertTrue(controller.with_snapshot(lambda view: view.record_vectors()))
-        fixture.edit_projection(
-            "DELETE FROM resource_ownerships WHERE resource_id=?", (created["record_id"],)
-        )
+        fixture.displace_record_owner(created["record_id"])
         received = []
 
         def read(view):

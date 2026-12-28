@@ -7,6 +7,7 @@ import shutil
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -46,6 +47,9 @@ from tests.integration.relevance.storage.fixture import (
     SelectedSQLServerRecordFixture,
     SQLiteVectorFixture,
     SQLServerVectorFixture,
+)
+from tests.integration.substrate.persistence.test_conversation_storage import (
+    ConversationStorageContract,
 )
 from tests.support.models import embedding_provider as embedding
 from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
@@ -424,6 +428,16 @@ class SelectedRecordRetrievalContract:
         self.assertNotEqual(str(attempt.state), "promoted", attempt)
         self.assertFalse(self.call_log.exists())
 
+    def displace_record_owner(self, record_id):
+        # Native fields reference this row. Keep the record intact and change its scope.
+        other = ConversationStorageContract.provision_scope(SimpleNamespace(provider=self.storage))
+        self.edit_projection(
+            "UPDATE resource_ownerships SET principal_id=?, private_space_id=? WHERE resource_id=?",
+            (other.principal_id, other.private_space_id, record_id),
+        )
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.ownership.get_owned(record_id, self.principal))
+
     def test_ownership_loss_after_provider_response_withholds_record_claims(self):
         self.prepare()
         created, _ = self.create()
@@ -437,11 +451,9 @@ class SelectedRecordRetrievalContract:
         responses = []
 
         def remove_before_release(*args, **values):
-            responses.append(values["response"])
             self.assertTrue(values["response"].claims)
-            self.edit_projection(
-                "DELETE FROM resource_ownerships WHERE resource_id=?", (created["record_id"],)
-            )
+            self.displace_record_owner(created["record_id"])
+            responses.append(values["response"])
             return current(*args, **values)
 
         with patch.object(owner, "_response_is_current", remove_before_release):
@@ -461,10 +473,8 @@ class SelectedRecordRetrievalContract:
         intercepted = []
 
         def remove_owner_before_embedding(**values):
+            self.displace_record_owner(created["record_id"])
             intercepted.append(True)
-            self.edit_projection(
-                "DELETE FROM resource_ownerships WHERE resource_id=?", (created["record_id"],)
-            )
             return invoke(**values)
 
         with patch.object(
