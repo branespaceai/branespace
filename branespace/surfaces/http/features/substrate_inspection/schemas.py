@@ -37,12 +37,7 @@ class BraneResponse(BaseModel):
 
     @classmethod
     def from_projection(cls, brane: BraneProjection) -> BraneResponse:
-        return cls(
-            id=brane.id,
-            brane_type=brane.brane_type,
-            source_event_id=brane.source_event_id,
-            created_at=brane.created_at,
-        )
+        return cls(**{name: getattr(brane, name) for name in BraneResponse.model_fields})
 
 
 class BraneListResponse(BaseModel):
@@ -94,13 +89,7 @@ class InvalidEventResponse(BaseModel):
 
     @classmethod
     def from_projection(cls, event: InvalidEventProjection) -> InvalidEventResponse:
-        return cls(
-            sequence=event.sequence,
-            event_id=event.event_id,
-            event_type=event.event_type,
-            created_at=event.created_at,
-            error=event.error,
-        )
+        return cls(**{name: getattr(event, name) for name in InvalidEventResponse.model_fields})
 
 
 class EventListResponse(BaseModel):
@@ -148,10 +137,7 @@ class ObjectInspectionResponse(BaseModel):
         projection: ObjectInspectionProjection,
     ) -> ObjectInspectionResponse:
         return cls(
-            object_id=projection.object_id,
-            exists=projection.exists,
-            size_bytes=projection.size_bytes,
-            object_error=projection.object_error,
+            **{name: getattr(projection, name) for name in ObjectInspectionResponse.model_fields}
         )
 
 
@@ -167,10 +153,10 @@ class RelationParticipantResponse(BaseModel):
         participant: RelationParticipantProjection,
     ) -> RelationParticipantResponse:
         return cls(
-            role=participant.role,
-            target_type=participant.target_type,
-            target_id=participant.target_id,
-            position=participant.position,
+            **{
+                name: getattr(participant, name)
+                for name in RelationParticipantResponse.model_fields
+            }
         )
 
 
@@ -212,11 +198,7 @@ class InvalidRelationResponse(BaseModel):
         relation: InvalidRelationProjection,
     ) -> InvalidRelationResponse:
         return cls(
-            relation_id=relation.relation_id,
-            relation_type=relation.relation_type,
-            source_event_id=relation.source_event_id,
-            created_at=relation.created_at,
-            error=relation.error,
+            **{name: getattr(relation, name) for name in InvalidRelationResponse.model_fields}
         )
 
 
@@ -262,15 +244,7 @@ class JobResponse(BaseModel):
 
     @classmethod
     def from_projection(cls, job: JobProjection) -> JobResponse:
-        return cls(
-            id=job.id,
-            job_type=job.job_type,
-            state=job.state,
-            payload_keys=job.payload_keys,
-            payload_redacted=job.payload_redacted,
-            created_at=job.created_at,
-            updated_at=job.updated_at,
-        )
+        return cls(**{name: getattr(job, name) for name in JobResponse.model_fields})
 
 
 class JobListResponse(BaseModel):
@@ -300,13 +274,7 @@ class RunResponse(BaseModel):
 
     @classmethod
     def from_projection(cls, run: RunProjection) -> RunResponse:
-        return cls(
-            id=run.id,
-            job_id=run.job_id,
-            state=run.state,
-            created_at=run.created_at,
-            updated_at=run.updated_at,
-        )
+        return cls(**{name: getattr(run, name) for name in RunResponse.model_fields})
 
 
 class RunListResponse(BaseModel):
@@ -342,17 +310,7 @@ class MoveResponse(BaseModel):
 
     @classmethod
     def from_projection(cls, move: MoveProjection) -> MoveResponse:
-        return cls(
-            id=move.id,
-            run_id=move.run_id,
-            sequence=move.sequence,
-            move_type=move.move_type,
-            state=move.state,
-            payload_keys=move.payload_keys,
-            payload_redacted=move.payload_redacted,
-            created_at=move.created_at,
-            updated_at=move.updated_at,
-        )
+        return cls(**{name: getattr(move, name) for name in MoveResponse.model_fields})
 
 
 class MoveListResponse(BaseModel):
