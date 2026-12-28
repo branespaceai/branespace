@@ -341,17 +341,18 @@ class ServerComputerExecutionAdapterTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         process_gates = ComputerExecutionProcessGates()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_selected_core(app_home)
-            with patch(
-                "branespace.app.server.application.main.ComputerExecutionProcessGates",
-                return_value=process_gates,
-            ) as process_gates_factory:
-                app = create_server_app(app_home=app_home)
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app_home = ensure_home(root / ".branespace")
+        initialize_selected_core(app_home)
+        with patch(
+            "branespace.app.server.application.main.ComputerExecutionProcessGates",
+            return_value=process_gates,
+        ) as process_gates_factory:
+            app = create_server_app(app_home=app_home)
 
         endpoint = app.state.services.computer_execution_endpoint
         lifespan = app.state.services.lifespan_startup_service
+        self.addAsyncCleanup(lifespan.stop)
         process_gates_factory.assert_called_once_with()
         self.assertIsInstance(endpoint, AppComputerExecutionEndpoint)
         self.assertIsInstance(lifespan, AppServerLifespan)
