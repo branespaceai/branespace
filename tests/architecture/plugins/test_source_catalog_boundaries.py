@@ -11,6 +11,22 @@ from tests.support.architecture.paths import (
 )
 from tests.support.plugins.catalog import conformance_plugin_directory
 
+_CORE_FIELDS = {
+    "brane_types",
+    "capabilities",
+    "entrypoints",
+    "event_types",
+    "id",
+    "migrations",
+    "name",
+    "projections",
+    "relation_types",
+    "settings_schema",
+    "streams",
+    "type",
+    "version",
+}
+
 
 class ArchitectureBoundaryTests(unittest.TestCase):
     def test_connection_plugin_snapshots_are_exact_test_only_external_sources(self) -> None:
@@ -160,25 +176,28 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(pillow_imports(preview.body), [])
         self.assertEqual(len(pillow_imports(ast.walk(preview))), 1)
 
-    def test_core_settings_manifest_remains_source_only_contract_data(self) -> None:
-        manifest_path = PROJECT_ROOT / "plugins" / "core.settings" / "plugin.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        plugin_files = sorted(
-            str(path.relative_to(manifest_path.parent))
-            for path in manifest_path.parent.rglob("*")
-            if path.is_file()
+    def _core_manifest(self, name: str) -> dict:
+        directory = PROJECT_ROOT / "plugins" / f"core.{name}"
+        path = directory / "plugin.json"
+        self.assertTrue(path.is_file())
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        files = sorted(
+            str(item.relative_to(directory)) for item in directory.rglob("*") if item.is_file()
         )
-
-        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
-        self.assertEqual(manifest["id"], "ai.branespace.core.settings")
+        self.assertEqual(files, ["catalog.json", "plugin.json"])
+        self.assertEqual(manifest["id"], f"ai.branespace.core.{name}")
         self.assertEqual(manifest["entrypoints"], {})
+        self.assertEqual(manifest["streams"], [])
+        self.assertEqual(manifest["migrations"], [])
+        return manifest
+
+    def test_core_settings_manifest_remains_source_only_contract_data(self) -> None:
+        manifest = self._core_manifest("settings")
         self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
         self.assertEqual(manifest["brane_types"], [])
         self.assertEqual(manifest["relation_types"], [])
         self.assertEqual(manifest["event_types"], [])
         self.assertEqual(manifest["projections"], [])
-        self.assertEqual(manifest["streams"], [])
-        self.assertEqual(manifest["migrations"], [])
         self.assertEqual(
             manifest["settings_schema"],
             {
@@ -194,140 +213,41 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_core_models_manifest_remains_source_only_model_contract_data(
         self,
     ) -> None:
-        manifest_path = PROJECT_ROOT / "plugins" / "core.models" / "plugin.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        plugin_files = sorted(
-            str(path.relative_to(manifest_path.parent))
-            for path in manifest_path.parent.rglob("*")
-            if path.is_file()
-        )
-
-        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
-        self.assertEqual(manifest["id"], "ai.branespace.core.models")
-        self.assertEqual(manifest["entrypoints"], {})
+        manifest = self._core_manifest("models")
         self.assertEqual(manifest["version"], "0.1.7")
         self.assertEqual(manifest["capabilities"]["provides"], [])
         self.assertEqual(manifest["capabilities"]["requires"], [])
-        self.assertEqual(len(manifest["capabilities"]["contracts"]), 10)
-        contracts = {
-            contract["contract_id"]: contract for contract in manifest["capabilities"]["contracts"]
-        }
-        self.assertEqual(
-            set(contracts),
-            {
-                "model.infer.v1",
-                "model.infer.contextual.v1",
-                "model.embed.v1",
-                "model.embed.multimodal.v1",
-                "model.infer.tools.v1",
-                "model.infer.contextual_tools.v1",
-                "model.infer.structured.v1",
-                "model.infer.contextual_tools.v2",
-                "model.infer.contextual_tools.v3",
-                "model.infer.contextual_tools.v4",
-            },
+        variants = (
+            ("model.infer", "v1", "v1"),
+            ("model.infer", "contextual.v1", "v1"),
+            ("model.embed", "v1", "v1"),
+            ("model.embed", "multimodal.v1", "multimodal.v1"),
+            ("model.infer", "tools.v1", "tools.v1"),
+            ("model.infer", "contextual_tools.v1", "tools.v1"),
+            ("model.infer", "structured.v1", "structured.v1"),
+            ("model.infer", "contextual_tools.v2", "tools.v1"),
+            ("model.infer", "contextual_tools.v3", "tools.v1"),
+            ("model.infer", "contextual_tools.v4", "tools.v2"),
         )
-        model_contract = contracts["model.infer.v1"]
-        self.assertEqual(model_contract["contract_id"], "model.infer.v1")
-        self.assertEqual(model_contract["capability_name"], "model.infer")
-        self.assertEqual(
-            model_contract["semantic_profile"]["profile_id"],
-            "model.infer.semantics.v1",
-        )
-        self.assertEqual(
-            model_contract["request_schema"]["schema_id"],
-            "model.infer.request.v1",
-        )
-        self.assertEqual(
-            model_contract["response_schema"]["schema_id"],
-            "model.infer.response.v1",
-        )
-        contextual_contract = contracts["model.infer.contextual.v1"]
-        self.assertEqual(contextual_contract["capability_name"], "model.infer")
-        self.assertEqual(
-            contextual_contract["semantic_profile"]["profile_id"],
-            "model.infer.semantics.contextual.v1",
-        )
-        self.assertEqual(
-            contextual_contract["request_schema"]["schema_id"],
-            "model.infer.request.contextual.v1",
-        )
-        self.assertEqual(
-            contextual_contract["response_schema"]["schema_id"],
-            "model.infer.response.v1",
-        )
-        embedding_contract = contracts["model.embed.v1"]
-        self.assertEqual(embedding_contract["capability_name"], "model.embed")
-        self.assertEqual(
-            embedding_contract["semantic_profile"]["profile_id"],
-            "model.embed.semantics.v1",
-        )
-        self.assertEqual(
-            embedding_contract["request_schema"]["schema_id"],
-            "model.embed.request.v1",
-        )
-        self.assertEqual(
-            embedding_contract["response_schema"]["schema_id"],
-            "model.embed.response.v1",
-        )
-        multimodal_contract = contracts["model.embed.multimodal.v1"]
-        self.assertEqual(multimodal_contract["capability_name"], "model.embed")
-        self.assertEqual(
-            multimodal_contract["semantic_profile"]["profile_id"],
-            "model.embed.semantics.multimodal.v1",
-        )
-        self.assertEqual(
-            multimodal_contract["request_schema"]["schema_id"],
-            "model.embed.request.multimodal.v1",
-        )
-        self.assertEqual(
-            multimodal_contract["response_schema"]["schema_id"],
-            "model.embed.response.multimodal.v1",
-        )
-        for contract_id, semantics_id, request_id, response_id in (
-            (
-                "model.infer.tools.v1",
-                "model.infer.semantics.tools.v1",
-                "model.infer.request.tools.v1",
-                "model.infer.response.tools.v1",
-            ),
-            (
-                "model.infer.contextual_tools.v1",
-                "model.infer.semantics.contextual_tools.v1",
-                "model.infer.request.contextual_tools.v1",
-                "model.infer.response.tools.v1",
-            ),
-            (
-                "model.infer.structured.v1",
-                "model.infer.semantics.structured.v1",
-                "model.infer.request.structured.v1",
-                "model.infer.response.structured.v1",
-            ),
-            (
-                "model.infer.contextual_tools.v2",
-                "model.infer.semantics.contextual_tools.v2",
-                "model.infer.request.contextual_tools.v2",
-                "model.infer.response.tools.v1",
-            ),
-            (
-                "model.infer.contextual_tools.v3",
-                "model.infer.semantics.contextual_tools.v3",
-                "model.infer.request.contextual_tools.v3",
-                "model.infer.response.tools.v1",
-            ),
-            (
-                "model.infer.contextual_tools.v4",
-                "model.infer.semantics.contextual_tools.v4",
-                "model.infer.request.contextual_tools.v4",
-                "model.infer.response.tools.v2",
-            ),
-        ):
+        declared = manifest["capabilities"]["contracts"]
+        self.assertEqual(len(declared), 10)
+        contracts = {contract["contract_id"]: contract for contract in declared}
+        self.assertEqual(set(contracts), {f"{name}.{variant}" for name, variant, _ in variants})
+        for name, variant, response in variants:
+            contract_id = f"{name}.{variant}"
             with self.subTest(contract_id=contract_id):
                 contract = contracts[contract_id]
-                self.assertEqual(contract["capability_name"], "model.infer")
-                self.assertEqual(contract["semantic_profile"]["profile_id"], semantics_id)
-                self.assertEqual(contract["request_schema"]["schema_id"], request_id)
-                self.assertEqual(contract["response_schema"]["schema_id"], response_id)
+                self.assertEqual(contract["contract_id"], contract_id)
+                self.assertEqual(contract["capability_name"], name)
+                self.assertEqual(
+                    contract["semantic_profile"]["profile_id"], f"{name}.semantics.{variant}"
+                )
+                self.assertEqual(
+                    contract["request_schema"]["schema_id"], f"{name}.request.{variant}"
+                )
+                self.assertEqual(
+                    contract["response_schema"]["schema_id"], f"{name}.response.{response}"
+                )
         self.assertEqual(manifest["brane_types"], [])
         self.assertEqual(
             manifest["relation_types"],
@@ -335,8 +255,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(manifest["event_types"], [])
         self.assertEqual(manifest["projections"], [])
-        self.assertEqual(manifest["streams"], [])
-        self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
         self.assertEqual(
             manifest["metadata_facet_schemas"],
@@ -358,18 +276,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
 
     def test_core_memory_manifest_is_contract_only_and_runtime_inert(self) -> None:
-        manifest_path = PROJECT_ROOT / "plugins" / "core.memory" / "plugin.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        plugin_files = sorted(
-            str(path.relative_to(manifest_path.parent))
-            for path in manifest_path.parent.rglob("*")
-            if path.is_file()
-        )
-
-        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
-        self.assertEqual(manifest["id"], "ai.branespace.core.memory")
+        manifest = self._core_manifest("memory")
         self.assertEqual(manifest["version"], "0.1.2")
-        self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(manifest["capabilities"]["provides"], [])
         self.assertEqual(manifest["capabilities"]["requires"], [])
         self.assertEqual(
@@ -386,24 +294,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["relation_types"], [])
         self.assertEqual(manifest["event_types"], [])
         self.assertEqual(manifest["projections"], [])
-        self.assertEqual(manifest["streams"], [])
-        self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
 
     def test_core_artifacts_manifest_remains_source_only_artifact_contract_data(
         self,
     ) -> None:
-        manifest_path = PROJECT_ROOT / "plugins" / "core.artifacts" / "plugin.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        plugin_files = sorted(
-            str(path.relative_to(manifest_path.parent))
-            for path in manifest_path.parent.rglob("*")
-            if path.is_file()
-        )
-
-        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
-        self.assertEqual(manifest["id"], "ai.branespace.core.artifacts")
-        self.assertEqual(manifest["entrypoints"], {})
+        manifest = self._core_manifest("artifacts")
         self.assertEqual(manifest["capabilities"], {"provides": [], "requires": []})
         self.assertEqual(
             manifest["brane_types"],
@@ -421,47 +317,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         self.assertEqual(manifest["event_types"], [])
         self.assertEqual(manifest["projections"], [])
-        self.assertEqual(manifest["streams"], [])
-        self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
 
     def test_core_conversations_manifest_remains_source_only_conversation_contract_data(
         self,
     ) -> None:
-        manifest_path = PROJECT_ROOT / "plugins" / "core.conversations" / "plugin.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        plugin_files = sorted(
-            str(path.relative_to(manifest_path.parent))
-            for path in manifest_path.parent.rglob("*")
-            if path.is_file()
-        )
-
-        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
-        self.assertEqual(
-            sorted(manifest),
-            [
-                "brane_types",
-                "capabilities",
-                "entrypoints",
-                "event_types",
-                "id",
-                "migrations",
-                "name",
-                "projections",
-                "relation_types",
-                "relevance_routes",
-                "semantic_facets",
-                "settings_schema",
-                "streams",
-                "type",
-                "version",
-            ],
-        )
-        self.assertEqual(manifest["id"], "ai.branespace.core.conversations")
+        manifest = self._core_manifest("conversations")
+        self.assertEqual(set(manifest), _CORE_FIELDS | {"relevance_routes", "semantic_facets"})
         self.assertEqual(manifest["name"], "Core Conversations")
         self.assertEqual(manifest["version"], "0.2.6")
         self.assertEqual(manifest["type"], "feature")
-        self.assertEqual(manifest["entrypoints"], {})
         self.assertEqual(set(manifest["capabilities"]), {"provides", "requires", "contracts"})
         self.assertEqual(manifest["capabilities"]["provides"], [])
         self.assertEqual(manifest["capabilities"]["requires"], [])
@@ -550,8 +415,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "conversation_agent_session_content_deletions",
             ],
         )
-        self.assertEqual(manifest["streams"], [])
-        self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
         self.assertEqual(
             manifest["semantic_facets"],
@@ -589,38 +452,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
     def test_core_context_assembly_manifest_remains_inert_stewardship_data(
         self,
     ) -> None:
-        manifest_path = PROJECT_ROOT / "plugins" / "core.context_assembly" / "plugin.json"
-        self.assertTrue(manifest_path.is_file())
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        plugin_files = sorted(
-            str(path.relative_to(manifest_path.parent))
-            for path in manifest_path.parent.rglob("*")
-            if path.is_file()
-        )
-        self.assertEqual(plugin_files, ["catalog.json", "plugin.json"])
-        self.assertEqual(
-            sorted(manifest),
-            [
-                "brane_types",
-                "capabilities",
-                "entrypoints",
-                "event_types",
-                "id",
-                "migrations",
-                "name",
-                "projections",
-                "relation_types",
-                "settings_schema",
-                "streams",
-                "type",
-                "version",
-            ],
-        )
-        self.assertEqual(manifest["id"], "ai.branespace.core.context_assembly")
+        manifest = self._core_manifest("context_assembly")
+        self.assertEqual(set(manifest), _CORE_FIELDS)
         self.assertEqual(manifest["name"], "Core Context Assembly")
         self.assertEqual(manifest["version"], "0.2.0")
         self.assertEqual(manifest["type"], "feature")
-        self.assertEqual(manifest["entrypoints"], {})
         capabilities = manifest["capabilities"]
         self.assertEqual(set(capabilities), {"contracts", "provides", "requires"})
         self.assertEqual(capabilities["provides"], [])
@@ -635,6 +471,4 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(manifest["relation_types"], [])
         self.assertEqual(manifest["event_types"], [])
         self.assertEqual(manifest["projections"], [])
-        self.assertEqual(manifest["streams"], [])
-        self.assertEqual(manifest["migrations"], [])
         self.assertEqual(manifest["settings_schema"], {})
