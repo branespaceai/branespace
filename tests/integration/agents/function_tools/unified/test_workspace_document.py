@@ -191,6 +191,18 @@ def reviewed_window(case, fixture, roles, app, registry):
     return endpoint._documents.get(grant_id, identity), action
 
 
+def _first_app_alias(fixture):
+    return 1 + len(fixture.f.prepared.profile.record.document.function_tool_bindings.bindings)
+
+
+def _proposal(alias, arguments_json):
+    return {
+        "schema_version": 2,
+        "response_kind": "tool_proposal",
+        "proposal": {"tool_alias": f"tool_{alias:04}", "arguments_json": arguments_json},
+    }
+
+
 class WorkspaceAgentTurnTests(unittest.TestCase):
     def test_failed_storage_of_sharing_decision_stops_before_turn_submission(self):
         with (
@@ -308,86 +320,60 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
         self.assertTrue(all(page not in final for page in pages))
 
     def test_preview_cleanup_failure_preserves_outcome_unknown_and_preview(self):
-        observed = self._exercise_failure(mode="cleanup_after_preview")
-        self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
-        self.assertEqual(
-            observed["restarted_turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN.value
+        observed = self._exercise_failure(cleanup_after=4)
+        self._assert_unknown_preview(
+            observed, ["dispatched", "described", "dispatched", "previewed"]
         )
-        self.assertIs(observed["job"].state, JobState.RUNNING)
-        self.assertIs(observed["run"].state, RunState.RUNNING)
-        self.assertEqual(observed["app_calls"], ["describe", "propose"])
-        self.assertEqual(
-            observed["app_events"], ["dispatched", "described", "dispatched", "previewed"]
-        )
-        self.assertEqual(observed["grant_preview"], observed["preview_id"])
-        self.assertFalse(observed["grant_closed"])
-        self.assertIsNone(observed["grant_run"])
+        self._assert_preview_retained(observed)
 
     def test_preview_journal_failure_after_preview_preserves_outcome_unknown_and_preview(self):
-        observed = self._exercise_failure(mode="journal_error_after_preview")
-        self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
-        self.assertEqual(
-            observed["restarted_turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN.value
-        )
-        self.assertIs(observed["job"].state, JobState.RUNNING)
-        self.assertIs(observed["run"].state, RunState.RUNNING)
-        self.assertEqual(observed["app_calls"], ["describe", "propose"])
-        self.assertEqual(observed["app_events"], ["dispatched", "described", "dispatched"])
-        self.assertEqual(observed["grant_preview"], observed["preview_id"])
-        self.assertFalse(observed["grant_closed"])
-        self.assertIsNone(observed["grant_run"])
+        observed = self._exercise_failure(journal_before=4)
+        self._assert_unknown_preview(observed, ["dispatched", "described", "dispatched"])
+        self._assert_preview_retained(observed)
 
     def test_unknown_preview_stays_outcome_unknown_when_journal_fails(self):
-        observed = self._exercise_failure(mode="unknown_preview_journal_error")
-        self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
-        self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
-        self.assertEqual(
-            observed["restarted_turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN.value
-        )
-        self.assertIs(observed["job"].state, JobState.RUNNING)
-        self.assertIs(observed["run"].state, RunState.RUNNING)
-        self.assertEqual(observed["app_calls"], ["describe", "propose"])
-        self.assertEqual(observed["app_events"], ["dispatched", "described", "dispatched"])
+        observed = self._exercise_failure(journal_before=4, close_window=True)
+        self._assert_unknown_preview(observed, ["dispatched", "described", "dispatched"])
         self.assertIsNone(observed["grant_preview"])
         self.assertTrue(observed["grant_closed"])
 
     def test_pre_dispatch_journal_failure_still_reports_definite_failure(self):
-        observed = self._exercise_failure(mode="pre_dispatch_never_ran")
-        self.assertIs(observed["turn"].state, AgentSessionTurnState.FAILED)
-        self.assertEqual(observed["turn"].reason_code, "function_tool_run_failed")
-        self.assertEqual(observed["restarted_turn"].state, AgentSessionTurnState.FAILED.value)
-        self.assertIs(observed["job"].state, JobState.FAILED)
-        self.assertIs(observed["run"].state, RunState.FAILED)
-        self.assertEqual(observed["app_calls"], ["describe"])
-        self.assertEqual(observed["app_events"], ["dispatched", "described"])
-        self.assertIsNone(observed["grant_preview"])
-        self.assertFalse(observed["grant_closed"])
+        observed = self._exercise_failure(journal_before=3)
+        self._assert_failed_before_effect(observed, ["dispatched", "described"])
 
     def test_cleanup_failure_after_readonly_describe_reports_definite_failure(self):
-        observed = self._exercise_failure(mode="cleanup_after_describe")
-        self.assertIs(observed["turn"].state, AgentSessionTurnState.FAILED)
-        self.assertEqual(observed["turn"].reason_code, "function_tool_run_failed")
-        self.assertEqual(observed["restarted_turn"].state, AgentSessionTurnState.FAILED.value)
-        self.assertIs(observed["job"].state, JobState.FAILED)
-        self.assertIs(observed["run"].state, RunState.FAILED)
-        self.assertEqual(observed["app_calls"], ["describe"])
-        self.assertEqual(observed["app_events"], ["dispatched", "described"])
-        self.assertIsNone(observed["preview_id"])
-        self.assertIsNone(observed["grant_preview"])
+        observed = self._exercise_failure(cleanup_after=2)
+        self._assert_failed_before_effect(observed, ["dispatched", "described"])
+
+    def test_cleanup_failure_after_proposal_dispatch_before_app_call_reports_definite_failure(self):
+        observed = self._exercise_failure(cleanup_after=3)
+        self._assert_failed_before_effect(observed, ["dispatched", "described", "dispatched"])
+
+    def _assert_preview_retained(self, observed):
+        self.assertIsNotNone(observed["preview_id"])
+        self.assertEqual(observed["grant_preview"], observed["preview_id"])
         self.assertFalse(observed["grant_closed"])
         self.assertIsNone(observed["grant_run"])
 
-    def test_cleanup_failure_after_proposal_dispatch_before_app_call_reports_definite_failure(self):
-        observed = self._exercise_failure(mode="cleanup_after_propose_dispatched")
+    def _assert_unknown_preview(self, observed, events):
+        self.assertIs(observed["turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertEqual(observed["turn"].reason_code, "function_tool_run_outcome_unknown")
+        self.assertEqual(
+            observed["restarted_turn"].state, AgentSessionTurnState.OUTCOME_UNKNOWN.value
+        )
+        self.assertIs(observed["job"].state, JobState.RUNNING)
+        self.assertIs(observed["run"].state, RunState.RUNNING)
+        self.assertEqual(observed["app_calls"], ["describe", "propose"])
+        self.assertEqual(observed["app_events"], events)
+
+    def _assert_failed_before_effect(self, observed, events):
         self.assertIs(observed["turn"].state, AgentSessionTurnState.FAILED)
         self.assertEqual(observed["turn"].reason_code, "function_tool_run_failed")
         self.assertEqual(observed["restarted_turn"].state, AgentSessionTurnState.FAILED.value)
         self.assertIs(observed["job"].state, JobState.FAILED)
         self.assertIs(observed["run"].state, RunState.FAILED)
         self.assertEqual(observed["app_calls"], ["describe"])
-        self.assertEqual(observed["app_events"], ["dispatched", "described", "dispatched"])
+        self.assertEqual(observed["app_events"], events)
         self.assertIsNone(observed["preview_id"])
         self.assertIsNone(observed["grant_preview"])
         self.assertFalse(observed["grant_closed"])
@@ -446,62 +432,38 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
             fixture.setUp(context_limit=context_limit)
         return fixture, attached["grant"], attached["action"]
 
-    def _exercise_failure(self, *, mode):
+    def _exercise_failure(self, *, journal_before=None, cleanup_after=None, close_window=False):
         fixture, grant, action = self._reviewed_turn()
-        first_app = 1 + len(
-            fixture.f.prepared.profile.record.document.function_tool_bindings.bindings
-        )
+        first_app = _first_app_alias(fixture)
         fixture.h.set_response(
             [
-                {
-                    "schema_version": 2,
-                    "response_kind": "tool_proposal",
-                    "proposal": {
-                        "tool_alias": f"tool_{first_app:04}",
-                        "arguments_json": '{"page":"selection"}',
-                    },
-                },
-                {
-                    "schema_version": 2,
-                    "response_kind": "tool_proposal",
-                    "proposal": {
-                        "tool_alias": f"tool_{first_app + 1:04}",
-                        "arguments_json": '{"change":"Amber"}',
-                    },
-                },
+                _proposal(first_app, '{"page":"selection"}'),
+                _proposal(first_app + 1, '{"change":"Amber"}'),
                 dict(worker.FINAL, schema_version=2),
             ]
         )
 
         orig_write = RunStorage.write
-        op_write_count = {"n": 0}
+        count = 0
+        injected = False
 
         @contextmanager
         def failing_write(storage, operation, *, tool_inputs=None):
-            if operation == "app_document_operation":
-                op_write_count["n"] += 1
-                # 1=describe dispatched, 2=describe described, 3=propose dispatched, 4=propose final
-                if mode == "cleanup_after_describe" and op_write_count["n"] == 2:
-                    with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
-                        yield phase
-                    raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
-                if mode == "pre_dispatch_never_ran" and op_write_count["n"] == 3:
-                    raise CoreStorageUnavailable("Simulated pre-dispatch journal outage.")
-                if mode == "cleanup_after_propose_dispatched" and op_write_count["n"] == 3:
-                    with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
-                        yield phase
-                    raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
-                if mode == "cleanup_after_preview" and op_write_count["n"] == 4:
-                    with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
-                        yield phase
-                    raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
-                if (
-                    mode in ("journal_error_after_preview", "unknown_preview_journal_error")
-                    and op_write_count["n"] == 4
-                ):
-                    raise CoreStorageUnavailable("Simulated post-preview journal outage.")
+            nonlocal count, injected
+            # 1=describe dispatched, 2=described, 3=propose dispatched, 4=proposal result
+            app_write = operation == "app_document_operation"
+            if app_write:
+                count += 1
+                if count == journal_before:
+                    injected = True
+                    stage = "pre-dispatch" if count == 3 else "post-preview"
+                    raise CoreStorageUnavailable(f"Simulated {stage} journal outage.")
+            fail_cleanup = app_write and count == cleanup_after
             with orig_write(storage, operation, tool_inputs=tool_inputs) as phase:
                 yield phase
+            if fail_cleanup:
+                injected = True
+                raise TransactionCommittedCleanupError("Committed Run cleanup is unconfirmed.")
 
         app_calls, preview_ids, stopped = [], [], Event()
 
@@ -519,7 +481,7 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
                             preview_id=None,
                             payload='{"cards":["private unsaved card"]}',
                         )
-                    elif mode == "unknown_preview_journal_error":
+                    elif close_window:
                         action("close", grant=grant.id)
                         return
                     else:
@@ -545,6 +507,8 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
             stopped.set()
             grant.close()
             browser.join(10)
+
+        self.assertTrue(injected)
 
         from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 
@@ -592,24 +556,11 @@ class WorkspaceAgentTurnTests(unittest.TestCase):
     ):
         fixture, grant, action = self._reviewed_turn(context_limit=context_limit)
         if deliver is None or changes is not None:
-            first_app = 1 + len(
-                fixture.f.prepared.profile.record.document.function_tool_bindings.bindings
-            )
-
-            def proposal(alias, arguments):
-                return {
-                    "schema_version": 2,
-                    "response_kind": "tool_proposal",
-                    "proposal": {
-                        "tool_alias": f"tool_{alias:04}",
-                        "arguments_json": json.dumps(arguments),
-                    },
-                }
-
+            first_app = _first_app_alias(fixture)
             responses = []
             for change in changes or ("Amber",):
-                responses.append(proposal(first_app, {"page": "selection"}))
-                responses.append(proposal(first_app + 1, {"change": change}))
+                responses.append(_proposal(first_app, json.dumps({"page": "selection"})))
+                responses.append(_proposal(first_app + 1, json.dumps({"change": change})))
             if reject_after_preview:
                 responses.append(
                     {
