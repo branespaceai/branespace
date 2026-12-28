@@ -4,13 +4,35 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
-from branespace.kernel.domain.substrate.json_values import require_json_object
+from branespace.kernel.domain.substrate.json_values import freeze_json_like, require_json_object
 
 _SHA256_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$", re.ASCII)
+_BASE = frozenset(("schema_id", "schema_version", "operation", "snapshot_id"))
+_PINNED = _BASE | {"provider_snapshot_id", "snapshot_generation"}
+_RESPONSE_FIELDS = MappingProxyType(
+    {
+        "open": _PINNED,
+        "append_focus": _PINNED | {"ordinal", "batch_digest", "final"},
+        "rank": _PINNED | {"complete", "neighbors"},
+        "close": _PINNED | {"closed"},
+    }
+)
+
+
+def request_fields(items: str) -> Mapping[str, frozenset[str]]:
+    return MappingProxyType(
+        {
+            "open": _BASE | {"focus_session_id"},
+            "append_focus": _PINNED | {"ordinal", "batch_digest", "focus_items", "final"},
+            "rank": _PINNED | {"max_results", items},
+            "close": _PINNED,
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -21,7 +43,53 @@ class RankV2Validation:
     snapshot_id_bytes: int
     result_limit: int
 
-    def payload(
+    def request_envelope(
+        self, payload: Any, schema_id: str, fields: Mapping[str, frozenset[str]]
+    ) -> dict[str, Any]:
+        """Check the snapshot coordinates before the contract-specific batch or candidates."""
+        value = self._payload(payload, "request payload", schema_id, fields)
+        operation = value["operation"]
+        if operation == "open":
+            self.canonical_uuid(value["focus_session_id"], "focus_session_id")
+            return value
+
+        self.provider_snapshot_id(value["provider_snapshot_id"])
+        if operation == "rank":
+            if self.generation(value["snapshot_generation"]) < 1:
+                raise self.error("rank request requires an accumulated focus generation.")
+            self.max_results(value["max_results"])
+        elif operation == "close":
+            self.generation(value["snapshot_generation"])
+        return value
+
+    def response(
+        self, payload: Any, schema_id: str, validate_neighbors: Callable[[Any], None]
+    ) -> Mapping[str, Any]:
+        value = self._payload(payload, "response payload", schema_id, _RESPONSE_FIELDS)
+        operation = value["operation"]
+        self.provider_snapshot_id(value["provider_snapshot_id"])
+        generation = self.generation(value["snapshot_generation"])
+
+        if operation == "open":
+            if generation != 0:
+                raise self.error("open response snapshot_generation must be zero.")
+        elif operation == "append_focus":
+            ordinal = self.positive_ordinal(value["ordinal"])
+            if generation != ordinal:
+                raise self.error("append_focus response generation must equal ordinal.")
+            self.sha256(value["batch_digest"], "batch_digest")
+            self.boolean(value["final"], "final")
+        elif operation == "rank":
+            if generation < 1:
+                raise self.error("rank response requires an accumulated focus generation.")
+            if self.boolean(value["complete"], "complete") is not True:
+                raise self.error("rank response must declare the bounded result complete.")
+            validate_neighbors(value["neighbors"])
+        elif self.boolean(value["closed"], "closed") is not True:
+            raise self.error("close response must acknowledge closed state.")
+        return freeze_json_like(value)
+
+    def _payload(
         self,
         payload: Any,
         field_name: str,

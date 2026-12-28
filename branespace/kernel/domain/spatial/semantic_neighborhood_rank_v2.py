@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.spatial._rank_v2 import RankV2Validation
+from branespace.kernel.domain.spatial._rank_v2 import RankV2Validation, request_fields
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 
 SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CAPABILITY_NAME = "spatial.semantic_neighborhood.rank"
@@ -44,32 +44,7 @@ SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_CONTRACT_DIGEST = (
     "sha256:4e823db513a5b448a883277000811a49041b2f82337b0a25a91dd9ae062df269"
 )
 
-_COMMON_REQUEST_FIELDS = frozenset(("schema_id", "schema_version", "operation", "snapshot_id"))
-_REQUEST_FIELDS = {
-    "open": _COMMON_REQUEST_FIELDS | {"focus_session_id"},
-    "append_focus": _COMMON_REQUEST_FIELDS
-    | {
-        "provider_snapshot_id",
-        "snapshot_generation",
-        "ordinal",
-        "batch_digest",
-        "focus_items",
-        "final",
-    },
-    "rank": _COMMON_REQUEST_FIELDS
-    | {"provider_snapshot_id", "snapshot_generation", "max_results", "candidate_items"},
-    "close": _COMMON_REQUEST_FIELDS | {"provider_snapshot_id", "snapshot_generation"},
-}
-_COMMON_RESPONSE_FIELDS = _COMMON_REQUEST_FIELDS | {
-    "provider_snapshot_id",
-    "snapshot_generation",
-}
-_RESPONSE_FIELDS = {
-    "open": _COMMON_RESPONSE_FIELDS,
-    "append_focus": _COMMON_RESPONSE_FIELDS | {"ordinal", "batch_digest", "final"},
-    "rank": _COMMON_RESPONSE_FIELDS | {"complete", "neighbors"},
-    "close": _COMMON_RESPONSE_FIELDS | {"closed"},
-}
+_REQUEST_FIELDS = request_fields("candidate_items")
 _MESSAGE_ITEM_FIELDS = frozenset(("message_id", "session_id", "text"))
 _NEIGHBOR_FIELDS = frozenset(
     (
@@ -174,18 +149,10 @@ def spatial_semantic_neighborhood_focus_batch_digest(
 
 
 def validate_rank_v2_request_payload(payload: Any) -> Mapping[str, Any]:
-    value = _validate.payload(
-        payload,
-        "request payload",
-        SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID,
-        _REQUEST_FIELDS,
+    value = _validate.request_envelope(
+        payload, SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_REQUEST_SCHEMA_ID, _REQUEST_FIELDS
     )
-    operation = value["operation"]
-
-    if operation == "open":
-        _validate.canonical_uuid(value["focus_session_id"], "focus_session_id")
-    elif operation == "append_focus":
-        _validate.provider_snapshot_id(value["provider_snapshot_id"])
+    if value["operation"] == "append_focus":
         expected_digest = spatial_semantic_neighborhood_focus_batch_digest(
             snapshot_id=value["snapshot_id"],
             snapshot_generation=value["snapshot_generation"],
@@ -197,13 +164,7 @@ def validate_rank_v2_request_payload(payload: Any) -> Mapping[str, Any]:
             raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
                 "batch_digest does not match the exact focus batch."
             )
-    elif operation == "rank":
-        _validate.provider_snapshot_id(value["provider_snapshot_id"])
-        if _validate.generation(value["snapshot_generation"]) < 1:
-            raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-                "rank request requires an accumulated focus generation."
-            )
-        _validate.max_results(value["max_results"])
+    elif value["operation"] == "rank":
         candidates = _validate_message_items(
             value["candidate_items"],
             field_name="candidate_items",
@@ -215,51 +176,13 @@ def validate_rank_v2_request_payload(payload: Any) -> Mapping[str, Any]:
             raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
                 "candidate_items contain too many sessions."
             )
-    else:
-        _validate.provider_snapshot_id(value["provider_snapshot_id"])
-        _validate.generation(value["snapshot_generation"])
     return freeze_json_like(value)
 
 
 def validate_rank_v2_response_payload(payload: Any) -> Mapping[str, Any]:
-    value = _validate.payload(
-        payload,
-        "response payload",
-        SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID,
-        _RESPONSE_FIELDS,
+    return _validate.response(
+        payload, SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_V2_RESPONSE_SCHEMA_ID, _validate_neighbors
     )
-    operation = value["operation"]
-    _validate.provider_snapshot_id(value["provider_snapshot_id"])
-    generation = _validate.generation(value["snapshot_generation"])
-
-    if operation == "open":
-        if generation != 0:
-            raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-                "open response snapshot_generation must be zero."
-            )
-    elif operation == "append_focus":
-        ordinal = _validate.positive_ordinal(value["ordinal"])
-        if generation != ordinal:
-            raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-                "append_focus response generation must equal ordinal."
-            )
-        _validate.sha256(value["batch_digest"], "batch_digest")
-        _validate.boolean(value["final"], "final")
-    elif operation == "rank":
-        if generation < 1:
-            raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-                "rank response requires an accumulated focus generation."
-            )
-        if _validate.boolean(value["complete"], "complete") is not True:
-            raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-                "rank response must declare the bounded result complete."
-            )
-        _validate_neighbors(value["neighbors"])
-    elif _validate.boolean(value["closed"], "closed") is not True:
-        raise SpatialSemanticNeighborhoodRankV2ContractValidationError(
-            "close response must acknowledge closed state."
-        )
-    return freeze_json_like(value)
 
 
 def validate_rank_v2_response_for_request(
