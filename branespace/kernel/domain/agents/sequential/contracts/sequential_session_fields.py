@@ -1,4 +1,4 @@
-"""Closed scalar and JSON field validation for sequential session metadata."""
+"""Closed fields and scalar validation for sequential session and Job metadata."""
 
 from __future__ import annotations
 
@@ -15,6 +15,161 @@ from branespace.kernel.domain.substrate.json_values import (
 _SHA256_PATTERN = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
 _HMAC_SHA256_PATTERN = re.compile(r"hmac-sha256:[0-9a-f]{64}", re.ASCII)
 _MAX_TEXT_UTF8_BYTES = 255
+
+# Shared by current admission and historical Job inspection for binding v1/v2.
+# Keep these shapes fixed. New versions need separate fields so old Jobs stay readable.
+_BASE_BINDING_FIELDS = frozenset(
+    {
+        "schema_id",
+        "schema_version",
+        "execution_profile",
+        "capability_name",
+        "host_generation_id",
+        "agent_provider_id",
+        "agent_provider_plugin_id",
+        "agent_manifest_digest",
+        "agent_runtime_artifact_revision",
+        "agent_contract_steward_plugin_id",
+        "agent_contract_id",
+        "agent_contract_digest",
+        "agent_runtime_sidecar_steward_plugin_id",
+        "agent_runtime_sidecar_contract_id",
+        "agent_runtime_sidecar_contract_digest",
+        "agent_worker_handler_facet_id",
+        "agent_settings_revision",
+        "model_provider_id",
+        "model_provider_plugin_id",
+        "model_id",
+        "model_manifest_digest",
+        "model_runtime_artifact_revision",
+        "model_contract_steward_plugin_id",
+        "model_contract_id",
+        "model_contract_digest",
+        "model_runtime_sidecar_steward_plugin_id",
+        "model_runtime_sidecar_contract_id",
+        "model_runtime_sidecar_contract_digest",
+        "model_authority_scope_schema_id",
+        "model_authority_scope_digest",
+        "memory_mode",
+        "memory_plugin_id",
+        "memory_scope_id",
+        "memory_scope_digest",
+        "memory_recall_provider_id",
+        "memory_recall_binding_digest",
+        "memory_recall_authority_scope_digest",
+        "memory_observe_provider_id",
+        "memory_observe_binding_digest",
+        "memory_observe_authority_scope_digest",
+        "memory_recipient_id",
+        "memory_downstream_flow_id",
+        "memory_policy_id",
+        "memory_limits_id",
+        "memory_recall_dependency_id",
+        "memory_observe_dependency_id",
+        "computer_binding",
+        "computer_output_flow_id",
+        "runtime_requirement_digest",
+    }
+)
+_TOOL_BINDING_FIELDS = frozenset({"image_generation_binding", "web_search_binding"})
+_FUNCTION_TOOL_BINDING_FIELDS = frozenset(
+    {"function_tool_bindings", "function_tool_binding_set_digest", "model_tools_authority_scope"}
+)
+_MEMORY_FIELDS = (
+    "memory_plugin_id",
+    "memory_scope_id",
+    "memory_scope_digest",
+    "memory_recall_provider_id",
+    "memory_recall_binding_digest",
+    "memory_recall_authority_scope_digest",
+    "memory_observe_provider_id",
+    "memory_observe_binding_digest",
+    "memory_observe_authority_scope_digest",
+    "memory_recipient_id",
+    "memory_downstream_flow_id",
+    "memory_policy_id",
+    "memory_limits_id",
+    "memory_recall_dependency_id",
+    "memory_observe_dependency_id",
+)
+_COMPUTER_BINDING_FIELDS = frozenset(
+    {
+        "schema_id",
+        "schema_version",
+        "profile_id",
+        "capability_name",
+        "host_generation_id",
+        "provider_id",
+        "provider_plugin_id",
+        "activated_manifest_digest",
+        "runtime_artifact_revision",
+        "contract_steward_plugin_id",
+        "contract_id",
+        "contract_digest",
+        "runtime_sidecar_steward_plugin_id",
+        "runtime_sidecar_contract_id",
+        "runtime_sidecar_contract_digest",
+        "resource_reference",
+        "provider_resource_id",
+        "resource_descriptor_revision",
+        "resource_descriptor_digest",
+        "physical_resource_lock_id",
+        "platform_family",
+        "principal_class",
+        "principal_digest",
+        "trust_class",
+        "containment",
+        "policy_digest",
+        "limits_digest",
+    }
+)
+_JOB_METADATA_FIELDS = frozenset(
+    {
+        "schema_id",
+        "schema_version",
+        "invocation_id",
+        "initiator",
+        "agent_provider_id",
+        "agent_provider_plugin_id",
+        "execution_profile",
+        "binding",
+        "binding_digest",
+        "authority_scope_schema_id",
+        "authority_scope_digest",
+        "delegation_id",
+        "delegation_scope_digest",
+        "plan_commitment",
+        "payload_persisted",
+        "response_data_persisted",
+    }
+)
+_BINDING_DIGEST_FIELDS = frozenset(
+    {
+        "agent_manifest_digest",
+        "agent_runtime_artifact_revision",
+        "agent_contract_digest",
+        "agent_runtime_sidecar_contract_digest",
+        "model_manifest_digest",
+        "model_runtime_artifact_revision",
+        "model_contract_digest",
+        "model_runtime_sidecar_contract_digest",
+        "model_authority_scope_digest",
+        "runtime_requirement_digest",
+    }
+)
+_COMPUTER_DIGEST_FIELDS = frozenset(
+    {
+        "activated_manifest_digest",
+        "runtime_artifact_revision",
+        "contract_digest",
+        "runtime_sidecar_contract_digest",
+        "resource_descriptor_digest",
+        "physical_resource_lock_id",
+        "principal_digest",
+        "policy_digest",
+        "limits_digest",
+    }
+)
 
 
 class SequentialAgentSessionMetadataValidationError(ValueError):

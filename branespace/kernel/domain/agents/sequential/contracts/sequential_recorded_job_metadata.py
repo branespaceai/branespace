@@ -70,11 +70,7 @@ from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_
 from branespace.kernel.domain.governance.agent_run_policy import (
     agent_run_policy_snapshot_from_value,
 )
-from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
-    freeze_json_like,
-    to_json_compatible,
-)
+from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
@@ -93,63 +89,19 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBindingSet,
 )
 
-_BASE_BINDING_FIELDS = frozenset(
-    {
-        "schema_id",
-        "schema_version",
-        "execution_profile",
-        "capability_name",
-        "host_generation_id",
-        "agent_provider_id",
-        "agent_provider_plugin_id",
-        "agent_manifest_digest",
-        "agent_runtime_artifact_revision",
-        "agent_contract_steward_plugin_id",
-        "agent_contract_id",
-        "agent_contract_digest",
-        "agent_runtime_sidecar_steward_plugin_id",
-        "agent_runtime_sidecar_contract_id",
-        "agent_runtime_sidecar_contract_digest",
-        "agent_worker_handler_facet_id",
-        "agent_settings_revision",
-        "model_provider_id",
-        "model_provider_plugin_id",
-        "model_id",
-        "model_manifest_digest",
-        "model_runtime_artifact_revision",
-        "model_contract_steward_plugin_id",
-        "model_contract_id",
-        "model_contract_digest",
-        "model_runtime_sidecar_steward_plugin_id",
-        "model_runtime_sidecar_contract_id",
-        "model_runtime_sidecar_contract_digest",
-        "model_authority_scope_schema_id",
-        "model_authority_scope_digest",
-        "memory_mode",
-        "memory_plugin_id",
-        "memory_scope_id",
-        "memory_scope_digest",
-        "memory_recall_provider_id",
-        "memory_recall_binding_digest",
-        "memory_recall_authority_scope_digest",
-        "memory_observe_provider_id",
-        "memory_observe_binding_digest",
-        "memory_observe_authority_scope_digest",
-        "memory_recipient_id",
-        "memory_downstream_flow_id",
-        "memory_policy_id",
-        "memory_limits_id",
-        "memory_recall_dependency_id",
-        "memory_observe_dependency_id",
-        "computer_binding",
-        "computer_output_flow_id",
-        "runtime_requirement_digest",
-    }
+from .sequential_session_fields import (
+    _BASE_BINDING_FIELDS,
+    _BINDING_DIGEST_FIELDS,
+    _COMPUTER_BINDING_FIELDS,
+    _COMPUTER_DIGEST_FIELDS,
+    _FUNCTION_TOOL_BINDING_FIELDS,
+    _JOB_METADATA_FIELDS,
+    _MEMORY_FIELDS,
+    _TOOL_BINDING_FIELDS,
+    _json_object,
+    _require_exact_fields,
 )
-_TOOL_BINDING_FIELDS = frozenset({"image_generation_binding", "web_search_binding"})
-_FUNCTION_TOOL_BINDING_FIELDS = frozenset(
-    {"function_tool_bindings", "function_tool_binding_set_digest", "model_tools_authority_scope"}
-)
+
 _FUNCTION_TOOL_PROFILES = frozenset(
     {
         FUNCTION_TOOLS_PROFILE,
@@ -157,101 +109,6 @@ _FUNCTION_TOOL_PROFILES = frozenset(
         INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
         UNIFIED_FUNCTION_TOOLS_PROFILE,
         OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-    }
-)
-_JOB_METADATA_FIELDS = frozenset(
-    {
-        "schema_id",
-        "schema_version",
-        "invocation_id",
-        "initiator",
-        "agent_provider_id",
-        "agent_provider_plugin_id",
-        "execution_profile",
-        "binding",
-        "binding_digest",
-        "authority_scope_schema_id",
-        "authority_scope_digest",
-        "delegation_id",
-        "delegation_scope_digest",
-        "plan_commitment",
-        "payload_persisted",
-        "response_data_persisted",
-    }
-)
-_MEMORY_FIELDS = (
-    "memory_plugin_id",
-    "memory_scope_id",
-    "memory_scope_digest",
-    "memory_recall_provider_id",
-    "memory_recall_binding_digest",
-    "memory_recall_authority_scope_digest",
-    "memory_observe_provider_id",
-    "memory_observe_binding_digest",
-    "memory_observe_authority_scope_digest",
-    "memory_recipient_id",
-    "memory_downstream_flow_id",
-    "memory_policy_id",
-    "memory_limits_id",
-    "memory_recall_dependency_id",
-    "memory_observe_dependency_id",
-)
-_BINDING_DIGEST_FIELDS = frozenset(
-    {
-        "agent_manifest_digest",
-        "agent_runtime_artifact_revision",
-        "agent_contract_digest",
-        "agent_runtime_sidecar_contract_digest",
-        "model_manifest_digest",
-        "model_runtime_artifact_revision",
-        "model_contract_digest",
-        "model_runtime_sidecar_contract_digest",
-        "model_authority_scope_digest",
-        "runtime_requirement_digest",
-    }
-)
-_COMPUTER_BINDING_FIELDS = frozenset(
-    {
-        "schema_id",
-        "schema_version",
-        "profile_id",
-        "capability_name",
-        "host_generation_id",
-        "provider_id",
-        "provider_plugin_id",
-        "activated_manifest_digest",
-        "runtime_artifact_revision",
-        "contract_steward_plugin_id",
-        "contract_id",
-        "contract_digest",
-        "runtime_sidecar_steward_plugin_id",
-        "runtime_sidecar_contract_id",
-        "runtime_sidecar_contract_digest",
-        "resource_reference",
-        "provider_resource_id",
-        "resource_descriptor_revision",
-        "resource_descriptor_digest",
-        "physical_resource_lock_id",
-        "platform_family",
-        "principal_class",
-        "principal_digest",
-        "trust_class",
-        "containment",
-        "policy_digest",
-        "limits_digest",
-    }
-)
-_COMPUTER_DIGEST_FIELDS = frozenset(
-    {
-        "activated_manifest_digest",
-        "runtime_artifact_revision",
-        "contract_digest",
-        "runtime_sidecar_contract_digest",
-        "resource_descriptor_digest",
-        "physical_resource_lock_id",
-        "principal_digest",
-        "policy_digest",
-        "limits_digest",
     }
 )
 _NATIVE_TOOL_BINDING_FIELDS = frozenset(
@@ -871,23 +728,6 @@ def _require_recorded_profile(value: Any) -> str:
             "recorded execution_profile is unsupported."
         )
     return value
-
-
-def _json_object(value: Any, label: str) -> dict[str, Any]:
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise SequentialAgentSessionMetadataValidationError(
-            f"{label} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise SequentialAgentSessionMetadataValidationError(f"{label} must be an object.")
-    return compatible
-
-
-def _require_exact_fields(value: Mapping[str, Any], fields: frozenset[str], label: str) -> None:
-    if set(value) != fields:
-        raise SequentialAgentSessionMetadataValidationError(f"{label} fields are not exact.")
 
 
 def _require_literal(field_name: str, value: Any, expected: str) -> None:
