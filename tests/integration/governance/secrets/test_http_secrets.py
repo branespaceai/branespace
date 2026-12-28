@@ -169,44 +169,35 @@ class HttpSecretRouteTests(unittest.TestCase):
         self.addCleanup(client.close)
         return client
 
-    def test_secret_store_requires_authority_before_secret_body_parse(self) -> None:
-        response = self._client(command=None, verifier=None).post(
-            "/api/v1/secrets/store",
-            headers=IDEMPOTENCY,
-            content='{"secret_ref":"os:shared.openai","secret_value":"sk-live-not-for-output"',
-        )
-
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("sk-live-not-for-output", response.text)
-        self.assertNotIn("secret_value", response.text)
-
-    def test_secret_store_requires_command_service_before_secret_body_parse(self) -> None:
-        response = self._client(command=None).post(
-            "/api/v1/secrets/store",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            content='{"secret_ref":"os:shared.openai","secret_value":"raw-secret-sentinel"',
-        )
-
-        self.assertEqual(response.status_code, 503)
-        self.assertNotIn("raw-secret-sentinel", response.text)
-        self.assertNotIn("secret_value", response.text)
-
-    def test_secret_store_rejects_invalid_authority_before_body_parse(self) -> None:
-        command = FakeSecretCommand()
-
-        response = self._client(
-            command=command,
-            verifier=FakeAuthorityVerifier(allowed=False),
-        ).post(
-            "/api/v1/secrets/store",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            content='{"secret_ref":"os:shared.openai","secret_value":"raw-secret-sentinel"',
-        )
-
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(command.calls, [])
-        self.assertNotIn("raw-secret-sentinel", response.text)
-        self.assertNotIn("secret_value", response.text)
+    def test_secret_store_rejects_unavailable_or_invalid_requests_before_body_parse(self) -> None:
+        authorized = {**AUTHORIZATION, **IDEMPOTENCY}
+        denied = FakeAuthorityVerifier(allowed=False)
+        invalid_key = "sk-live-not-metadata"
+        unsafe = {**AUTHORIZATION, "Idempotency-Key": invalid_key}
+        marker = "raw-secret-sentinel"
+        missing = "sk-live-not-for-output"
+        for case, command, verifier, headers, value, status in (
+            ("no authority", None, None, IDEMPOTENCY, missing, 503),
+            ("no service", None, DEFAULT_VERIFIER, authorized, marker, 503),
+            ("denied", FakeSecretCommand(), denied, authorized, marker, 401),
+            ("no key", FakeSecretCommand(), DEFAULT_VERIFIER, AUTHORIZATION, marker, 422),
+            ("unsafe key", FakeSecretCommand(), DEFAULT_VERIFIER, unsafe, marker, 422),
+        ):
+            with self.subTest(case=case):
+                app = create_secret_route_app(command=command, verifier=verifier)
+                with closing(TestClient(app)) as client:
+                    # Intentionally unterminated JSON. Each rejection precedes body parsing.
+                    response = client.post(
+                        "/api/v1/secrets/store",
+                        headers=headers,
+                        content=f'{{"secret_ref":"os:shared.openai","secret_value":"{value}"',
+                    )
+                self.assertEqual(response.status_code, status)
+                if command is not None:
+                    self.assertEqual(command.calls, [])
+                self.assertNotIn(value, response.text)
+                self.assertNotIn("secret_value", response.text)
+                self.assertNotIn(invalid_key, response.text)
 
     def test_secret_store_rejects_duplicate_authority_and_idempotency_headers(self) -> None:
         command = FakeSecretCommand()
@@ -234,37 +225,6 @@ class HttpSecretRouteTests(unittest.TestCase):
         self.assertEqual(duplicate_authority.status_code, 401)
         self.assertEqual(duplicate_idempotency.status_code, 422)
         self.assertEqual(command.calls, [])
-
-    def test_secret_store_requires_idempotency_key_before_body_parse(self) -> None:
-        command = FakeSecretCommand()
-
-        response = self._client(command=command).post(
-            "/api/v1/secrets/store",
-            headers=AUTHORIZATION,
-            content='{"secret_ref":"os:shared.openai","secret_value":"raw-secret-sentinel"',
-        )
-
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(command.calls, [])
-        self.assertNotIn("raw-secret-sentinel", response.text)
-        self.assertNotIn("secret_value", response.text)
-
-    def test_secret_store_rejects_secret_shaped_idempotency_key_before_body_parse(
-        self,
-    ) -> None:
-        command = FakeSecretCommand()
-
-        response = self._client(command=command).post(
-            "/api/v1/secrets/store",
-            headers={**AUTHORIZATION, "Idempotency-Key": "sk-live-not-metadata"},
-            content='{"secret_ref":"os:shared.openai","secret_value":"raw-secret-sentinel"',
-        )
-
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(command.calls, [])
-        self.assertNotIn("raw-secret-sentinel", response.text)
-        self.assertNotIn("secret_value", response.text)
-        self.assertNotIn("sk-live-not-metadata", response.text)
 
     def test_secret_store_update_delete_return_metadata_only_and_call_command(
         self,
@@ -720,46 +680,21 @@ class HttpSecretRouteTests(unittest.TestCase):
         self.assertNotIn("secret_values", combined_text)
 
     def test_secret_result_states_map_to_expected_status_codes(self) -> None:
-        duplicate_completed = self._client(
-            command=FakeSecretCommand(
-                store_projection=secret_command_projection(
-                    result_state="duplicate_completed",
-                    secret_ref=None,
+        for state, status in (
+            ("duplicate_completed", 200),
+            ("duplicate_in_progress", 202),
+            ("idempotency_conflict", 409),
+        ):
+            with self.subTest(state=state):
+                projection = secret_command_projection(result_state=state, secret_ref=None)
+                response = self._client(
+                    command=FakeSecretCommand(store_projection=projection)
+                ).post(
+                    "/api/v1/secrets/store",
+                    headers={**AUTHORIZATION, **IDEMPOTENCY},
+                    json=valid_secret_store_body(),
                 )
-            )
-        ).post(
-            "/api/v1/secrets/store",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=valid_secret_store_body(),
-        )
-        duplicate_in_progress = self._client(
-            command=FakeSecretCommand(
-                store_projection=secret_command_projection(
-                    result_state="duplicate_in_progress",
-                    secret_ref=None,
-                )
-            )
-        ).post(
-            "/api/v1/secrets/store",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=valid_secret_store_body(),
-        )
-        conflict = self._client(
-            command=FakeSecretCommand(
-                store_projection=secret_command_projection(
-                    result_state="idempotency_conflict",
-                    secret_ref=None,
-                )
-            )
-        ).post(
-            "/api/v1/secrets/store",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=valid_secret_store_body(),
-        )
-
-        self.assertEqual(duplicate_completed.status_code, 200)
-        self.assertEqual(duplicate_in_progress.status_code, 202)
-        self.assertEqual(conflict.status_code, 409)
+                self.assertEqual(response.status_code, status)
 
 
 if __name__ == "__main__":
