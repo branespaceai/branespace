@@ -233,21 +233,42 @@ class ModelInferenceInvocationTests(unittest.TestCase):
     def _delegated_inputs(self):
         return delegated_model_inputs(self.app_home, self.plugin_source_root, "hello context")
 
-    def _prepare_delegated(self, runtimes: ExitStack):
+    def _install_delegation(
+        self, *, context_aware=True, requires_model_infer=True, handlerless_downstream=False
+    ):
         write_model_provider_fixture(
             self.plugin_source_root,
             call_log_path=self.call_log_path,
-            context_aware_binding_context=True,
-            requires_model_infer=True,
+            context_aware_binding_context=context_aware,
+            requires_model_infer=requires_model_infer,
         )
         install_delegation_fixtures(
-            self.app_home, self.plugin_source_root, self.downstream_call_log_path
+            self.app_home,
+            self.plugin_source_root,
+            self.downstream_call_log_path,
+            handlerless=handlerless_downstream,
         )
         grant_model_infer(self.app_home)
+
+    def _prepare_delegated(self, runtimes: ExitStack):
+        self._install_delegation()
         grant_model_infer(self.app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
         prepared = prepare_model_inference_provider_invocation(**self._delegated_inputs())
         runtimes.enter_context(prepared.runtime_loading_result)
         return prepared
+
+    def _assert_binding_rejected(self, result, state, reason):
+        self.assertEqual(result.invocation_state, state)
+        self.assertEqual(result.invocation_reason, reason)
+        self.assertFalse(self.call_log_path.exists())
+        self.assertFalse(self.downstream_call_log_path.exists())
+
+    def _assert_stale_binding(self, prepared):
+        self._assert_binding_rejected(
+            invoke_prepared_model_inference_provider(prepared),
+            "not_routed",
+            "prepared model invocation no longer matches current capability admission.",
+        )
 
     def _assert_downstream_ready(self, prepared):
         runtime = prepared.runtime_loading_result
@@ -287,15 +308,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     MODEL_INFER_CAPABILITY_NAME
                 ),
             )
-            result = invoke_prepared_model_inference_provider(prepared)
-
-            self.assertEqual(result.invocation_state, "not_routed")
-            self.assertEqual(
-                result.invocation_reason,
-                "prepared model invocation no longer matches current capability admission.",
-            )
-            self.assertFalse(self.call_log_path.exists())
-            self.assertFalse(self.downstream_call_log_path.exists())
+            self._assert_stale_binding(prepared)
 
     def test_prepared_model_invocation_rejects_handlerless_downstream_binding(
         self,
@@ -322,41 +335,18 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 DOWNSTREAM_MODEL_PROVIDER_ID,
                 [handler.provider_id for handler in runtime.provider_handlers],
             )
-            result = invoke_prepared_model_inference_provider(prepared)
-
-            self.assertEqual(result.invocation_state, "not_routed")
-            self.assertEqual(
-                result.invocation_reason,
-                "prepared model invocation no longer matches current capability admission.",
-            )
-            self.assertFalse(self.call_log_path.exists())
-            self.assertFalse(self.downstream_call_log_path.exists())
+            self._assert_stale_binding(prepared)
 
     def test_downstream_binding_requires_context_aware_primary_handler(self) -> None:
-        write_model_provider_fixture(
-            self.plugin_source_root,
-            call_log_path=self.call_log_path,
-            requires_model_infer=True,
-        )
-        install_delegation_fixtures(
-            self.app_home, self.plugin_source_root, self.downstream_call_log_path
-        )
-        grant_model_infer(self.app_home)
-
+        self._install_delegation(context_aware=False)
         traced = invoke_model_inference_with_trace(**self._delegated_inputs())
-
-        invocation = traced.invocation_result
-        self.assertEqual(invocation.invocation_state, "unavailable")
-        self.assertEqual(
-            invocation.invocation_reason,
-            "capability admission unavailable.",
+        self._assert_binding_rejected(
+            traced.invocation_result, "unavailable", "capability admission unavailable."
         )
         self.assertEqual(
-            invocation.preparation.preflight.runtime_failed_provider_validation_count,
+            traced.invocation_result.preparation.preflight.runtime_failed_provider_validation_count,
             1,
         )
-        self.assertFalse(self.call_log_path.exists())
-        self.assertFalse(self.downstream_call_log_path.exists())
 
     def test_prepared_model_invocation_rejects_deactivated_primary_authority(
         self,
@@ -373,15 +363,11 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 plugin_source_roots=(self.plugin_source_root,),
             )
             prepared = replace(prepared, runtime_loading_result=runtimes.enter_context(runtime))
-            result = invoke_prepared_model_inference_provider(prepared)
-
-            self.assertEqual(result.invocation_state, "admission_denied")
-            self.assertEqual(
-                result.invocation_reason,
+            self._assert_binding_rejected(
+                invoke_prepared_model_inference_provider(prepared),
+                "admission_denied",
                 "model authority scope unavailable",
             )
-            self.assertFalse(self.call_log_path.exists())
-            self.assertFalse(self.downstream_call_log_path.exists())
 
     def test_prepared_model_invocation_rejects_mismatched_binding_primary(
         self,
@@ -408,15 +394,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 ),
             )
 
-            result = invoke_prepared_model_inference_provider(forged_prepared)
-
-            self.assertEqual(result.invocation_state, "not_routed")
-            self.assertEqual(
-                result.invocation_reason,
-                "prepared model invocation no longer matches current capability admission.",
-            )
-            self.assertFalse(self.call_log_path.exists())
-            self.assertFalse(self.downstream_call_log_path.exists())
+            self._assert_stale_binding(forged_prepared)
 
     def test_prepared_model_invocation_rejects_self_recursive_binding_context(
         self,
@@ -442,13 +420,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
                 risk_class="high",
             )
-            downstream = ModelInferenceProviderBindingContextBinding(
-                role=MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE,
-                provider_id=MODEL_PROVIDER_ID,
-                provider_plugin_id=MODEL_PROVIDER_PLUGIN_ID,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                risk_class="high",
-            )
+            downstream = replace(primary, role=MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE)
             forged_prepared = replace(
                 prepared,
                 operation_binding_context=ModelInferenceProviderBindingContext(
@@ -462,64 +434,30 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 ),
             )
 
-            result = invoke_prepared_model_inference_provider(forged_prepared)
-
-            self.assertEqual(result.invocation_state, "not_routed")
-            self.assertEqual(
-                result.invocation_reason,
-                "prepared model invocation no longer matches current capability admission.",
-            )
-            self.assertFalse(self.call_log_path.exists())
+            self._assert_stale_binding(forged_prepared)
 
     def test_explicit_undeclared_downstream_binding_fails_before_provider(
         self,
     ) -> None:
-        write_model_provider_fixture(
-            self.plugin_source_root,
-            call_log_path=self.call_log_path,
-            context_aware_binding_context=True,
-        )
-        install_delegation_fixtures(
-            self.app_home, self.plugin_source_root, self.downstream_call_log_path
-        )
-        grant_model_infer(self.app_home)
-
+        self._install_delegation(requires_model_infer=False)
         traced = invoke_model_inference_with_trace(**self._delegated_inputs())
-
-        invocation = traced.invocation_result
-        self.assertEqual(invocation.invocation_state, "not_routed")
-        self.assertEqual(
-            invocation.invocation_reason,
+        self._assert_binding_rejected(
+            traced.invocation_result,
+            "not_routed",
             "downstream provider binding is not declared for primary provider.",
         )
-        self.assertFalse(self.call_log_path.exists())
-        self.assertFalse(self.downstream_call_log_path.exists())
 
     def test_handlerless_downstream_binding_fails_before_provider(
         self,
     ) -> None:
-        write_model_provider_fixture(
-            self.plugin_source_root,
-            call_log_path=self.call_log_path,
-            context_aware_binding_context=True,
-            requires_model_infer=True,
-        )
-        install_delegation_fixtures(
-            self.app_home, self.plugin_source_root, self.downstream_call_log_path, handlerless=True
-        )
-        grant_model_infer(self.app_home)
+        self._install_delegation(handlerless_downstream=True)
         grant_model_infer(self.app_home, caller_plugin_id=MODEL_PROVIDER_PLUGIN_ID)
-
         traced = invoke_model_inference_with_trace(**self._delegated_inputs())
-
-        invocation = traced.invocation_result
-        self.assertEqual(invocation.invocation_state, "not_routed")
-        self.assertEqual(
-            invocation.invocation_reason,
+        self._assert_binding_rejected(
+            traced.invocation_result,
+            "not_routed",
             "one or more model inference provider roles could not be bound.",
         )
-        self.assertFalse(self.call_log_path.exists())
-        self.assertFalse(self.downstream_call_log_path.exists())
 
     def test_invalid_model_infer_payload_short_circuits_before_provider(self) -> None:
         install_single_model(self.app_home, self.plugin_source_root, self.call_log_path)
