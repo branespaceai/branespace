@@ -4,10 +4,19 @@ import re
 import unittest
 from collections.abc import Mapping
 
-from tests.support.architecture.web_shell import (
-    shell_web_required_source,
-    shell_web_source_map,
-)
+from tests.support.architecture.web_shell import SHELL_WEB_SRC_ROOT
+
+_PERMISSIONS = SHELL_WEB_SRC_ROOT / "contracts/governance/permissions"
+_VALIDATORS = {
+    "string": "requireString",
+    "string | null": "requireNullableString",
+    "number": "requireNumber",
+    "boolean": "requireBoolean",
+    "boolean | null": "requireNullableBoolean",
+    "string[]": "requireArray",
+    "PermissionGrantAuditEntry[]": "requireArray",
+    "InvalidPermissionGrantAuditEntry[]": "requireArray",
+}
 
 
 def _function_source(contract_source: str, function_name: str, next_function_name: str) -> str:
@@ -56,62 +65,25 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def assert_snippets(self, source: str, snippets: Mapping[str, str]) -> None:
-        for field_name, snippet in snippets.items():
+    def assert_contract(
+        self,
+        source: str,
+        interface: str,
+        parser: str,
+        fields: Mapping[str, tuple[str, str]],
+    ) -> None:
+        self.assertEqual(
+            self.interface_fields(source, interface),
+            {name: field_type for name, (field_type, _) in fields.items()},
+        )
+        # Preserve each parser's exact argument spelling and line breaks.
+        for field_name, (field_type, argument) in fields.items():
             with self.subTest(field_name=field_name):
-                self.assertIn(snippet, source)
+                self.assertIn(f"{field_name}: {_VALIDATORS[field_type]}({argument},", parser)
 
     def test_web_shell_permission_audit_contract_is_bounded(self) -> None:
-        sources = shell_web_source_map()
-        contract_source = shell_web_required_source(
-            sources,
-            "contracts/governance/permissions/permissionGrantAudit.ts",
-        )
-        response_fields = self.interface_fields(contract_source, "PermissionGrantAuditResponse")
-        entry_fields = self.interface_fields(contract_source, "PermissionGrantAuditEntry")
-        invalid_entry_fields = self.interface_fields(
-            contract_source, "InvalidPermissionGrantAuditEntry"
-        )
+        contract_source = (_PERMISSIONS / "permissionGrantAudit.ts").read_text(encoding="utf-8")
 
-        self.assertEqual(
-            response_fields,
-            {
-                "appHome": "string",
-                "databaseError": "string | null",
-                "afterSequence": "number",
-                "limit": "number",
-                "callerPluginId": "string | null",
-                "capabilityName": "string | null",
-                "returnedCount": "number",
-                "invalidEntryCount": "number",
-                "entries": "PermissionGrantAuditEntry[]",
-                "invalidEntries": "InvalidPermissionGrantAuditEntry[]",
-            },
-        )
-        self.assertEqual(
-            entry_fields,
-            {
-                "sequence": "number",
-                "eventId": "string",
-                "actorId": "string | null",
-                "source": "string",
-                "createdAt": "string",
-                "action": "string",
-                "callerPluginId": "string",
-                "capabilityName": "string",
-                "riskClass": "string",
-            },
-        )
-        self.assertEqual(
-            invalid_entry_fields,
-            {
-                "sequence": "number",
-                "eventId": "string",
-                "createdAt": "string",
-                "eventType": "string",
-                "error": "string",
-            },
-        )
         self.assertIn("export function parsePermissionGrantAuditResponse(", contract_source)
         response_parser_source = _function_source(
             contract_source,
@@ -128,45 +100,49 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "parseInvalidPermissionGrantAuditEntry",
             "requireRecord",
         )
-        self.assert_snippets(
+        self.assert_contract(
+            contract_source,
+            "PermissionGrantAuditResponse",
             response_parser_source,
             {
-                "appHome": "appHome: requireString(record.app_home,",
-                "databaseError": "databaseError: requireNullableString(record.database_error,",
-                "afterSequence": "afterSequence: requireNumber(record.after_sequence,",
-                "limit": "limit: requireNumber(record.limit,",
-                "callerPluginId": "callerPluginId: requireNullableString(\n      record.caller_plugin_id,",
-                "capabilityName": "capabilityName: requireNullableString(\n      record.capability_name,",
-                "returnedCount": "returnedCount: requireNumber(record.returned_count,",
-                "invalidEntryCount": (
-                    "invalidEntryCount: requireNumber(\n      record.invalid_entry_count,"
-                ),
-                "entries": "entries: requireArray(record.entries,",
-                "invalidEntries": "invalidEntries: requireArray(record.invalid_entries,",
+                "appHome": ("string", "record.app_home"),
+                "databaseError": ("string | null", "record.database_error"),
+                "afterSequence": ("number", "record.after_sequence"),
+                "limit": ("number", "record.limit"),
+                "callerPluginId": ("string | null", "\n      record.caller_plugin_id"),
+                "capabilityName": ("string | null", "\n      record.capability_name"),
+                "returnedCount": ("number", "record.returned_count"),
+                "invalidEntryCount": ("number", "\n      record.invalid_entry_count"),
+                "entries": ("PermissionGrantAuditEntry[]", "record.entries"),
+                "invalidEntries": ("InvalidPermissionGrantAuditEntry[]", "record.invalid_entries"),
             },
         )
-        self.assert_snippets(
+        self.assert_contract(
+            contract_source,
+            "PermissionGrantAuditEntry",
             entry_parser_source,
             {
-                "sequence": "sequence: requireNumber(record.sequence,",
-                "eventId": "eventId: requireString(record.event_id,",
-                "actorId": "actorId: requireNullableString(record.actor_id,",
-                "source": "source: requireString(record.source,",
-                "createdAt": "createdAt: requireString(record.created_at,",
-                "action": "action: requireString(record.action,",
-                "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
-                "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
-                "riskClass": "riskClass: requireString(record.risk_class,",
+                "sequence": ("number", "record.sequence"),
+                "eventId": ("string", "record.event_id"),
+                "actorId": ("string | null", "record.actor_id"),
+                "source": ("string", "record.source"),
+                "createdAt": ("string", "record.created_at"),
+                "action": ("string", "record.action"),
+                "callerPluginId": ("string", "\n      record.caller_plugin_id"),
+                "capabilityName": ("string", "\n      record.capability_name"),
+                "riskClass": ("string", "record.risk_class"),
             },
         )
-        self.assert_snippets(
+        self.assert_contract(
+            contract_source,
+            "InvalidPermissionGrantAuditEntry",
             invalid_entry_parser_source,
             {
-                "sequence": "sequence: requireNumber(record.sequence,",
-                "eventId": "eventId: requireString(record.event_id,",
-                "createdAt": "createdAt: requireString(record.created_at,",
-                "eventType": "eventType: requireString(record.event_type,",
-                "error": "error: requireString(record.error,",
+                "sequence": ("number", "record.sequence"),
+                "eventId": ("string", "record.event_id"),
+                "createdAt": ("string", "record.created_at"),
+                "eventType": ("string", "record.event_type"),
+                "error": ("string", "record.error"),
             },
         )
         self.assertNotIn("value === null || value === undefined", contract_source)
@@ -177,32 +153,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assert_read_contract_symbols(contract_source)
 
     def test_web_shell_permission_recovery_contract_is_bounded(self) -> None:
-        sources = shell_web_source_map()
-        contract_source = shell_web_required_source(
-            sources,
-            "contracts/governance/permissions/permissionRecovery.ts",
-        )
-        response_fields = self.interface_fields(contract_source, "PermissionRecoveryResponse")
+        contract_source = (_PERMISSIONS / "permissionRecovery.ts").read_text(encoding="utf-8")
 
-        self.assertEqual(
-            response_fields,
-            {
-                "recoveryState": "string",
-                "recoveryReason": "string",
-                "callerPluginId": "string",
-                "capabilityName": "string",
-                "selectedProviderId": "string | null",
-                "selectedRiskClass": "string | null",
-                "promptability": "string",
-                "promptabilityReason": "string",
-                "effectiveGrantStateBefore": "string",
-                "grantStatus": "string | null",
-                "grantedBy": "string | null",
-                "grantedAt": "string | null",
-                "alreadyGranted": "boolean",
-                "reactivated": "boolean",
-            },
-        )
         self.assertIn("export function parsePermissionRecoveryResponse(", contract_source)
         export_marker = "export function parsePermissionRecoveryResponse("
         function_marker = "function parsePermissionRecoveryResponse("
@@ -217,32 +169,30 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertIsNotNone(parser_end_match)
         assert parser_end_match is not None
         parser_source = contract_source[parser_start : parser_start + parser_end_match.start() + 3]
-        parser_snippets = {
-            "recoveryState": "recoveryState: requireString(record.recovery_state,",
-            "recoveryReason": "recoveryReason: requireString(record.recovery_reason,",
-            "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
-            "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
-            "selectedProviderId": (
-                "selectedProviderId: requireNullableString(\n      record.selected_provider_id,"
-            ),
-            "selectedRiskClass": (
-                "selectedRiskClass: requireNullableString(\n      record.selected_risk_class,"
-            ),
-            "promptability": "promptability: requireString(record.promptability,",
-            "promptabilityReason": (
-                "promptabilityReason: requireString(\n      record.promptability_reason,"
-            ),
-            "effectiveGrantStateBefore": (
-                "effectiveGrantStateBefore: requireString(\n"
-                "      record.effective_grant_state_before,"
-            ),
-            "grantStatus": "grantStatus: requireNullableString(record.grant_status,",
-            "grantedBy": "grantedBy: requireNullableString(record.granted_by,",
-            "grantedAt": "grantedAt: requireNullableString(record.granted_at,",
-            "alreadyGranted": "alreadyGranted: requireBoolean(record.already_granted,",
-            "reactivated": "reactivated: requireBoolean(record.reactivated,",
-        }
-        self.assert_snippets(parser_source, parser_snippets)
+        self.assert_contract(
+            contract_source,
+            "PermissionRecoveryResponse",
+            parser_source,
+            {
+                "recoveryState": ("string", "record.recovery_state"),
+                "recoveryReason": ("string", "record.recovery_reason"),
+                "callerPluginId": ("string", "\n      record.caller_plugin_id"),
+                "capabilityName": ("string", "\n      record.capability_name"),
+                "selectedProviderId": ("string | null", "\n      record.selected_provider_id"),
+                "selectedRiskClass": ("string | null", "\n      record.selected_risk_class"),
+                "promptability": ("string", "record.promptability"),
+                "promptabilityReason": ("string", "\n      record.promptability_reason"),
+                "effectiveGrantStateBefore": (
+                    "string",
+                    "\n      record.effective_grant_state_before",
+                ),
+                "grantStatus": ("string | null", "record.grant_status"),
+                "grantedBy": ("string | null", "record.granted_by"),
+                "grantedAt": ("string | null", "record.granted_at"),
+                "alreadyGranted": ("boolean", "record.already_granted"),
+                "reactivated": ("boolean", "record.reactivated"),
+            },
+        )
         forbidden_symbols = (
             "appHome",
             "app_home",
@@ -288,50 +238,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(payload_symbols, [])
 
     def test_web_shell_permission_promptability_contract_is_bounded(self) -> None:
-        sources = shell_web_source_map()
-        contract_source = shell_web_required_source(
-            sources,
-            "contracts/governance/permissions/permissionPromptability.ts",
-        )
-        response_fields = self.interface_fields(contract_source, "PermissionPromptabilityResponse")
+        contract_source = (_PERMISSIONS / "permissionPromptability.ts").read_text(encoding="utf-8")
 
-        self.assertEqual(
-            response_fields,
-            {
-                "appHome": "string | null",
-                "sourceSurface": "string",
-                "diagnosticSource": "string",
-                "callerPluginId": "string",
-                "capabilityName": "string",
-                "requestedProviderId": "string | null",
-                "selectedProviderId": "string | null",
-                "selectedProviderPluginId": "string | null",
-                "selectedCapabilityName": "string | null",
-                "selectedRiskClass": "string | null",
-                "preflightState": "string",
-                "preflightReason": "string",
-                "admissionState": "string | null",
-                "admissionReason": "string | null",
-                "permissionAllowed": "boolean | null",
-                "permissionReason": "string | null",
-                "callerActive": "boolean",
-                "callerDeclaresCapability": "boolean",
-                "handlerReady": "boolean | null",
-                "effectiveGrantState": "string",
-                "promptability": "string",
-                "promptabilityReason": "string",
-                "missingSubjectFacts": "string[]",
-                "databaseError": "string | null",
-                "grantReadError": "string | null",
-                "runtimeLifecycleError": "string | null",
-                "runtimeActivationError": "string | null",
-                "runtimeFailedImportCount": "number",
-                "runtimeFailedEntrypointCount": "number",
-                "runtimeFailedProviderValidationCount": "number",
-                "sourceErrorCount": "number",
-                "sourceConflictCount": "number",
-            },
-        )
         self.assertIn(
             "export function parsePermissionPromptabilityResponse(",
             contract_source,
@@ -341,88 +249,67 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "parsePermissionPromptabilityResponse",
             "requireRecord",
         )
-        self.assert_snippets(
+        self.assert_contract(
+            contract_source,
+            "PermissionPromptabilityResponse",
             response_parser_source,
             {
-                "appHome": "appHome: requireNullableString(record.app_home,",
-                "sourceSurface": "sourceSurface: requireString(record.source_surface,",
-                "diagnosticSource": ("diagnosticSource: requireString(record.diagnostic_source,"),
-                "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
-                "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
-                "requestedProviderId": (
-                    "requestedProviderId: requireNullableString(\n"
-                    "      record.requested_provider_id,"
-                ),
-                "selectedProviderId": (
-                    "selectedProviderId: requireNullableString(\n      record.selected_provider_id,"
-                ),
+                "appHome": ("string | null", "record.app_home"),
+                "sourceSurface": ("string", "record.source_surface"),
+                "diagnosticSource": ("string", "record.diagnostic_source"),
+                "callerPluginId": ("string", "\n      record.caller_plugin_id"),
+                "capabilityName": ("string", "\n      record.capability_name"),
+                "requestedProviderId": ("string | null", "\n      record.requested_provider_id"),
+                "selectedProviderId": ("string | null", "\n      record.selected_provider_id"),
                 "selectedProviderPluginId": (
-                    "selectedProviderPluginId: requireNullableString(\n"
-                    "      record.selected_provider_plugin_id,"
+                    "string | null",
+                    "\n      record.selected_provider_plugin_id",
                 ),
                 "selectedCapabilityName": (
-                    "selectedCapabilityName: requireNullableString(\n"
-                    "      record.selected_capability_name,"
+                    "string | null",
+                    "\n      record.selected_capability_name",
                 ),
-                "selectedRiskClass": (
-                    "selectedRiskClass: requireNullableString(\n      record.selected_risk_class,"
-                ),
-                "preflightState": "preflightState: requireString(record.preflight_state,",
-                "preflightReason": "preflightReason: requireString(record.preflight_reason,",
-                "admissionState": ("admissionState: requireNullableString(record.admission_state,"),
-                "admissionReason": (
-                    "admissionReason: requireNullableString(record.admission_reason,"
-                ),
-                "permissionAllowed": (
-                    "permissionAllowed: requireNullableBoolean(\n      record.permission_allowed,"
-                ),
-                "permissionReason": (
-                    "permissionReason: requireNullableString(record.permission_reason,"
-                ),
-                "callerActive": "callerActive: requireBoolean(record.caller_active,",
+                "selectedRiskClass": ("string | null", "\n      record.selected_risk_class"),
+                "preflightState": ("string", "record.preflight_state"),
+                "preflightReason": ("string", "record.preflight_reason"),
+                "admissionState": ("string | null", "record.admission_state"),
+                "admissionReason": ("string | null", "record.admission_reason"),
+                "permissionAllowed": ("boolean | null", "\n      record.permission_allowed"),
+                "permissionReason": ("string | null", "record.permission_reason"),
+                "callerActive": ("boolean", "record.caller_active"),
                 "callerDeclaresCapability": (
-                    "callerDeclaresCapability: requireBoolean(\n"
-                    "      record.caller_declares_capability,"
+                    "boolean",
+                    "\n      record.caller_declares_capability",
                 ),
-                "handlerReady": "handlerReady: requireNullableBoolean(record.handler_ready,",
-                "effectiveGrantState": (
-                    "effectiveGrantState: requireString(\n      record.effective_grant_state,"
-                ),
-                "promptability": "promptability: requireString(record.promptability,",
-                "promptabilityReason": (
-                    "promptabilityReason: requireString(record.promptability_reason,"
-                ),
-                "missingSubjectFacts": (
-                    "missingSubjectFacts: requireArray(\n      record.missing_subject_facts,"
-                ),
-                "databaseError": "databaseError: requireNullableString(record.database_error,",
-                "grantReadError": (
-                    "grantReadError: requireNullableString(record.grant_read_error,"
-                ),
+                "handlerReady": ("boolean | null", "record.handler_ready"),
+                "effectiveGrantState": ("string", "\n      record.effective_grant_state"),
+                "promptability": ("string", "record.promptability"),
+                "promptabilityReason": ("string", "record.promptability_reason"),
+                "missingSubjectFacts": ("string[]", "\n      record.missing_subject_facts"),
+                "databaseError": ("string | null", "record.database_error"),
+                "grantReadError": ("string | null", "record.grant_read_error"),
                 "runtimeLifecycleError": (
-                    "runtimeLifecycleError: requireNullableString(\n"
-                    "      record.runtime_lifecycle_error,"
+                    "string | null",
+                    "\n      record.runtime_lifecycle_error",
                 ),
                 "runtimeActivationError": (
-                    "runtimeActivationError: requireNullableString(\n"
-                    "      record.runtime_activation_error,"
+                    "string | null",
+                    "\n      record.runtime_activation_error",
                 ),
                 "runtimeFailedImportCount": (
-                    "runtimeFailedImportCount: requireNumber(\n"
-                    "      record.runtime_failed_import_count,"
+                    "number",
+                    "\n      record.runtime_failed_import_count",
                 ),
                 "runtimeFailedEntrypointCount": (
-                    "runtimeFailedEntrypointCount: requireNumber(\n"
-                    "      record.runtime_failed_entrypoint_count,"
+                    "number",
+                    "\n      record.runtime_failed_entrypoint_count",
                 ),
                 "runtimeFailedProviderValidationCount": (
-                    "runtimeFailedProviderValidationCount: requireNumber(\n"
-                    "      record.runtime_failed_provider_validation_count,"
+                    "number",
+                    "\n      record.runtime_failed_provider_validation_count",
                 ),
-                "sourceErrorCount": "sourceErrorCount: requireNumber(record.source_error_count,",
-                "sourceConflictCount": (
-                    "sourceConflictCount: requireNumber(record.source_conflict_count,"
-                ),
+                "sourceErrorCount": ("number", "record.source_error_count"),
+                "sourceConflictCount": ("number", "record.source_conflict_count"),
             },
         )
         self.assertIn(
@@ -460,92 +347,57 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         self.assertEqual(offenders, [])
 
     def test_web_shell_permission_decision_contract_is_bounded(self) -> None:
-        sources = shell_web_source_map()
-        contract_source = shell_web_required_source(
-            sources,
-            "contracts/governance/permissions/permissionDecision.ts",
-        )
-        response_fields = self.interface_fields(contract_source, "PermissionDecisionResponse")
+        contract_source = (_PERMISSIONS / "permissionDecision.ts").read_text(encoding="utf-8")
 
-        self.assertEqual(
-            response_fields,
-            {
-                "appHome": "string",
-                "databaseError": "string | null",
-                "runtimeLifecycleError": "string | null",
-                "runtimeActivationError": "string | null",
-                "runtimeFailedImportCount": "number",
-                "runtimeFailedEntrypointCount": "number",
-                "runtimeFailedProviderValidationCount": "number",
-                "sourceErrorCount": "number",
-                "sourceConflictCount": "number",
-                "callerPluginId": "string",
-                "capabilityName": "string",
-                "decisionAvailable": "boolean",
-                "allowed": "boolean | null",
-                "reason": "string | null",
-                "providerStatus": "string",
-                "providerCount": "number",
-                "providerId": "string | null",
-                "providerPluginId": "string | null",
-                "riskClass": "string | null",
-                "callerActive": "boolean",
-                "callerDeclaresCapability": "boolean",
-            },
-        )
         self.assertIn("export function parsePermissionDecisionResponse(", contract_source)
         response_parser_source = _function_source(
             contract_source,
             "parsePermissionDecisionResponse",
             "requireRecord",
         )
-        self.assert_snippets(
+        self.assert_contract(
+            contract_source,
+            "PermissionDecisionResponse",
             response_parser_source,
             {
-                "appHome": "appHome: requireString(record.app_home,",
-                "databaseError": "databaseError: requireNullableString(record.database_error,",
+                "appHome": ("string", "record.app_home"),
+                "databaseError": ("string | null", "record.database_error"),
                 "runtimeLifecycleError": (
-                    "runtimeLifecycleError: requireNullableString(\n"
-                    "      record.runtime_lifecycle_error,"
+                    "string | null",
+                    "\n      record.runtime_lifecycle_error",
                 ),
                 "runtimeActivationError": (
-                    "runtimeActivationError: requireNullableString(\n"
-                    "      record.runtime_activation_error,"
+                    "string | null",
+                    "\n      record.runtime_activation_error",
                 ),
                 "runtimeFailedImportCount": (
-                    "runtimeFailedImportCount: requireNumber(\n"
-                    "      record.runtime_failed_import_count,"
+                    "number",
+                    "\n      record.runtime_failed_import_count",
                 ),
                 "runtimeFailedEntrypointCount": (
-                    "runtimeFailedEntrypointCount: requireNumber(\n"
-                    "      record.runtime_failed_entrypoint_count,"
+                    "number",
+                    "\n      record.runtime_failed_entrypoint_count",
                 ),
                 "runtimeFailedProviderValidationCount": (
-                    "runtimeFailedProviderValidationCount: requireNumber(\n"
-                    "      record.runtime_failed_provider_validation_count,"
+                    "number",
+                    "\n      record.runtime_failed_provider_validation_count",
                 ),
-                "sourceErrorCount": "sourceErrorCount: requireNumber(record.source_error_count,",
-                "sourceConflictCount": (
-                    "sourceConflictCount: requireNumber(record.source_conflict_count,"
-                ),
-                "callerPluginId": "callerPluginId: requireString(\n      record.caller_plugin_id,",
-                "capabilityName": "capabilityName: requireString(\n      record.capability_name,",
-                "decisionAvailable": (
-                    "decisionAvailable: requireBoolean(record.decision_available,"
-                ),
-                "allowed": "allowed: requireNullableBoolean(record.allowed,",
-                "reason": "reason: requireNullableString(record.reason,",
-                "providerStatus": "providerStatus: requireString(record.provider_status,",
-                "providerCount": "providerCount: requireNumber(record.provider_count,",
-                "providerId": "providerId: requireNullableString(record.provider_id,",
-                "providerPluginId": (
-                    "providerPluginId: requireNullableString(record.provider_plugin_id,"
-                ),
-                "riskClass": "riskClass: requireNullableString(record.risk_class,",
-                "callerActive": "callerActive: requireBoolean(record.caller_active,",
+                "sourceErrorCount": ("number", "record.source_error_count"),
+                "sourceConflictCount": ("number", "record.source_conflict_count"),
+                "callerPluginId": ("string", "\n      record.caller_plugin_id"),
+                "capabilityName": ("string", "\n      record.capability_name"),
+                "decisionAvailable": ("boolean", "record.decision_available"),
+                "allowed": ("boolean | null", "record.allowed"),
+                "reason": ("string | null", "record.reason"),
+                "providerStatus": ("string", "record.provider_status"),
+                "providerCount": ("number", "record.provider_count"),
+                "providerId": ("string | null", "record.provider_id"),
+                "providerPluginId": ("string | null", "record.provider_plugin_id"),
+                "riskClass": ("string | null", "record.risk_class"),
+                "callerActive": ("boolean", "record.caller_active"),
                 "callerDeclaresCapability": (
-                    "callerDeclaresCapability: requireBoolean(\n"
-                    "      record.caller_declares_capability,"
+                    "boolean",
+                    "\n      record.caller_declares_capability",
                 ),
             },
         )
