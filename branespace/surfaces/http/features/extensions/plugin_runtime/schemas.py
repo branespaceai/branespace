@@ -26,13 +26,8 @@ class PluginRuntimeLoadResponse(BaseModel):
         cls,
         result: PluginRuntimeLoadProjection,
     ) -> PluginRuntimeLoadResponse:
-        return cls(
-            plugin_id=result.plugin_id,
-            state=result.state,
-            detail=result.detail,
-            provider_ids=result.provider_ids,
-            provider_handler_ids=result.provider_handler_ids,
-        )
+        fields = PluginRuntimeLoadResponse.model_fields
+        return cls(**{name: getattr(result, name) for name in fields})
 
 
 class ActiveProviderRuntimeResponse(BaseModel):
@@ -47,13 +42,8 @@ class ActiveProviderRuntimeResponse(BaseModel):
         cls,
         provider: ActiveProviderRuntimeProjection,
     ) -> ActiveProviderRuntimeResponse:
-        return cls(
-            provider_id=provider.provider_id,
-            provider_plugin_id=provider.provider_plugin_id,
-            capability_name=provider.capability_name,
-            risk_class=provider.risk_class,
-            handler_registered=provider.handler_registered,
-        )
+        fields = ActiveProviderRuntimeResponse.model_fields
+        return cls(**{name: getattr(provider, name) for name in fields})
 
 
 class ActivatedPluginRuntimeIdentityResponse(BaseModel):
@@ -66,11 +56,8 @@ class ActivatedPluginRuntimeIdentityResponse(BaseModel):
         cls,
         identity: ActivatedPluginRuntimeIdentityProjection,
     ) -> ActivatedPluginRuntimeIdentityResponse:
-        return cls(
-            plugin_id=identity.plugin_id,
-            manifest_digest=identity.manifest_digest,
-            runtime_artifact_revision=identity.runtime_artifact_revision,
-        )
+        fields = ActivatedPluginRuntimeIdentityResponse.model_fields
+        return cls(**{name: getattr(identity, name) for name in fields})
 
 
 class ProviderContractSidecarRuntimeResponse(BaseModel):
@@ -88,16 +75,8 @@ class ProviderContractSidecarRuntimeResponse(BaseModel):
         cls,
         sidecar: ProviderContractSidecarRuntimeProjection,
     ) -> ProviderContractSidecarRuntimeResponse:
-        return cls(
-            provider_id=sidecar.provider_id,
-            provider_plugin_id=sidecar.provider_plugin_id,
-            capability_name=sidecar.capability_name,
-            activated_manifest_digest=sidecar.activated_manifest_digest,
-            runtime_artifact_revision=sidecar.runtime_artifact_revision,
-            steward_plugin_id=sidecar.steward_plugin_id,
-            contract_id=sidecar.contract_id,
-            contract_digest=sidecar.contract_digest,
-        )
+        fields = ProviderContractSidecarRuntimeResponse.model_fields
+        return cls(**{name: getattr(sidecar, name) for name in fields})
 
 
 class AppLifecycleHookRuntimeResponse(BaseModel):
@@ -110,11 +89,8 @@ class AppLifecycleHookRuntimeResponse(BaseModel):
         cls,
         hook: AppLifecycleHookRuntimeProjection,
     ) -> AppLifecycleHookRuntimeResponse:
-        return cls(
-            hook_id=hook.hook_id,
-            hook_plugin_id=hook.hook_plugin_id,
-            signal_name=hook.signal_name,
-        )
+        fields = AppLifecycleHookRuntimeResponse.model_fields
+        return cls(**{name: getattr(hook, name) for name in fields})
 
 
 class AppLifecycleHookDeliveryRuntimeResponse(BaseModel):
@@ -129,13 +105,8 @@ class AppLifecycleHookDeliveryRuntimeResponse(BaseModel):
         cls,
         result: AppLifecycleHookDeliveryRuntimeProjection,
     ) -> AppLifecycleHookDeliveryRuntimeResponse:
-        return cls(
-            hook_id=result.hook_id,
-            hook_plugin_id=result.hook_plugin_id,
-            signal_name=result.signal_name,
-            state=result.state,
-            detail=result.detail,
-        )
+        fields = AppLifecycleHookDeliveryRuntimeResponse.model_fields
+        return cls(**{name: getattr(result, name) for name in fields})
 
 
 class AppLifecycleSignalDeliveryRuntimeResponse(BaseModel):
