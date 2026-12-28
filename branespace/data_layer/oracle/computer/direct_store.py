@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.common.agent_custody.computer import direct_store
+from branespace.data_layer.common.agent_custody.computer.direct_readback import (
+    DirectComputerReadbackStore,
+)
 from branespace.data_layer.common.agent_custody.computer.direct_store import (
     _COMMON_RESERVATION_SCHEMA_IDS as _COMMON_RESERVATION_SCHEMA_IDS,
 )
@@ -16,63 +18,32 @@ from branespace.data_layer.common.agent_custody.computer.direct_store import (
 )
 from branespace.data_layer.common.agent_custody.computer.direct_store import (
     compare_and_set_direct_challenge,
-    inspect_direct_operation,
-    parse_physical_resource_reservation_row,
     prepare_direct_challenge,
-    validate_new_authority,
-    validate_new_intent_operation,
-    validate_terminal_operation_transition,
 )
 from branespace.data_layer.common.sequential.challenge_transitions import (
     _invalidate_replaced_challenge,
 )
 from branespace.data_layer.oracle.computer.direct_evidence import OracleDirectComputerEvidence
-from branespace.data_layer.oracle.computer.records import (
-    _AUTHORITY_COLUMNS,
-    _AUTHORITY_COLUMNS_SQL,
-    _CHALLENGE_COLUMNS,
-    _CHALLENGE_COLUMNS_SQL,
-    _OPERATION_COLUMNS,
-    _OPERATION_COLUMNS_SQL,
-    _authority_from_required_row,
-    _authority_from_row,
-    _challenge_from_required_row,
-    _challenge_from_row,
-    _operation_from_required_row,
-    _operation_from_row,
-    _payload_values,
-    _require_sha256,
-    _require_uuid,
-)
 from branespace.data_layer.oracle.database.mutations import mutate_returning
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.sequential.challenges import OracleSequentialRunChallengeStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    SequentialRunComputerOperationRecord,
-)
-from branespace.kernel.domain.computer.executions.execution_operations import (
-    ComputerExecutionOperationRecord,
-)
-from branespace.kernel.domain.computer.executions.execution_results import (
-    ComputerExecutionOperationInspection,
-)
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
-    ComputerSupervisedAuthority,
     ComputerSupervisedChallenge,
 )
 from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationResult,
-    ComputerExecutionCompareAndSetError,
-    ComputerExecutionPersistenceError,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _COMMON_RESERVATION_TABLE = "computer_execution_physical_resource_reservations"
 
 
-class OracleComputerExecutionStore:
+class OracleComputerExecutionStore(DirectComputerReadbackStore):
+    _driver_error = Error
+    _marker = ":{}"
+
     def __init__(self, connection: Connection, *, transactions: OracleUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
@@ -92,18 +63,6 @@ class OracleComputerExecutionStore:
             invalidate_sequential=_invalidate_replaced_challenge,
         )
 
-    def get_challenge(self, challenge_id: str) -> ComputerSupervisedChallenge | None:
-        exact_id = _require_uuid("challenge_id", challenge_id)
-        row = native_row(
-            self._connection,
-            f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
-            "challenge_id = :1",
-            (exact_id,),
-        )
-        return None if row is None else _challenge_from_row(row)
-
-    access_challenge = direct_store.access_challenge
-
     def compare_and_set_challenge(
         self,
         *,
@@ -119,263 +78,17 @@ class OracleComputerExecutionStore:
             validate_transition=_require_exact_challenge_transition,
         )
 
-    def create_authority(
-        self, *, scope: TransactionScope, authority: ComputerSupervisedAuthority
-    ) -> ComputerSupervisedAuthority:
-        exact = validate_new_authority(self, scope=scope, authority=authority)
-        payload = exact.to_payload()
-        try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                f"INSERT INTO computer_supervised_authorities ( {_AUTHORITY_COLUMNS_SQL} ) VALUES "
-                "(:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18,"
-                " :19)",
-                _payload_values(payload, _AUTHORITY_COLUMNS),
-                select=(
-                    f"SELECT {_AUTHORITY_COLUMNS_SQL} FROM computer_supervised_authorities WHERE "
-                    "authority_id=:2"
-                ),
-                select_bindings=("2",),
-                deleting=False,
-            )
-        except Error:
-            raise ComputerExecutionPersistenceError(
-                "supervised authority could not be persisted exactly."
-            ) from None
-        persisted = _authority_from_required_row(row)
-        if persisted != exact:
-            raise ComputerExecutionPersistenceError(
-                "supervised authority readback did not match the write."
-            )
-        return persisted
+    @staticmethod
+    def _reservation_identity(operation):
+        return _operation_reservation_identity(operation)
 
-    def get_authority(self, authority_id: str) -> ComputerSupervisedAuthority | None:
-        exact_id = _require_uuid("authority_id", authority_id)
-        row = native_row(
-            self._connection,
-            f"SELECT {_AUTHORITY_COLUMNS_SQL} FROM computer_supervised_authorities WHERE "
-            "authority_id = :1",
-            (exact_id,),
+    def _snapshot(self):
+        return authority_snapshot(self._connection, self._transactions)
+
+    def _row(self, statement, parameters):
+        return native_row(self._connection, statement, parameters)
+
+    def _mutate(self, statement, parameters, **readback):
+        return mutate_returning(
+            self._connection, self._transactions, statement, parameters, **readback
         )
-        return None if row is None else _authority_from_row(row)
-
-    def create_intent_operation(
-        self, *, scope: TransactionScope, operation: ComputerExecutionOperationRecord
-    ) -> ComputerExecutionOperationRecord:
-        exact = validate_new_intent_operation(self, scope=scope, operation=operation)
-        payload = exact.to_payload()
-        try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                f"INSERT INTO computer_execution_operations ( {_OPERATION_COLUMNS_SQL} ) VALUES "
-                "(:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18,"
-                " :19, :20, :21, :22, :23, :24)",
-                _payload_values(payload, _OPERATION_COLUMNS),
-                select=(
-                    f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE "
-                    "operation_id=:2"
-                ),
-                select_bindings=("2",),
-                deleting=False,
-            )
-            reserved = mutate_returning(
-                self._connection,
-                self._transactions,
-                "INSERT INTO computer_execution_physical_resource_reservations (physical_resource_lock_id, "
-                "operation_schema_id, operation_id, reserved_at) VALUES (:1, :2, :3, :4)",
-                _operation_reservation_identity(exact),
-                select=(
-                    "SELECT physical_resource_lock_id, operation_schema_id, operation_id, reserved_at "
-                    "FROM computer_execution_physical_resource_reservations WHERE "
-                    "physical_resource_lock_id=:1"
-                ),
-                select_bindings=("1",),
-                deleting=False,
-            )
-        except Error:
-            raise ComputerExecutionPersistenceError(
-                "Intent reservation could not be persisted."
-            ) from None
-        if reserved is None or tuple(reserved.values()) != _operation_reservation_identity(exact):
-            raise ComputerExecutionPersistenceError("Intent reservation readback differs.")
-        persisted = _operation_from_required_row(row)
-        if persisted != exact:
-            raise ComputerExecutionPersistenceError(
-                "intent operation readback did not match the write."
-            )
-        readback = self.get_operation(exact.operation_id)
-        reservation = self.get_physical_resource_reservation(exact.physical_resource_lock_id)
-        if readback != exact or reservation != _operation_reservation_identity(exact):
-            raise ComputerExecutionPersistenceError(
-                "direct computer T1 reservation readback did not match."
-            )
-        return readback
-
-    def terminalize_operation(
-        self,
-        *,
-        scope: TransactionScope,
-        expected: ComputerExecutionOperationRecord,
-        replacement: ComputerExecutionOperationRecord,
-    ) -> ComputerExecutionOperationRecord:
-        exact_expected, exact_replacement = validate_terminal_operation_transition(
-            self, scope=scope, expected=expected, replacement=replacement
-        )
-        row = mutate_returning(
-            self._connection,
-            self._transactions,
-            "UPDATE computer_execution_operations SET state = :1, terminal_event_id = :2, provider_outcome "
-            "= :3, updated_at = :4 WHERE operation_id = :5 AND state = :6 AND updated_at = :7",
-            direct_store.terminal_update_values(exact_expected, exact_replacement),
-            select=(
-                f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE "
-                "operation_id=:5"
-            ),
-            select_bindings=("5",),
-            deleting=False,
-        )
-        if row is None:
-            raise ComputerExecutionCompareAndSetError(
-                "computer execution operation is no longer current."
-            )
-        persisted = _operation_from_row(row)
-        if persisted != exact_replacement:
-            raise ComputerExecutionPersistenceError(
-                "terminal operation readback did not match the write."
-            )
-        released = mutate_returning(
-            self._connection,
-            self._transactions,
-            "DELETE FROM computer_execution_physical_resource_reservations WHERE "
-            "physical_resource_lock_id=:1 AND operation_schema_id=:2 AND operation_id=:3 AND reserved_at=:4",
-            _operation_reservation_identity(exact_expected),
-            select=(
-                "SELECT operation_id FROM computer_execution_physical_resource_reservations WHERE "
-                "physical_resource_lock_id=:1"
-            ),
-            select_bindings=("1",),
-            deleting=True,
-        )
-        direct_store.require_terminal_release(self, released, exact_expected, exact_replacement)
-        return persisted
-
-    def get_operation(self, operation_id: str) -> ComputerExecutionOperationRecord | None:
-        exact_id = _require_uuid("operation_id", operation_id)
-        row = native_row(
-            self._connection,
-            f"SELECT {_OPERATION_COLUMNS_SQL} FROM computer_execution_operations WHERE operation_id"
-            " = :1",
-            (exact_id,),
-        )
-        return None if row is None else _operation_from_row(row)
-
-    def get_physical_resource_reservation(
-        self, physical_resource_lock_id: str
-    ) -> tuple[str, str, str, str] | None:
-        """Read one exact owner from the common cross-profile reservation table."""
-        exact_lock_id = _require_sha256("physical_resource_lock_id", physical_resource_lock_id)
-        try:
-            row = native_row(
-                self._connection,
-                "SELECT physical_resource_lock_id, operation_schema_id, operation_id, reserved_at FROM "
-                "computer_execution_physical_resource_reservations WHERE physical_resource_lock_id = :1",
-                (exact_lock_id,),
-            )
-        except Error as exc:
-            raise ComputerExecutionPersistenceError(
-                "common computer physical reservation could not be read."
-            ) from exc
-        return parse_physical_resource_reservation_row(row)
-
-    def inspect_operation(self, operation_id: str) -> ComputerExecutionOperationInspection | None:
-        with authority_snapshot(self._connection, self._transactions):
-            return inspect_direct_operation(self, operation_id)
-
-    def list_quarantining_operations(self) -> tuple[ComputerExecutionOperationRecord, ...]:
-        """Enumerate diagnostic projections in canonical intent-event order."""
-        with authority_snapshot(self._connection, self._transactions):
-            return self._evidence_reader().list_quarantining_operations()
-
-    def list_quarantining_physical_resource_lock_ids(self) -> tuple[str, ...]:
-        """Enumerate authoritative locks in first canonical intent-event order."""
-        return self._evidence_reader().list_quarantining_physical_resource_lock_ids()
-
-    def list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
-        self, *, operation: SequentialRunComputerOperationRecord
-    ) -> tuple[str, ...]:
-        return self._evidence_reader().list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
-            operation=operation
-        )
-
-    def get_unresolved_operation_by_physical_resource_lock(
-        self, physical_resource_lock_id: str
-    ) -> ComputerExecutionOperationRecord | None:
-        with authority_snapshot(self._connection, self._transactions):
-            exact_lock = _require_sha256("physical_resource_lock_id", physical_resource_lock_id)
-            return self._evidence_reader().quarantining_operation_for_physical_resource_lock(
-                exact_lock, excluded_intent_event_id=None
-            )
-
-    def _require_write_scope(self, scope: TransactionScope) -> None:
-        self._transactions.require_active_for_connection(scope, connection=self._connection)
-
-    def _insert_challenge(
-        self, challenge: ComputerSupervisedChallenge
-    ) -> ComputerSupervisedChallenge:
-        payload = challenge.to_payload()
-        try:
-            row = mutate_returning(
-                self._connection,
-                self._transactions,
-                f"INSERT INTO computer_supervised_challenges ( {_CHALLENGE_COLUMNS_SQL} ) VALUES "
-                "(:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18,"
-                " :19, :20, :21, :22, :23, :24, :25, :26, :27, :28)",
-                _payload_values(payload, _CHALLENGE_COLUMNS),
-                select=(
-                    f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
-                    "challenge_id=:2"
-                ),
-                select_bindings=("2",),
-                deleting=False,
-            )
-        except Error:
-            raise ComputerExecutionPersistenceError(
-                "prepared challenge could not be persisted exactly."
-            ) from None
-        persisted = _challenge_from_required_row(row)
-        if persisted != challenge:
-            raise ComputerExecutionPersistenceError(
-                "prepared challenge readback did not match the write."
-            )
-        return persisted
-
-    def _replace_challenge(
-        self, *, expected: ComputerSupervisedChallenge, replacement: ComputerSupervisedChallenge
-    ) -> ComputerSupervisedChallenge:
-        current = self.get_challenge(expected.challenge_id)
-        if current != expected:
-            raise ComputerExecutionCompareAndSetError("supervised challenge is no longer current.")
-        row = mutate_returning(
-            self._connection,
-            self._transactions,
-            "UPDATE computer_supervised_challenges SET state = :1, state_changed_at = :2, approved_at = :3,"
-            " consumed_at = :4, authority_id = :5, operation_id = :6, invalidation_code = :7 WHERE "
-            "challenge_id = :8 AND state = :9 AND state_changed_at = :10",
-            direct_store.challenge_update_values(expected, replacement),
-            select=(
-                f"SELECT {_CHALLENGE_COLUMNS_SQL} FROM computer_supervised_challenges WHERE "
-                "challenge_id=:8"
-            ),
-            select_bindings=("8",),
-            deleting=False,
-        )
-        if row is None:
-            raise ComputerExecutionCompareAndSetError("supervised challenge is no longer current.")
-        persisted = _challenge_from_row(row)
-        if persisted != replacement:
-            raise ComputerExecutionPersistenceError(
-                "supervised challenge readback did not match the transition."
-            )
-        return persisted
