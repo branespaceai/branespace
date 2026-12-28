@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 from typing import Any
 
 from branespace.kernel.domain.extensions.plugins import (
@@ -15,6 +16,7 @@ from branespace.kernel.services.extensions.plugins.activation_preflight import (
     SOURCE_MANIFEST_CONFLICT,
     SOURCE_MANIFEST_MISSING,
     ActivationManifestCandidate,
+    PluginActivationPreflightRecord,
     PluginActivationPreflightReport,
     build_activation_preflight_report,
 )
@@ -31,87 +33,133 @@ class PluginActivationPreflightTests(unittest.TestCase):
         self.assertEqual(report.blocked_count, 0)
         self.assertEqual(report.skipped_count, 0)
 
-    def test_enabled_plugin_with_valid_activation_manifest_is_eligible(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.fixture"),
-            candidate("ai.branespace.fixture"),
-        )
+    def test_satisfiable_capability_graphs_are_eligible_without_routing(self) -> None:
+        fixture = "ai.branespace.fixture"
+        consumer = "ai.branespace.consumer"
+        anthropic, openai = "ai.branespace.models.anthropic", "ai.branespace.models.openai"
+        host = "ai.branespace.self_hosted"
+        a, b = "ai.branespace.cycle_a", "ai.branespace.cycle_b"
+        for ids, manifests in (
+            ((fixture,), (candidate(fixture),)),
+            (
+                (consumer, anthropic, openai),
+                (
+                    candidate(consumer, requires=("llm.chat.generate",)),
+                    candidate(anthropic, provides=("llm.chat.generate",)),
+                    candidate(openai, provides=("llm.chat.generate",)),
+                ),
+            ),
+            (
+                (host,),
+                (
+                    candidate(
+                        host, provides=("fixture.self_hosted",), requires=("fixture.self_hosted",)
+                    ),
+                ),
+            ),
+            (
+                (a, b),
+                (
+                    candidate(a, provides=("fixture.a",), requires=("fixture.b",)),
+                    candidate(b, provides=("fixture.b",), requires=("fixture.a",)),
+                ),
+            ),
+        ):
+            with self.subTest(plugins=ids):
+                report = preflight(enabled_records(*ids), *manifests)
+                self.assertEqual(report.eligible_count, len(ids))
+                self.assertEqual(report.blocked_count, 0)
+                self.assertEqual(report.skipped_count, 0)
+                self.assertEqual(tuple(r.plugin_id for r in report.records), ids)
+                for record in report.records:
+                    self.assertTrue(record.eligible)
+                    self.assertEqual(record.blockers, ())
+                    self.assertEqual(record.lifecycle_version, "0.1.0")
+                    self.assertEqual(record.manifest_version, "0.1.0")
+                    if record.plugin_id == fixture:
+                        self.assertEqual(
+                            record.manifest_path, "/fixture/plugins/fixture/plugin.json"
+                        )
 
-        self.assertEqual(report.eligible_count, 1)
-        self.assertEqual(report.blocked_count, 0)
-        self.assertEqual(report.skipped_count, 0)
-        self.assertEqual(len(report.records), 1)
-        record = report.records[0]
-        self.assertEqual(record.plugin_id, "ai.branespace.fixture")
-        self.assertTrue(record.eligible)
-        self.assertEqual(record.blockers, ())
+    def assert_blocked(
+        self, report: PluginActivationPreflightReport, code: str, *details: str
+    ) -> PluginActivationPreflightRecord:
+        self.assertEqual(report.eligible_count, 0)
+        self.assertEqual(report.blocked_count, 1)
+        (record,) = report.records
+        self.assertFalse(record.eligible)
         self.assertEqual(record.lifecycle_version, "0.1.0")
-        self.assertEqual(record.manifest_version, "0.1.0")
-        self.assertEqual(record.manifest_path, "/fixture/plugins/fixture/plugin.json")
+        (blocker,) = record.blockers
+        self.assertEqual(blocker.code, code)
+        for fragment in details:
+            self.assertIn(fragment, blocker.detail)
+        return record
 
     def test_private_sql_declaration_is_unsupported_even_when_file_is_missing(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.migrating"),
-            ActivationManifestCandidate(
-                plugin_id="ai.branespace.migrating",
-                manifest_path="/fixture/plugins/migrating/plugin.json",
-                manifest=plugin_manifest(
-                    "ai.branespace.migrating",
-                    migrations=("migrations/001_init.sql",),
-                ),
-                missing_migration_paths=("/fixture/plugins/migrating/migrations/001_init.sql",),
-            ),
+        plugin = "ai.branespace.migrating"
+        record = self.assert_blocked(
+            preflight(enabled_records(plugin), missing_migration(plugin)),
+            ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED,
+            "selected instance storage contracts",
         )
-
-        self.assertEqual(report.eligible_count, 0)
-        self.assertEqual(report.blocked_count, 1)
-        record = report.records[0]
-        self.assertFalse(record.eligible)
         self.assertEqual(record.manifest_version, "0.1.0")
-        blocker = record.blockers[0]
-        self.assertEqual(blocker.code, ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED)
-        self.assertIn("selected instance storage contracts", blocker.detail)
-
-    def test_private_sql_provider_cannot_satisfy_another_plugins_dependency(self) -> None:
-        records = enabled_records("ai.branespace.provider", "ai.branespace.consumer")
-        manifests = (
-            plugin_manifest(
-                "ai.branespace.provider", provides=("fixture.search",), migrations=("001.sql",)
-            ),
-            plugin_manifest("ai.branespace.consumer", requires=("fixture.search",)),
-        )
-        candidates = tuple(
-            ActivationManifestCandidate(
-                plugin_id=record.plugin_id,
-                manifest_path=record.manifest_path,
-                manifest=manifest,
-            )
-            for record, manifest in zip(records, manifests, strict=True)
-        )
-        report = preflight(records, *candidates)
-        self.assertEqual(report.eligible_count, 0)
-        self.assertEqual(report.blocked_count, 2)
-        by_id = {record.plugin_id: record for record in report.records}
-        self.assertEqual(
-            by_id["ai.branespace.provider"].blockers[0].code, ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED
-        )
-        self.assertEqual(
-            by_id["ai.branespace.consumer"].blockers[0].code, REQUIRED_CAPABILITY_UNAVAILABLE
-        )
 
     def test_enabled_plugin_missing_required_capability_is_blocked(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.consumer"),
-            candidate("ai.branespace.consumer", requires=("llm.chat.generate",)),
+        plugin = "ai.branespace.consumer"
+        self.assert_blocked(
+            preflight(enabled_records(plugin), candidate(plugin, requires=("llm.chat.generate",))),
+            REQUIRED_CAPABILITY_UNAVAILABLE,
+            "llm.chat.generate",
         )
 
+    def assert_downstream_blocked(
+        self, report: PluginActivationPreflightReport, provider_code: str
+    ) -> None:
         self.assertEqual(report.eligible_count, 0)
-        self.assertEqual(report.blocked_count, 1)
-        record = report.records[0]
-        self.assertFalse(record.eligible)
-        blocker = record.blockers[0]
-        self.assertEqual(blocker.code, REQUIRED_CAPABILITY_UNAVAILABLE)
-        self.assertIn("llm.chat.generate", blocker.detail)
+        self.assertEqual(report.blocked_count, 2)
+        self.assertEqual(
+            [(r.plugin_id, r.blockers[0].code) for r in report.records],
+            [
+                ("ai.branespace.consumer", REQUIRED_CAPABILITY_UNAVAILABLE),
+                ("ai.branespace.provider", provider_code),
+            ],
+        )
+
+    def test_private_sql_provider_cannot_satisfy_another_plugins_dependency(self) -> None:
+        provider, consumer = "ai.branespace.provider", "ai.branespace.consumer"
+        report = preflight(
+            enabled_records(provider, consumer),
+            candidate(provider, provides=("fixture.search",), migrations=("001.sql",)),
+            candidate(consumer, requires=("fixture.search",)),
+        )
+        self.assert_downstream_blocked(report, ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED)
+
+    def test_provider_with_missing_migration_does_not_satisfy_downstream_consumer(self) -> None:
+        consumer, provider = "ai.branespace.consumer", "ai.branespace.provider"
+        report = preflight(
+            enabled_records(consumer, provider),
+            candidate(consumer, requires=("fixture.answer",)),
+            missing_migration(provider, provides=("fixture.answer",)),
+        )
+        self.assert_downstream_blocked(report, ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED)
+
+    def test_provider_with_missing_requirement_does_not_satisfy_downstream_consumer(self) -> None:
+        consumer, provider = "ai.branespace.consumer", "ai.branespace.provider"
+        report = preflight(
+            enabled_records(consumer, provider),
+            candidate(consumer, requires=("fixture.answer",)),
+            candidate(
+                provider, provides=("fixture.answer",), requires=("fixture.missing_backend",)
+            ),
+        )
+        self.assert_downstream_blocked(report, REQUIRED_CAPABILITY_UNAVAILABLE)
+        self.assertEqual(
+            [record.blockers[0].detail for record in report.records],
+            [
+                "required capability unavailable for ai.branespace.consumer: fixture.answer.",
+                "required capability unavailable for ai.branespace.provider: fixture.missing_backend.",
+            ],
+        )
 
     def test_inert_context_steward_does_not_satisfy_context_provider_requirement(
         self,
@@ -129,121 +177,6 @@ class PluginActivationPreflightTests(unittest.TestCase):
             REQUIRED_CAPABILITY_UNAVAILABLE,
         )
         self.assertTrue(records["ai.branespace.core.context_assembly"].eligible)
-
-    def test_multiple_valid_providers_satisfy_required_capability_without_routing(self) -> None:
-        report = preflight(
-            enabled_records(
-                "ai.branespace.consumer",
-                "ai.branespace.models.anthropic",
-                "ai.branespace.models.openai",
-            ),
-            candidate("ai.branespace.consumer", requires=("llm.chat.generate",)),
-            candidate("ai.branespace.models.anthropic", provides=("llm.chat.generate",)),
-            candidate("ai.branespace.models.openai", provides=("llm.chat.generate",)),
-        )
-
-        self.assertEqual(report.eligible_count, 3)
-        self.assertEqual(report.blocked_count, 0)
-        self.assertEqual(report.skipped_count, 0)
-        self.assertEqual(
-            [(record.plugin_id, record.blockers) for record in report.records],
-            [
-                ("ai.branespace.consumer", ()),
-                ("ai.branespace.models.anthropic", ()),
-                ("ai.branespace.models.openai", ()),
-            ],
-        )
-
-    def test_provider_with_missing_migration_does_not_satisfy_downstream_consumer(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.consumer", "ai.branespace.provider"),
-            candidate("ai.branespace.consumer", requires=("fixture.answer",)),
-            ActivationManifestCandidate(
-                plugin_id="ai.branespace.provider",
-                manifest_path="/fixture/plugins/provider/plugin.json",
-                manifest=plugin_manifest(
-                    "ai.branespace.provider",
-                    provides=("fixture.answer",),
-                    migrations=("migrations/001_init.sql",),
-                ),
-                missing_migration_paths=("/fixture/plugins/provider/migrations/001_init.sql",),
-            ),
-        )
-
-        self.assertEqual(report.eligible_count, 0)
-        self.assertEqual(report.blocked_count, 2)
-        self.assertEqual(
-            [(record.plugin_id, record.blockers[0].code) for record in report.records],
-            [
-                ("ai.branespace.consumer", REQUIRED_CAPABILITY_UNAVAILABLE),
-                ("ai.branespace.provider", ACTIVATION_PRIVATE_STORAGE_UNSUPPORTED),
-            ],
-        )
-
-    def test_self_provided_capability_satisfies_own_requirement(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.self_hosted"),
-            candidate(
-                "ai.branespace.self_hosted",
-                provides=("fixture.self_hosted",),
-                requires=("fixture.self_hosted",),
-            ),
-        )
-
-        self.assertEqual(report.eligible_count, 1)
-        self.assertEqual(report.blocked_count, 0)
-        self.assertEqual(report.records[0].blockers, ())
-
-    def test_mutual_capability_cycle_is_contract_satisfiable_for_preflight(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.cycle_a", "ai.branespace.cycle_b"),
-            candidate("ai.branespace.cycle_a", provides=("fixture.a",), requires=("fixture.b",)),
-            candidate("ai.branespace.cycle_b", provides=("fixture.b",), requires=("fixture.a",)),
-        )
-
-        self.assertEqual(report.eligible_count, 2)
-        self.assertEqual(report.blocked_count, 0)
-        self.assertEqual(
-            [(record.plugin_id, record.blockers) for record in report.records],
-            [("ai.branespace.cycle_a", ()), ("ai.branespace.cycle_b", ())],
-        )
-
-    def test_provider_with_missing_requirement_does_not_satisfy_downstream_consumer(
-        self,
-    ) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.consumer", "ai.branespace.provider"),
-            candidate("ai.branespace.consumer", requires=("fixture.answer",)),
-            candidate(
-                "ai.branespace.provider",
-                provides=("fixture.answer",),
-                requires=("fixture.missing_backend",),
-            ),
-        )
-
-        self.assertEqual(report.eligible_count, 0)
-        self.assertEqual(report.blocked_count, 2)
-        self.assertEqual(
-            [
-                (record.plugin_id, record.blockers[0].code, record.blockers[0].detail)
-                for record in report.records
-            ],
-            [
-                (
-                    "ai.branespace.consumer",
-                    REQUIRED_CAPABILITY_UNAVAILABLE,
-                    "required capability unavailable for ai.branespace.consumer: fixture.answer.",
-                ),
-                (
-                    "ai.branespace.provider",
-                    REQUIRED_CAPABILITY_UNAVAILABLE,
-                    (
-                        "required capability unavailable for ai.branespace.provider: "
-                        "fixture.missing_backend."
-                    ),
-                ),
-            ],
-        )
 
     def test_installed_and_disabled_plugins_are_skipped_not_blocked(self) -> None:
         report = preflight(
@@ -268,110 +201,74 @@ class PluginActivationPreflightTests(unittest.TestCase):
         self.assertEqual(report.records[0].blockers, ())
 
     def test_enabled_plugin_missing_source_manifest_is_blocked(self) -> None:
-        report = preflight(enabled_records("ai.branespace.missing"))
-
-        self.assertEqual(report.eligible_count, 0)
-        self.assertEqual(report.blocked_count, 1)
-        blocker = report.records[0].blockers[0]
-        self.assertEqual(blocker.code, SOURCE_MANIFEST_MISSING)
-        self.assertIn("ai.branespace.missing", blocker.detail)
+        plugin = "ai.branespace.missing"
+        self.assert_blocked(preflight(enabled_records(plugin)), SOURCE_MANIFEST_MISSING, plugin)
 
     def test_enabled_plugin_with_source_conflict_is_blocked(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.duplicate"),
-            source_conflicts=(
-                SourceManifestConflict(
-                    canonical_id="ai.branespace.duplicate",
-                    manifest_paths=(
-                        "/fixture/plugins/a/plugin.json",
-                        "/fixture/plugins/b/plugin.json",
-                    ),
-                ),
-            ),
+        plugin = "ai.branespace.duplicate"
+        paths = ("/fixture/plugins/a/plugin.json", "/fixture/plugins/b/plugin.json")
+        conflict = SourceManifestConflict(canonical_id=plugin, manifest_paths=paths)
+        self.assert_blocked(
+            preflight(enabled_records(plugin), source_conflicts=(conflict,)),
+            SOURCE_MANIFEST_CONFLICT,
+            *paths,
         )
-
-        self.assertEqual(report.blocked_count, 1)
-        blocker = report.records[0].blockers[0]
-        self.assertEqual(blocker.code, SOURCE_MANIFEST_CONFLICT)
-        self.assertIn("/fixture/plugins/a/plugin.json", blocker.detail)
-        self.assertIn("/fixture/plugins/b/plugin.json", blocker.detail)
 
     def test_enabled_plugin_with_activation_validation_error_is_blocked(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.invalid"),
-            ActivationManifestCandidate(
-                plugin_id="ai.branespace.invalid",
-                manifest_path="/fixture/plugins/invalid/plugin.json",
-                validation_error="entrypoints must not be empty.",
-            ),
+        plugin = "ai.branespace.invalid"
+        invalid = ActivationManifestCandidate(
+            plugin_id=plugin,
+            manifest_path=fixture_manifest_path(plugin),
+            validation_error="entrypoints must not be empty.",
         )
-
-        self.assertEqual(report.blocked_count, 1)
-        record = report.records[0]
-        self.assertFalse(record.eligible)
-        self.assertEqual(record.manifest_version, None)
+        record = self.assert_blocked(
+            preflight(enabled_records(plugin), invalid),
+            ACTIVATION_MANIFEST_INVALID,
+            "entrypoints must not be empty",
+        )
+        self.assertIsNone(record.manifest_version)
         self.assertEqual(record.manifest_path, "/fixture/plugins/invalid/plugin.json")
-        blocker = record.blockers[0]
-        self.assertEqual(blocker.code, ACTIVATION_MANIFEST_INVALID)
-        self.assertIn("entrypoints must not be empty", blocker.detail)
 
-    def test_enabled_plugin_with_manifest_id_mismatch_is_blocked(self) -> None:
-        report = preflight(
-            enabled_records("ai.branespace.fixture"),
-            ActivationManifestCandidate(
-                plugin_id="ai.branespace.fixture",
-                manifest_path="/fixture/plugins/fixture/plugin.json",
-                manifest=plugin_manifest("ai.branespace.other"),
-            ),
-        )
-
-        self.assertEqual(report.eligible_count, 0)
-        self.assertEqual(report.blocked_count, 1)
-        record = report.records[0]
-        self.assertFalse(record.eligible)
-        blocker = record.blockers[0]
-        self.assertEqual(blocker.code, ACTIVATION_MANIFEST_INVALID)
-        self.assertIn("ai.branespace.fixture", blocker.detail)
-        self.assertIn("ai.branespace.other", blocker.detail)
-
-    def test_enabled_plugin_with_version_mismatch_is_blocked(self) -> None:
-        report = preflight(
-            (lifecycle_record("ai.branespace.fixture", state="enabled", version="0.1.0"),),
-            candidate("ai.branespace.fixture", version="0.2.0"),
-        )
-
-        self.assertEqual(report.blocked_count, 1)
-        record = report.records[0]
-        self.assertEqual(record.lifecycle_version, "0.1.0")
-        self.assertEqual(record.manifest_version, "0.2.0")
-        blocker = record.blockers[0]
-        self.assertEqual(blocker.code, MANIFEST_VERSION_MISMATCH)
-        self.assertIn("0.1.0", blocker.detail)
-        self.assertIn("0.2.0", blocker.detail)
-
-    def test_enabled_plugin_with_manifest_path_drift_is_blocked(self) -> None:
-        report = preflight(
+    def test_enabled_plugin_rejects_manifest_identity_drift(self) -> None:
+        plugin = "ai.branespace.fixture"
+        other = "ai.branespace.other"
+        installed = "/fixture/plugins/installed/plugin.json"
+        moved = "/fixture/plugins/moved/plugin.json"
+        (record,) = enabled_records(plugin)
+        for lifecycle, manifest, code, details in (
             (
-                lifecycle_record(
-                    "ai.branespace.fixture",
-                    state="enabled",
-                    manifest_path="/fixture/plugins/installed/plugin.json",
-                ),
+                record,
+                replace(candidate(plugin), manifest=plugin_manifest(other)),
+                ACTIVATION_MANIFEST_INVALID,
+                (plugin, other),
             ),
-            ActivationManifestCandidate(
-                plugin_id="ai.branespace.fixture",
-                manifest_path="/fixture/plugins/moved/plugin.json",
-                manifest=plugin_manifest("ai.branespace.fixture"),
+            (
+                record,
+                candidate(plugin, version="0.2.0"),
+                MANIFEST_VERSION_MISMATCH,
+                ("0.1.0", "0.2.0"),
             ),
-        )
+            (
+                replace(record, manifest_path=installed),
+                replace(candidate(plugin), manifest_path=moved),
+                "manifest_path_mismatch",
+                (installed, moved),
+            ),
+        ):
+            with self.subTest(code=code):
+                result = self.assert_blocked(preflight((lifecycle,), manifest), code, *details)
+                if code == MANIFEST_VERSION_MISMATCH:
+                    self.assertEqual(result.manifest_version, "0.2.0")
 
-        self.assertEqual(report.blocked_count, 1)
-        record = report.records[0]
-        self.assertFalse(record.eligible)
-        blocker = record.blockers[0]
-        self.assertEqual(blocker.code, "manifest_path_mismatch")
-        self.assertIn("/fixture/plugins/installed/plugin.json", blocker.detail)
-        self.assertIn("/fixture/plugins/moved/plugin.json", blocker.detail)
+
+def missing_migration(
+    plugin_id: str, *, provides: tuple[str, ...] = ()
+) -> ActivationManifestCandidate:
+    path = "migrations/001_init.sql"
+    return replace(
+        candidate(plugin_id, migrations=(path,), provides=provides),
+        missing_migration_paths=(f"/fixture/plugins/{plugin_id.rsplit('.', 1)[-1]}/{path}",),
+    )
 
 
 def preflight(
@@ -406,18 +303,14 @@ def lifecycle_record(
     plugin_id: str,
     *,
     state: str,
-    version: str = "0.1.0",
-    manifest_path: str | None = None,
 ) -> PluginLifecycleRecord:
     return PluginLifecycleRecord(
         plugin_id=plugin_id,
         name=plugin_id,
-        version=version,
+        version="0.1.0",
         state=PluginLifecycleState(state),
         source_root="/fixture/plugins",
-        manifest_path=(
-            manifest_path if manifest_path is not None else fixture_manifest_path(plugin_id)
-        ),
+        manifest_path=fixture_manifest_path(plugin_id),
         installed_at="2026-06-13T00:00:00.000Z",
         updated_at="2026-06-13T00:00:00.000Z",
     )
