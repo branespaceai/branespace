@@ -50,29 +50,22 @@ def _reserve_unassigned(registry, scope, key, digest, *, now, expires_at=EXPIRES
     )
 
 
-def _remove_reservation(registry, connection, scope):
-    reservation = _reserve_unassigned(
-        registry, scope, "missing", digest_for(scope, value=1), now=NOW
-    )
-    connection.execute(
-        "DELETE FROM command_idempotency WHERE idempotency_key = ?",
-        ("missing",),
-    )
-    return reservation
-
-
-def _replace_expired_reservation(registry, scope):
-    digest = digest_for(scope, value=1)
-    original = _reserve_unassigned(
-        registry,
-        scope,
-        "request-1",
-        digest,
-        now="2026-06-24T09:00:00Z",
-        expires_at="2026-06-24T09:30:00Z",
-    )
-    replacement = _reserve_unassigned(registry, scope, "request-1", digest, now=NOW)
-    return original, replacement
+def _finalize(registry, reservation, scope, key, *, failed: bool, stale: bool = False):
+    sequence = 8 if failed else 7
+    fields = {
+        "expected_reservation": reserved_record(reservation),
+        "scope": scope,
+        "idempotency_key": key,
+        "selected_provider_id": "provider.stale" if stale else "provider.selected",
+        "invocation_id": "invocation-stale" if stale else "invocation-1",
+        "trace_event_id": None if stale else "event-1",
+        "trace_event_sequence": None if stale else sequence,
+    }
+    if failed:
+        return registry.fail(
+            **fields, failure_category="provider_error", failure_reason="timeout", now=LATER
+        )
+    return registry.complete(**fields, now=LATER)
 
 
 class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
@@ -241,112 +234,66 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
         self.assertEqual(row_count, 1)
 
     def test_complete_then_duplicate_returns_bounded_completed_metadata(self) -> None:
-        with _temporary_registry() as (registry, _):
-            scope = command_scope()
-            digest = digest_for(scope, value=1)
-            reservation = _reserve_unassigned(registry, scope, "request-1", digest, now=NOW)
-
-            completed = registry.complete(
-                expected_reservation=reserved_record(reservation),
-                scope=scope,
-                idempotency_key="request-1",
-                selected_provider_id="provider.selected",
-                invocation_id="invocation-1",
-                trace_event_id="event-1",
-                trace_event_sequence=7,
-                now=LATER,
-            )
-            duplicate = _reserve_unassigned(
-                registry, scope, "request-1", digest, now="2026-06-24T10:00:02Z"
-            )
-
-        self.assertEqual(completed.state, CommandIdempotencyRecordState.COMPLETED)
-        self.assertEqual(duplicate.state, CommandIdempotencyReservationState.DUPLICATE_COMPLETED)
-        self.assertIsNotNone(duplicate.record)
-        assert duplicate.record is not None
-        self.assertEqual(duplicate.record.state, CommandIdempotencyRecordState.COMPLETED)
-        self.assertEqual(duplicate.record.selected_provider_id, "provider.selected")
-        self.assertEqual(duplicate.record.invocation_id, "invocation-1")
-        self.assertEqual(duplicate.record.trace_event_id, "event-1")
-        self.assertEqual(duplicate.record.trace_event_sequence, 7)
-        self.assertIsNone(duplicate.record.failure_category)
-        self.assertIsNone(duplicate.record.failure_reason)
-
-    def test_complete_missing_record_raises_clear_validation_error(self) -> None:
-        with _temporary_registry() as (registry, connection):
-            scope = command_scope()
-            reservation = _remove_reservation(registry, connection, scope)
-
-            with self.assertRaisesRegex(
-                CommandIdempotencyValidationError,
-                "reservation is no longer current",
-            ):
-                registry.complete(
-                    expected_reservation=reserved_record(reservation),
-                    scope=scope,
-                    idempotency_key="missing",
-                    selected_provider_id="provider.selected",
-                    invocation_id="invocation-1",
-                    trace_event_id="event-1",
-                    trace_event_sequence=7,
-                    now=LATER,
-                )
+        record = self._terminal_duplicate(
+            failed=False,
+            state=CommandIdempotencyRecordState.COMPLETED,
+            duplicate_state=CommandIdempotencyReservationState.DUPLICATE_COMPLETED,
+        )
+        self.assertEqual(record.trace_event_sequence, 7)
+        self.assertIsNone(record.failure_category)
+        self.assertIsNone(record.failure_reason)
 
     def test_failed_then_duplicate_returns_bounded_failed_metadata(self) -> None:
+        record = self._terminal_duplicate(
+            failed=True,
+            state=CommandIdempotencyRecordState.FAILED,
+            duplicate_state=CommandIdempotencyReservationState.DUPLICATE_FAILED,
+        )
+        self.assertEqual(record.trace_event_sequence, 8)
+        self.assertEqual(record.failure_category, "provider_error")
+        self.assertEqual(record.failure_reason, "timeout")
+
+    def _terminal_duplicate(self, *, failed: bool, state, duplicate_state):
         with _temporary_registry() as (registry, _):
             scope = command_scope()
             digest = digest_for(scope, value=1)
             reservation = _reserve_unassigned(registry, scope, "request-1", digest, now=NOW)
-
-            failed = registry.fail(
-                expected_reservation=reserved_record(reservation),
-                scope=scope,
-                idempotency_key="request-1",
-                selected_provider_id="provider.selected",
-                invocation_id="invocation-1",
-                trace_event_id="event-1",
-                trace_event_sequence=8,
-                failure_category="provider_error",
-                failure_reason="timeout",
-                now=LATER,
-            )
+            terminal = _finalize(registry, reservation, scope, "request-1", failed=failed)
             duplicate = _reserve_unassigned(
                 registry, scope, "request-1", digest, now="2026-06-24T10:00:02Z"
             )
 
-        self.assertEqual(failed.state, CommandIdempotencyRecordState.FAILED)
-        self.assertEqual(duplicate.state, CommandIdempotencyReservationState.DUPLICATE_FAILED)
+        self.assertEqual(terminal.state, state)
+        self.assertEqual(duplicate.state, duplicate_state)
         self.assertIsNotNone(duplicate.record)
         assert duplicate.record is not None
-        self.assertEqual(duplicate.record.state, CommandIdempotencyRecordState.FAILED)
+        self.assertEqual(duplicate.record.state, state)
         self.assertEqual(duplicate.record.selected_provider_id, "provider.selected")
         self.assertEqual(duplicate.record.invocation_id, "invocation-1")
         self.assertEqual(duplicate.record.trace_event_id, "event-1")
-        self.assertEqual(duplicate.record.trace_event_sequence, 8)
-        self.assertEqual(duplicate.record.failure_category, "provider_error")
-        self.assertEqual(duplicate.record.failure_reason, "timeout")
+        return duplicate.record
+
+    def test_complete_missing_record_raises_clear_validation_error(self) -> None:
+        self._assert_missing_rejected(failed=False)
 
     def test_fail_missing_record_raises_clear_validation_error(self) -> None:
+        self._assert_missing_rejected(failed=True)
+
+    def _assert_missing_rejected(self, *, failed: bool) -> None:
         with _temporary_registry() as (registry, connection):
             scope = command_scope()
-            reservation = _remove_reservation(registry, connection, scope)
-
+            reservation = _reserve_unassigned(
+                registry, scope, "missing", digest_for(scope, value=1), now=NOW
+            )
+            connection.execute(
+                "DELETE FROM command_idempotency WHERE idempotency_key = ?",
+                ("missing",),
+            )
             with self.assertRaisesRegex(
                 CommandIdempotencyValidationError,
                 "reservation is no longer current",
             ):
-                registry.fail(
-                    expected_reservation=reserved_record(reservation),
-                    scope=scope,
-                    idempotency_key="missing",
-                    selected_provider_id="provider.selected",
-                    invocation_id="invocation-1",
-                    trace_event_id="event-1",
-                    trace_event_sequence=8,
-                    failure_category="provider_error",
-                    failure_reason="timeout",
-                    now=LATER,
-                )
+                _finalize(registry, reservation, scope, "missing", failed=failed)
 
     def test_fail_rejects_oversized_failure_metadata_before_writing(self) -> None:
         invalid_failures = (
@@ -425,50 +372,29 @@ class CommandIdempotencySQLiteIntegrationTests(unittest.TestCase):
     def test_stale_completion_cannot_overwrite_same_digest_null_identity_replacement(
         self,
     ) -> None:
-        with _temporary_registry() as (registry, _):
-            scope = command_scope()
-            original, replacement = _replace_expired_reservation(registry, scope)
-
-            with self.assertRaisesRegex(
-                CommandIdempotencyValidationError,
-                "reservation is no longer current",
-            ):
-                registry.complete(
-                    expected_reservation=reserved_record(original),
-                    scope=scope,
-                    idempotency_key="request-1",
-                    selected_provider_id="provider.stale",
-                    invocation_id="invocation-stale",
-                    trace_event_id=None,
-                    trace_event_sequence=None,
-                    now=LATER,
-                )
-            current = registry.get(scope=scope, idempotency_key="request-1")
-
-        self.assertEqual(replacement.state, CommandIdempotencyReservationState.RESERVED)
-        self.assertEqual(current, replacement.record)
+        self._assert_stale_rejected(failed=False)
 
     def test_stale_failure_cannot_overwrite_same_digest_null_identity_replacement(self) -> None:
+        self._assert_stale_rejected(failed=True)
+
+    def _assert_stale_rejected(self, *, failed: bool) -> None:
         with _temporary_registry() as (registry, _):
             scope = command_scope()
-            original, replacement = _replace_expired_reservation(registry, scope)
-
+            digest = digest_for(scope, value=1)
+            original = _reserve_unassigned(
+                registry,
+                scope,
+                "request-1",
+                digest,
+                now="2026-06-24T09:00:00Z",
+                expires_at="2026-06-24T09:30:00Z",
+            )
+            replacement = _reserve_unassigned(registry, scope, "request-1", digest, now=NOW)
             with self.assertRaisesRegex(
                 CommandIdempotencyValidationError,
                 "reservation is no longer current",
             ):
-                registry.fail(
-                    expected_reservation=reserved_record(original),
-                    scope=scope,
-                    idempotency_key="request-1",
-                    selected_provider_id="provider.stale",
-                    invocation_id="invocation-stale",
-                    trace_event_id=None,
-                    trace_event_sequence=None,
-                    failure_category="provider_error",
-                    failure_reason="timeout",
-                    now=LATER,
-                )
+                _finalize(registry, original, scope, "request-1", failed=failed, stale=True)
             current = registry.get(scope=scope, idempotency_key="request-1")
 
         self.assertEqual(replacement.state, CommandIdempotencyReservationState.RESERVED)
