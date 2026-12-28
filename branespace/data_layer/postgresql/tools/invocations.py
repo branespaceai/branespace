@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
-from typing import Any
 
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
@@ -40,9 +39,7 @@ from branespace.data_layer.common.agent_custody.tool_invocations.reservation imp
     invocation_participants as _participants,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.transitions import (
-    record_dispatch,
     record_reservation,
-    record_settlement,
 )
 from branespace.data_layer.common.transactions.canonical_commands import (
     capture_command_implementations,
@@ -72,7 +69,6 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
     RunToolLimits,
     ToolInvocationReservation,
 )
-from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_TOOL_CALLS,
     require_correlation_id,
@@ -272,23 +268,7 @@ class PostgreSQLToolInvocationStore:
                 implementations=_READBACK_READERS,
             )
 
-    def mark_dispatch_started(
-        self,
-        *,
-        scope: TransactionScope,
-        expected: ToolInvocationRecord,
-        dispatched_at: str,
-        protected_resource_dispatch: Mapping[str, Any] | None = None,
-    ) -> ToolInvocationRecord:
-        with self._mutation(scope):
-            return record_dispatch(
-                self,
-                expected,
-                dispatched_at=dispatched_at,
-                protected_resource_dispatch=protected_resource_dispatch,
-                dialect="postgresql",
-                implementations=_READBACK_READERS,
-            )
+    mark_dispatch_started = transitions.mark_dispatch_started
 
     def require_oauth_fence(self, reservation):
         if reservation.approval.payload["authentication_class"] == "oauth_bearer":
@@ -353,28 +333,7 @@ class PostgreSQLToolInvocationStore:
             self._connection, self._transactions, invocation_id, required=required
         )
 
-    def record_settlement(
-        self,
-        *,
-        scope: TransactionScope,
-        expected: ToolInvocationRecord,
-        observation: ToolObservation,
-        response_admission_digest: str | None,
-        result_bytes: int,
-        settled_at: str,
-    ) -> ToolInvocationRecord:
-        with self._mutation(scope):
-            # The app has completed the Move inside this same transaction.
-            return record_settlement(
-                self,
-                expected,
-                observation=observation,
-                response_admission_digest=response_admission_digest,
-                result_bytes=result_bytes,
-                settled_at=settled_at,
-                dialect="postgresql",
-                implementations=_READBACK_READERS,
-            )
+    record_settlement = transitions.record_settlement
 
     _require_current = checks._require_current
 
