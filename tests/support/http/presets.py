@@ -82,3 +82,20 @@ def assert_preset_events(case, home, matches):
     case.assertEqual({event.actor_id for event in events}, {"local.node.operator"})
     case.assertEqual({event.payload["command_origin"] for event in events}, {"local.http"})
     return events
+
+
+def assert_preset_removal(case, request, path, *, preset_id, revision, default):
+    cleared = request(
+        "DELETE",
+        f"{path}/default",
+        json={
+            "expected_preset_id": default["preset_id"],
+            "expected_preset_revision": default["preset_revision"],
+        },
+    )
+    case.assertIsNone(cleared["default"])
+    preset_path = f"{path}/{preset_id}"
+    deleted = request("DELETE", preset_path, json={"expected_revision": revision})
+    case.assertEqual(deleted["preset"]["status"], "deleted")
+    case.assertEqual(request("GET", preset_path)["status"], "deleted")
+    case.assertEqual(request("GET", path)["presets"], [])

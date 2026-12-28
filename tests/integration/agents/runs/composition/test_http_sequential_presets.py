@@ -52,7 +52,15 @@ from tests.integration.agents.runs.composition.sequential_revision_fixtures impo
 )
 from tests.support.http.agent_presets import COMPUTER_RESOURCE, document_body
 from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVerifier
-from tests.support.http.presets import UnexpectedPresetEndpoint, invalid_requests, preset_app
+from tests.support.http.presets import (
+    UnexpectedPresetEndpoint,
+    assert_preset_events,
+    assert_preset_removal,
+    invalid_requests,
+    preset_app,
+    preset_requests,
+    set_default_and_reject_stale,
+)
 from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/agent-run-sequential-composition-presets"
@@ -97,13 +105,8 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
     def test_real_endpoint_supports_default_replace_tombstone_and_no_store(self) -> None:
         with preset_home() as app_home, preset_client(app_home) as client:
             with mounted_selection() as resolve_selection:
-                created = client.post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json=document_body(memory_mode="bound"),
-                )
-                self.assertEqual(created.status_code, 200, created.text)
-                created_body = created.json()
+                request = preset_requests(self, client, AUTHORIZATION)
+                created_body = request("POST", PATH, json=document_body(memory_mode="bound"))
                 preset = created_body["preset"]
                 self.assertTrue(created_body["changed"])
                 self.assertEqual(
@@ -119,26 +122,17 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                 self.assertNotIn("computer_resource_reference", preset)
                 self.assertEqual(preset["availability"], "indeterminate")
 
-                defaulted = _set_default(client, preset)
-                self.assertEqual(defaulted.status_code, 200, defaulted.text)
-                default_identity = defaulted.json()["default"]
-
-                stale = _replace(
-                    client,
-                    preset["preset_id"],
-                    "rev_00000000000000000000000000000000",
-                    document_body(display_name="Updated"),
+                default_identity = set_default_and_reject_stale(
+                    request, PATH, preset, document_body(display_name="Updated")
                 )
-                self.assertEqual(stale.status_code, 409, stale.text)
-
-                replaced = _replace(
-                    client,
-                    preset["preset_id"],
-                    preset["revision"],
-                    document_body(display_name="Updated", model_id="qwen3:8b"),
-                )
-                self.assertEqual(replaced.status_code, 200, replaced.text)
-                replaced_preset = replaced.json()["preset"]
+                replaced_preset = request(
+                    "PUT",
+                    f"{PATH}/{preset['preset_id']}",
+                    json={
+                        **document_body(display_name="Updated", model_id="qwen3:8b"),
+                        "expected_revision": preset["revision"],
+                    },
+                )["preset"]
                 self.assertEqual(
                     replaced_preset["family"],
                     "agent.run.composition_preset.sequential_trusted_host.v5",
@@ -146,52 +140,32 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
                 self.assertEqual(replaced_preset["memory_mode"], "disabled")
                 self.assertNotEqual(replaced_preset["revision"], preset["revision"])
 
-                listed = client.get(f"{PATH}?limit=100", headers=AUTHORIZATION)
-                self.assertEqual(listed.status_code, 200, listed.text)
-                self.assertEqual(listed.json()["presets"], [replaced_preset])
-                refreshed_default = listed.json()["default"]
+                listed = request("GET", f"{PATH}?limit=100")
+                self.assertEqual(listed["presets"], [replaced_preset])
+                refreshed_default = listed["default"]
                 self.assertEqual(refreshed_default["preset_id"], default_identity["preset_id"])
                 self.assertEqual(
                     refreshed_default["preset_revision"],
                     replaced_preset["revision"],
                 )
 
-                cleared = client.request(
-                    "DELETE",
-                    f"{PATH}/default",
-                    headers=AUTHORIZATION,
-                    json={
-                        "expected_preset_id": refreshed_default["preset_id"],
-                        "expected_preset_revision": refreshed_default["preset_revision"],
-                    },
+                assert_preset_removal(
+                    self,
+                    request,
+                    PATH,
+                    preset_id=preset["preset_id"],
+                    revision=replaced_preset["revision"],
+                    default=refreshed_default,
                 )
-                self.assertEqual(cleared.status_code, 200, cleared.text)
-                self.assertIsNone(cleared.json()["default"])
-
-                deleted = _delete(client, preset["preset_id"], replaced_preset["revision"])
-                self.assertEqual(deleted.status_code, 200, deleted.text)
-                self.assertEqual(deleted.json()["preset"]["status"], "deleted")
-
-                tombstone = client.get(f"{PATH}/{preset['preset_id']}", headers=AUTHORIZATION)
-                empty = client.get(PATH, headers=AUTHORIZATION)
                 self.assertEqual(resolve_selection.call_count, 3)
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = tuple(
-                    event
-                    for event in SQLiteEventStore(connection).list_events()
-                    if event.event_type.startswith(
-                        "kernel.agent_run.sequential_composition_preset."
-                    )
-                )
+            events = assert_preset_events(
+                self,
+                app_home,
+                lambda event: event.event_type.startswith(
+                    "kernel.agent_run.sequential_composition_preset."
+                ),
+            )
 
-        self.assertEqual(tombstone.status_code, 200, tombstone.text)
-        self.assertEqual(tombstone.json()["status"], "deleted")
-        self.assertEqual(empty.json()["presets"], [])
-        self.assertEqual({event.actor_id for event in events}, {"local.node.operator"})
-        self.assertEqual(
-            {event.payload["command_origin"] for event in events},
-            {"local.http"},
-        )
         created_type = SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE
         replaced_type = SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE
         snapshot_events = tuple(
@@ -211,18 +185,6 @@ class HttpSequentialAgentRunCompositionPresetRouteTests(unittest.TestCase):
         for event in snapshot_events:
             self.assertEqual(event.payload["computer_selection_id"], COMPUTER_SELECTION_ID)
             self.assertNotIn("computer_resource_reference", event.payload)
-        for response in (
-            created,
-            defaulted,
-            stale,
-            replaced,
-            listed,
-            cleared,
-            deleted,
-            tombstone,
-            empty,
-        ):
-            self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_real_endpoint_creates_current_ollama_profile(self) -> None:
         with preset_home() as app_home, preset_client(app_home) as client:

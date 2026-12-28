@@ -28,6 +28,7 @@ from tests.support.http.fakes import SimpleAuthorityVerifier as _FakeAuthorityVe
 from tests.support.http.presets import (
     UnexpectedPresetEndpoint,
     assert_preset_events,
+    assert_preset_removal,
     invalid_requests,
     preset_app,
     preset_requests,
@@ -201,21 +202,14 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             self.assertEqual(listed["presets"], [replaced])
             self.assertEqual(listed["default"], default_identity)
 
-            cleared = request(
-                "DELETE",
-                f"{PATH}/default",
-                json={
-                    "expected_preset_id": default_identity["preset_id"],
-                    "expected_preset_revision": default_identity["preset_revision"],
-                },
+            assert_preset_removal(
+                self,
+                request,
+                PATH,
+                preset_id=preset["preset_id"],
+                revision=replaced["revision"],
+                default=default_identity,
             )
-            self.assertIsNone(cleared["default"])
-            deleted = request(
-                "DELETE", preset_path, json={"expected_revision": replaced["revision"]}
-            )
-            self.assertEqual(deleted["preset"]["status"], "deleted")
-            self.assertEqual(request("GET", preset_path)["status"], "deleted")
-            self.assertEqual(request("GET", PATH)["presets"], [])
             assert_preset_events(
                 self,
                 app_home,
