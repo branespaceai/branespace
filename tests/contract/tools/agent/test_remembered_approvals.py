@@ -3,6 +3,7 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
 from branespace.app.services.agents.tools.authority.operation_approval import (
@@ -140,8 +141,9 @@ class TypedRememberedApprovalTests(unittest.TestCase):
             "execution_profile": source_approval(typed=False).payload["execution_profile"]
         }
         record = RememberedToolApproval(consent_payload(typed=False))
+        identity = remembered_tool_identity(binding, model, agent)
         self.assertEqual(
-            remembered_tool_identity(binding, model, agent),
+            identity,
             "sha256:c86ffd787bb2c9c18240a1851740d587e0c0f98d9d2035d341f90ad89ed7bd50",
         )
         self.assertEqual(
@@ -152,6 +154,20 @@ class TypedRememberedApprovalTests(unittest.TestCase):
             derived_approval(record).digest,
             "sha256:eeb5e1fc8f5bb989766b6e5eb577108190fb71b86f24e9d6e1f2d94da70138b6",
         )
+
+        refreshed = SavedToolBinding(
+            binding.payload
+            | {
+                "binding_id": str(uuid4()),
+                "observed_catalog_revision": binding.payload["observed_catalog_revision"] + 1,
+                "tool_options_snapshot_id": str(uuid4()),
+            }
+        )
+        self.assertEqual(remembered_tool_identity(refreshed, model, agent), identity)
+        changed = SavedToolBinding(binding.payload | {"endpoint_digest": OTHER_DIGEST})
+        self.assertNotEqual(remembered_tool_identity(changed, model, agent), identity)
+        updated_agent = agent | {"agent_runtime_artifact_revision": OTHER_DIGEST}
+        self.assertNotEqual(remembered_tool_identity(binding, model, updated_agent), identity)
 
     def test_request_receipt_requires_signed_source_and_exact_run_custody(self):
         for typed in (False, True):

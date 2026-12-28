@@ -25,17 +25,15 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
 from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
-    remembered_tool_identity,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
-from tests.contract.tools.agent.test_binding_authority import model_scope, remote_binding_payload
+from tests.contract.tools.agent.test_binding_authority import remote_binding_payload
 from tests.contract.tools.agent.test_run_approvals import (
     DIGEST,
     NOW,
-    agent_release,
     approval_payload,
 )
 from tests.integration.agents.function_tools.admission import (
@@ -58,7 +56,6 @@ class RememberedApprovalStoreTests(unittest.TestCase):
             self.fixture.setUp()
         self.store = self.fixture.store._remembered
         self.conversation = str(uuid4())
-        self.bindings = bindings
 
     def publish(self, scope_name="conversation"):
         f = self.fixture
@@ -176,29 +173,3 @@ class RememberedApprovalStoreTests(unittest.TestCase):
                 self.assertEqual(stdout.getvalue(), "")
             self.assertNotIn(record.payload["consent_id"], stdout.getvalue() + stderr.getvalue())
         self.assertEqual(self.store.get(record.payload["consent_id"]).payload["state"], "active")
-
-    def test_only_freshness_coordinates_are_excluded_from_identity(self):
-        binding = self.bindings.bindings[0]
-        agent = {
-            **agent_release(),
-            "execution_profile": "agent.run.sequential.conversation_function_tools_trusted_host.v1",
-        }
-        model = model_scope(self.bindings)
-        before = remembered_tool_identity(binding, model, agent)
-        refreshed = SavedToolBinding(
-            {
-                **binding.payload,
-                "binding_id": str(uuid4()),
-                "observed_catalog_revision": binding.payload["observed_catalog_revision"] + 1,
-                "tool_options_snapshot_id": str(uuid4()),
-            }
-        )
-        self.assertEqual(remembered_tool_identity(refreshed, model, agent), before)
-        changed = SavedToolBinding({**binding.payload, "endpoint_digest": "sha256:" + "e" * 64})
-        self.assertNotEqual(remembered_tool_identity(changed, model, agent), before)
-        self.assertNotEqual(
-            remembered_tool_identity(
-                binding, model, {**agent, "agent_runtime_artifact_revision": "sha256:" + "e" * 64}
-            ),
-            before,
-        )
