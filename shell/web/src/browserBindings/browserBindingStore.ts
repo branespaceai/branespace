@@ -226,49 +226,27 @@ export function createBrowserBindingStore(): BrowserBindingStore {
       const exactRuntimeGenerationId = requireCanonicalUuid(runtimeGenerationId);
       const exactSubject = requireManagedRuntimeVerificationSubject(subject);
       const holdId = requireCanonicalUuid(crypto.randomUUID());
-      return await withAbortableStorageDeadline(
-        async (registerTransaction) => {
-          const database = await openDatabase();
-          try {
-            const transaction = database.transaction(
-              [ACTIVE_STORE_NAME, MANAGED_RUNTIME_HOLD_STORE_NAME],
-              "readwrite",
-            );
-            registerTransaction(transaction);
-            const activeStore = transaction.objectStore(ACTIVE_STORE_NAME);
-            const holdStore = transaction.objectStore(
-              MANAGED_RUNTIME_HOLD_STORE_NAME,
-            );
-            const [activeValue, holdValue] = await Promise.all([
-              requestResult(activeStore.get(binding.installationId)),
-              requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
-            ]);
-            requireMatchingActiveCustody(activeValue, binding);
-            if (holdValue !== undefined) {
-              parseManagedRuntimeState(holdValue);
-              transaction.abort();
-              throw new Error(
-                "Managed runtime reconciliation hold or recovery notice is already pending.",
-              );
-            } else {
-              holdStore.put(
-                toPersistedManagedRuntimeHold(
-                  binding,
-                  holdId,
-                  exactSupervisorLifetimeId,
-                  exactRuntimeGenerationId,
-                  exactSubject,
-                  preparationToken,
-                ),
-              );
-            }
-            await transactionComplete(transaction);
-            return holdId;
-          } finally {
-            database.close();
-          }
-        },
-      );
+      return await withActiveHold(binding, (transaction, holdStore, holdValue) => {
+        if (holdValue !== undefined) {
+          parseManagedRuntimeState(holdValue);
+          transaction.abort();
+          throw new Error(
+            "Managed runtime reconciliation hold or recovery notice is already pending.",
+          );
+        } else {
+          holdStore.put(
+            toPersistedManagedRuntimeHold(
+              binding,
+              holdId,
+              exactSupervisorLifetimeId,
+              exactRuntimeGenerationId,
+              exactSubject,
+              preparationToken,
+            ),
+          );
+        }
+        return holdId;
+      });
     },
 
     clearManagedRuntimeHold: (binding, holdId, supervisor, generation) =>
@@ -391,82 +369,60 @@ export function createBrowserBindingStore(): BrowserBindingStore {
           "Managed runtime hold requires a different supervisor lifetime.",
         );
       }
-      return await withAbortableStorageDeadline(
-        async (registerTransaction) => {
-          const database = await openDatabase();
-          try {
-            const transaction = database.transaction(
-              [ACTIVE_STORE_NAME, MANAGED_RUNTIME_HOLD_STORE_NAME],
-              "readwrite",
+      return await withActiveHold(binding, (transaction, holdStore, holdValue) => {
+        if (holdValue === undefined) {
+          transaction.abort();
+          throw new Error(
+            "Managed runtime reconciliation hold is unavailable.",
+          );
+        }
+        const state = parseManagedRuntimeState(holdValue);
+        let notice: ManagedRuntimeRecoveryNoticeRecord;
+        if (state.kind === "notice") {
+          const existing = state.record;
+          if (
+            existing.shell_origin !== binding.shellOrigin ||
+            existing.hold_id !== exactHoldId ||
+            existing.held_supervisor_lifetime_id !==
+              exactHeldSupervisorLifetimeId ||
+            existing.held_runtime_generation_id !==
+              exactHeldRuntimeGenerationId ||
+            existing.recovery_supervisor_lifetime_id !==
+              exactCurrentSupervisorLifetimeId
+          ) {
+            transaction.abort();
+            throw new Error(
+              "Managed runtime full-restart recovery notice has conflicting custody.",
             );
-            registerTransaction(transaction);
-            const activeStore = transaction.objectStore(ACTIVE_STORE_NAME);
-            const holdStore = transaction.objectStore(
-              MANAGED_RUNTIME_HOLD_STORE_NAME,
-            );
-            const [activeValue, holdValue] = await Promise.all([
-              requestResult(activeStore.get(binding.installationId)),
-              requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
-            ]);
-            requireMatchingActiveCustody(activeValue, binding);
-            if (holdValue === undefined) {
-              transaction.abort();
-              throw new Error(
-                "Managed runtime reconciliation hold is unavailable.",
-              );
-            }
-            const state = parseManagedRuntimeState(holdValue);
-            let notice: ManagedRuntimeRecoveryNoticeRecord;
-            if (state.kind === "notice") {
-              const existing = state.record;
-              if (
-                existing.shell_origin !== binding.shellOrigin ||
-                existing.hold_id !== exactHoldId ||
-                existing.held_supervisor_lifetime_id !==
-                  exactHeldSupervisorLifetimeId ||
-                existing.held_runtime_generation_id !==
-                  exactHeldRuntimeGenerationId ||
-                existing.recovery_supervisor_lifetime_id !==
-                  exactCurrentSupervisorLifetimeId
-              ) {
-                transaction.abort();
-                throw new Error(
-                  "Managed runtime full-restart recovery notice has conflicting custody.",
-                );
-              }
-              notice = managedRuntimeRecoveryNoticeFromPersisted(existing);
-            } else {
-              const existing = state.record;
-              if (
-                existing.shell_origin !== binding.shellOrigin ||
-                existing.hold_id !== exactHoldId ||
-                existing.supervisor_lifetime_id !==
-                  exactHeldSupervisorLifetimeId ||
-                existing.runtime_generation_id !==
-                  exactHeldRuntimeGenerationId
-              ) {
-                transaction.abort();
-                throw new Error(
-                  "Managed runtime reconciliation hold has conflicting custody.",
-                );
-              }
-              const noticeId = requireCanonicalNoticeId(crypto.randomUUID());
-              const persistedNotice = toPersistedManagedRuntimeRecoveryNotice(
-                existing,
-                noticeId,
-                exactCurrentSupervisorLifetimeId,
-              );
-              holdStore.put(persistedNotice);
-              notice =
-                managedRuntimeRecoveryNoticeFromPersisted(persistedNotice);
-            }
-            await transactionComplete(transaction);
-            return notice;
-          } finally {
-            database.close();
           }
-        },
-      );
+          notice = managedRuntimeRecoveryNoticeFromPersisted(existing);
+        } else {
+          const existing = state.record;
+          if (
+            existing.shell_origin !== binding.shellOrigin ||
+            existing.hold_id !== exactHoldId ||
+            existing.supervisor_lifetime_id !==
+              exactHeldSupervisorLifetimeId ||
+            existing.runtime_generation_id !==
+              exactHeldRuntimeGenerationId
+          ) {
+            transaction.abort();
+            throw new Error(
+              "Managed runtime reconciliation hold has conflicting custody.",
+            );
+          }
+          const noticeId = requireCanonicalNoticeId(crypto.randomUUID());
+          const persistedNotice = toPersistedManagedRuntimeRecoveryNotice(
+            existing,
+            noticeId,
+            exactCurrentSupervisorLifetimeId,
+          );
+          holdStore.put(persistedNotice);
+          notice =
+            managedRuntimeRecoveryNoticeFromPersisted(persistedNotice);
+        }
+        return notice;
+      });
     },
 
     async acknowledgeFullRestartRecoveryNotice(
@@ -481,49 +437,24 @@ export function createBrowserBindingStore(): BrowserBindingStore {
       const exactRecoverySupervisorLifetimeId = requireCanonicalUuidV4(
         recoverySupervisorLifetimeId,
       );
-      await withAbortableStorageDeadline(
-        async (registerTransaction) => {
-          const database = await openDatabase();
-          try {
-            const transaction = database.transaction(
-              [ACTIVE_STORE_NAME, MANAGED_RUNTIME_HOLD_STORE_NAME],
-              "readwrite",
-            );
-            registerTransaction(transaction);
-            const activeStore = transaction.objectStore(ACTIVE_STORE_NAME);
-            const holdStore = transaction.objectStore(
-              MANAGED_RUNTIME_HOLD_STORE_NAME,
-            );
-            const [activeValue, holdValue] = await Promise.all([
-              requestResult(activeStore.get(binding.installationId)),
-              requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
-            ]);
-            requireMatchingActiveCustody(activeValue, binding);
-            if (holdValue === undefined) {
-              await transactionComplete(transaction);
-              return;
-            }
-            const state = parseManagedRuntimeState(holdValue);
-            if (
-              state.kind !== "notice" ||
-              state.record.shell_origin !== binding.shellOrigin ||
-              state.record.hold_id !== exactHoldId ||
-              state.record.notice_id !== exactNoticeId ||
-              state.record.recovery_supervisor_lifetime_id !==
-                exactRecoverySupervisorLifetimeId
-            ) {
-              transaction.abort();
-              throw new Error(
-                "Managed runtime full-restart recovery notice has conflicting custody.",
-              );
-            }
-            holdStore.delete(MANAGED_RUNTIME_HOLD_SCOPE);
-            await transactionComplete(transaction);
-          } finally {
-            database.close();
-          }
-        },
-      );
+      await withActiveHold(binding, (transaction, holdStore, holdValue) => {
+        if (holdValue === undefined) return;
+        const state = parseManagedRuntimeState(holdValue);
+        if (
+          state.kind !== "notice" ||
+          state.record.shell_origin !== binding.shellOrigin ||
+          state.record.hold_id !== exactHoldId ||
+          state.record.notice_id !== exactNoticeId ||
+          state.record.recovery_supervisor_lifetime_id !==
+            exactRecoverySupervisorLifetimeId
+        ) {
+          transaction.abort();
+          throw new Error(
+            "Managed runtime full-restart recovery notice has conflicting custody.",
+          );
+        }
+        holdStore.delete(MANAGED_RUNTIME_HOLD_SCOPE);
+      });
     },
 
     async clearIfMatches(bindingId: string) {
@@ -576,7 +507,47 @@ async function updateOwnedHold(
     supervisorLifetimeId,
   );
   const exactRuntimeGenerationId = requireCanonicalUuid(runtimeGenerationId);
-  return await withAbortableStorageDeadline(
+  return await withActiveHold(binding, (transaction, holdStore, holdValue) => {
+    if (holdValue !== undefined) {
+      const state = parseManagedRuntimeState(holdValue);
+      if (
+        state.kind !== "hold" ||
+        state.record.binding_id !== binding.bindingId ||
+        state.record.installation_id !== binding.installationId ||
+        state.record.shell_origin !== binding.shellOrigin ||
+        state.record.hold_id !== exactHoldId ||
+        state.record.supervisor_lifetime_id !==
+          exactSupervisorLifetimeId ||
+        state.record.runtime_generation_id !== exactRuntimeGenerationId
+      ) {
+        transaction.abort();
+        throw new Error(
+          "Managed runtime reconciliation hold has conflicting custody.",
+        );
+      }
+      if (receipt) {
+        if (state.record.operation !== "activate" || state.record.preparation_token !== receipt.monitorToken
+          || (state.record.preparation_request_id !== undefined && state.record.preparation_request_id !== receipt.requestId)) {
+          transaction.abort();
+          throw new Error("Database preparation does not match the stored activation.");
+        }
+        holdStore.put({ ...state.record, preparation_request_id: preparationReceipt(receipt.requestId, receipt.monitorToken).requestId });
+      } else {
+        holdStore.delete(MANAGED_RUNTIME_HOLD_SCOPE);
+      }
+    }
+    if (receipt && holdValue === undefined) {
+      transaction.abort();
+      throw new Error("Database preparation has no current activation hold.");
+    }
+  });
+}
+
+function withActiveHold<T extends string | ManagedRuntimeRecoveryNoticeRecord | void>(
+  binding: ActiveBrowserBindingRecord,
+  change: (transaction: IDBTransaction, holdStore: IDBObjectStore, holdValue: unknown) => T,
+): Promise<T> {
+  return withAbortableStorageDeadline(
     async (registerTransaction) => {
       const database = await openDatabase();
       try {
@@ -594,39 +565,10 @@ async function updateOwnedHold(
           requestResult(holdStore.get(MANAGED_RUNTIME_HOLD_SCOPE)),
         ]);
         requireMatchingActiveCustody(activeValue, binding);
-        if (holdValue !== undefined) {
-          const state = parseManagedRuntimeState(holdValue);
-          if (
-            state.kind !== "hold" ||
-            state.record.binding_id !== binding.bindingId ||
-            state.record.installation_id !== binding.installationId ||
-            state.record.shell_origin !== binding.shellOrigin ||
-            state.record.hold_id !== exactHoldId ||
-            state.record.supervisor_lifetime_id !==
-              exactSupervisorLifetimeId ||
-            state.record.runtime_generation_id !== exactRuntimeGenerationId
-          ) {
-            transaction.abort();
-            throw new Error(
-              "Managed runtime reconciliation hold has conflicting custody.",
-            );
-          }
-          if (receipt) {
-            if (state.record.operation !== "activate" || state.record.preparation_token !== receipt.monitorToken
-              || (state.record.preparation_request_id !== undefined && state.record.preparation_request_id !== receipt.requestId)) {
-              transaction.abort();
-              throw new Error("Database preparation does not match the stored activation.");
-            }
-            holdStore.put({ ...state.record, preparation_request_id: preparationReceipt(receipt.requestId, receipt.monitorToken).requestId });
-          } else {
-            holdStore.delete(MANAGED_RUNTIME_HOLD_SCOPE);
-          }
-        }
-        if (receipt && holdValue === undefined) {
-          transaction.abort();
-          throw new Error("Database preparation has no current activation hold.");
-        }
+        // Stage writes synchronously while the transaction is still active.
+        const result = change(transaction, holdStore, holdValue);
         await transactionComplete(transaction);
+        return result;
       } finally {
         database.close();
       }
