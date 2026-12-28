@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from branespace.surfaces.http.transport.response_projection import project_items, projection_fields
+
 from .contracts import (
     SpatialSemanticRecordNeighborhoodPageProjection,
     SpatialSemanticRecordNeighborhoodProjection,
@@ -92,41 +94,13 @@ class SpatialSemanticRecordNeighborhoodResponse(BaseModel):
         projection: SpatialSemanticRecordNeighborhoodProjection,
     ) -> SpatialSemanticRecordNeighborhoodResponse:
         return cls(
-            schema_id=projection.schema_id,
-            state=projection.state,
-            focus_session_id=projection.focus_session_id,
-            focus_turn_id=projection.focus_turn_id,
-            conversation_watermark=projection.conversation_watermark,
-            domain_record_corpus_watermark=(projection.domain_record_corpus_watermark),
-            provider_id=projection.provider_id,
-            provider_plugin_id=projection.provider_plugin_id,
-            provider_capability_name=projection.provider_capability_name,
-            truncated=projection.truncated,
-            records=[
-                SpatialSemanticRecordResponse(
-                    record_type_id=record.record_type_id,
-                    record_id=record.record_id,
-                    revision=record.revision,
-                    version_brane_id=record.version_brane_id,
-                    label=record.label,
-                    summary=record.summary,
-                    updated_at=record.updated_at,
-                    source_event_sequence=record.source_event_sequence,
-                )
-                for record in projection.records
-            ],
-            edges=[
-                SpatialSemanticRecordEdgeResponse(
-                    source_brane_id=edge.source_brane_id,
-                    target_record_type_id=edge.target_record_type_id,
-                    target_record_id=edge.target_record_id,
-                    target_revision=edge.target_revision,
-                    kind=edge.kind,
-                    score=edge.score,
-                    rank=edge.rank,
-                )
-                for edge in projection.edges
-            ],
+            **projection_fields(
+                projection,
+                SpatialSemanticRecordNeighborhoodResponse,
+                exclude=("records", "edges"),
+            ),
+            records=project_items(projection.records, SpatialSemanticRecordResponse),
+            edges=project_items(projection.edges, SpatialSemanticRecordEdgeResponse),
         )
 
 
@@ -161,42 +135,13 @@ class SpatialSemanticRecordNeighborhoodPageResponse(BaseModel):
         projection: SpatialSemanticRecordNeighborhoodPageProjection,
     ) -> SpatialSemanticRecordNeighborhoodPageResponse:
         return cls(
-            schema_id=projection.schema_id,
-            state=projection.state,
-            focus_session_id=projection.focus_session_id,
-            focus_turn_id=projection.focus_turn_id,
-            conversation_watermark=projection.conversation_watermark,
-            domain_record_corpus_watermark=projection.domain_record_corpus_watermark,
-            provider_id=projection.provider_id,
-            provider_plugin_id=projection.provider_plugin_id,
-            provider_capability_name=projection.provider_capability_name,
-            candidate_snapshot_truncated=projection.candidate_snapshot_truncated,
-            next_cursor=projection.next_cursor,
-            records=[
-                SpatialSemanticRecordResponse(
-                    record_type_id=record.record_type_id,
-                    record_id=record.record_id,
-                    revision=record.revision,
-                    version_brane_id=record.version_brane_id,
-                    label=record.label,
-                    summary=record.summary,
-                    updated_at=record.updated_at,
-                    source_event_sequence=record.source_event_sequence,
-                )
-                for record in projection.records
-            ],
-            edges=[
-                SpatialSemanticRecordPageEdgeResponse(
-                    source_brane_id=edge.source_brane_id,
-                    target_record_type_id=edge.target_record_type_id,
-                    target_record_id=edge.target_record_id,
-                    target_revision=edge.target_revision,
-                    kind=edge.kind,
-                    score=edge.score,
-                    rank=edge.rank,
-                )
-                for edge in projection.edges
-            ],
+            **projection_fields(
+                projection,
+                SpatialSemanticRecordNeighborhoodPageResponse,
+                exclude=("records", "edges"),
+            ),
+            records=project_items(projection.records, SpatialSemanticRecordResponse),
+            edges=project_items(projection.edges, SpatialSemanticRecordPageEdgeResponse),
         )
 
 

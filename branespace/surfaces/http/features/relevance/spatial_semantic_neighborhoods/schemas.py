@@ -4,6 +4,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from branespace.surfaces.http.transport.response_projection import project_items, projection_fields
+
 from ..scoring.schemas import RelevanceScoreDetailsResponse
 from .contracts import (
     SpatialSemanticNeighborhoodPageProjection,
@@ -84,39 +86,13 @@ class SpatialSemanticNeighborhoodResponse(BaseModel):
         projection: SpatialSemanticNeighborhoodProjection,
     ) -> SpatialSemanticNeighborhoodResponse:
         return cls(
-            schema_id=projection.schema_id,
-            state=projection.state,
-            focus_session_id=projection.focus_session_id,
-            focus_turn_id=projection.focus_turn_id,
-            source_watermark=projection.source_watermark,
-            provider_id=projection.provider_id,
-            provider_plugin_id=projection.provider_plugin_id,
-            provider_capability_name=projection.provider_capability_name,
-            truncated=projection.truncated,
-            nodes=[
-                SpatialSemanticNeighborhoodNodeResponse(
-                    brane_id=node.brane_id,
-                    session_id=node.session_id,
-                    turn_id=node.turn_id,
-                    role=node.role,
-                    title=node.title,
-                    summary=node.summary,
-                    created_at=node.created_at,
-                    source_event_sequence=node.source_event_sequence,
-                    is_focus=node.is_focus,
-                )
-                for node in projection.nodes
-            ],
-            edges=[
-                SpatialSemanticNeighborhoodEdgeResponse(
-                    source_brane_id=edge.source_brane_id,
-                    target_brane_id=edge.target_brane_id,
-                    kind=edge.kind,
-                    score=edge.score,
-                    rank=edge.rank,
-                )
-                for edge in projection.edges
-            ],
+            **projection_fields(
+                projection,
+                SpatialSemanticNeighborhoodResponse,
+                exclude=("nodes", "edges"),
+            ),
+            nodes=project_items(projection.nodes, SpatialSemanticNeighborhoodNodeResponse),
+            edges=project_items(projection.edges, SpatialSemanticNeighborhoodEdgeResponse),
         )
 
 
@@ -151,37 +127,19 @@ class SpatialSemanticNeighborhoodPageResponse(BaseModel):
     ) -> SpatialSemanticNeighborhoodPageResponse:
         return cls(
             focus_version_id=projection.focus_version_id,
-            schema_id=projection.schema_id,
-            state=projection.state,
-            focus_session_id=projection.focus_session_id,
-            focus_turn_id=projection.focus_turn_id,
-            conversation_watermark=projection.conversation_watermark,
-            provider_id=projection.provider_id,
-            provider_plugin_id=projection.provider_plugin_id,
-            provider_capability_name=projection.provider_capability_name,
-            candidate_snapshot_truncated=projection.candidate_snapshot_truncated,
-            next_cursor=projection.next_cursor,
-            nodes=[
-                SpatialSemanticNeighborhoodNodeResponse(
-                    brane_id=node.brane_id,
-                    session_id=node.session_id,
-                    turn_id=node.turn_id,
-                    role=node.role,
-                    title=node.title,
-                    summary=node.summary,
-                    created_at=node.created_at,
-                    source_event_sequence=node.source_event_sequence,
-                    is_focus=node.is_focus,
-                )
-                for node in projection.nodes
-            ],
+            **projection_fields(
+                projection,
+                SpatialSemanticNeighborhoodPageResponse,
+                exclude=("focus_version_id", "nodes", "edges"),
+            ),
+            nodes=project_items(projection.nodes, SpatialSemanticNeighborhoodNodeResponse),
             edges=[
                 SpatialSemanticNeighborhoodPageEdgeResponse(
-                    source_brane_id=edge.source_brane_id,
-                    target_brane_id=edge.target_brane_id,
-                    kind=edge.kind,
-                    score=edge.score,
-                    rank=edge.rank,
+                    **projection_fields(
+                        edge,
+                        SpatialSemanticNeighborhoodPageEdgeResponse,
+                        exclude=("score_details",),
+                    ),
                     score_details=(
                         None
                         if edge.score_details is None
