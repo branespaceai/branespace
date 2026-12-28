@@ -274,11 +274,6 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
         response_base = _response_payload(full=True)
         request_cases = [
             DifferentialCase(
-                "request.model.requested_model_id.empty",
-                _replace_path(request_base, ("model", "requested_model_id"), ""),
-                False,
-            ),
-            DifferentialCase(
                 "request.input.text.empty",
                 _replace_path(request_base, ("input", 0, "text"), ""),
                 False,
@@ -293,48 +288,42 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
         ]
 
         identity_fields = (
-            ("request.model.requested_model_id", request_base, ("model", "requested_model_id")),
+            (
+                "request.model.requested_model_id",
+                request_base,
+                ("model", "requested_model_id"),
+                request_cases,
+            ),
             *(
                 (
                     f"response.provider_trace.{field_name}",
                     response_base,
                     ("provider_trace", field_name),
+                    response_cases,
                 )
                 for field_name in _provider_trace()
             ),
         )
-        for label, payload, path in identity_fields:
-            target_cases = request_cases if label.startswith("request.") else response_cases
+        for label, payload, path, target_cases in identity_fields:
             target_cases.append(
                 DifferentialCase(f"{label}.empty", _replace_path(payload, path, ""), False)
             )
             for code_point in FIXED_UNPADDED_WHITESPACE_CODE_POINTS:
                 character = chr(code_point)
                 code_label = f"U+{code_point:04X}"
-                target_cases.extend(
-                    (
+                for position, value, accepted in (
+                    ("prefix", character + "value", False),
+                    ("suffix", "value" + character, False),
+                    ("only", character, False),
+                    ("internal", "left" + character + "right", True),
+                ):
+                    target_cases.append(
                         DifferentialCase(
-                            f"{label}.{code_label}.prefix",
-                            _replace_path(payload, path, character + "value"),
-                            False,
-                        ),
-                        DifferentialCase(
-                            f"{label}.{code_label}.suffix",
-                            _replace_path(payload, path, "value" + character),
-                            False,
-                        ),
-                        DifferentialCase(
-                            f"{label}.{code_label}.only",
-                            _replace_path(payload, path, character),
-                            False,
-                        ),
-                        DifferentialCase(
-                            f"{label}.{code_label}.internal",
-                            _replace_path(payload, path, "left" + character + "right"),
-                            True,
-                        ),
+                            f"{label}.{code_label}.{position}",
+                            _replace_path(payload, path, value),
+                            accepted,
+                        )
                     )
-                )
 
         for code_point in FIXED_UNPADDED_WHITESPACE_CODE_POINTS:
             character = chr(code_point)
@@ -354,8 +343,7 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
                 )
             )
 
-        for label, payload, path in identity_fields:
-            target_cases = request_cases if label.startswith("request.") else response_cases
+        for label, payload, path, target_cases in identity_fields:
             for position, value in (
                 ("only", "\u200b"),
                 ("prefix", "\u200bvalue"),

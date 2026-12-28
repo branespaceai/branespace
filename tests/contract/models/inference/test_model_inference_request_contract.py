@@ -56,60 +56,26 @@ class ModelInferenceRequestContractTests(_ModelInferenceContractCase):
 
     def test_request_generation_model_and_metadata_mutation_matrix(self) -> None:
         base = _request_payload(full=True)
-        cases = [
-            *_json_type_matrix(
-                base,
-                (
-                    "request.generation.max_output_tokens",
-                    ("generation", "max_output_tokens"),
-                    "integer",
-                    1,
-                ),
-                (
-                    "request.model.requested_model_id",
-                    ("model", "requested_model_id"),
-                    "string",
-                    "model.one",
-                ),
-            ),
-            DifferentialCase(
-                "request.generation.empty",
-                _replace_path(base, ("generation",), {}),
-                True,
-            ),
-            DifferentialCase(
-                "request.generation.extra",
-                _replace_path(
-                    base,
-                    ("generation",),
-                    {"max_output_tokens": 64, "temperature": 0},
-                ),
-                False,
-            ),
-            DifferentialCase(
-                "request.model.empty",
-                _replace_path(base, ("model",), {}),
-                True,
-            ),
-            DifferentialCase(
-                "request.model.extra",
-                _replace_path(
-                    base,
-                    ("model",),
-                    {
-                        "requested_model_id": "model.one",
-                        "provider_id": "provider.one",
-                    },
-                ),
-                False,
-            ),
-            DifferentialCase("request.metadata.empty", base, True),
-            DifferentialCase(
-                "request.metadata.extra",
-                _replace_path(base, ("metadata",), {"correlation_id": "one"}),
-                False,
-            ),
-        ]
+        cases = []
+        for field, key, kind, example in (
+            ("generation", "max_output_tokens", "integer", 1),
+            ("model", "requested_model_id", "string", "model.one"),
+        ):
+            cases.extend(
+                _json_type_matrix(base, (f"request.{field}.{key}", (field, key), kind, example))
+            )
+        for field, extra in (
+            ("generation", {"max_output_tokens": 64, "temperature": 0}),
+            ("model", {"requested_model_id": "model.one", "provider_id": "provider.one"}),
+            ("metadata", {"correlation_id": "one"}),
+        ):
+            empty = base if field == "metadata" else _replace_path(base, (field,), {})
+            cases.append(DifferentialCase(f"request.{field}.empty", empty, True))
+            cases.append(
+                DifferentialCase(
+                    f"request.{field}.extra", _replace_path(base, (field,), extra), False
+                )
+            )
 
         self._assert_differential_cases(
             schema=self.package.request_schema,
