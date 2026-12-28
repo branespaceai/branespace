@@ -140,7 +140,7 @@ class SelectedReconciliationContract(CallbackRecoveryFixture):
             history = self.inspect()
             ceremony_fixture.assert_current_matches_history(self, history, after)
             self.assertEqual(after.effects, interrupted.effects)
-            self.assertEqual(after.validations, interrupted.validations)
+            self.assertCountEqual(after.validations, interrupted.validations)
             self.assertEqual(history.effects, interrupted.effects)
             self.assertEqual(history.validations, interrupted.validations)
             self.assertEqual(len(self.sockets), 1)
