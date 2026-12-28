@@ -51,6 +51,28 @@ from .memory_operation_binding_support import (
 )
 
 
+def _expected_owner(owner: ActivatedPluginManifestDigest) -> dict[str, object]:
+    return {
+        "plugin_id": owner.plugin_id,
+        "activated_manifest_digest": owner.manifest_digest,
+        "runtime_artifact_revision": owner.runtime_artifact_revision,
+    }
+
+
+def _expected_observe_fields(
+    owner: ActivatedPluginManifestDigest, document: MemoryDocumentEmbeddingDependency
+) -> dict[str, object]:
+    return {
+        "memory_capability_name": MEMORY_OBSERVE_CAPABILITY_NAME,
+        "owner": _expected_owner(owner),
+        "query_embedding": None,
+        "document_embedding": {
+            "schema_id": MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
+            "digest": document.digest,
+        },
+    }
+
+
 class _MemoryOperationDependencyCases:
     def test_dependency_constructors_accept_no_raw_child_digests_or_semantic_state(self) -> None:
         forbidden = {
@@ -154,14 +176,6 @@ class _MemoryOperationDependencyCases:
                 )
             },
         )
-        values = {
-            "caller_activation": valid.caller_activation,
-            "provider": valid.provider,
-            "provider_activation": valid.provider_activation,
-            "provider_contract": valid.provider_contract,
-            "authority_scope": valid.authority_scope,
-            "binding_context": valid.binding_context,
-        }
         for override in invalid_overrides:
             with (
                 self.subTest(override=override),
@@ -170,18 +184,10 @@ class _MemoryOperationDependencyCases:
                     r"^Memory operation dependency evidence is invalid\.$",
                 ),
             ):
-                MemoryRetentionInferenceDependency(**(values | override))
+                replace(valid, **override)
 
     def test_retention_dependency_rejects_forged_digest_and_composite_binding(self) -> None:
         valid = _retention_inference_dependency()
-        values = {
-            "caller_activation": valid.caller_activation,
-            "provider": valid.provider,
-            "provider_activation": valid.provider_activation,
-            "provider_contract": valid.provider_contract,
-            "authority_scope": valid.authority_scope,
-            "binding_context": valid.binding_context,
-        }
         forged_context = replace(
             valid.binding_context,
             binding_digest="sha256:" + ("a" * 64),
@@ -191,7 +197,7 @@ class _MemoryOperationDependencyCases:
             MemoryOperationDependencyValidationError,
             r"^Memory operation dependency evidence is invalid\.$",
         ):
-            MemoryRetentionInferenceDependency(**(values | {"binding_context": forged_context}))
+            replace(valid, binding_context=forged_context)
         with self.assertRaisesRegex(
             MemoryOperationDependencyValidationError,
             r"^Memory operation dependency evidence is invalid\.$",
@@ -264,47 +270,37 @@ class _MemoryOperationDependencyCases:
         )
 
         self.assertEqual(
-            set(observe.payload),
+            observe.payload,
             {
-                "schema_id",
-                "schema_version",
-                "dependency_id",
-                "memory_capability_name",
-                "owner",
-                "retention_inference",
-                "query_embedding",
-                "document_embedding",
+                "schema_id": MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
+                "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
+                "dependency_id": "agent.memory_dependencies.observe.v1",
+                **_expected_observe_fields(observe_owner, document),
+                "retention_inference": {
+                    "schema_id": MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID,
+                    "digest": retention.digest,
+                },
             },
         )
-        self.assertEqual(observe.payload["schema_id"], MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID)
         self.assertEqual(
-            observe.payload["memory_capability_name"],
-            MEMORY_OBSERVE_CAPABILITY_NAME,
-        )
-        self.assertEqual(
-            observe.payload["retention_inference"],
+            recall.payload,
             {
-                "schema_id": MEMORY_RETENTION_INFERENCE_DEPENDENCY_SCHEMA_ID,
-                "digest": retention.digest,
+                "schema_id": MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
+                "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
+                "dependency_id": "agent.memory_dependencies.recall.v1",
+                "memory_capability_name": MEMORY_RECALL_CAPABILITY_NAME,
+                "owner": _expected_owner(recall_owner),
+                "retention_inference": None,
+                "document_embedding": None,
+                "query_embedding": {
+                    "schema_id": MEMORY_QUERY_EMBEDDING_DEPENDENCY_SCHEMA_ID,
+                    "digest": query.digest,
+                },
             },
         )
         self.assertIsNone(observe.payload["query_embedding"])
-        self.assertEqual(
-            observe.payload["document_embedding"],
-            {
-                "schema_id": MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
-                "digest": document.digest,
-            },
-        )
         self.assertIsNone(recall.payload["retention_inference"])
         self.assertIsNone(recall.payload["document_embedding"])
-        self.assertEqual(
-            recall.payload["query_embedding"],
-            {
-                "schema_id": MEMORY_QUERY_EMBEDDING_DEPENDENCY_SCHEMA_ID,
-                "digest": query.digest,
-            },
-        )
         self.assertNotEqual(observe.digest, recall.digest)
         forbidden_payload_fields = {
             "causal_exclusion",
@@ -348,18 +344,8 @@ class _MemoryOperationDependencyCases:
             "schema_id": MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_ID,
             "schema_version": MEMORY_DEPENDENCY_PROFILE_V2_SCHEMA_VERSION,
             "dependency_id": "agent.memory_dependencies.first_generation.v1",
-            "memory_capability_name": MEMORY_OBSERVE_CAPABILITY_NAME,
-            "owner": {
-                "plugin_id": owner.plugin_id,
-                "activated_manifest_digest": owner.manifest_digest,
-                "runtime_artifact_revision": owner.runtime_artifact_revision,
-            },
+            **_expected_observe_fields(owner, document),
             "retention_inference": None,
-            "query_embedding": None,
-            "document_embedding": {
-                "schema_id": MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
-                "digest": document.digest,
-            },
             "desired_embedding_settings_revision": revision,
         }
         self.assertEqual(dependency.payload, expected_payload)
@@ -372,23 +358,18 @@ class _MemoryOperationDependencyCases:
         assert type(owner) is ActivatedPluginManifestDigest
         document = MemoryDocumentEmbeddingDependency(_embedding_binding(owner))
 
-        first_dependency = MemoryDependencyProfile.for_observe(
-            "agent.memory_dependencies.first_generation.v1",
-            owner,
-            document_embedding=document,
-            desired_embedding_settings_revision="settings:event-1",
+        first_dependency, second_dependency = (
+            MemoryDependencyProfile.for_observe(
+                "agent.memory_dependencies.first_generation.v1",
+                owner,
+                document_embedding=document,
+                desired_embedding_settings_revision=revision,
+            )
+            for revision in ("settings:event-1", "settings:event-2")
         )
-        second_dependency = MemoryDependencyProfile.for_observe(
-            "agent.memory_dependencies.first_generation.v1",
-            owner,
-            document_embedding=document,
-            desired_embedding_settings_revision="settings:event-2",
-        )
-        first_binding = derive_memory_observe_binding(  # type: ignore[arg-type]
-            **(arguments | {"dependency": first_dependency})
-        )
-        second_binding = derive_memory_observe_binding(  # type: ignore[arg-type]
-            **(arguments | {"dependency": second_dependency})
+        first_binding, second_binding = (
+            derive_memory_observe_binding(**(arguments | {"dependency": dependency}))  # type: ignore[arg-type]
+            for dependency in (first_dependency, second_dependency)
         )
 
         self.assertNotEqual(first_dependency.digest, second_dependency.digest)
@@ -419,18 +400,8 @@ class _MemoryOperationDependencyCases:
             "schema_id": MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID,
             "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
             "dependency_id": "agent.memory_dependencies.active_generation.v1",
-            "memory_capability_name": MEMORY_OBSERVE_CAPABILITY_NAME,
-            "owner": {
-                "plugin_id": owner.plugin_id,
-                "activated_manifest_digest": owner.manifest_digest,
-                "runtime_artifact_revision": owner.runtime_artifact_revision,
-            },
+            **_expected_observe_fields(owner, document),
             "retention_inference": None,
-            "query_embedding": None,
-            "document_embedding": {
-                "schema_id": MEMORY_DOCUMENT_EMBEDDING_DEPENDENCY_SCHEMA_ID,
-                "digest": document.digest,
-            },
         }
         self.assertEqual(dependency.payload, expected_payload)
         self.assertEqual(dependency.digest, scoped_authority_scope_digest(expected_payload))
