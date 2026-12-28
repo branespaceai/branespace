@@ -42,14 +42,16 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
     def prepare_owner(self, kind="observe"):
         prepared = self.materialize(kind)
         self.grant(prepared, kind)
-        owner = _prepare_memory_participant_read(
+        return prepared, self._read_owner(prepared)
+
+    def _read_owner(self, prepared):
+        return _prepare_memory_participant_read(
             home=self.home,
             plugin_source_roots=self.mounted.runtime_inspection.source_roots,
             runtime_snapshot=self.mounted.loading_result,
             participant=prepared.participant,
             mounted_runtime=self.mounted,
         )
-        return prepared, owner
 
     def inspect(self, prepared, owner):
         return owner.inspect(
@@ -193,25 +195,6 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
                 self.prepare_facet(prepared, owner)
         self.assertEqual(meter.report()["windows"]["facet"]["product"]["execute"], 2)
 
-    def test_facet_changed_frontier_uses_full_fallback_then_current_activation(self):
-        self.initialize_plugin()
-        observed = self.materialize("observe")
-        self.grant(observed, "observe")
-        result, _ = self.invoke(observed, "observe")
-        self.assertEqual(result.invocation_state, "succeeded")
-        prepared, owner = self.prepare_owner("recall")
-        disable_plugin(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_id=source.MODEL_PROVIDER_PLUGIN_ID,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        with patch.object(owner, "acquire", wraps=owner.acquire) as ordinary:
-            self.prepare_facet(prepared, owner)
-            self.assertEqual(ordinary.call_count, 1)
-            self.prepare_facet(prepared, owner)
-            self.assertEqual(ordinary.call_count, 1)
-
     def test_facet_rejects_exact_activation_contradiction_and_failed_native_cleanup(self):
         from branespace.app.services.memory.operation_databases.database_facets import (
             _MemoryOperationDatabaseFacetUnavailable,
@@ -325,29 +308,6 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
                 self.grant(prepared, "observe")
         self.assertTrue(meter.report()["valid"])
         self.assertEqual(meter.report()["windows"]["inspect"]["product"]["execute"], 3)
-
-    def test_unrelated_runtime_change_uses_original_read_then_returns_to_closed_shape(self):
-        self.initialize_plugin()
-        observed = self.materialize("observe")
-        self.grant(observed, "observe")
-        result, _ = self.invoke(observed, "observe")
-        self.assertEqual(result.invocation_state, "succeeded")
-        prepared, owner = self.prepare_owner("recall")
-        disable_plugin(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_id=source.MODEL_PROVIDER_PLUGIN_ID,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        with patch.object(
-            participant_read,
-            "permission_read_session",
-            wraps=participant_read.permission_read_session,
-        ) as ordinary:
-            self.assertIsNone(self.inspect(prepared, owner))
-            self.assertEqual(ordinary.call_count, 1)
-            self.assertIsNone(self.inspect(prepared, owner))
-            self.assertEqual(ordinary.call_count, 1)
 
     def test_settings_republication_keeps_original_sticky_metadata_denial(self):
         self.initialize_plugin()
@@ -489,49 +449,68 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
         self.grant(observed, "observe")
         result, _ = self.invoke(observed, "observe")
         self.assertEqual(result.invocation_state, "succeeded")
-        _, owner = self.prepare_owner("recall")
+
+        # Each read must encounter the same change with its own stale cursors.
+        prepared, facet = self.prepare_owner("recall")
+        inspection, joined, failed = (self._read_owner(prepared) for _ in range(3))
+
+        def cursors(owner):
+            return (
+                owner.publication._state.cursor,
+                owner.embedding._route._metadata_observation.cursor,
+            )
+
+        before = {owner: cursors(owner) for owner in (facet, inspection, joined, failed)}
         disable_plugin(
             storage_provider=self.provider,
             home=self.home,
             plugin_id=source.MODEL_PROVIDER_PLUGIN_ID,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-        original_check = owner._require_participant
+        with (
+            self.subTest(read="facet"),
+            patch.object(facet, "acquire", wraps=facet.acquire) as ordinary,
+        ):
+            self.assertEqual(cursors(facet), before[facet])
+            self.prepare_facet(prepared, facet)
+            self.assertEqual(ordinary.call_count, 1)
+            self.prepare_facet(prepared, facet)
+            self.assertEqual(ordinary.call_count, 1)
+
+        with (
+            self.subTest(read="inspection"),
+            patch.object(
+                participant_read,
+                "permission_read_session",
+                wraps=participant_read.permission_read_session,
+            ) as ordinary,
+        ):
+            self.assertEqual(cursors(inspection), before[inspection])
+            self.assertIsNone(self.inspect(prepared, inspection))
+            self.assertEqual(ordinary.call_count, 1)
+            self.assertIsNone(self.inspect(prepared, inspection))
+            self.assertEqual(ordinary.call_count, 1)
+
+        original_check = joined._require_participant
         full_sessions = []
-        metadata = owner.embedding._route._metadata_observation
-        before = (owner.publication._state.cursor, metadata.cursor)
 
         def check(session=None, **kwargs):
             if session is not None:
                 full_sessions.append(session)
             return original_check(session, **kwargs)
 
-        with patch.object(owner, "_require_participant", check):
-            with owner.acquire() as (_, state):
+        with self.subTest(read="joined"), patch.object(joined, "_require_participant", check):
+            self.assertEqual(cursors(joined), before[joined])
+            with joined.acquire() as (_, state):
                 self.assertIsNone(state)
                 self.assertEqual(full_sessions, [])
-                self.assertEqual((owner.publication._state.cursor, metadata.cursor), before)
-            self.assertGreater(owner.publication._state.cursor.sequence, before[0].sequence)
-            self.assertGreater(metadata.cursor.sequence, before[1].sequence)
-            with owner.acquire() as (_, state):
+                self.assertEqual(cursors(joined), before[joined])
+            for current, previous in zip(cursors(joined), before[joined], strict=True):
+                self.assertGreater(current.sequence, previous.sequence)
+            with joined.acquire() as (_, state):
                 self.assertIsNone(state)
                 self.assertEqual(full_sessions, [])
 
-    def test_joined_changed_frontier_does_not_publish_after_failed_cleanup(self):
-        self.initialize_plugin()
-        observed = self.materialize("observe")
-        self.grant(observed, "observe")
-        result, _ = self.invoke(observed, "observe")
-        self.assertEqual(result.invocation_state, "succeeded")
-        _, owner = self.prepare_owner("recall")
-        metadata = owner.embedding._route._metadata_observation
-        before = (owner.publication._state.cursor, metadata.cursor)
-        disable_plugin(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_id=source.MODEL_PROVIDER_PLUGIN_ID,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
         read = participant_read.permission_read_session
 
         @contextmanager
@@ -540,10 +519,12 @@ class ClosedParticipantReadTests(SQLiteVectorFixture, TestCase):
                 yield session
             raise RuntimeError("Read cleanup acknowledgement lost")
 
-        with (
-            patch.object(participant_read, "permission_read_session", failed_cleanup),
-            self.assertRaises(RuntimeError),
-            owner.acquire() as (_, state),
-        ):
-            self.assertIsNone(state)
-        self.assertEqual((owner.publication._state.cursor, metadata.cursor), before)
+        with self.subTest(read="failed cleanup"):
+            self.assertEqual(cursors(failed), before[failed])
+            with (
+                patch.object(participant_read, "permission_read_session", failed_cleanup),
+                self.assertRaisesRegex(RuntimeError, "Read cleanup acknowledgement lost"),
+                failed.acquire() as (_, state),
+            ):
+                self.assertIsNone(state)
+            self.assertEqual(cursors(failed), before[failed])
