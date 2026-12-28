@@ -360,6 +360,18 @@ export interface WindowsShellProfile {
   readonly presetRevision: string;
 }
 
+type PresetRevisionInput = {
+  presetId: string;
+  expectedRevision: string;
+  signal?: AbortSignal;
+};
+
+type ClearPresetDefaultInput = {
+  expectedPresetId: string | null;
+  expectedPresetRevision: string | null;
+  signal?: AbortSignal;
+};
+
 export interface OnboardingOperations {
   readonly windowsPowerShell?: WindowsPowerShellOperations;
   reviewFunctionModel?(input: FunctionModelTarget & { signal?: AbortSignal }): Promise<FunctionModelReview>;
@@ -398,52 +410,28 @@ export interface OnboardingOperations {
   onboardConnection(input: ConnectionOnboardingInput): Promise<void>;
   listCompositionPresets(options?: { signal?: AbortSignal }): Promise<CompositionPresetList>;
   createCompositionPreset(input: PresetCreateInput): Promise<CompositionPreset>;
-  setDefaultCompositionPreset(input: {
-    presetId: string;
-    expectedRevision: string;
-    signal?: AbortSignal;
-  }): Promise<void>;
+  setDefaultCompositionPreset(input: PresetRevisionInput): Promise<void>;
   replaceCompositionPreset(input: PresetCreateInput & {
     presetId: string;
     expectedRevision: string;
   }): Promise<CompositionPreset>;
-  deleteCompositionPreset(input: {
-    presetId: string;
-    expectedRevision: string;
-    signal?: AbortSignal;
-  }): Promise<void>;
-  clearDefaultCompositionPreset(input: {
-    expectedPresetId: string | null;
-    expectedPresetRevision: string | null;
-    signal?: AbortSignal;
-  }): Promise<void>;
+  deleteCompositionPreset(input: PresetRevisionInput): Promise<void>;
+  clearDefaultCompositionPreset(input: ClearPresetDefaultInput): Promise<void>;
   listSequentialCompositionPresets(options?: {
     signal?: AbortSignal;
   }): Promise<SequentialCompositionPresetList>;
   createSequentialCompositionPreset(
     input: SequentialCompositionPresetCreateInput,
   ): Promise<SequentialCompositionPreset>;
-  setDefaultSequentialCompositionPreset(input: {
-    presetId: string;
-    expectedRevision: string;
-    signal?: AbortSignal;
-  }): Promise<void>;
+  setDefaultSequentialCompositionPreset(input: PresetRevisionInput): Promise<void>;
   replaceSequentialCompositionPreset(
     input: SequentialCompositionPresetCreateInput & {
       presetId: string;
       expectedRevision: string;
     },
   ): Promise<SequentialCompositionPreset>;
-  deleteSequentialCompositionPreset(input: {
-    presetId: string;
-    expectedRevision: string;
-    signal?: AbortSignal;
-  }): Promise<void>;
-  clearDefaultSequentialCompositionPreset(input: {
-    expectedPresetId: string | null;
-    expectedPresetRevision: string | null;
-    signal?: AbortSignal;
-  }): Promise<void>;
+  deleteSequentialCompositionPreset(input: PresetRevisionInput): Promise<void>;
+  clearDefaultSequentialCompositionPreset(input: ClearPresetDefaultInput): Promise<void>;
   listSequentialCompositionOptions(input: {
     agentProviderId: string;
     exactModel?: { readonly modelProviderId: string; readonly modelId: string };
@@ -460,27 +448,15 @@ export interface OnboardingOperations {
   createEmbeddingTargetPreset(
     input: EmbeddingTargetPresetCreateInput,
   ): Promise<EmbeddingTargetPreset>;
-  setDefaultEmbeddingTargetPreset(input: {
-    presetId: string;
-    expectedRevision: string;
-    signal?: AbortSignal;
-  }): Promise<void>;
+  setDefaultEmbeddingTargetPreset(input: PresetRevisionInput): Promise<void>;
   replaceEmbeddingTargetPreset(
     input: EmbeddingTargetPresetCreateInput & {
       presetId: string;
       expectedRevision: string;
     },
   ): Promise<EmbeddingTargetPreset>;
-  deleteEmbeddingTargetPreset(input: {
-    presetId: string;
-    expectedRevision: string;
-    signal?: AbortSignal;
-  }): Promise<void>;
-  clearDefaultEmbeddingTargetPreset(input: {
-    expectedPresetId: string | null;
-    expectedPresetRevision: string | null;
-    signal?: AbortSignal;
-  }): Promise<void>;
+  deleteEmbeddingTargetPreset(input: PresetRevisionInput): Promise<void>;
+  clearDefaultEmbeddingTargetPreset(input: ClearPresetDefaultInput): Promise<void>;
 }
 
 export interface OnboardingRoleInput {

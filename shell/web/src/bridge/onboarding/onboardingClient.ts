@@ -90,9 +90,57 @@ function nativeToolCursor(value: unknown): { value: string; digest: string; offs
   return { value: value as string, digest: match[1], offset };
 }
 
+type PresetRevisionInput = Parameters<OnboardingOperations["setDefaultCompositionPreset"]>[0];
+type ClearPresetDefaultInput = Parameters<OnboardingOperations["clearDefaultCompositionPreset"]>[0];
+
+const PRESET_PATHS = {
+  composition: "/api/v1/agent-run-composition-presets",
+  sequential: "/api/v1/agent-run-sequential-composition-presets",
+  embedding: "/api/v1/model-embedding-target-presets",
+} as const;
+
+function presetRequests(client: TrustedRouteClient, family: keyof typeof PRESET_PATHS) {
+  const path = PRESET_PATHS[family];
+  return {
+    setDefault(input: PresetRevisionInput) {
+      return client.put(`${path}/default`, {
+        signal: input.signal,
+        body: { preset_id: input.presetId, expected_revision: input.expectedRevision },
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+      });
+    },
+    deletePreset(input: PresetRevisionInput) {
+      return client.delete(`${path}/${encodeURIComponent(input.presetId)}`, {
+        signal: input.signal,
+        body: { expected_revision: input.expectedRevision },
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+      });
+    },
+    clearDefault(input: ClearPresetDefaultInput) {
+      return client.delete(`${path}/default`, {
+        signal: input.signal,
+        body: {
+          expected_preset_id: input.expectedPresetId,
+          expected_preset_revision: input.expectedPresetRevision,
+        },
+        maxResponseBytes: MAX_RESPONSE_BYTES,
+      });
+    },
+  };
+}
+
+function checkPresetDefault(value: unknown, label: string) {
+  if (record(value).default === null) {
+    throw new TypeError(`${label} preset default response is incomplete.`);
+  }
+}
+
 export function createOnboardingOperations(
   client: TrustedRouteClient,
 ): OnboardingOperations {
+  const composition = presetRequests(client, "composition");
+  const sequential = presetRequests(client, "sequential");
+  const embedding = presetRequests(client, "embedding");
   return Object.freeze({
     runtimeSetup: runtimeSetupOperations(client),
     windowsPowerShell: windowsPowerShellOperations(client),
@@ -362,24 +410,8 @@ export function createOnboardingOperations(
       );
       return parsePreset(response.preset);
     },
-    async setDefaultCompositionPreset(input: {
-      presetId: string;
-      expectedRevision: string;
-      signal?: AbortSignal;
-    }) {
-      const response = record(
-        await client.put("/api/v1/agent-run-composition-presets/default", {
-          signal: input.signal,
-          body: {
-            preset_id: input.presetId,
-            expected_revision: input.expectedRevision,
-          },
-          maxResponseBytes: MAX_RESPONSE_BYTES,
-        }),
-      );
-      if (response.default === null) {
-        throw new TypeError("Composition preset default response is incomplete.");
-      }
+    async setDefaultCompositionPreset(input: PresetRevisionInput) {
+      checkPresetDefault(await composition.setDefault(input), "Composition");
     },
     async replaceCompositionPreset(input: PresetCreateInput & { presetId: string; expectedRevision: string }) {
       const response = record(await client.put(`/api/v1/agent-run-composition-presets/${encodeURIComponent(input.presetId)}`, {
@@ -399,22 +431,11 @@ export function createOnboardingOperations(
       }));
       return parsePreset(response.preset);
     },
-    async deleteCompositionPreset(input: { presetId: string; expectedRevision: string; signal?: AbortSignal }) {
-      await client.delete(`/api/v1/agent-run-composition-presets/${encodeURIComponent(input.presetId)}`, {
-        signal: input.signal,
-        body: { expected_revision: input.expectedRevision },
-        maxResponseBytes: MAX_RESPONSE_BYTES,
-      });
+    async deleteCompositionPreset(input: PresetRevisionInput) {
+      await composition.deletePreset(input);
     },
-    async clearDefaultCompositionPreset(input: { expectedPresetId: string | null; expectedPresetRevision: string | null; signal?: AbortSignal }) {
-      await client.delete("/api/v1/agent-run-composition-presets/default", {
-        signal: input.signal,
-        body: {
-          expected_preset_id: input.expectedPresetId,
-          expected_preset_revision: input.expectedPresetRevision,
-        },
-        maxResponseBytes: MAX_RESPONSE_BYTES,
-      });
+    async clearDefaultCompositionPreset(input: ClearPresetDefaultInput) {
+      await composition.clearDefault(input);
     },
     async listSequentialCompositionPresets(
       options: { signal?: AbortSignal } = {},
@@ -436,29 +457,8 @@ export function createOnboardingOperations(
       );
       return parseSequentialPreset(response.preset);
     },
-    async setDefaultSequentialCompositionPreset(input: {
-      presetId: string;
-      expectedRevision: string;
-      signal?: AbortSignal;
-    }) {
-      const response = record(
-        await client.put(
-          "/api/v1/agent-run-sequential-composition-presets/default",
-          {
-            signal: input.signal,
-            body: {
-              preset_id: input.presetId,
-              expected_revision: input.expectedRevision,
-            },
-            maxResponseBytes: MAX_RESPONSE_BYTES,
-          },
-        ),
-      );
-      if (response.default === null) {
-        throw new TypeError(
-          "Sequential composition preset default response is incomplete.",
-        );
-      }
+    async setDefaultSequentialCompositionPreset(input: PresetRevisionInput) {
+      checkPresetDefault(await sequential.setDefault(input), "Sequential composition");
     },
     async replaceSequentialCompositionPreset(
       input: SequentialCompositionPresetCreateInput & {
@@ -481,36 +481,11 @@ export function createOnboardingOperations(
       );
       return parseSequentialPreset(response.preset);
     },
-    async deleteSequentialCompositionPreset(input: {
-      presetId: string;
-      expectedRevision: string;
-      signal?: AbortSignal;
-    }) {
-      await client.delete(
-        `/api/v1/agent-run-sequential-composition-presets/${encodeURIComponent(input.presetId)}`,
-        {
-          signal: input.signal,
-          body: { expected_revision: input.expectedRevision },
-          maxResponseBytes: MAX_RESPONSE_BYTES,
-        },
-      );
+    async deleteSequentialCompositionPreset(input: PresetRevisionInput) {
+      await sequential.deletePreset(input);
     },
-    async clearDefaultSequentialCompositionPreset(input: {
-      expectedPresetId: string | null;
-      expectedPresetRevision: string | null;
-      signal?: AbortSignal;
-    }) {
-      await client.delete(
-        "/api/v1/agent-run-sequential-composition-presets/default",
-        {
-          signal: input.signal,
-          body: {
-            expected_preset_id: input.expectedPresetId,
-            expected_preset_revision: input.expectedPresetRevision,
-          },
-          maxResponseBytes: MAX_RESPONSE_BYTES,
-        },
-      );
+    async clearDefaultSequentialCompositionPreset(input: ClearPresetDefaultInput) {
+      await sequential.clearDefault(input);
     },
     async listSequentialCompositionOptions(
       input: Parameters<
@@ -563,24 +538,8 @@ export function createOnboardingOperations(
       );
       return parseEmbeddingPreset(response.preset);
     },
-    async setDefaultEmbeddingTargetPreset(input: {
-      presetId: string;
-      expectedRevision: string;
-      signal?: AbortSignal;
-    }) {
-      const response = record(
-        await client.put("/api/v1/model-embedding-target-presets/default", {
-          signal: input.signal,
-          body: {
-            preset_id: input.presetId,
-            expected_revision: input.expectedRevision,
-          },
-          maxResponseBytes: MAX_RESPONSE_BYTES,
-        }),
-      );
-      if (response.default === null) {
-        throw new TypeError("Embedding preset default response is incomplete.");
-      }
+    async setDefaultEmbeddingTargetPreset(input: PresetRevisionInput) {
+      checkPresetDefault(await embedding.setDefault(input), "Embedding");
     },
     async replaceEmbeddingTargetPreset(
       input: EmbeddingTargetPresetCreateInput & {
@@ -603,33 +562,11 @@ export function createOnboardingOperations(
       );
       return parseEmbeddingPreset(response.preset);
     },
-    async deleteEmbeddingTargetPreset(input: {
-      presetId: string;
-      expectedRevision: string;
-      signal?: AbortSignal;
-    }) {
-      await client.delete(
-        `/api/v1/model-embedding-target-presets/${encodeURIComponent(input.presetId)}`,
-        {
-          signal: input.signal,
-          body: { expected_revision: input.expectedRevision },
-          maxResponseBytes: MAX_RESPONSE_BYTES,
-        },
-      );
+    async deleteEmbeddingTargetPreset(input: PresetRevisionInput) {
+      await embedding.deletePreset(input);
     },
-    async clearDefaultEmbeddingTargetPreset(input: {
-      expectedPresetId: string | null;
-      expectedPresetRevision: string | null;
-      signal?: AbortSignal;
-    }) {
-      await client.delete("/api/v1/model-embedding-target-presets/default", {
-        signal: input.signal,
-        body: {
-          expected_preset_id: input.expectedPresetId,
-          expected_preset_revision: input.expectedPresetRevision,
-        },
-        maxResponseBytes: MAX_RESPONSE_BYTES,
-      });
+    async clearDefaultEmbeddingTargetPreset(input: ClearPresetDefaultInput) {
+      await embedding.clearDefault(input);
     },
   });
 }
