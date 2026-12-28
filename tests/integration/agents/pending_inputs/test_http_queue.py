@@ -294,18 +294,6 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.endpoint._poll_once()
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
-    def test_accepted_queue_receipt_settles_without_second_acknowledgement_writer(self):
-        self._enqueue()
-        with patch.object(
-            self.endpoint.service, "acknowledge", wraps=self.endpoint.service.acknowledge
-        ) as acknowledge:
-            self._poll_and_wait()
-            acknowledge.assert_not_called()
-        with self.endpoint.service.content_transaction(readonly=True) as (_, store):
-            record = store.get(self.command["input_id"])
-            self.assertEqual(record.state, "running")
-            self.assertEqual(store.get_turn(record.turn_id).conversation_id, self.session_id)
-
     def test_claim_carries_command_without_a_second_content_visit(self):
         self._enqueue()
         original, reads = self.endpoint.service.command, []
@@ -316,9 +304,19 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
             reads.append(record.input_id)
             return original(record, store=store, content=content)
 
-        with patch.object(self.endpoint.service, "command", read):
+        with (
+            patch.object(self.endpoint.service, "command", read),
+            patch.object(
+                self.endpoint.service, "acknowledge", wraps=self.endpoint.service.acknowledge
+            ) as acknowledge,
+        ):
             self._poll_and_wait()
+            acknowledge.assert_not_called()
         self.assertEqual(reads, [self.command["input_id"]])
+        with self.endpoint.service.content_transaction(readonly=True) as (_, store):
+            record = store.get(self.command["input_id"])
+            self.assertEqual(record.state, "running")
+            self.assertEqual(store.get_turn(record.turn_id).conversation_id, self.session_id)
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
     @staticmethod
@@ -350,12 +348,15 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
         self.assertIn("read_current_intake", sites)
         self.assertNotIn("acquire_command_rows", sites)
 
-    def test_queue_acceptance_finishes_its_reservation_in_the_turn_command(self):
+    def test_http_enqueue_then_actual_ordinary_handoff_and_receipt(self):
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,
         )
 
-        self.assertEqual(self._post_command().status_code, 202)
+        result = self._enqueue()
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        self.assertEqual(result.json()["items"][0]["state"], "pending")
+        self.assertNotIn("surface", result.json()["items"][0]["command"])
         claimed = self.endpoint.service.claim(self.session_id)
         calls = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         with calls.enabled(), calls.measure("acceptance"):
@@ -381,6 +382,16 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
                 (turn_id,),
             ).fetchone()
             self.assertEqual(tuple(row), ("completed", turn_id, row[4], row[5], row[4], row[5]))
+
+        read = self.client.get(self.path, headers=self.headers)
+        self.assertEqual(read.status_code, 200, read.text)
+        item = read.json()["items"][0]
+        self.assertEqual(item["state"], "running", item)
+        self.assertEqual(item["turn_id"], turn_id)
+        turn = self.service.get_turn(session_id=self.session_id, turn_id=item["turn_id"])
+        self.assertEqual(turn.submitted_text_blocks, ("Work after this turn",))
+        self._enqueue()
+        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
     def test_rewritten_acceptance_receipt_rolls_back_turn_and_link(self):
         self.assertEqual(self._post_command().status_code, 202)
@@ -411,22 +422,6 @@ class HttpQueueTests(QueueLifecycleChecks, unittest.TestCase):
                 ).fetchone()[0],
                 0,
             )
-
-    def test_http_enqueue_then_actual_ordinary_handoff_and_receipt(self):
-        result = self._enqueue()
-        self.assertEqual(result.headers["cache-control"], "no-store")
-        self.assertEqual(result.json()["items"][0]["state"], "pending")
-        self.assertNotIn("surface", result.json()["items"][0]["command"])
-        claimed = self.endpoint.service.claim(self.session_id)
-        self.endpoint._dispatch(claimed)
-        read = self.client.get(self.path, headers=self.headers)
-        self.assertEqual(read.status_code, 200, read.text)
-        item = read.json()["items"][0]
-        self.assertEqual(item["state"], "running", item)
-        turn = self.service.get_turn(session_id=self.session_id, turn_id=item["turn_id"])
-        self.assertEqual(turn.submitted_text_blocks, ("Work after this turn",))
-        self._enqueue()
-        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
 
     def test_answer_commits_the_exact_running_input_before_notifying_the_scheduler(self):
         self._finish_queued_answer(stale=False)
