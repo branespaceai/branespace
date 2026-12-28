@@ -108,15 +108,17 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         self.save_vector_settings(
             embedding_settings(embedding.FIXTURE_MODEL_ID), expected_revision=None
         )
-        sessions = AgentSessionService(app_home=self.home, plugin_source_roots=(self.catalog,))
-        self.focus, self.other = (
-            sessions.create_session(
-                command_origin="local.cli",
-                authority_scope="test.embedding-reuse",
-                idempotency_key=key,
-            ).session.session_id
-            for key in ("focus", "other")
-        )
+        with closing(
+            AgentSessionService(app_home=self.home, plugin_source_roots=(self.catalog,))
+        ) as sessions:
+            self.focus, self.other = (
+                sessions.create_session(
+                    command_origin="local.cli",
+                    authority_scope="test.embedding-reuse",
+                    idempotency_key=key,
+                ).session.session_id
+                for key in ("focus", "other")
+            )
         self.message(self.focus, "Focus topic")
         self.message(self.other, "Related topic")
         self.token = str(uuid4()) + str(uuid4())
@@ -221,10 +223,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         if self.client is not None:
             self.client.close()
             self.client = None
-            endpoint = self.app.state.services.relevance_federation_endpoint
-            self.maintenance.stop()
-            endpoint._query_service._settlement_recovery.stop()
-            asyncio.run(self.app.state.plugin_runtime.stop())
+            asyncio.run(self.app.state.services.lifespan_startup_service.stop())
 
     def request(self, method, path, **values):
         response = self.client.request(method, path, **values)
