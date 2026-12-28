@@ -107,6 +107,7 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     expect((await send(assetHost, "/linked-assets/entry.js")).status).toBe(404);
     expect((await send(assetHost, "/sessions/example")).body).toBe(document.body);
     const parentPolicy = document.headers["content-security-policy"]!;
+    expect(parentPolicy.split(/;\s*/)).toContain("img-src 'self' data: blob:");
     expect(parentPolicy).toContain("script-src 'self'");
     expect(parentPolicy).not.toContain("unsafe-eval");
     for (const name of ["plugin-app-host.html", "plugin-worker-app-host.html"]) {

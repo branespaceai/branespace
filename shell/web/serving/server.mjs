@@ -124,7 +124,7 @@ function securityHeaders(response, options = {}) {
   const appHost = options.appHost === true;
   response.setHeader("Content-Security-Policy", appHost ? PLUGIN_APP_CSP(options.workers === true) : pluginViewHost
     ? PLUGIN_VIEW_CHILD_CSP
-    : "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    : "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data: blob:; font-src 'self'; worker-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
   response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   response.setHeader("Cross-Origin-Resource-Policy", options.appBootstrap ? "cross-origin" : "same-origin");
   if (options.appBootstrap) response.setHeader("Access-Control-Allow-Origin", "*");
