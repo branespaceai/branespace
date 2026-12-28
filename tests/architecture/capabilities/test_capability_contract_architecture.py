@@ -285,16 +285,71 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
             "validate_domain_record_external_authority_response_for_request",
         )
 
+        # The three raster content limits have different export and import orders.
+        shared_embedding = (
+            "MODEL_EMBED_CAPABILITY_NAME",
+            "MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID",
+            "MODEL_EMBED_DOCUMENT_PURPOSE",
+            "MODEL_EMBED_QUERY_PURPOSE",
+            "MODEL_EMBED_REQUIRED_RISK_CLASS",
+        )
+        multimodal_limits = (
+            "MODEL_EMBED_MULTIMODAL_ALIGNED_MODALITIES",
+            "MODEL_EMBED_MULTIMODAL_AUTHORITY_SCOPE_SCHEMA_ID",
+            "MODEL_EMBED_MULTIMODAL_BINDING_SCHEMA_ID",
+            "MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST",
+            "MODEL_EMBED_MULTIMODAL_CONTRACT_ID",
+            "MODEL_EMBED_MULTIMODAL_MAX_DIMENSIONS",
+            "MODEL_EMBED_MULTIMODAL_MAX_INPUT_COUNT",
+            "MODEL_EMBED_MULTIMODAL_MAX_MODEL_ID_CHARACTERS",
+            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS",
+            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES",
+            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AREA_PIXELS",
+        )
+        multimodal_tail = (
+            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_DATA_CHUNK_CHARACTERS",
+            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS",
+            "MODEL_EMBED_MULTIMODAL_MAX_TEXT_CHARACTERS",
+            "MODEL_EMBED_MULTIMODAL_MAX_TEXT_UTF8_BYTES",
+            "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_COUNT",
+            "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_DATA_CHARACTERS",
+            "MODEL_EMBED_MULTIMODAL_RASTER_ENCODING",
+            "MODEL_EMBED_MULTIMODAL_RASTER_IMAGE_TYPE",
+            "MODEL_EMBED_MULTIMODAL_RASTER_MEDIA_TYPES",
+            "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID",
+            "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_VERSION",
+            "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID",
+            "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_VERSION",
+            "MODEL_EMBED_MULTIMODAL_RETRIEVAL_PAIRINGS",
+            "MODEL_EMBED_MULTIMODAL_SEMANTIC_PROFILE_ID",
+            "MODEL_EMBED_MULTIMODAL_TEXT_TYPE",
+            "MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE",
+            "MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID",
+            "ModelMultimodalEmbeddingContractValidationError",
+            "ModelMultimodalEmbeddingRequest",
+            "ModelMultimodalEmbeddingResponse",
+            "ModelMultimodalEmbeddingVectorSpace",
+            "model_embedding_multimodal_vector_space_digest",
+            "validate_model_embed_multimodal_request_payload",
+            "validate_model_embed_multimodal_response_for_request",
+            "validate_model_embed_multimodal_response_for_vector_space",
+            "validate_model_embed_multimodal_response_payload",
+            "validate_model_embedding_multimodal_resolved_target",
+            "validate_model_embedding_multimodal_vector_space_payload",
+        )
+
+        def single_owner(
+            leaf: str, owner: str, exports: tuple[str, ...], *, sorted_imports: bool = False
+        ):
+            imports = tuple(sorted(exports)) if sorted_imports else exports
+            return leaf, exports, ((owner, imports),)
+
         leaf_specs = (
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.models.infer_v1",
+                "branespace.kernel.domain.models.model_inference",
                 infer_v1_exports,
-                (
-                    (
-                        "branespace.kernel.domain.models.model_inference",
-                        tuple(sorted(infer_v1_exports)),
-                    ),
-                ),
+                sorted_imports=True,
             ),
             (
                 "branespace.plugin_api.contracts.models.infer_contextual_v1",
@@ -332,138 +387,41 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                     ),
                 ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.models.embed_v1",
+                "branespace.kernel.domain.models.model_embedding",
                 embed_v1_exports,
-                (
-                    (
-                        "branespace.kernel.domain.models.model_embedding",
-                        tuple(sorted(embed_v1_exports)),
-                    ),
-                ),
+                sorted_imports=True,
             ),
             (
                 "branespace.plugin_api.contracts.models.embed_multimodal_v1",
                 (
-                    "MODEL_EMBED_CAPABILITY_NAME",
-                    "MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID",
-                    "MODEL_EMBED_DOCUMENT_PURPOSE",
-                    "MODEL_EMBED_QUERY_PURPOSE",
-                    "MODEL_EMBED_REQUIRED_RISK_CLASS",
-                    "MODEL_EMBED_MULTIMODAL_ALIGNED_MODALITIES",
-                    "MODEL_EMBED_MULTIMODAL_AUTHORITY_SCOPE_SCHEMA_ID",
-                    "MODEL_EMBED_MULTIMODAL_BINDING_SCHEMA_ID",
-                    "MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST",
-                    "MODEL_EMBED_MULTIMODAL_CONTRACT_ID",
-                    "MODEL_EMBED_MULTIMODAL_MAX_DIMENSIONS",
-                    "MODEL_EMBED_MULTIMODAL_MAX_INPUT_COUNT",
-                    "MODEL_EMBED_MULTIMODAL_MAX_MODEL_ID_CHARACTERS",
-                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS",
-                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES",
-                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AREA_PIXELS",
+                    *shared_embedding,
+                    *multimodal_limits,
                     "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNK_BYTES",
                     "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNKS",
                     "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_BYTES",
-                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_DATA_CHUNK_CHARACTERS",
-                    "MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS",
-                    "MODEL_EMBED_MULTIMODAL_MAX_TEXT_CHARACTERS",
-                    "MODEL_EMBED_MULTIMODAL_MAX_TEXT_UTF8_BYTES",
-                    "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_COUNT",
-                    "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_DATA_CHARACTERS",
-                    "MODEL_EMBED_MULTIMODAL_RASTER_ENCODING",
-                    "MODEL_EMBED_MULTIMODAL_RASTER_IMAGE_TYPE",
-                    "MODEL_EMBED_MULTIMODAL_RASTER_MEDIA_TYPES",
-                    "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID",
-                    "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_VERSION",
-                    "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID",
-                    "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_VERSION",
-                    "MODEL_EMBED_MULTIMODAL_RETRIEVAL_PAIRINGS",
-                    "MODEL_EMBED_MULTIMODAL_SEMANTIC_PROFILE_ID",
-                    "MODEL_EMBED_MULTIMODAL_TEXT_TYPE",
-                    "MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE",
-                    "MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID",
-                    "ModelMultimodalEmbeddingContractValidationError",
-                    "ModelMultimodalEmbeddingRequest",
-                    "ModelMultimodalEmbeddingResponse",
-                    "ModelMultimodalEmbeddingVectorSpace",
-                    "model_embedding_multimodal_vector_space_digest",
-                    "validate_model_embed_multimodal_request_payload",
-                    "validate_model_embed_multimodal_response_for_request",
-                    "validate_model_embed_multimodal_response_for_vector_space",
-                    "validate_model_embed_multimodal_response_payload",
-                    "validate_model_embedding_multimodal_resolved_target",
-                    "validate_model_embedding_multimodal_vector_space_payload",
+                    *multimodal_tail,
                 ),
                 (
-                    (
-                        "branespace.kernel.domain.models.model_embedding",
-                        (
-                            "MODEL_EMBED_CAPABILITY_NAME",
-                            "MODEL_EMBED_CONTRACT_STEWARD_PLUGIN_ID",
-                            "MODEL_EMBED_DOCUMENT_PURPOSE",
-                            "MODEL_EMBED_QUERY_PURPOSE",
-                            "MODEL_EMBED_REQUIRED_RISK_CLASS",
-                        ),
-                    ),
+                    ("branespace.kernel.domain.models.model_embedding", shared_embedding),
                     (
                         "branespace.kernel.domain.models.model_embedding_multimodal",
                         (
-                            "MODEL_EMBED_MULTIMODAL_ALIGNED_MODALITIES",
-                            "MODEL_EMBED_MULTIMODAL_AUTHORITY_SCOPE_SCHEMA_ID",
-                            "MODEL_EMBED_MULTIMODAL_BINDING_SCHEMA_ID",
-                            "MODEL_EMBED_MULTIMODAL_CONTRACT_DIGEST",
-                            "MODEL_EMBED_MULTIMODAL_CONTRACT_ID",
-                            "MODEL_EMBED_MULTIMODAL_MAX_DIMENSIONS",
-                            "MODEL_EMBED_MULTIMODAL_MAX_INPUT_COUNT",
-                            "MODEL_EMBED_MULTIMODAL_MAX_MODEL_ID_CHARACTERS",
-                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS",
-                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES",
-                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_AREA_PIXELS",
+                            *multimodal_limits,
                             "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_BYTES",
                             "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNK_BYTES",
                             "MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_CHUNKS",
-                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_DATA_CHUNK_CHARACTERS",
-                            "MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS",
-                            "MODEL_EMBED_MULTIMODAL_MAX_TEXT_CHARACTERS",
-                            "MODEL_EMBED_MULTIMODAL_MAX_TEXT_UTF8_BYTES",
-                            "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_COUNT",
-                            "MODEL_EMBED_MULTIMODAL_MAX_VECTOR_DATA_CHARACTERS",
-                            "MODEL_EMBED_MULTIMODAL_RASTER_ENCODING",
-                            "MODEL_EMBED_MULTIMODAL_RASTER_IMAGE_TYPE",
-                            "MODEL_EMBED_MULTIMODAL_RASTER_MEDIA_TYPES",
-                            "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_ID",
-                            "MODEL_EMBED_MULTIMODAL_REQUEST_SCHEMA_VERSION",
-                            "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_ID",
-                            "MODEL_EMBED_MULTIMODAL_RESPONSE_SCHEMA_VERSION",
-                            "MODEL_EMBED_MULTIMODAL_RETRIEVAL_PAIRINGS",
-                            "MODEL_EMBED_MULTIMODAL_SEMANTIC_PROFILE_ID",
-                            "MODEL_EMBED_MULTIMODAL_TEXT_TYPE",
-                            "MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE",
-                            "MODEL_EMBED_MULTIMODAL_VECTOR_SPACE_SCHEMA_ID",
-                            "ModelMultimodalEmbeddingContractValidationError",
-                            "ModelMultimodalEmbeddingRequest",
-                            "ModelMultimodalEmbeddingResponse",
-                            "ModelMultimodalEmbeddingVectorSpace",
-                            "model_embedding_multimodal_vector_space_digest",
-                            "validate_model_embed_multimodal_request_payload",
-                            "validate_model_embed_multimodal_response_for_request",
-                            "validate_model_embed_multimodal_response_for_vector_space",
-                            "validate_model_embed_multimodal_response_payload",
-                            "validate_model_embedding_multimodal_resolved_target",
-                            "validate_model_embedding_multimodal_vector_space_payload",
+                            *multimodal_tail,
                         ),
                     ),
                 ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.relevance.query_v1",
+                "branespace.kernel.domain.relevance.query_v1",
                 relevance_query_v1_exports,
-                (
-                    (
-                        "branespace.kernel.domain.relevance.query_v1",
-                        tuple(sorted(relevance_query_v1_exports)),
-                    ),
-                ),
+                sorted_imports=True,
             ),
             (
                 "branespace.plugin_api.contracts.computer.trusted_host_v1",
@@ -526,112 +484,60 @@ class CapabilityContractArchitectureTests(unittest.TestCase):
                     ),
                 ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.runtime.computer.execution_v1",
+                "branespace.kernel.domain.computer.resources.computer_execution_provider_context",
                 ("ComputerExecutionProviderContext",),
-                (
-                    (
-                        "branespace.kernel.domain.computer.resources.computer_execution_provider_context",
-                        ("ComputerExecutionProviderContext",),
-                    ),
-                ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.runtime.provider_failure_v1",
+                "branespace.kernel.domain.capabilities.provider_failures",
                 (
                     "CapabilityProviderFailure",
                     "CapabilityProviderFailureCode",
                 ),
-                (
-                    (
-                        "branespace.kernel.domain.capabilities.provider_failures",
-                        (
-                            "CapabilityProviderFailure",
-                            "CapabilityProviderFailureCode",
-                        ),
-                    ),
-                ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.tools.image_generate_v1",
+                "branespace.kernel.domain.tools.capabilities.image_generation",
                 image_generate_v1_exports,
-                (
-                    (
-                        "branespace.kernel.domain.tools.capabilities.image_generation",
-                        image_generate_v1_exports,
-                    ),
-                ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.tools.image_generate_v2",
+                "branespace.kernel.domain.tools.capabilities.image_generation_v2",
                 image_generate_v2_exports,
-                (
-                    (
-                        "branespace.kernel.domain.tools.capabilities.image_generation_v2",
-                        image_generate_v2_exports,
-                    ),
-                ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.tools.web_search_v1",
+                "branespace.kernel.domain.tools.capabilities.web_search",
                 web_search_v1_exports,
-                (
-                    (
-                        "branespace.kernel.domain.tools.capabilities.web_search",
-                        web_search_v1_exports,
-                    ),
-                ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.spatial.semantic_neighborhood_rank_v2",
+                "branespace.kernel.domain.spatial.semantic_neighborhood_rank_v2",
                 semantic_neighborhood_rank_v2_exports,
-                (
-                    (
-                        "branespace.kernel.domain.spatial.semantic_neighborhood_rank_v2",
-                        semantic_neighborhood_rank_v2_exports,
-                    ),
-                ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.spatial.semantic_record_neighborhood_rank_v2",
+                "branespace.kernel.domain.spatial.semantic_record_neighborhood_rank_v2",
                 semantic_record_neighborhood_rank_v2_exports,
-                (
-                    (
-                        "branespace.kernel.domain.spatial.semantic_record_neighborhood_rank_v2",
-                        semantic_record_neighborhood_rank_v2_exports,
-                    ),
-                ),
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.domain_records.plugin_local_authority_v1",
+                "branespace.kernel.domain.domain_records.plugin_local_authority",
                 plugin_local_authority_v1_exports,
-                (
-                    (
-                        "branespace.kernel.domain.domain_records.plugin_local_authority",
-                        tuple(sorted(plugin_local_authority_v1_exports)),
-                    ),
-                ),
+                sorted_imports=True,
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.contracts.domain_records.external_authority_v1",
+                "branespace.kernel.domain.domain_records.external_authority",
                 external_authority_v1_exports,
-                (
-                    (
-                        "branespace.kernel.domain.domain_records.external_authority",
-                        tuple(sorted(external_authority_v1_exports)),
-                    ),
-                ),
+                sorted_imports=True,
             ),
-            (
+            single_owner(
                 "branespace.plugin_api.runtime.domain_records.external_authority_v1",
+                "branespace.kernel.domain.domain_records.external_authority_provider_context",
                 ("DomainRecordExternalAuthorityProviderContext",),
-                (
-                    (
-                        "branespace.kernel.domain.domain_records."
-                        "external_authority_provider_context",
-                        ("DomainRecordExternalAuthorityProviderContext",),
-                    ),
-                ),
             ),
         )
         identity_count = 0
