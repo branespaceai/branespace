@@ -120,6 +120,30 @@ def invoke_local_cli_sequential_response_construction(
     output = LocalCliSequentialResponseConstructionOutput(output_stream)
     app_home = resolve_home(home)
 
+    def _finish_preproduction_result(*, state: object, challenge: object) -> int:
+        from branespace.app.services.agents.runs.sequential.construction.production.command_projection import (
+            project_sequential_response_construction_pre_lifecycle_result,
+        )
+
+        _retire_preproduction(
+            fence=fence,
+            binding=binding,
+            destination_binding=destination_binding,
+            result_destination=result_destination,
+            mounted_runtime=mounted_runtime,
+            fence_scope=fence_scope,
+            process_gates=exact_gates,
+        )
+        result = project_sequential_response_construction_pre_lifecycle_result(
+            state=state,
+            challenge=challenge,
+        )
+        return _emit_projected_result(
+            result=result,
+            output=output,
+            diagnostic_stream=diagnostic_stream,
+        )
+
     mounted_runtime = load_and_mount_plugin_runtime(
         home=app_home,
         plugin_source_roots=source_roots,
@@ -185,15 +209,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE,
                 challenge=None,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
 
         attempt = _SequentialResponseConstructionPreparationAttemptOwner()
@@ -224,15 +239,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE,
                 challenge=None,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
         if preparation.state is not SequentialRunResponseConstructionPreparationState.PREPARED:
             _retry_none(attempt.settle_cleanup)
@@ -245,15 +251,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=state,
                 challenge=None,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
 
         prepared_composition = _retry_value(attempt.claim_prepared)
@@ -271,15 +268,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN,
                 challenge=None,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
         if (
             initial.state
@@ -302,15 +290,6 @@ def invoke_local_cli_sequential_response_construction(
                     else AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE
                 ),
                 challenge=None,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
         _retry_none(
             attempt.acknowledge_registration,
@@ -342,15 +321,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE,
                 challenge=None,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
         try:
             presentation = _present_and_approve_local_cli_sequential_response_construction_run(
@@ -364,15 +334,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=AgentRunSequentialResponseConstructionCommandResultState.OUTCOME_UNKNOWN,
                 challenge=None,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
         if (
             presentation.state
@@ -401,15 +362,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=state,
                 challenge=presentation.challenge,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
 
         try:
@@ -424,15 +376,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=AgentRunSequentialResponseConstructionCommandResultState.UNAVAILABLE,
                 challenge=None,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
 
         handoff = SequentialResponseConstructionSessionInitializationHandoff()
@@ -488,15 +431,6 @@ def invoke_local_cli_sequential_response_construction(
             return _finish_preproduction_result(
                 state=state,
                 challenge=challenge,
-                output=output,
-                diagnostic_stream=diagnostic_stream,
-                fence=fence,
-                binding=binding,
-                destination_binding=destination_binding,
-                result_destination=result_destination,
-                mounted_runtime=mounted_runtime,
-                fence_scope=fence_scope,
-                process_gates=exact_gates,
             )
 
         _retry_none(
@@ -588,44 +522,6 @@ def invoke_local_cli_sequential_response_construction(
             if not production_invoked and foreground is not None:
                 _retry_none(foreground._close_before_response_construction_run)
             _settle_control(control)
-
-
-def _finish_preproduction_result(
-    *,
-    state: object,
-    challenge: object,
-    output: LocalCliSequentialResponseConstructionOutput,
-    diagnostic_stream: object,
-    fence: object,
-    binding: object,
-    destination_binding: object,
-    result_destination: object,
-    mounted_runtime: object,
-    fence_scope: object,
-    process_gates: object,
-) -> int:
-    from branespace.app.services.agents.runs.sequential.construction.production.command_projection import (
-        project_sequential_response_construction_pre_lifecycle_result,
-    )
-
-    _retire_preproduction(
-        fence=fence,
-        binding=binding,
-        destination_binding=destination_binding,
-        result_destination=result_destination,
-        mounted_runtime=mounted_runtime,
-        fence_scope=fence_scope,
-        process_gates=process_gates,
-    )
-    result = project_sequential_response_construction_pre_lifecycle_result(
-        state=state,
-        challenge=challenge,
-    )
-    return _emit_projected_result(
-        result=result,
-        output=output,
-        diagnostic_stream=diagnostic_stream,
-    )
 
 
 def _retire_preproduction(
