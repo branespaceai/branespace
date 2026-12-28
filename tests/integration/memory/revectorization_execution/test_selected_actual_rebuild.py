@@ -547,7 +547,9 @@ class SelectedActualRebuildTests(unittest.TestCase):
         self.assertEqual(failure.outcome, "outcome_unknown")
 
     def test_overlapping_wakes_never_double_dispatch_embedding_batch(self):
-        job_id = self.queue_http()
+        self._check_overlapping_wakes(self.queue_http())
+
+    def _check_overlapping_wakes(self, job_id, *, on_overlap=None):
         batches = []
         entered, release = threading.Event(), threading.Event()
         concurrent_result = []
@@ -568,6 +570,8 @@ class SelectedActualRebuildTests(unittest.TestCase):
                 mounted_runtime=self.fixture.mounted_runtime,
             )
             concurrent_result.append(competitor.wake_job(job_id=job_id))
+            if on_overlap is not None:
+                on_overlap()
             release.set()
 
         async def exercise():
@@ -598,16 +602,24 @@ class SelectedActualRebuildTests(unittest.TestCase):
         self.assert_terminal(job_id, "completed")
         self.assertEqual(batches, [self.expected_first_batch, self.expected_second_batch])
         self.assertEqual(self.model_calls(), 2)
+        return concurrent_result[0]
 
     def test_dispatch_fence_reads_only_bounded_tail(self):
+        self._assert_dispatch_tail(self.queue_http(), expected_rows=4)
+
+    def _assert_dispatch_tail(self, job_id, *, expected_rows, acquisition=None):
         from uuid import uuid4
 
         from branespace.app.services.memory.revectorizations.execution import dispatch_fence
 
-        job_id = self.queue_http()
         with self.reopen().session() as session, session.transaction() as scope:
-            record = session.memory_authorizations.get(job_id)
-            assert record is not None
+            if acquisition is None:
+                record = session.memory_authorizations.get(job_id)
+                assert record is not None
+                lookup = {}
+            else:
+                record = acquisition.authorization_record
+                lookup = {"acquisition_generation": 1}
             for _ in range(50):
                 base = {
                     "schema_version": 1,
@@ -644,10 +656,13 @@ class SelectedActualRebuildTests(unittest.TestCase):
             session.events.read_latest_correlated_events = counting
             self.assertFalse(
                 dispatch_fence.has_unresolved_embedding_dispatch(
-                    session, job_id=job_id, authorization_digest=record.authorization_digest
+                    session,
+                    job_id=job_id,
+                    authorization_digest=record.authorization_digest,
+                    **lookup,
                 )
             )
-        self.assertEqual(rows_read, 4)
+        self.assertEqual(rows_read, expected_rows)
 
     def test_restart_after_committed_batch_uses_checkpoint_without_reembedding_it(self):
         job_id = self.queue_http()

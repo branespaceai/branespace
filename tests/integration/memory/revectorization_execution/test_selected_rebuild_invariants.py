@@ -6,7 +6,6 @@ import os
 import shutil
 import struct
 import tempfile
-import threading
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,11 +29,7 @@ from branespace.app.services.memory.revectorizations.execution.acquisition impor
     _MemoryRevectorizationJobAcquisitionResultState,
 )
 from branespace.app.services.memory.revectorizations.execution.driver import (
-    _MemoryRevectorizationDriver,
     _MemoryRevectorizationJobDriveState,
-)
-from branespace.app.services.memory.revectorizations.execution.wake_worker import (
-    MemoryRevectorizationWakeWorker,
 )
 from branespace.app.services.operational_failures.commands import read_active_failure
 from branespace.kernel.domain.extensions.runtime import JobState
@@ -77,6 +72,8 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
     )
     _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
+    _assert_dispatch_tail = _rebuild.SelectedActualRebuildTests._assert_dispatch_tail
+    _check_overlapping_wakes = _rebuild.SelectedActualRebuildTests._check_overlapping_wakes
 
     def _operational_status(self) -> dict[str, object]:
         endpoint = AppOperationalEndpoint(
@@ -315,133 +312,28 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         )
         self.assertIs(acquired.state, _MemoryRevectorizationJobAcquisitionResultState.ACQUIRED)
         assert acquired.acquisition is not None
-        auth_digest = acquired.acquisition.authorization_record.authorization_digest
-
-        with self.reopen().session() as session, session.transaction() as scope:
-            for _ in range(50):
-                base = {
-                    "schema_version": 1,
-                    "job_id": job_id,
-                    "parent_operation_id": job_id,
-                    "job_authorization_digest": auth_digest,
-                    "acquisition_generation": 1,
-                    "attempt_id": str(uuid4()),
-                }
-                session.events.append_in_current_transaction(
-                    scope=scope,
-                    event_type=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
-                    actor_id=None,
-                    source=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
-                    payload=base,
-                )
-                session.events.append_in_current_transaction(
-                    scope=scope,
-                    event_type=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
-                    actor_id=None,
-                    source=dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_EVENT_SOURCE,
-                    payload=base | {"outcome": "succeeded"},
-                )
-
-        rows_read = 0
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            original = session.events.read_latest_correlated_events
-
-            def counting(**kwargs):
-                nonlocal rows_read
-                rows = original(**kwargs)
-                rows_read += len(rows)
-                return rows
-
-            session.events.read_latest_correlated_events = counting
-            self.assertFalse(
-                dispatch_fence.has_unresolved_embedding_dispatch(
-                    session,
-                    job_id=job_id,
-                    authorization_digest=auth_digest,
-                    acquisition_generation=1,
-                )
-            )
-        self.assertEqual(rows_read, 5)
+        self._assert_dispatch_tail(job_id, expected_rows=5, acquisition=acquired.acquisition)
 
     def test_healthy_overlapping_wake_emits_no_warning_and_single_provider_call_per_batch(
         self,
     ) -> None:
-        import asyncio
-
         job_id = self.queue_http()
-        batches: list[tuple[tuple[str, int], ...]] = []
-        entered, release = threading.Event(), threading.Event()
-        overlap_results: list[object] = []
-        status_during_call: list[dict[str, object]] = []
-        publish_calls: list[dict[str, object]] = []
-        original_publish = revectorization_driver._publish_unresolved_observation
-
-        def record_publish(**kwargs):
-            publish_calls.append(kwargs)
-            return original_publish(**kwargs)
-
-        def pause_first_embed(_submitted):
-            if not entered.is_set():
-                entered.set()
-                release.wait(10)
-
-        self.remount()
-        self._install_counting_embedding_provider(batches, on_call=pause_first_embed)
-
-        def compete():
-            entered.wait(10)
-            competitor = _MemoryRevectorizationDriver(
-                app_home=self.home,
-                plugin_source_roots=(self.fixture.source_root,),
-                mounted_runtime=self.fixture.mounted_runtime,
+        status_during_call = []
+        with patch.object(
+            revectorization_driver,
+            "_publish_unresolved_observation",
+            wraps=revectorization_driver._publish_unresolved_observation,
+        ) as publish:
+            overlap = self._check_overlapping_wakes(
+                job_id, on_overlap=lambda: status_during_call.append(self._operational_status())
             )
-            overlap_results.append(competitor.wake_job(job_id=job_id))
-            status_during_call.append(self._operational_status())
-            release.set()
 
-        async def exercise():
-            mounted = self.fixture.mounted_runtime
-            await mounted.start()
-            worker = MemoryRevectorizationWakeWorker(
-                app_home=self.home,
-                plugin_source_roots=(self.fixture.source_root,),
-                mounted_runtime=mounted,
-            )
-            thread = threading.Thread(target=compete)
-            try:
-                await worker.start()
-                thread.start()
-                await asyncio.to_thread(entered.wait, 10)
-                worker.submit_wake(job_id=job_id)
-                await asyncio.wait_for(worker._queue.join(), 15)
-            finally:
-                release.set()
-                thread.join(timeout=10)
-                await worker.stop()
-                await mounted.stop()
-
-        with (
-            self.target(),
-            patch.object(
-                revectorization_driver,
-                "_publish_unresolved_observation",
-                side_effect=record_publish,
-            ),
-        ):
-            asyncio.run(exercise())
-
-        self.assertEqual(len(overlap_results), 1)
-        self.assertIs(
-            overlap_results[0].state, _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE
-        )
-        self.assertEqual(overlap_results[0].runner_attempt_count, 0)
-        self.assertEqual(publish_calls, [])
+        self.assertIs(overlap.state, _MemoryRevectorizationJobDriveState.LIVE_UNAVAILABLE)
+        self.assertEqual(overlap.runner_attempt_count, 0)
+        publish.assert_not_called()
         self.assertEqual(status_during_call[0]["mode"], "normal")
         self.assertEqual(status_during_call[0]["unresolved_count"], 0)
         self.assertEqual(status_during_call[0]["failures"], [])
-        self.assert_terminal(job_id, "completed")
-        self.assertEqual(batches, [self.expected_first_batch, self.expected_second_batch])
-        self.assertEqual(self.model_calls(), 2)
         self.assertEqual(self._operational_status()["unresolved_count"], 0)
 
     def test_delayed_observation_after_terminal_completion_never_reopens_issue(self) -> None:
