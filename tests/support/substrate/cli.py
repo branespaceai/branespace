@@ -201,6 +201,69 @@ class LocalCliTestCase(unittest.TestCase):
         return code, stdout.getvalue(), stderr.getvalue()
 
 
+def assert_preset_help(case: LocalCliTestCase, family: str) -> None:
+    output = case.assert_cli_success([family, "presets", "--help"])
+    for command in ("list", "show", "create", "replace", "delete", "set-default", "clear-default"):
+        case.assertIn(command, output)
+
+
+def assert_preset_lifecycle(
+    case: LocalCliTestCase,
+    family: str,
+    *,
+    display_name: str,
+    create: list[str],
+    replace: list[str],
+    list_presets,
+    get_preset,
+    matches_event,
+) -> None:
+    from tests.support.substrate.home import initialized_home
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        home = initialized_home(tmpdir)
+
+        def args(*command: str) -> list[str]:
+            return [family, "presets", *command, "--home", str(home)]
+
+        def success(*command: str) -> str:
+            return case.assert_cli_success(args(*command))
+
+        case.assertIn(f'display_name: "{display_name}"', success("create", *create))
+        created = list_presets(home=home).presets[0]
+        case.assertIn("returned_count: 1", success("list"))
+        preset_id = created.preset_id
+        success("replace", preset_id, "--expected-revision", created.revision, *replace)
+        replaced = get_preset(home=home, preset_id=preset_id)
+        code, _, stderr = case.run_cli(
+            args("set-default", preset_id, "--expected-revision", created.revision)
+        )
+        case.assertEqual(code, 1)
+        case.assertIn("revision changed", stderr)
+        current = (preset_id, "--expected-revision", replaced.revision)
+        case.assertIn("changed: yes", success("set-default", *current))
+        default = list_presets(home=home).default
+        assert default is not None
+        cleared = success(
+            "clear-default",
+            "--expected-preset-id",
+            default.preset_id,
+            "--expected-preset-revision",
+            default.preset_revision,
+        )
+        case.assertIn("default: none", cleared)
+        case.assertIn('status: "deleted"', success("delete", *current))
+        case.assertIn('status: "deleted"', success("show", preset_id))
+
+        with closing(connect_database(database_path(home))) as connection:
+            origins = {
+                event.payload["command_origin"]
+                for event in SQLiteEventStore(connection).list_events()
+                if matches_event(event)
+            }
+        case.assertEqual(origins, {"local.cli"})
+
+
 def lifecycle_records_and_event_types(
     app_home: Path,
 ) -> tuple[tuple[PluginLifecycleRecord, ...], tuple[str, ...]]:
