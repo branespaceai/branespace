@@ -23,8 +23,8 @@ from branespace.kernel.ports.memory.rebuild import MemoryRebuildCandidate
 from tests.integration.memory.revectorization_execution import (
     test_selected_actual_rebuild as _rebuild,
 )
-from tests.integration.memory.revectorization_execution import (
-    test_selected_rebuild_invariants as _invariants,
+from tests.integration.memory.revectorization_execution.test_selected_rebuild_invariants import (
+    SelectedRebuildFixture,
 )
 from tests.integration.memory.revectorization_lifecycle import (
     test_http_memory_revectorizations as http,
@@ -35,30 +35,8 @@ from .native_rebuild_catalog import _CatalogBackedNativeProvisioner
 from .native_rebuild_recovery_checks import NativeRebuildRecoveryChecks
 
 
-class MemoryRebuildRecoveryControlsTests(unittest.TestCase):
+class MemoryRebuildRecoveryControlsTests(SelectedRebuildFixture, unittest.TestCase):
     """Real Memory plugin controls for wake liveness, batch binding, and lock errors."""
-
-    facts = _rebuild.SelectedActualRebuildTests.facts
-    publish = _rebuild.SelectedActualRebuildTests.publish
-    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
-    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
-    work = _rebuild.SelectedActualRebuildTests.work
-    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
-    _client = _rebuild.SelectedActualRebuildTests._client
-    reopen = _rebuild.SelectedActualRebuildTests.reopen
-    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
-    setUp = _rebuild.SelectedActualRebuildTests.setUp
-    target = _rebuild.SelectedActualRebuildTests.target
-    remount = _rebuild.SelectedActualRebuildTests.remount
-    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
-    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
-    _install_counting_embedding_provider = (
-        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
-    )
-    _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
-    _operational_status = _invariants.SelectedRebuildInvariantsTests._operational_status
-    _cancel_http = _invariants.SelectedRebuildInvariantsTests._cancel_http
-    _dispatch_event_counts = _invariants.SelectedRebuildInvariantsTests._dispatch_event_counts
 
     def test_fresh_job_completes_automatically_after_brief_ordinary_writer_scope_lock(
         self,
@@ -237,28 +215,8 @@ class MemoryRebuildRecoveryControlsTests(unittest.TestCase):
             settle.assert_called_once()
 
 
-class SelectedPrefixBatchRebuildTests(unittest.TestCase):
+class SelectedPrefixBatchRebuildTests(SelectedRebuildFixture, unittest.TestCase):
     """Compatible Memory plugin variant that reads 8, embeds first 4, and commits exact 4."""
-
-    facts = _rebuild.SelectedActualRebuildTests.facts
-    publish = _rebuild.SelectedActualRebuildTests.publish
-    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
-    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
-    work = _rebuild.SelectedActualRebuildTests.work
-    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
-    _client = _rebuild.SelectedActualRebuildTests._client
-    reopen = _rebuild.SelectedActualRebuildTests.reopen
-    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
-    target = _rebuild.SelectedActualRebuildTests.target
-    remount = _rebuild.SelectedActualRebuildTests.remount
-    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
-    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
-    _install_counting_embedding_provider = (
-        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
-    )
-    _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
-    _operational_status = _invariants.SelectedRebuildInvariantsTests._operational_status
-    _dispatch_event_counts = _invariants.SelectedRebuildInvariantsTests._dispatch_event_counts
 
     def setUp(self) -> None:
         configured = os.environ.get("BRANESPACE_MEMORY_PLUGIN_SOURCE")
@@ -283,7 +241,7 @@ class SelectedPrefixBatchRebuildTests(unittest.TestCase):
         )
         provider.write_text(body)
         with patch.dict(os.environ, BRANESPACE_MEMORY_PLUGIN_SOURCE=str(staged_root)):
-            _rebuild.SelectedActualRebuildTests.setUp(self)
+            super().setUp()
 
     def test_reading_eight_embedding_and_committing_first_four_completes_as_4_4_2(self) -> None:
         job_id = self.queue_http()
@@ -360,29 +318,8 @@ class SelectedPrefixBatchRebuildTests(unittest.TestCase):
         self.assertEqual(self._operational_status()["unresolved_count"], 0)
 
 
-class OwnershipCheckErrorDeferralTests(unittest.TestCase):
+class OwnershipCheckErrorDeferralTests(SelectedRebuildFixture, unittest.TestCase):
     """Transient scope-lock inspection errors defer diagnosis instead of warning falsely."""
-
-    facts = _rebuild.SelectedActualRebuildTests.facts
-    publish = _rebuild.SelectedActualRebuildTests.publish
-    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
-    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
-    work = _rebuild.SelectedActualRebuildTests.work
-    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
-    _client = _rebuild.SelectedActualRebuildTests._client
-    reopen = _rebuild.SelectedActualRebuildTests.reopen
-    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
-    setUp = _rebuild.SelectedActualRebuildTests.setUp
-    target = _rebuild.SelectedActualRebuildTests.target
-    remount = _rebuild.SelectedActualRebuildTests.remount
-    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
-    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
-    _install_counting_embedding_provider = (
-        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
-    )
-    _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
-    _operational_status = _invariants.SelectedRebuildInvariantsTests._operational_status
-    _cancel_http = _invariants.SelectedRebuildInvariantsTests._cancel_http
 
     def test_observer_lock_error_during_healthy_embedding_defers_without_warning(self) -> None:
         from branespace.app.services.memory.revectorizations.execution import driver as rev_driver
@@ -497,31 +434,8 @@ class OwnershipCheckErrorDeferralTests(unittest.TestCase):
         self.assertEqual(self._operational_status()["unresolved_count"], 0)
 
 
-class UserRecoveryPathTests(unittest.TestCase):
+class UserRecoveryPathTests(SelectedRebuildFixture, unittest.TestCase):
     """End-to-end Core recovery projection from Operational Status through fresh rebuild."""
-
-    facts = _rebuild.SelectedActualRebuildTests.facts
-    publish = _rebuild.SelectedActualRebuildTests.publish
-    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
-    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
-    work = _rebuild.SelectedActualRebuildTests.work
-    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
-    _client = _rebuild.SelectedActualRebuildTests._client
-    reopen = _rebuild.SelectedActualRebuildTests.reopen
-    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
-    setUp = _rebuild.SelectedActualRebuildTests.setUp
-    tearDown = _rebuild.SelectedActualRebuildTests.tearDown
-    target = _rebuild.SelectedActualRebuildTests.target
-    remount = _rebuild.SelectedActualRebuildTests.remount
-    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
-    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
-    _install_counting_embedding_provider = (
-        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
-    )
-    _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
-    _operational_status = _invariants.SelectedRebuildInvariantsTests._operational_status
-    _queue_http_with_key = _invariants.SelectedRebuildInvariantsTests._queue_http_with_key
-    _cancel_http = _invariants.SelectedRebuildInvariantsTests._cancel_http
 
     def test_interrupted_rebuild_projects_target_pause_reason_cancel_and_fresh_rebuild(
         self,
@@ -632,30 +546,10 @@ class UserRecoveryPathTests(unittest.TestCase):
             self.assertIsNone(done_status.json()["paused_reason"])
 
 
-class NativeIndexLostAckReconciliationTests(NativeRebuildRecoveryChecks, unittest.TestCase):
+class NativeIndexLostAckReconciliationTests(
+    NativeRebuildRecoveryChecks, SelectedRebuildFixture, unittest.TestCase
+):
     """Catalog reconciliation, Check again, multi-step recovery, and pre-DDL classification."""
-
-    facts = _rebuild.SelectedActualRebuildTests.facts
-    publish = _rebuild.SelectedActualRebuildTests.publish
-    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
-    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
-    work = _rebuild.SelectedActualRebuildTests.work
-    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
-    _client = _rebuild.SelectedActualRebuildTests._client
-    reopen = _rebuild.SelectedActualRebuildTests.reopen
-    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
-    setUp = _rebuild.SelectedActualRebuildTests.setUp
-    tearDown = _rebuild.SelectedActualRebuildTests.tearDown
-    target = _rebuild.SelectedActualRebuildTests.target
-    remount = _rebuild.SelectedActualRebuildTests.remount
-    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
-    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
-    _install_counting_embedding_provider = (
-        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
-    )
-    _operational_status = _invariants.SelectedRebuildInvariantsTests._operational_status
-    _queue_http_with_key = _invariants.SelectedRebuildInvariantsTests._queue_http_with_key
-    _cancel_http = _invariants.SelectedRebuildInvariantsTests._cancel_http
 
     def _operational_endpoint(
         self,

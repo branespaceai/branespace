@@ -51,8 +51,8 @@ from tests.support.memory.revectorization import start as source
 _LEGACY_ACQUIRED_AT = "2026-11-28T00:00:00Z"
 
 
-class SelectedRebuildInvariantsTests(unittest.TestCase):
-    """Real Memory plugin invariants for upgrade safety, status accuracy, and page settlement."""
+class SelectedRebuildFixture:
+    """Mount the real Memory plugin without inheriting the actual rebuild test suite."""
 
     facts = _rebuild.SelectedActualRebuildTests.facts
     publish = _rebuild.SelectedActualRebuildTests.publish
@@ -72,8 +72,6 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
     )
     _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
-    _assert_dispatch_tail = _rebuild.SelectedActualRebuildTests._assert_dispatch_tail
-    _check_overlapping_wakes = _rebuild.SelectedActualRebuildTests._check_overlapping_wakes
 
     def _operational_status(self) -> dict[str, object]:
         endpoint = AppOperationalEndpoint(
@@ -112,6 +110,66 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 202, response.text)
             self.assertEqual(response.json()["result_state"], "cancel_requested")
+
+    def _interrupt_before_page_commit(self):
+        job_id = self.queue_http()
+        batches: list[tuple[tuple[str, int], ...]] = []
+        original_dispatch = SelectedMemoryRebuildController._dispatch
+        interrupted = False
+
+        def interrupt_before_commit(controller, session, scope, action, **kwargs):
+            nonlocal interrupted
+            if action == "commit_page" and not interrupted:
+                interrupted = True
+                raise RuntimeError("synthetic interrupt before commit_page")
+            return original_dispatch(controller, session, scope, action, **kwargs)
+
+        with (
+            self.target(),
+            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
+        ):
+            self._run_fresh_worker(batches=batches)
+
+        self.assertTrue(interrupted)
+        self.assertEqual(batches, [self.expected_first_batch])
+        return job_id, batches
+
+    def _dispatch_event_counts(self) -> tuple[int, int]:
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            started = session.events.list_events_by_type(
+                event_types=(
+                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+                ),
+            )
+            settled = session.events.list_events_by_type(
+                event_types=(
+                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
+                ),
+            )
+            return len(started), len(settled)
+
+    def _assert_operational_history_content_free(self) -> None:
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            events = session.events.list_events_by_type(
+                event_types=(
+                    dispatch_fence.MEMORY_REVECTORIZATION_DISPATCH_FENCE_ARMED_EVENT_TYPE,
+                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
+                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
+                ),
+            )
+        propositions = tuple(self.record_by_proposition)
+        memory_ids = tuple(memory_id for memory_id, _rev in self.record_by_proposition.values())
+        for event in events:
+            serialized = repr(dict(event.payload))
+            for forbidden in (*propositions, *memory_ids):
+                self.assertNotIn(forbidden, serialized)
+
+
+class SelectedRebuildInvariantsTests(SelectedRebuildFixture, unittest.TestCase):
+    """Real Memory plugin invariants for upgrade safety, status accuracy, and page settlement."""
+
+    _assert_dispatch_tail = _rebuild.SelectedActualRebuildTests._assert_dispatch_tail
+    _check_overlapping_wakes = _rebuild.SelectedActualRebuildTests._check_overlapping_wakes
 
     def _simulate_legacy_acquired_job(self, job_id: str, *, commit_first_batch: bool) -> None:
         """Create the exact durable state left by unfenced legacy Core (936c9535e)."""
@@ -387,29 +445,6 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         self.assertEqual(status["unresolved_count"], 0)
         self.assertEqual(status["failures"], [])
 
-    def _interrupt_before_page_commit(self):
-        job_id = self.queue_http()
-        batches: list[tuple[tuple[str, int], ...]] = []
-        original_dispatch = SelectedMemoryRebuildController._dispatch
-        interrupted = False
-
-        def interrupt_before_commit(controller, session, scope, action, **kwargs):
-            nonlocal interrupted
-            if action == "commit_page" and not interrupted:
-                interrupted = True
-                raise RuntimeError("synthetic interrupt before commit_page")
-            return original_dispatch(controller, session, scope, action, **kwargs)
-
-        with (
-            self.target(),
-            patch.object(SelectedMemoryRebuildController, "_dispatch", interrupt_before_commit),
-        ):
-            self._run_fresh_worker(batches=batches)
-
-        self.assertTrue(interrupted)
-        self.assertEqual(batches, [self.expected_first_batch])
-        return job_id, batches
-
     def _cancel_without_failure_resolution(self, job_id, batches, idempotency_key):
         # Cancel and reconcile terminal state, but drop post-commit failure resolution.
         self._cancel_http(job_id, idempotency_key)
@@ -493,36 +528,6 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         self.assert_terminal(job_id, "cancelled")
         self.assertEqual(self.model_calls(), 1)
         self.assertEqual(self._operational_status()["unresolved_count"], 0)
-
-    def _dispatch_event_counts(self) -> tuple[int, int]:
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            started = session.events.list_events_by_type(
-                event_types=(
-                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
-                ),
-            )
-            settled = session.events.list_events_by_type(
-                event_types=(
-                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
-                ),
-            )
-            return len(started), len(settled)
-
-    def _assert_operational_history_content_free(self) -> None:
-        with self.reopen().session(readonly=True) as session, session.read_snapshot():
-            events = session.events.list_events_by_type(
-                event_types=(
-                    dispatch_fence.MEMORY_REVECTORIZATION_DISPATCH_FENCE_ARMED_EVENT_TYPE,
-                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_STARTED_EVENT_TYPE,
-                    dispatch_fence.MEMORY_REVECTORIZATION_EMBEDDING_DISPATCH_SETTLED_EVENT_TYPE,
-                ),
-            )
-        propositions = tuple(self.record_by_proposition)
-        memory_ids = tuple(memory_id for memory_id, _rev in self.record_by_proposition.values())
-        for event in events:
-            serialized = repr(dict(event.payload))
-            for forbidden in (*propositions, *memory_ids):
-                self.assertNotIn(forbidden, serialized)
 
     def test_commit_page_atomic_rollback_keeps_dispatch_unsettled_and_never_replays(self) -> None:
         job_id = self.queue_http()
@@ -675,32 +680,8 @@ class SelectedRebuildInvariantsTests(unittest.TestCase):
         self.assertEqual(session_modes, [True, True])
 
 
-class SelectedNarrowCommitRebuildTests(unittest.TestCase):
+class SelectedNarrowCommitRebuildTests(SelectedRebuildFixture, unittest.TestCase):
     """Compatible Memory plugin variant that embeds 8 records and commits only 4."""
-
-    facts = _rebuild.SelectedActualRebuildTests.facts
-    publish = _rebuild.SelectedActualRebuildTests.publish
-    endpoint = _rebuild.SelectedActualRebuildTests.endpoint
-    queue_http = _rebuild.SelectedActualRebuildTests.queue_http
-    work = _rebuild.SelectedActualRebuildTests.work
-    assert_terminal = _rebuild.SelectedActualRebuildTests.assert_terminal
-    _client = _rebuild.SelectedActualRebuildTests._client
-    reopen = _rebuild.SelectedActualRebuildTests.reopen
-    setup_storage = _rebuild.SelectedActualRebuildTests.setup_storage
-    target = _rebuild.SelectedActualRebuildTests.target
-    remount = _rebuild.SelectedActualRebuildTests.remount
-    corpus_state = _rebuild.SelectedActualRebuildTests.corpus_state
-    model_calls = _rebuild.SelectedActualRebuildTests.model_calls
-    _install_counting_embedding_provider = (
-        _rebuild.SelectedActualRebuildTests._install_counting_embedding_provider
-    )
-    _run_fresh_worker = _rebuild.SelectedActualRebuildTests._run_fresh_worker
-    _operational_status = SelectedRebuildInvariantsTests._operational_status
-    _cancel_http = SelectedRebuildInvariantsTests._cancel_http
-    _dispatch_event_counts = SelectedRebuildInvariantsTests._dispatch_event_counts
-    _assert_operational_history_content_free = (
-        SelectedRebuildInvariantsTests._assert_operational_history_content_free
-    )
 
     def setUp(self) -> None:
         configured = os.environ.get("BRANESPACE_MEMORY_PLUGIN_SOURCE")
@@ -728,7 +709,7 @@ class SelectedNarrowCommitRebuildTests(unittest.TestCase):
         )
         target.write_text(original.replace(needle, narrow, 1))
         with patch.dict(os.environ, BRANESPACE_MEMORY_PLUGIN_SOURCE=str(staged_root)):
-            _rebuild.SelectedActualRebuildTests.setUp(self)
+            super().setUp()
 
     def test_partial_page_commit_never_settles_or_repeats_after_restart(self) -> None:
         class SyntheticCrash(BaseException):
