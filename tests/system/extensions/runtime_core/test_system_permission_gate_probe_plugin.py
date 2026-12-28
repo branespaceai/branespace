@@ -8,19 +8,14 @@ from pathlib import Path
 
 from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.extensions.management.lifecycle.commands import (
-    activate_plugin,
-    enable_plugin,
-    install_plugin,
-)
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
 )
 from branespace.kernel.domain.extensions.plugins import ManifestValidationPhase
-from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from tests.support.extensions.runtime_loading import load_runtime
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.plugins.lifecycle import install_enable_activate_once
 from tests.support.substrate.home import initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
@@ -153,8 +148,8 @@ class SystemPermissionGateProbePluginTests(unittest.TestCase):
         sys.modules.pop(CALLER_RUNTIME_MODULE_NAME, None)
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
+            install_enable_activate_once(app_home, PERMISSION_GATE_PROVIDER_PLUGIN_ID)
+            install_enable_activate_once(app_home, PERMISSION_GATE_CALLER_PLUGIN_ID)
 
             runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
@@ -255,26 +250,6 @@ class SystemPermissionGateProbePluginTests(unittest.TestCase):
             )
             self.assertNotIn(PROVIDER_RUNTIME_MODULE_NAME, sys.modules)
             self.assertNotIn(CALLER_RUNTIME_MODULE_NAME, sys.modules)
-
-
-def install_enable_activate_plugin(app_home: Path, plugin_id: str) -> None:
-    install_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    activate_plugin(
-        home=app_home,
-        plugin_id=plugin_id,
-        plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
 
 
 def permission_gate_provider_load_result(plugin_results):

@@ -11,7 +11,6 @@ from branespace.app.runtime.plugins.manifest_io import load_plugin_manifest
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.management.lifecycle.commands import (
-    activate_plugin,
     disable_plugin,
     enable_plugin,
     install_plugin,
@@ -31,6 +30,7 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from tests.support.extensions.runtime_loading import load_runtime
 from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.plugins.lifecycle import install_enable_activate_once
 from tests.support.substrate.home import initialized_home
 
 PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
@@ -97,7 +97,7 @@ class SystemProviderProbePluginTests(LocalHttpTestCase):
         sys.modules.pop(RUNTIME_MODULE_NAME, None)
         with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_provider_probe(app_home)
+            install_enable_activate_once(app_home, PLUGIN_ID)
 
             runtime_result = load_runtime(app_home, PLUGIN_SOURCE_ROOT, cleanup)
 
@@ -131,7 +131,7 @@ class SystemProviderProbePluginTests(LocalHttpTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
 
-            install_enable_activate_provider_probe(app_home)
+            install_enable_activate_once(app_home, PLUGIN_ID)
 
             self.assertNotIn(RUNTIME_MODULE_NAME, sys.modules)
             self.assertEqual(read_runtime_observation_event_types(app_home), ())
@@ -140,7 +140,7 @@ class SystemProviderProbePluginTests(LocalHttpTestCase):
         self,
     ) -> None:
         app_home = initialized_home(self.new_root())
-        install_enable_activate_provider_probe(app_home)
+        install_enable_activate_once(app_home, PLUGIN_ID)
 
         body = self._inspect_without_lifespan(app_home)
         probe_result = provider_probe_json_result(body["plugin_results"])
@@ -214,7 +214,7 @@ class SystemProviderProbePluginTests(LocalHttpTestCase):
     def test_provider_probe_disabled_after_activation_registers_no_provider(self) -> None:
         sys.modules.pop(RUNTIME_MODULE_NAME, None)
         app_home = initialized_home(self.new_root())
-        install_enable_activate_provider_probe(app_home)
+        install_enable_activate_once(app_home, PLUGIN_ID)
         disable_plugin(
             home=app_home,
             plugin_id=PLUGIN_ID,
@@ -236,10 +236,7 @@ class SystemProviderProbePluginTests(LocalHttpTestCase):
                 entrypoints={"web": "provider_probe.js"},
                 runtime_source="raise AssertionError('provider_probe.py was imported')\n",
             )
-            install_enable_activate_provider_probe(
-                app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            install_enable_activate_once(app_home, PLUGIN_ID, plugin_source_root)
 
             runtime_result = load_runtime(app_home, plugin_source_root, cleanup)
 
@@ -272,10 +269,7 @@ class SystemProviderProbePluginTests(LocalHttpTestCase):
                 entrypoints={"python": "provider_probe:register"},
                 provided_capability=MISMATCHED_CAPABILITY_NAME,
             )
-            install_enable_activate_provider_probe(
-                app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
+            install_enable_activate_once(app_home, PLUGIN_ID, plugin_source_root)
 
             runtime_result = load_runtime(app_home, plugin_source_root, cleanup)
 
@@ -303,30 +297,6 @@ class SystemProviderProbePluginTests(LocalHttpTestCase):
                 f"capability {CAPABILITY_NAME} is not declared",
                 probe_result.detail,
             )
-
-
-def install_enable_activate_provider_probe(
-    app_home: Path,
-    *,
-    plugin_source_roots: tuple[Path, ...] = (PLUGIN_SOURCE_ROOT,),
-) -> None:
-    install_plugin(
-        home=app_home,
-        plugin_id=PLUGIN_ID,
-        plugin_source_roots=plugin_source_roots,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    enable_plugin(
-        home=app_home,
-        plugin_id=PLUGIN_ID,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
-    activate_plugin(
-        home=app_home,
-        plugin_id=PLUGIN_ID,
-        plugin_source_roots=plugin_source_roots,
-        command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-    )
 
 
 def write_provider_probe_source_variant(
