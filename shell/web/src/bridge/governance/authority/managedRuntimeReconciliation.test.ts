@@ -1,6 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
 
-import type { FullRestartRecoveryNotice } from "../../../contracts/plugins/pluginLifecycle";
+import type {
+  FullRestartRecoveryNotice,
+  ManagedRuntimeReconciliationRequest,
+} from "../../../contracts/plugins/pluginLifecycle";
 import { ApiClientError } from "../../transport/apiClient";
 import { ShellAuthorityRecoveryError } from "./browserBindingRecovery";
 import {
@@ -20,6 +23,38 @@ import {
 } from "./stableShellAuthority.test.fixture";
 import type { TrustedShellSession } from "./trustedShellSession";
 
+function createController(
+  first: ReturnType<typeof fakeSession>,
+  recovery: ReturnType<typeof fakeRecovery>,
+) {
+  return createStableShellAuthorityController(first.session, recovery.value);
+}
+
+function activate(
+  controller: StableShellAuthorityController,
+  verify: ManagedRuntimeReconciliationRequest["verify"],
+) {
+  return controller.reconcileManagedRuntime({
+    kind: "mutation",
+    operation: "activate",
+    options: MUTATION_OPTIONS,
+    verify,
+  });
+}
+
+function expectReconnecting(controller: StableShellAuthorityController, generation: number) {
+  expect(controller.snapshot()).toEqual({ generation, state: "reconnecting" });
+}
+
+function expectFirstHoldClearedOnce(recovery: ReturnType<typeof fakeRecovery>) {
+  expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledOnce();
+  expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledWith(
+    "50000000-0000-4000-8000-000000000005",
+    "supervisor-stable",
+    "runtime-first",
+  );
+}
+
 describe("stable Shell authority controller", () => {
   test("releases the exact hold after an agent-busy refusal without retiring the running generation", async () => {
     const busy = new ApiClientError("Please try again after all agents finish.", "http", 422);
@@ -27,11 +62,9 @@ describe("stable Shell authority controller", () => {
     const first = fakeSession("first", { lifecycleMutation });
     const recovery = fakeRecovery(async () => fakeSession("unused").session);
     const verify = vi.fn();
-    const controller = createStableShellAuthorityController(first.session, recovery.value);
+    const controller = createController(first, recovery);
     try {
-      await expect(controller.reconcileManagedRuntime({
-        kind: "mutation", operation: "activate", options: MUTATION_OPTIONS, verify,
-      })).rejects.toBe(busy);
+      await expect(activate(controller, verify)).rejects.toBe(busy);
       expect(controller.snapshot()).toEqual({ generation: 1, state: "active" });
       expect(first.isActive()).toBe(true);
       expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledOnce();
@@ -54,21 +87,10 @@ describe("stable Shell authority controller", () => {
       const verificationGate = deferred<boolean>();
       const recovery = fakeRecovery(() => recoveryGate.promise);
       const verify = vi.fn(() => verificationGate.promise);
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
+      const controller = createController(first, recovery);
+      const reconciliation = activate(controller, verify);
 
-      expect(controller.snapshot()).toEqual({
-        generation: 1,
-        state: "reconnecting",
-      });
+      expectReconnecting(controller, 1);
       await Promise.resolve();
       await Promise.resolve();
       expect(first.isActive()).toBe(false);
@@ -86,10 +108,7 @@ describe("stable Shell authority controller", () => {
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
-      expect(controller.snapshot()).toEqual({
-        generation: 2,
-        state: "reconnecting",
-      });
+      expectReconnecting(controller, 2);
       expect(verify).toHaveBeenCalledOnce();
       expect(verify).toHaveBeenCalledWith(second.session.commands, "runtime-second", result);
       expect(recovery.clearManagedRuntimeHold).not.toHaveBeenCalled();
@@ -124,10 +143,7 @@ describe("stable Shell authority controller", () => {
           pluginId: "ai.branespace.example",
         }),
       );
-      expect(controller.snapshot()).toEqual({
-        generation: 1,
-        state: "reconnecting",
-      });
+      expectReconnecting(controller, 1);
       await expect(
         controller.commands.queryMemoryItems({ limit: 1 }),
       ).rejects.toBeInstanceOf(ShellAuthorityUnavailableError);
@@ -135,19 +151,9 @@ describe("stable Shell authority controller", () => {
     });
     const first = fakeSession("first", { lifecycleMutation });
     const recovery = fakeRecovery(async () => fakeSession("unused").session);
-    controller = createStableShellAuthorityController(
-      first.session,
-      recovery.value,
-    );
+    controller = createController(first, recovery);
 
-    await expect(
-      controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify: async () => false,
-      }),
-    ).resolves.toEqual({
+    await expect(activate(controller, async () => false)).resolves.toEqual({
       result,
       responseLost: false,
       resolution: "verified",
@@ -155,11 +161,7 @@ describe("stable Shell authority controller", () => {
 
     expect(lifecycleMutation).toHaveBeenCalledOnce();
     expect(recovery.armManagedRuntimeHold).toHaveBeenCalledOnce();
-    expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledWith(
-      "50000000-0000-4000-8000-000000000005",
-      "supervisor-stable",
-      "runtime-first",
-    );
+    expectFirstHoldClearedOnce(recovery);
     expect(controller.snapshot()).toEqual({ generation: 1, state: "active" });
     expect(recovery.renew).not.toHaveBeenCalled();
   });
@@ -170,17 +172,9 @@ describe("stable Shell authority controller", () => {
       const first = fakeSession("first");
       const second = fakeSession("second");
       const recovery = fakeRecovery(async () => second.session);
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
+      const controller = createController(first, recovery);
       const verify = vi.fn(async () => false);
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
+      const reconciliation = activate(controller, verify);
       const rejected = expect(reconciliation).rejects.toBeInstanceOf(
         ManagedRuntimeReconciliationPendingError,
       );
@@ -188,10 +182,7 @@ describe("stable Shell authority controller", () => {
       await vi.advanceTimersByTimeAsync(9_000);
       await rejected;
       expect(verify).toHaveBeenCalledTimes(5);
-      expect(controller.snapshot()).toEqual({
-        generation: 2,
-        state: "reconnecting",
-      });
+      expectReconnecting(controller, 2);
       await expect(
         controller.commands.queryMemoryItems({ limit: 1 }),
       ).rejects.toBeInstanceOf(ShellAuthorityUnavailableError);
@@ -232,16 +223,8 @@ describe("stable Shell authority controller", () => {
         verificationIndex += 1;
         return false;
       });
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
+      const controller = createController(first, recovery);
+      const reconciliation = activate(controller, verify);
       const rejected = expect(reconciliation).rejects.toBeInstanceOf(
         ManagedRuntimeReconciliationPendingError,
       );
@@ -269,19 +252,11 @@ describe("stable Shell authority controller", () => {
       const first = fakeSession("first", { lifecycleMutation: mutate });
       const second = fakeSession("second");
       const recovery = fakeRecovery(async () => second.session);
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
+      const controller = createController(first, recovery);
       const verify = vi.fn(async (_inventory, generationId: string) =>
         generationId === "runtime-second"
       );
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
+      const reconciliation = activate(controller, verify);
 
       await vi.advanceTimersByTimeAsync(250);
       await expect(reconciliation).resolves.toEqual({
@@ -292,11 +267,7 @@ describe("stable Shell authority controller", () => {
       expect(mutate).toHaveBeenCalledOnce();
       expect(verify).toHaveBeenCalledOnce();
       expect(recovery.armManagedRuntimeHold).toHaveBeenCalledOnce();
-      expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledWith(
-        "50000000-0000-4000-8000-000000000005",
-        "supervisor-stable",
-        "runtime-first",
-      );
+      expectFirstHoldClearedOnce(recovery);
       expect(controller.snapshot()).toEqual({ generation: 2, state: "active" });
     } finally {
       vi.useRealTimers();
@@ -325,17 +296,9 @@ describe("stable Shell authority controller", () => {
       }));
       renewalNotice = recovery.recoveryNotice;
       const verify = vi.fn(async () => true);
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
+      const controller = createController(first, recovery);
 
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
+      const reconciliation = activate(controller, verify);
       await vi.advanceTimersByTimeAsync(250);
 
       await expect(reconciliation).resolves.toEqual({
@@ -392,16 +355,8 @@ describe("stable Shell authority controller", () => {
           _result: unknown,
         ) => true,
       );
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
+      const controller = createController(first, recovery);
+      const reconciliation = activate(controller, verify);
 
       await vi.advanceTimersByTimeAsync(250);
       expect(verify).not.toHaveBeenCalled();
@@ -448,12 +403,7 @@ describe("stable Shell authority controller", () => {
         { runtimeKind },
       );
 
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
+      const reconciliation = activate(controller, verify);
       const rejected = expect(reconciliation).rejects.toBeInstanceOf(
         ManagedRuntimeGenerationUnchangedError,
       );
@@ -463,10 +413,7 @@ describe("stable Shell authority controller", () => {
       expect(mutate).toHaveBeenCalledOnce();
       expect(recovery.renew).toHaveBeenCalledTimes(18);
       expect(verify).not.toHaveBeenCalled();
-      expect(controller.snapshot()).toEqual({
-        generation: 19,
-        state: "reconnecting",
-      });
+      expectReconnecting(controller, 19);
     } finally {
       vi.useRealTimers();
     }
@@ -480,21 +427,13 @@ describe("stable Shell authority controller", () => {
         runtimeGenerationId: "runtime-a",
       });
       const recovery = fakeRecovery(async () => renewed.session);
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
+      const controller = createController(first, recovery);
       const verify = vi.fn(async () => true);
 
       const unsubscribe = controller.subscribe((snapshot) => {
         if (snapshot.state === "reconnecting") first.invalidate();
       });
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
+      const reconciliation = activate(controller, verify);
 
       await expect(reconciliation).rejects.toBeInstanceOf(
         ShellAuthorityUnavailableError,
@@ -502,10 +441,7 @@ describe("stable Shell authority controller", () => {
       expect(verify).not.toHaveBeenCalled();
       expect(first.activatePlugin).not.toHaveBeenCalled();
       unsubscribe();
-      expect(controller.snapshot()).toEqual({
-        generation: 1,
-        state: "reconnecting",
-      });
+      expectReconnecting(controller, 1);
 
       await vi.advanceTimersByTimeAsync(250);
       expect(recovery.renew).toHaveBeenCalledOnce();
@@ -527,16 +463,8 @@ describe("stable Shell authority controller", () => {
         .fn<() => Promise<TrustedShellSession>>()
         .mockRejectedValue(new ShellAuthorityRecoveryError("transient"));
       const recovery = fakeRecovery(renew);
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify: async () => true,
-      });
+      const controller = createController(first, recovery);
+      const reconciliation = activate(controller, async () => true);
       const rejected = expect(reconciliation).rejects.toBeInstanceOf(
         ManagedRuntimeReconciliationPendingError,
       );
@@ -567,18 +495,8 @@ describe("stable Shell authority controller", () => {
       lifecycleMutation: async () => result,
     });
     const recovery = fakeRecovery(async () => fakeSession("unused").session);
-    const controller = createStableShellAuthorityController(
-      first.session,
-      recovery.value,
-    );
-    await expect(
-      controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify: async () => false,
-      }),
-    ).resolves.toEqual({
+    const controller = createController(first, recovery);
+    await expect(activate(controller, async () => false)).resolves.toEqual({
       result,
       responseLost: false,
       resolution: "verified",
@@ -591,11 +509,7 @@ describe("stable Shell authority controller", () => {
       "runtime-first",
       expect.objectContaining({ operation: "activate" }),
     );
-    expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledWith(
-      "50000000-0000-4000-8000-000000000005",
-      "supervisor-stable",
-      "runtime-first",
-    );
+    expectFirstHoldClearedOnce(recovery);
   });
 
   test.each([
@@ -637,10 +551,7 @@ describe("stable Shell authority controller", () => {
         lifecycleMutation: async () => result,
       });
       const recovery = fakeRecovery(async () => fakeSession("unused").session);
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
+      const controller = createController(first, recovery);
 
       await expect(
         controller.reconcileManagedRuntime({
@@ -666,11 +577,7 @@ describe("stable Shell authority controller", () => {
           lifecycleState: plugin.lifecycleState,
         }),
       );
-      expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledWith(
-        "50000000-0000-4000-8000-000000000005",
-        "supervisor-stable",
-        "runtime-first",
-      );
+      expectFirstHoldClearedOnce(recovery);
       expect(controller.snapshot()).toEqual({ generation: 1, state: "active" });
     },
   );
@@ -683,29 +590,16 @@ describe("stable Shell authority controller", () => {
     recovery.armManagedRuntimeHold.mockRejectedValueOnce(
       new Error("managed runtime hold already armed"),
     );
-    const controller = createStableShellAuthorityController(
-      first.session,
-      recovery.value,
-    );
+    const controller = createController(first, recovery);
 
-    await expect(
-      controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify: async () => false,
-      }),
-    ).rejects.toMatchObject({
+    await expect(activate(controller, async () => false)).rejects.toMatchObject({
       name: "ManagedRuntimeHoldUnavailableError",
       message: expect.stringContaining("No lifecycle mutation was dispatched"),
     });
 
     expect(first.activatePlugin).not.toHaveBeenCalled();
     expect(recovery.clearManagedRuntimeHold).not.toHaveBeenCalled();
-    expect(controller.snapshot()).toEqual({
-      generation: 1,
-      state: "reconnecting",
-    });
+    expectReconnecting(controller, 1);
     controller.dispose();
   });
 
@@ -725,19 +619,11 @@ describe("stable Shell authority controller", () => {
       recovery.armManagedRuntimeHold.mockRejectedValueOnce(
         new Error("sibling hold is pending"),
       );
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
+      const controller = createController(first, recovery);
 
-      await expect(
-        controller.reconcileManagedRuntime({
-          kind: "mutation",
-          operation: "activate",
-          options: MUTATION_OPTIONS,
-          verify: async () => false,
-        }),
-      ).rejects.toBeInstanceOf(ManagedRuntimeHoldUnavailableError);
+      await expect(activate(controller, async () => false)).rejects.toBeInstanceOf(
+        ManagedRuntimeHoldUnavailableError,
+      );
 
       expect(first.activatePlugin).not.toHaveBeenCalled();
       expect(controller.snapshot().state).toBe("reconnecting");
@@ -750,6 +636,7 @@ describe("stable Shell authority controller", () => {
       await expect(
         controller.commands.queryMemoryItems({ limit: 1 }),
       ).resolves.toBe("renewed");
+      expect(recovery.clearManagedRuntimeHold).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -773,21 +660,13 @@ describe("stable Shell authority controller", () => {
       { runtimeKind },
     );
 
-    await expect(
-      controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify: async () => false,
-      }),
-    ).rejects.toBeInstanceOf(ManagedRuntimeReconciliationPendingError);
+    await expect(activate(controller, async () => false)).rejects.toBeInstanceOf(
+      ManagedRuntimeReconciliationPendingError,
+    );
 
     expect(first.activatePlugin).toHaveBeenCalledOnce();
     expect(recovery.clearManagedRuntimeHold).toHaveBeenCalledOnce();
-    expect(controller.snapshot()).toEqual({
-      generation: 1,
-      state: "reconnecting",
-    });
+    expectReconnecting(controller, 1);
     await expect(
       controller.commands.queryMemoryItems({ limit: 1 }),
     ).rejects.toBeInstanceOf(ShellAuthorityUnavailableError);
@@ -802,16 +681,8 @@ describe("stable Shell authority controller", () => {
     });
     const recoveryGate = deferred<TrustedShellSession>();
     const recovery = fakeRecovery(() => recoveryGate.promise);
-    const controller = createStableShellAuthorityController(
-      first.session,
-      recovery.value,
-    );
-    const reconciliation = controller.reconcileManagedRuntime({
-      kind: "mutation",
-      operation: "activate",
-      options: MUTATION_OPTIONS,
-      verify: async () => false,
-    });
+    const controller = createController(first, recovery);
+    const reconciliation = activate(controller, async () => false);
 
     await vi.waitFor(() => {
       expect(first.activatePlugin).toHaveBeenCalledOnce();
@@ -840,14 +711,7 @@ describe("stable Shell authority controller", () => {
     });
     const controller = createStableShellAuthorityController(first.session);
 
-    await expect(
-      controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify: async () => false,
-      }),
-    ).resolves.toEqual({
+    await expect(activate(controller, async () => false)).resolves.toEqual({
       result,
       responseLost: false,
       resolution: "verified",
@@ -867,21 +731,10 @@ describe("stable Shell authority controller", () => {
       const second = fakeSession("second");
       const recovery = fakeRecovery(async () => second.session);
       const verify = vi.fn(async () => true);
-      const controller = createStableShellAuthorityController(
-        first.session,
-        recovery.value,
-      );
+      const controller = createController(first, recovery);
 
-      const reconciliation = controller.reconcileManagedRuntime({
-        kind: "mutation",
-        operation: "activate",
-        options: MUTATION_OPTIONS,
-        verify,
-      });
-      expect(controller.snapshot()).toEqual({
-        generation: 1,
-        state: "reconnecting",
-      });
+      const reconciliation = activate(controller, verify);
+      expectReconnecting(controller, 1);
       await vi.advanceTimersByTimeAsync(250);
 
       await expect(reconciliation).resolves.toEqual({
