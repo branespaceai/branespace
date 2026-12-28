@@ -266,17 +266,13 @@ class SelectedExternalAuthorityContract:
                 )
 
     def test_real_crm_external_query_uses_selected_connection_and_grant(self):
-        self.prepare_external()
-        self.create_account()
-        response = self.select_external()
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(response.json()["selected_mode_id"], "supabase")
+        selected = self.authorize()
+        self.assertEqual(selected["selected_mode_id"], "supabase")
         self.assertEqual(self.requests, [])
-        query = self.client.post(
-            "/api/v1/domain-records/query",
-            headers=local.AUTHORIZATION,
-            json=self.reference | {"limit": 10},
-        )
+        with patch.object(
+            authority, "select_core_storage", side_effect=AssertionError("reselection")
+        ):
+            query = self.query()
         self.assertEqual(query.status_code, 200, query.text)
         self.assertIn("Synthetic remote account", query.text)
         self.assertNotIn("Synthetic private account", query.text)
@@ -284,9 +280,6 @@ class SelectedExternalAuthorityContract:
         self.assertEqual([name for name, _ in self.requests], ["authority_status", "query_records"])
         self.assertEqual(len(self.active_grants()), 1)
 
-    def test_return_to_local_preserves_private_dataset_and_stops_remote_dispatch(self):
-        self.authorize()
-        self.assertEqual(self.query().status_code, 200)
         remote_requests = tuple(self.requests)
         response = self.select_local()
         self.assertEqual(response.status_code, 200, response.text)
@@ -309,21 +302,36 @@ class SelectedExternalAuthorityContract:
     def test_late_grant_failure_rolls_back_selector_and_canonical_events(self):
         self.prepare_external()
         before = self.state()
+        with self.assertRaises(PluginSettingsCommandValidationError):
+            replace_plugin_settings(
+                home=self.home,
+                plugin_source_roots=(self.catalog,),
+                plugin_id=PLUGIN,
+                settings={"storage_mode": "supabase"},
+                expected_revision=None,
+                command_origin="local.http",
+                storage_provider=self.storage,
+            )
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.active_grants(), ())
+
         grant = ScopedPermissionGrantService.grant_in_current_transaction
+
+        granted = []
 
         def fail(service, **values):
             grant(service, **values)
+            granted.append(True)
             raise ScopedPermissionValidationError("synthetic-sensitive-grant-fault")
 
         with patch.object(ScopedPermissionGrantService, "grant_in_current_transaction", fail):
             response = self.select_external()
+        self.assertEqual(granted, [True])
         self.assertEqual(response.status_code, 503, response.text)
         self.assertNotIn("synthetic-sensitive-grant-fault", response.text)
         self.assertEqual(self.state(), before)
         self.assertEqual(self.active_grants(), ())
 
-    def test_connection_disabled_after_preparation_prevents_selection(self):
-        self.prepare_external()
         prepare = authority_ceremony.prepare_plugin_settings_replacement
         after_disable = []
 
@@ -341,25 +349,10 @@ class SelectedExternalAuthorityContract:
         with patch.object(authority_ceremony, "prepare_plugin_settings_replacement", disable):
             response = self.select_external()
         self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(len(after_disable), 1)
         self.assertEqual(self.state(), after_disable[0])
         self.assertEqual(self.active_grants(), ())
         self.assertEqual(self.requests, [])
-
-    def test_ordinary_settings_cannot_enter_external_mode(self):
-        self.prepare_external()
-        before = self.state()
-        with self.assertRaises(PluginSettingsCommandValidationError):
-            replace_plugin_settings(
-                home=self.home,
-                plugin_source_roots=(self.catalog,),
-                plugin_id=PLUGIN,
-                settings={"storage_mode": "supabase"},
-                expected_revision=None,
-                command_origin="local.http",
-                storage_provider=self.storage,
-            )
-        self.assertEqual(self.state(), before)
-        self.assertEqual(self.active_grants(), ())
 
     def test_revoked_grant_prevents_secret_read_and_dispatch(self):
         self.authorize()
@@ -445,14 +438,6 @@ class SelectedExternalAuthorityContract:
         )
         self.assertEqual(self.state(), before)
         self.assertNotIn("sb_secret", response.text)
-
-    def test_query_retains_runtime_storage_without_home_reselection(self):
-        self.authorize()
-        with patch.object(
-            authority, "select_core_storage", side_effect=AssertionError("reselection")
-        ):
-            response = self.query()
-        self.assertEqual(response.status_code, 200, response.text)
 
     def test_authority_inventory_borrows_one_read_and_mounted_declarations(self):
         from branespace.app.services.extensions.domain_records import catalog
