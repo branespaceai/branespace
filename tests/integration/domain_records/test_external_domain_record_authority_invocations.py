@@ -31,6 +31,7 @@ from branespace.kernel.domain.extensions.domain_record_authorities import (
 from tests.integration.domain_records.external_authority_fixtures import (
     CONTENT_DIGEST,
     MODE_ID,
+    RECORD_ID,
     SECOND_RECORD_ID,
     SECOND_VERSION_ID,
     SECRET_VALUE,
@@ -341,129 +342,65 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
     def test_mutation_success_is_correlated_to_document_digest_revision_and_identity(
         self,
     ) -> None:
-        def altered_response(
-            request: DomainRecordExternalAuthorityRequest,
-            context: Any,
-            *,
-            case: str,
-        ) -> dict[str, Any]:
-            payload = self._valid_response(request, context)
-            record = payload["record"]
-            if case == "different_document":
-                different = {"title": "Different title"}
-                record["document_json"] = _canonical(different)
-                record["content_digest"] = _content_digest(
-                    self.activated[0].declaration,
-                    different,
-                )
-            elif case == "wrong_digest":
-                record["content_digest"] = "sha256:" + "f" * 64
-            elif case == "wrong_revision":
-                record["revision"] += 1
-            elif case == "stable_version_collision":
-                record["version_brane_id"] = record["record_id"]
-            elif case == "nonadvancing_sequence":
-                record["changed_sequence"] = record["created_sequence"]
-            else:
-                raise AssertionError(case)
-            return payload
-
+        document = {"title": "Different title"}
+        different = {
+            "document_json": _canonical(document),
+            "content_digest": _content_digest(self.activated[0].declaration, document),
+        }
         cases = (
-            ("create", "different_document", False),
-            ("create", "wrong_digest", False),
-            ("create", "wrong_revision", True),
-            ("create", "stable_version_collision", False),
-            ("replace", "different_document", False),
-            ("replace", "wrong_revision", False),
-            ("replace", "nonadvancing_sequence", False),
-            ("tombstone", "wrong_revision", False),
+            ("create", "different_document", different, False),
+            ("create", "wrong_digest", {"content_digest": "sha256:" + "f" * 64}, False),
+            ("create", "wrong_revision", {"revision": 2}, True),
+            ("create", "stable_version_collision", {"version_brane_id": RECORD_ID}, False),
+            ("replace", "different_document", different, False),
+            ("replace", "wrong_revision", {"revision": 3}, False),
+            ("replace", "nonadvancing_sequence", {"changed_sequence": 1}, False),
+            ("tombstone", "wrong_revision", {"revision": 2}, False),
         )
-        for operation, case, replayed in cases:
+        for operation, case, changes, replayed in cases:
             with self.subTest(operation=operation, case=case, replayed=replayed):
-                before = len(self.handler_calls)
-
-                def behavior(
-                    request: DomainRecordExternalAuthorityRequest,
-                    context: Any,
-                    *,
-                    selected_case: str = case,
-                    is_replayed: bool = replayed,
-                    selected_operation: str = operation,
-                ) -> dict[str, Any]:
-                    if selected_operation == "tombstone" and request.operation == "read":
-                        return self._valid_response(request, context)
-                    payload = altered_response(
-                        request,
-                        context,
-                        case=selected_case,
-                    )
-                    payload["replayed"] = is_replayed
-                    return payload
-
-                self.behavior = behavior
-                result = self._invoke(_request(operation))
-
-                self.assertEqual(result.invocation_state, "outcome_unknown")
-                expected_dispatches = 2 if operation == "tombstone" else 1
-                self.assertEqual(len(self.handler_calls), before + expected_dispatches)
-                self.assertIsNone(result.response)
-                self.assertEqual(result.authority_scope_digest, self.scope.digest)
+                self._assert_uncertain_mutation(operation, changes, replayed=replayed)
 
     def test_tombstone_requires_exact_pre_read_and_preserves_canonical_version(
         self,
     ) -> None:
-        def behavior(
-            request: DomainRecordExternalAuthorityRequest,
-            context: Any,
-            *,
-            case: str,
-        ) -> dict[str, Any]:
-            payload = self._valid_response(request, context)
-            if request.operation == "read":
-                return payload
-            record = payload["record"]
-            if case == "version":
-                record["version_brane_id"] = SECOND_VERSION_ID
-            elif case == "content":
-                record["content_digest"] = "sha256:" + "f" * 64
-            elif case == "created_sequence":
-                record["created_sequence"] = 2
-            elif case == "created_at":
-                record["created_at"] = "2026-08-31T00:00:01Z"
-            elif case == "document":
-                record["document_json"] = _canonical({"title": "Alpha title"})
-            elif case == "changed_not_advanced":
-                record["changed_sequence"] = 1
-                record["changed_at"] = "2026-08-31T00:00:00Z"
-            else:
-                raise AssertionError(case)
+        cases = {
+            "version": {"version_brane_id": SECOND_VERSION_ID},
+            "content": {"content_digest": "sha256:" + "f" * 64},
+            "created_sequence": {"created_sequence": 2},
+            "created_at": {"created_at": "2026-08-31T00:00:01Z"},
+            "document": {"document_json": _canonical({"title": "Alpha title"})},
+            "changed_not_advanced": {
+                "changed_sequence": 1,
+                "changed_at": "2026-08-31T00:00:00Z",
+            },
+        }
+        for case, changes in cases.items():
+            with self.subTest(case=case):
+                self._assert_uncertain_mutation("tombstone", changes)
+
+    def _assert_uncertain_mutation(
+        self, operation: str, changes: dict[str, Any], *, replayed: bool = False
+    ) -> None:
+        request = _request(operation)
+        payload = self._valid_response(request, None)
+        payload["record"].update(changes)
+        payload["replayed"] = replayed
+
+        def behavior(actual: DomainRecordExternalAuthorityRequest, context: Any) -> Any:
+            if actual.operation == "read":
+                return self._valid_response(actual, context)
             return payload
 
-        for case in (
-            "version",
-            "content",
-            "created_sequence",
-            "created_at",
-            "document",
-            "changed_not_advanced",
-        ):
-            with self.subTest(case=case):
-                before = len(self.handler_calls)
-                self.behavior = lambda request, context, selected=case: behavior(
-                    request,
-                    context,
-                    case=selected,
-                )
+        self.behavior = behavior
+        before = len(self.handler_calls)
+        result = self._invoke(request)
 
-                result = self._invoke(_request("tombstone"))
-
-                self.assertEqual(result.invocation_state, "outcome_unknown")
-                self.assertEqual(result.authority_scope_digest, self.scope.digest)
-                self.assertEqual(len(self.handler_calls), before + 2)
-                self.assertEqual(
-                    tuple(call.operation for call in self.handler_calls[-2:]),
-                    ("read", "tombstone"),
-                )
+        expected = [_request("read"), request] if operation == "tombstone" else [request]
+        self.assertEqual(self.handler_calls[before:], expected)
+        self.assertEqual(result.invocation_state, "outcome_unknown")
+        self.assertIsNone(result.response)
+        self.assertEqual(result.authority_scope_digest, self.scope.digest)
 
     def test_tombstone_pre_read_revision_mismatch_fails_before_mutation(self) -> None:
         def behavior(request: DomainRecordExternalAuthorityRequest, context: Any) -> Any:
@@ -586,44 +523,30 @@ class ExternalDomainRecordAuthorityInvocationTests(_ExternalAuthorityInvocationF
     def test_global_stable_and_version_identity_collisions_are_rejected(self) -> None:
         alpha, beta = self.activated
 
-        def semantic_response(
-            request: DomainRecordExternalAuthorityRequest,
-            context: Any,
-            *,
-            case: str,
-        ) -> dict[str, Any]:
-            payload = self._valid_response(request, context)
-            first = _record(alpha)
-            second = _record(
-                beta,
-                record_id=SECOND_RECORD_ID,
-                version_brane_id=SECOND_VERSION_ID,
-                document={"title": "Beta title"},
-            )
-            if case == "stable":
-                second["record_id"] = first["record_id"]
-            elif case == "version":
-                second["version_brane_id"] = first["version_brane_id"]
-            elif case == "cross_kind":
-                second["record_id"] = first["version_brane_id"]
-            else:
-                raise AssertionError(case)
-            payload["records"] = [first, second]
-            return payload
-
-        for case in ("stable", "version", "cross_kind"):
+        collisions = {
+            "stable": {"record_id": RECORD_ID},
+            "version": {"version_brane_id": VERSION_ID},
+            "cross_kind": {"record_id": VERSION_ID},
+        }
+        for case, changes in collisions.items():
             with self.subTest(case=case):
-                before = len(self.handler_calls)
-                self.behavior = lambda request, context, selected=case: semantic_response(
-                    request,
-                    context,
-                    case=selected,
+                request = _request("semantic_snapshot")
+                payload = self._valid_response(request, None)
+                second = _record(
+                    beta,
+                    record_id=SECOND_RECORD_ID,
+                    version_brane_id=SECOND_VERSION_ID,
+                    document={"title": "Beta title"},
                 )
+                second.update(changes)
+                payload["records"] = [_record(alpha), second]
+                self.behavior = lambda _request, _context, reply=payload: reply
 
-                result = self._invoke(_request("semantic_snapshot"))
+                before = len(self.handler_calls)
+                result = self._invoke(request)
 
                 self.assertEqual(result.invocation_state, "unavailable")
-                self.assertEqual(len(self.handler_calls), before + 1)
+                self.assertEqual(self.handler_calls[before:], [request])
                 self.assertEqual(result.projections, ())
 
     def test_base_exception_is_unknown_only_after_mutation_handler_entry(self) -> None:
