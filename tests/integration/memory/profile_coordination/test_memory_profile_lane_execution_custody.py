@@ -189,28 +189,22 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
             recall._revoke()
             observe._revoke()
 
-    def test_wrong_prepared_owner_poison_is_operation_local(self) -> None:
-        with _joined_fixture(recall_count=1, observe_count=1) as joined:
-            recall, observe = _claim_both(joined)
-            recall_lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                _claim_recall(recall_lane, observe)
-            with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                recall._revalidate_for_fanout()
-            observe._revalidate_for_fanout()
-            observe._revoke()
-
-    def test_wrong_effect_owner_poison_is_operation_local(self) -> None:
-        with _joined_fixture(recall_count=1, observe_count=1) as joined:
-            recall, observe = _claim_both(joined)
-            recall_lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
-            _claim_recall(recall_lane, recall)
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                _admitted_lane(recall_lane, observe)
-            with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                recall._revalidate_for_fanout()
-            observe._revalidate_for_fanout()
-            observe._revoke()
+    def test_wrong_owner_at_claim_or_effect_poisons_only_recall(self) -> None:
+        for access in (_claim_recall, _admitted_lane):
+            with (
+                self.subTest(access=access.__name__),
+                _joined_fixture(recall_count=1, observe_count=1) as joined,
+            ):
+                recall, observe = _claim_both(joined)
+                lane = recall._ordered_lane_execution_custodies_for_fanout()[0]
+                if access is _admitted_lane:
+                    _claim_recall(lane, recall)
+                with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
+                    access(lane, observe)
+                with self.assertRaises(_MemoryProfileCoordinationUnavailable):
+                    recall._revalidate_for_fanout()
+                observe._revalidate_for_fanout()
+                observe._revoke()
 
     def test_effect_lane_handoff_is_exactly_once_and_replay_poisons_operation(self) -> None:
         with _joined_fixture(recall_count=1, observe_count=1) as joined:
@@ -346,68 +340,40 @@ class MemoryProfileLaneExecutionCustodyTests(unittest.TestCase):
             finally:
                 release.set()
 
-    def test_no_persistence_observe_has_a_distinct_content_free_claim(self) -> None:
-        with _joined_fixture(
-            recall_count=0, observe_count=1, no_persistence_observe=True
-        ) as joined:
-            recall, observe = _prepare_joined(joined)
-            observe._claim_for_fanout()
-            lane = observe._ordered_lane_execution_custodies_for_fanout()[0]
-            lane._claim_for_persistence_denied_outcome(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=observe,
-            )
-            participant, operation_nonce = (
-                lane._participant_and_operation_nonce_for_persistence_denied_outcome(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=observe,
-                )
-            )
-            self.assertIs(participant, joined.observe_admitted.plan.participants[0])
-            self.assertEqual(
-                operation_nonce,
-                joined.observe_admitted.lanes[0].operation_nonce,
-            )
-            self.assertEqual(
-                _total_memory_provider_calls(joined.fixture),
-                0,
-            )
-            lane._release_after_invocation(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=observe,
-            )
-            observe._revalidate_for_fanout()
-            recall._revoke()
-            observe._revoke()
-
     def test_persistence_denied_outcome_handoff_is_exactly_once(self) -> None:
-        with _joined_fixture(
-            recall_count=0, observe_count=1, no_persistence_observe=True
-        ) as joined:
-            recall, observe = _prepare_joined(joined)
-            observe._claim_for_fanout()
-            lane = observe._ordered_lane_execution_custodies_for_fanout()[0]
-            lane._claim_for_persistence_denied_outcome(
-                _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                prepared_owner=observe,
-            )
-            participant, operation_nonce = (
-                lane._participant_and_operation_nonce_for_persistence_denied_outcome(
+        for replay in (False, True):
+            with (
+                self.subTest(replay=replay),
+                _joined_fixture(
+                    recall_count=0, observe_count=1, no_persistence_observe=True
+                ) as joined,
+            ):
+                recall, observe = _prepare_joined(joined)
+                observe._claim_for_fanout()
+                lane = observe._ordered_lane_execution_custodies_for_fanout()[0]
+                owner = dict(
                     _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
                     prepared_owner=observe,
                 )
-            )
-            self.assertIs(participant, joined.observe_admitted.plan.participants[0])
-            self.assertEqual(operation_nonce, joined.observe_admitted.lanes[0].operation_nonce)
-            with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
-                lane._participant_and_operation_nonce_for_persistence_denied_outcome(
-                    _guard=_MEMORY_PROFILE_LANE_EXECUTION_CUSTODY_GUARD,
-                    prepared_owner=observe,
-                )
-            with self.assertRaises(_MemoryProfileCoordinationUnavailable):
-                observe._revalidate_for_fanout()
-            recall._revalidate_ready()
-            recall._revoke()
+                lane._claim_for_persistence_denied_outcome(**owner)
+                handoff = lane._participant_and_operation_nonce_for_persistence_denied_outcome
+                participant, operation_nonce = handoff(**owner)
+                self.assertIs(participant, joined.observe_admitted.plan.participants[0])
+                self.assertEqual(operation_nonce, joined.observe_admitted.lanes[0].operation_nonce)
+                self.assertEqual(_total_memory_provider_calls(joined.fixture), 0)
+
+                if replay:
+                    with self.assertRaises(_MemoryActiveGenerationPinUnavailable):
+                        handoff(**owner)
+                    with self.assertRaises(_MemoryProfileCoordinationUnavailable):
+                        observe._revalidate_for_fanout()
+                    recall._revalidate_ready()
+                    recall._revoke()
+                else:
+                    lane._release_after_invocation(**owner)
+                    observe._revalidate_for_fanout()
+                    recall._revoke()
+                    observe._revoke()
 
     def test_lane_list_failure_translates_and_revokes_only_exact_operation(self) -> None:
         for fatal in (False, True):
