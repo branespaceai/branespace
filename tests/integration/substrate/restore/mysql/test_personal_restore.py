@@ -127,7 +127,7 @@ class MySQLPersonalRestoreTests(unittest.TestCase):
         backup = self.create()
         candidate = replace(admitted_provider(engine="mysql"), artifact_digest="4" * 64)
 
-        def provider(*, engine):
+        def provider(*, engine, fresh=False):
             self.assertEqual(engine, "mysql")
             return candidate
 
@@ -390,6 +390,8 @@ class MySQLSchemaRecoveryTests(unittest.TestCase):
         )
         from branespace.app.runtime.storage.selection import admitted_provider
         from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.data_layer.common.transactions.fact_readers import installed_fact_components
+        from branespace.data_layer.common.transactions.schema_current import installed_schema
         from branespace.data_layer.mysql.database import catalog, migrations, schema
         from branespace.data_layer.mysql.runtime import personal, provider_selection
         from branespace.plugin_api.infrastructure.maintenance_v1 import CoreStorageMigration
@@ -411,7 +413,7 @@ class MySQLSchemaRecoveryTests(unittest.TestCase):
             self.enterContext(patch.object(module, "load_migrations", return_value=target))
         candidate = replace(admitted_provider(engine="mysql"), artifact_digest="4" * 64)
 
-        def provider(*, engine):
+        def provider(*, engine, fresh=False):
             self.assertEqual(engine, "mysql")
             return candidate
 
@@ -436,6 +438,11 @@ class MySQLSchemaRecoveryTests(unittest.TestCase):
                 self.home, custody=custody, vault=self.vault
             )
         self.assertEqual(updated.applied_count, 1)
+        # The synthetic upgrade changes installed code inside this test process.
+        # Real updates restart before admitting sessions under the new manifest.
+        for load in (installed_schema, installed_fact_components):
+            load.cache_clear()
+            self.addCleanup(load.cache_clear)
         from tests.integration.substrate.restore.mysql.test_record_lifecycle import (
             disposable_profile,
         )

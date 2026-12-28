@@ -688,20 +688,30 @@ class MySQLPersonalRestoreLease:
         self._require_open()
         if transition != self._transition or self._confirmed is None:
             raise CoreStorageUnavailable("MySQL history publication lacks confirmed replacement.")
-        session = MySQLConversationSession(
-            self._connection,
-            self._namespace._revision.identity.store_id,
-            expected_revision=self._source_revision,
-            expected_history=self._candidate_history,
-        )
+        # The exclusive lease still protects the confirmed replacement. A prepared
+        # archive has the target schema but carries the source admission until this
+        # transaction publishes its restore receipt and new schema witness together.
+        transactions = MySQLUnitOfWork(self._connection)
         try:
-            with session.transactions.transaction() as scope:
-                session.require_participants(scope)
-                admission = MySQLHistoryStore(self._connection, session.transactions).publish(
+            with transactions.transaction() as scope:
+                self._require_open()
+                self._namespace._selection(
+                    self._connection,
+                    self._candidate_history,
+                    transactions,
+                    revision=self._source_revision,
+                    admission_migration_digest=self._source_migration,
+                )
+                admission = MySQLHistoryStore(self._connection, transactions).publish(
                     transition, scope=scope
                 )
-                session._expected_history = admission
-                session._expected_revision = self._namespace._revision
+                session = MySQLConversationSession(
+                    self._connection,
+                    self._namespace._revision.identity.store_id,
+                    expected_revision=self._namespace._revision,
+                    expected_history=admission,
+                    transactions=transactions,
+                )
                 publish_exclusions(session, scope, transition=transition, retention=retention)
                 session.require_participants(scope)
                 self._namespace._selection(self._connection, admission, session.transactions)
