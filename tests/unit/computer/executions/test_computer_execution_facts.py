@@ -33,6 +33,8 @@ from branespace.kernel.domain.computer.executions.execution_terminal_facts impor
     validate_computer_execution_terminal_operation,
 )
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
+    ComputerSupervisedAuthority,
+    ComputerSupervisedChallenge,
     approve_computer_supervised_challenge,
     computer_execution_http_idempotency_request_digest,
     consume_computer_supervised_challenge,
@@ -199,6 +201,15 @@ def _response(
 
 
 class ComputerExecutionIntentFactTests(unittest.TestCase):
+    def _assert_intent_rejected(
+        self,
+        payload: object,
+        challenge: ComputerSupervisedChallenge,
+        authority: ComputerSupervisedAuthority,
+    ) -> None:
+        with self.assertRaises(ComputerExecutionFactValidationError):
+            parse_computer_execution_intent_fact(payload, challenge=challenge, authority=authority)
+
     def test_exact_identities_closed_payload_round_trip_and_immutability(self) -> None:
         self.assertEqual(COMPUTER_EXECUTION_EVENT_SOURCE, "kernel.computer.execution")
         self.assertEqual(
@@ -278,12 +289,7 @@ class ComputerExecutionIntentFactTests(unittest.TestCase):
 
         changed = dict(intent.payload)
         changed["authority_digest"] = "sha256:" + ("f" * 64)
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_intent_fact(
-                changed,
-                challenge=consumed,
-                authority=authority,
-            )
+        self._assert_intent_rejected(changed, consumed, authority)
 
     def test_http_digest_is_exact_and_cli_forbids_it(self) -> None:
         http_intent, http_authority, http_challenge = _intent(command_origin="local.http")
@@ -300,22 +306,12 @@ class ComputerExecutionIntentFactTests(unittest.TestCase):
         )
         missing = dict(http_intent.payload)
         missing["http_idempotency_request_digest"] = None
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_intent_fact(
-                missing,
-                challenge=http_challenge,
-                authority=http_authority,
-            )
+        self._assert_intent_rejected(missing, http_challenge, http_authority)
 
         cli_intent, cli_authority, cli_challenge = _intent()
         extra = dict(cli_intent.payload)
         extra["http_idempotency_request_digest"] = "sha256:" + ("1" * 64)
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_intent_fact(
-                extra,
-                challenge=cli_challenge,
-                authority=cli_authority,
-            )
+        self._assert_intent_rejected(extra, cli_challenge, cli_authority)
 
     def test_intent_builder_rejects_consumed_challenge_resource_drift(self) -> None:
         intent, authority, consumed = _intent()
@@ -341,42 +337,23 @@ class ComputerExecutionIntentFactTests(unittest.TestCase):
     def test_parser_rejects_unknown_missing_coerced_uuid_timestamp_and_flags(self) -> None:
         intent, authority, consumed = _intent()
         payload = dict(intent.payload)
-        mutations = []
-        unknown = dict(payload)
-        unknown["request"] = {"executable": "/bin/false"}
-        mutations.append(unknown)
         missing = dict(payload)
         del missing["schema_id"]
-        mutations.append(missing)
-        mutations.extend(
+        for index, mutation in enumerate(
             (
+                {**payload, "request": {"executable": "/bin/false"}},
+                missing,
                 {**payload, "operation_id": _StringSubclass(OPERATION_ID)},
-                {
-                    **payload,
-                    "operation_id": "ABCDEFAB-CDEF-4ABC-8ABC-ABCDEFABCDEF",
-                },
+                {**payload, "operation_id": "ABCDEFAB-CDEF-4ABC-8ABC-ABCDEFABCDEF"},
                 {**payload, "recorded_at": "2026-07-22T12:00:00+00:00"},
                 {**payload, "request_content_persisted": 0},
                 {**payload, "response_content_persisted": True},
             )
-        )
-        for mutation in mutations:
-            with (
-                self.subTest(mutation=set(mutation) ^ set(payload)),
-                self.assertRaises(ComputerExecutionFactValidationError),
-            ):
-                parse_computer_execution_intent_fact(
-                    mutation,
-                    challenge=consumed,
-                    authority=authority,
-                )
+        ):
+            with self.subTest(case=index):
+                self._assert_intent_rejected(mutation, consumed, authority)
 
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_intent_fact(
-                dict(payload).items(),
-                challenge=consumed,
-                authority=authority,
-            )
+        self._assert_intent_rejected(dict(payload).items(), consumed, authority)
         with self.assertRaises(ComputerExecutionFactValidationError):
             revalidate_computer_execution_intent_fact(
                 object(),
@@ -386,12 +363,7 @@ class ComputerExecutionIntentFactTests(unittest.TestCase):
 
         wrong_platform_limits = dict(payload)
         wrong_platform_limits["limits"] = _limits(platform_family="windows").payload
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_intent_fact(
-                wrong_platform_limits,
-                challenge=consumed,
-                authority=authority,
-            )
+        self._assert_intent_rejected(wrong_platform_limits, consumed, authority)
 
     def test_operation_projection_must_match_intent_exactly(self) -> None:
         intent, authority, consumed = _intent()
@@ -442,6 +414,14 @@ def _terminal(
 
 
 class ComputerExecutionTerminalFactTests(unittest.TestCase):
+    def _assert_terminal_rejected(
+        self, payload: object, intent: ComputerExecutionIntentFact
+    ) -> None:
+        with self.assertRaises(ComputerExecutionFactValidationError):
+            parse_computer_execution_terminal_fact(
+                payload, intent=intent, intent_event_id=INTENT_EVENT_ID
+            )
+
     def test_every_provider_outcome_shape_is_reduced_to_exact_metadata(self) -> None:
         intent, _, _ = _intent()
         cases = (
@@ -568,73 +548,45 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
         intent, _, _ = _intent()
         terminal = _terminal(intent, _response("completed", observed=True))
         payload = dict(terminal.payload)
-        mutations = []
-        unknown = dict(payload)
-        unknown["stdout"] = "forbidden"
-        mutations.append(unknown)
+        self._assert_terminal_rejected({**payload, "stdout": "forbidden"}, intent)
         missing = dict(payload)
         del missing["streams_present"]
-        mutations.append(missing)
-        mutations.extend(
+        self._assert_terminal_rejected(missing, intent)
+
+        for index, changes in enumerate(
             (
+                {"schema_id": _StringSubclass(COMPUTER_EXECUTION_TERMINAL_FACT_SCHEMA_ID)},
+                {"operation_id": _StringSubclass(OPERATION_ID)},
+                {"intent_event_id": "ABCDEFAB-CDEF-4ABC-8ABC-ABCDEFABCDEF"},
+                {"streams_present": 1},
+                {"termination_kind": None},
+                {"termination_kind": []},
+                {"termination_kind": {}},
+                {"termination_code": None},
+                {"termination_code": True},
+                {"stdout_retained_byte_count": None},
+                {"stdout_complete": None},
+                {"stderr_retained_byte_count": None},
+                {"stderr_complete": None},
+                {"request_content_persisted": True},
+                {"recorded_at": "2026-07-22T12:00:01.000Z"},
+                {"provider_outcome": "unknown"},
+                {"provider_outcome": _StringSubclass("completed")},
+                {"binding_digest": _StringSubclass(payload["binding_digest"])},
+                {"policy_digest": "sha256:ABC"},
+                {"provider_outcome": "launch_failed"},
+                {"provider_outcome": "completed", "stdout_complete": False},
                 {
-                    **payload,
-                    "schema_id": _StringSubclass(COMPUTER_EXECUTION_TERMINAL_FACT_SCHEMA_ID),
-                },
-                {**payload, "operation_id": _StringSubclass(OPERATION_ID)},
-                {
-                    **payload,
-                    "intent_event_id": "ABCDEFAB-CDEF-4ABC-8ABC-ABCDEFABCDEF",
-                },
-                {**payload, "streams_present": 1},
-                {**payload, "termination_kind": None},
-                {**payload, "termination_kind": []},
-                {**payload, "termination_kind": {}},
-                {**payload, "termination_code": None},
-                {**payload, "termination_code": True},
-                {**payload, "stdout_retained_byte_count": None},
-                {**payload, "stdout_complete": None},
-                {**payload, "stderr_retained_byte_count": None},
-                {**payload, "stderr_complete": None},
-                {**payload, "request_content_persisted": True},
-                {**payload, "recorded_at": "2026-07-22T12:00:01.000Z"},
-                {**payload, "provider_outcome": "unknown"},
-                {**payload, "provider_outcome": _StringSubclass("completed")},
-                {**payload, "binding_digest": _StringSubclass(payload["binding_digest"])},
-                {**payload, "policy_digest": "sha256:ABC"},
-                {
-                    **payload,
-                    "provider_outcome": "launch_failed",
-                },
-                {
-                    **payload,
-                    "provider_outcome": "completed",
-                    "stdout_complete": False,
-                },
-                {
-                    **payload,
                     "provider_outcome": "output_limit_exceeded",
                     "stdout_complete": True,
                     "stderr_complete": True,
                 },
-                {
-                    **payload,
-                    "termination_kind": "signal",
-                    "termination_code": 128,
-                },
-                {
-                    **payload,
-                    "streams_present": False,
-                },
+                {"termination_kind": "signal", "termination_code": 128},
+                {"streams_present": False},
             )
-        )
-        for mutation in mutations:
-            with self.assertRaises(ComputerExecutionFactValidationError):
-                parse_computer_execution_terminal_fact(
-                    mutation,
-                    intent=intent,
-                    intent_event_id=INTENT_EVENT_ID,
-                )
+        ):
+            with self.subTest(case=index, fields=tuple(changes)):
+                self._assert_terminal_rejected({**payload, **changes}, intent)
 
         streamless = _terminal(intent, _response("launch_failed", observed=False))
         forbidden_streamless_values = {
@@ -646,25 +598,13 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
             "stderr_complete": True,
         }
         for field_name, field_value in forbidden_streamless_values.items():
-            bad_streamless = dict(streamless.payload)
-            bad_streamless[field_name] = field_value
-            with (
-                self.subTest(streamless_field=field_name),
-                self.assertRaises(ComputerExecutionFactValidationError),
-            ):
-                parse_computer_execution_terminal_fact(
-                    bad_streamless,
-                    intent=intent,
-                    intent_event_id=INTENT_EVENT_ID,
+            with self.subTest(streamless_field=field_name):
+                self._assert_terminal_rejected(
+                    {**streamless.payload, field_name: field_value}, intent
                 )
-        output_limit_streamless = dict(streamless.payload)
-        output_limit_streamless["provider_outcome"] = "output_limit_exceeded"
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_terminal_fact(
-                output_limit_streamless,
-                intent=intent,
-                intent_event_id=INTENT_EVENT_ID,
-            )
+        self._assert_terminal_rejected(
+            {**streamless.payload, "provider_outcome": "output_limit_exceeded"}, intent
+        )
 
     def test_contextual_parser_enforces_posix_and_windows_termination_boundaries(self) -> None:
         posix_intent, _, _ = _intent()
@@ -686,12 +626,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
         )
         exit_256 = dict(posix_terminal.payload)
         exit_256["termination_code"] = 256
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_terminal_fact(
-                exit_256,
-                intent=posix_intent,
-                intent_event_id=INTENT_EVENT_ID,
-            )
+        self._assert_terminal_rejected(exit_256, posix_intent)
 
         signal_127 = dict(posix_terminal.payload)
         signal_127["termination_kind"] = "signal"
@@ -703,12 +638,7 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
         )
         signal_128 = dict(signal_127)
         signal_128["termination_code"] = 128
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_terminal_fact(
-                signal_128,
-                intent=posix_intent,
-                intent_event_id=INTENT_EVENT_ID,
-            )
+        self._assert_terminal_rejected(signal_128, posix_intent)
 
         windows_intent, _, _ = _intent(platform_family="windows")
         windows_terminal = _terminal(
@@ -728,20 +658,10 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
         windows_signal = dict(windows_terminal.payload)
         windows_signal["termination_kind"] = "signal"
         windows_signal["termination_code"] = 1
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_terminal_fact(
-                windows_signal,
-                intent=windows_intent,
-                intent_event_id=INTENT_EVENT_ID,
-            )
+        self._assert_terminal_rejected(windows_signal, windows_intent)
         windows_overflow = dict(windows_terminal.payload)
         windows_overflow["termination_code"] = 4_294_967_296
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_terminal_fact(
-                windows_overflow,
-                intent=windows_intent,
-                intent_event_id=INTENT_EVENT_ID,
-            )
+        self._assert_terminal_rejected(windows_overflow, windows_intent)
 
     def test_response_contract_effective_limits_and_fact_timestamps_are_enforced(self) -> None:
         intent, _, _ = _intent(stdout_bytes=1, stderr_bytes=1)
@@ -781,21 +701,11 @@ class ComputerExecutionTerminalFactTests(unittest.TestCase):
         forged = dict(terminal.payload)
         forged["termination_kind"] = "signal"
         forged["termination_code"] = 1
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_terminal_fact(
-                forged,
-                intent=windows_intent,
-                intent_event_id=INTENT_EVENT_ID,
-            )
+        self._assert_terminal_rejected(forged, windows_intent)
 
         mismatched_digest = dict(terminal.payload)
         mismatched_digest["binding_digest"] = "sha256:" + ("f" * 64)
-        with self.assertRaises(ComputerExecutionFactValidationError):
-            parse_computer_execution_terminal_fact(
-                mismatched_digest,
-                intent=windows_intent,
-                intent_event_id=INTENT_EVENT_ID,
-            )
+        self._assert_terminal_rejected(mismatched_digest, windows_intent)
 
     def test_terminal_projection_must_match_fact_exactly(self) -> None:
         intent, authority, consumed = _intent()
