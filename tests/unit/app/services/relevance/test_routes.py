@@ -96,12 +96,18 @@ def _remote_source(revision: str):
     return _source(authority=authority), _selected(authority, "remote", revision)
 
 
-def _resolve_authority_query(source, selected, mounted):
+def _resolve(source, authority, mounted, provider):
     return resolve_relevance_route(
         source=source,
-        selected_authority=selected,
+        selected_authority=authority,
         mounted_runtime=mounted,
-        provider_selection=_selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY),
+        provider_selection=provider,
+    )
+
+
+def _resolve_authority_query(source, selected, mounted):
+    return _resolve(
+        source, selected, mounted, _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
     )
 
 
@@ -163,11 +169,8 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         for source, selected in cases:
             with self.subTest(implicit=source.authority is None):
                 mounted = self._host_vector_runtime()
-                resolved = resolve_relevance_route(
-                    source=source,
-                    selected_authority=selected,
-                    mounted_runtime=mounted,
-                    provider_selection=_selection(data_egress_class="local_process"),
+                resolved = _resolve(
+                    source, selected, mounted, _selection(data_egress_class="local_process")
                 )
 
                 self.assertIs(resolved.state, RelevanceRouteResolutionState.RESOLVED)
@@ -214,25 +217,20 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         authority = _authority()
         source = _source(authority=authority)
 
-        with self.assertRaisesRegex(
-            RelevanceRouteUnavailable,
-            "exact relevance provider runtime route",
+        for mismatch in (
+            {"provider_id": "other.relevance"},
+            {"connection_type_id": "example.other_database"},
         ):
-            _resolve_authority_query(
-                source,
-                _selected(authority, "remote", "settings-10"),
-                mount_for_test(self, provider_id="other.relevance"),
-            )
-
-        with self.assertRaisesRegex(
-            RelevanceRouteUnavailable,
-            "exact relevance provider runtime route",
-        ):
-            _resolve_authority_query(
-                source,
-                _selected(authority, "remote", "settings-10"),
-                mount_for_test(self, connection_type_id="example.other_database"),
-            )
+            with self.assertRaisesRegex(
+                RelevanceRouteUnavailable,
+                "exact relevance provider runtime route",
+                msg=str(mismatch),
+            ):
+                _resolve_authority_query(
+                    source,
+                    _selected(authority, "remote", "settings-10"),
+                    mount_for_test(self, **mismatch),
+                )
 
     def test_host_local_requires_exact_provider_query_mode_and_vector_space(self) -> None:
         source, selected = _implicit_local_source()
@@ -256,12 +254,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             _selection(data_egress_class="external_provider"),
         ):
             with self.subTest(selection=selection), self.assertRaises(RelevanceRouteUnavailable):
-                resolve_relevance_route(
-                    source=source,
-                    selected_authority=selected,
-                    mounted_runtime=mounted,
-                    provider_selection=selection,
-                )
+                _resolve(source, selected, mounted, selection)
 
     def test_plugin_local_authority_local_is_unavailable_without_db_context(self) -> None:
         authority = _plugin_local_authority()
@@ -302,27 +295,38 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         assert resolved.sealed_route is not None
         self.assertEqual(resolved.sealed_route.provider.provider_plugin_id, "host.relevance")
 
+    def _assert_stale(self, route, source, authority, mounted) -> None:
+        with self.assertRaises(RelevanceRouteNoLongerCurrent):
+            revalidate_relevance_route(
+                route, source=source, selected_authority=authority, mounted_runtime=mounted
+            )
+
+    def _assert_route_drift(
+        self, original, source, authority, mounted, provider, *, dataset_changed: bool
+    ) -> None:
+        current = _resolve(source, authority, mounted, provider)
+        assert current.dataset is not None
+        assert current.sealed_route is not None
+        if dataset_changed:
+            self.assertNotEqual(current.dataset.digest, original.dataset.digest)
+        else:
+            self.assertEqual(current.dataset.digest, original.dataset.digest)
+        self.assertNotEqual(
+            current.sealed_route.operation_route_digest,
+            original.sealed_route.operation_route_digest,
+        )
+        self._assert_stale(original.sealed_route, source, authority, mounted)
+
     def test_runtime_facet_must_remain_in_exact_mount_and_load_result_custody(self) -> None:
         source, selected = _remote_source("settings-15")
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
         mounted = mount_for_test(self)
-        original = resolve_relevance_route(
-            source=source,
-            selected_authority=selected,
-            mounted_runtime=mounted,
-            provider_selection=selection,
-        )
+        original = _resolve(source, selected, mounted, selection)
         assert original.sealed_route is not None
 
         replacement = mount_for_test(self).loading_result
         object.__setattr__(mounted, "_loading_result", replacement)
-        with self.assertRaises(RelevanceRouteNoLongerCurrent):
-            revalidate_relevance_route(
-                original.sealed_route,
-                source=source,
-                selected_authority=selected,
-                mounted_runtime=mounted,
-            )
+        self._assert_stale(original.sealed_route, source, selected, mounted)
 
         escaped = mount_for_test(self)
         escaped_loading = escaped.loading_result
@@ -336,12 +340,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             RelevanceRouteUnavailable,
             "exact relevance provider runtime route",
         ):
-            resolve_relevance_route(
-                source=source,
-                selected_authority=selected,
-                mounted_runtime=escaped,
-                provider_selection=selection,
-            )
+            _resolve(source, selected, escaped, selection)
 
     def test_ambiguous_exact_runtime_support_fails_closed(self) -> None:
         authority = _authority()
@@ -401,13 +400,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
                         "provider_class",
                         "cloud_api",
                     )
-                with self.assertRaises(RelevanceRouteNoLongerCurrent):
-                    revalidate_relevance_route(
-                        resolved.sealed_route,
-                        source=source,
-                        selected_authority=selected,
-                        mounted_runtime=mounted,
-                    )
+                self._assert_stale(resolved.sealed_route, source, selected, mounted)
 
     def test_provider_class_is_sealed_into_operation_route_and_revalidated(self) -> None:
         source, selected = _remote_source("settings-18")
@@ -427,13 +420,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             tampered_route.operation_route_digest,
             resolved.sealed_route.operation_route_digest,
         )
-        with self.assertRaises(RelevanceRouteNoLongerCurrent):
-            revalidate_relevance_route(
-                tampered_route,
-                source=source,
-                selected_authority=selected,
-                mounted_runtime=mounted,
-            )
+        self._assert_stale(tampered_route, source, selected, mounted)
 
     def test_external_route_requires_a_sealed_settings_revision_before_provider_lookup(
         self,
@@ -454,12 +441,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         selected = _selected(authority, "remote", "settings-11")
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
         mounted = mount_for_test(self)
-        original = resolve_relevance_route(
-            source=source,
-            selected_authority=selected,
-            mounted_runtime=mounted,
-            provider_selection=selection,
-        )
+        original = _resolve(source, selected, mounted, selection)
         assert original.dataset is not None
         assert original.sealed_route is not None
 
@@ -470,85 +452,52 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             mounted_runtime=mounted,
         )
 
-        cases = (
-            (
-                source,
-                replace(selected, settings_revision="settings-12"),
-                mounted,
-            ),
-            (
+        def version(value):
+            return (
+                replace(source, source_plugin_version=value),
+                selected,
+                mount_for_test(self, provider_plugin_version=value),
+            )
+
+        def manifest(digest):
+            return (
+                replace(source, source_manifest_digest=digest),
+                selected,
+                mount_for_test(self, provider_manifest_digest=digest),
+            )
+
+        runtime_revision = "sha256:" + "a" * 64
+        cases = {
+            "settings": (source, replace(selected, settings_revision="settings-12"), mounted),
+            "provider artifact": (
                 source,
                 selected,
                 mount_for_test(self, provider_artifact_digest="sha256:" + "5" * 64),
             ),
-            (
-                replace(source, source_plugin_version="1.2.4"),
+            "patch version": version("1.2.4"),
+            "manifest 6": manifest("sha256:" + "6" * 64),
+            "runtime": (
+                replace(source, source_runtime_artifact_revision=runtime_revision),
                 selected,
-                mount_for_test(self, provider_plugin_version="1.2.4"),
+                mount_for_test(self, provider_runtime_revision=runtime_revision),
             ),
-            (
-                replace(source, source_manifest_digest="sha256:" + "6" * 64),
-                selected,
-                mount_for_test(self, provider_manifest_digest="sha256:" + "6" * 64),
-            ),
-            (
-                replace(
-                    source,
-                    source_runtime_artifact_revision="sha256:" + "a" * 64,
-                ),
-                selected,
-                mount_for_test(self, provider_runtime_revision="sha256:" + "a" * 64),
-            ),
-            (
-                replace(source, source_plugin_version="2.1.0"),
-                selected,
-                mount_for_test(self, provider_plugin_version="2.1.0"),
-            ),
-            (
-                replace(source, source_manifest_digest="sha256:" + "b" * 64),
-                selected,
-                mount_for_test(self, provider_manifest_digest="sha256:" + "b" * 64),
-            ),
-        )
-        for current_source, current_selected, current_mounted in cases:
-            with self.subTest(
-                source_version=current_source.source_plugin_version,
-                settings=current_selected.settings_revision,
-                provider_version=current_mounted.loading_result.relevance_provider_runtime_facets[
-                    0
-                ].provider_plugin_version,
-                artifact=current_mounted.loading_result.relevance_provider_runtime_facets[
-                    0
-                ].provider_artifact_digest,
-            ):
-                current = resolve_relevance_route(
-                    source=current_source,
-                    selected_authority=current_selected,
-                    mounted_runtime=current_mounted,
-                    provider_selection=selection,
+            "major version": version("2.1.0"),
+            "manifest b": manifest("sha256:" + "b" * 64),
+        }
+        for label, (current_source, current_authority, current_mount) in cases.items():
+            with self.subTest(coordinate=label):
+                self._assert_route_drift(
+                    original,
+                    current_source,
+                    current_authority,
+                    current_mount,
+                    selection,
+                    dataset_changed=False,
                 )
-                assert current.dataset is not None
-                assert current.sealed_route is not None
-                self.assertEqual(current.dataset.digest, original.dataset.digest)
-                self.assertNotEqual(
-                    current.sealed_route.operation_route_digest,
-                    original.sealed_route.operation_route_digest,
-                )
-                with self.assertRaises(RelevanceRouteNoLongerCurrent):
-                    revalidate_relevance_route(
-                        original.sealed_route,
-                        source=current_source,
-                        selected_authority=current_selected,
-                        mounted_runtime=current_mounted,
-                    )
 
-        with self.assertRaises(RelevanceRouteNoLongerCurrent):
-            revalidate_relevance_route(
-                original.sealed_route,
-                source=source,
-                selected_authority=_selected(authority, "local", "settings-12"),
-                mounted_runtime=mounted,
-            )
+        self._assert_stale(
+            original.sealed_route, source, _selected(authority, "local", "settings-12"), mounted
+        )
 
     def test_declaration_coordinate_drift_changes_dataset_and_fences_old_seal(
         self,
@@ -571,12 +520,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
             ),
         )
         selection = _selection(query_mode=RelevanceQueryMode.AUTHORITY_QUERY)
-        original = resolve_relevance_route(
-            source=source,
-            selected_authority=selected,
-            mounted_runtime=mounted,
-            provider_selection=selection,
-        )
+        original = _resolve(source, selected, mounted, selection)
         assert original.dataset is not None
         assert original.sealed_route is not None
 
@@ -610,26 +554,14 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         )
         for changed_source, changed_selection, changed_provider_selection, label in cases:
             with self.subTest(coordinate=label):
-                current = resolve_relevance_route(
-                    source=changed_source,
-                    selected_authority=changed_selection,
-                    mounted_runtime=mounted,
-                    provider_selection=changed_provider_selection,
+                self._assert_route_drift(
+                    original,
+                    changed_source,
+                    changed_selection,
+                    mounted,
+                    changed_provider_selection,
+                    dataset_changed=True,
                 )
-                assert current.dataset is not None
-                assert current.sealed_route is not None
-                self.assertNotEqual(current.dataset.digest, original.dataset.digest)
-                self.assertNotEqual(
-                    current.sealed_route.operation_route_digest,
-                    original.sealed_route.operation_route_digest,
-                )
-                with self.assertRaises(RelevanceRouteNoLongerCurrent):
-                    revalidate_relevance_route(
-                        original.sealed_route,
-                        source=changed_source,
-                        selected_authority=changed_selection,
-                        mounted_runtime=mounted,
-                    )
 
     def test_domain_record_adapter_uses_existing_authority_resolution(self) -> None:
         authority = _authority()
