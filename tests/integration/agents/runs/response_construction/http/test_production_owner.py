@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from contextlib import contextmanager
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -62,19 +63,8 @@ from tests.support.secrets.recording_vault import RecordingReadWriteVault
 
 class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
     def test_real_prepare_approval_classification_preflight_and_retryable_close(self) -> None:
-        with (
-            _preparation_fixture() as fixture,
-            _web_presenter(fixture) as presenter,
-            patch.object(
-                owner_module,
-                "default_secret_vault_registry",
-                return_value=RecordingReadWriteVault(),
-            ),
-        ):
-            owner = _owner(fixture, presenter=presenter)
-            prepared = owner.prepare_response_construction(
-                _request(fixture, presenter_session_id=presenter.session.presenter_session_id)
-            )
+        with _presented_owner() as (fixture, presenter, owner):
+            prepared = _prepare(owner, fixture, presenter)
             prepare_result = prepared.prepare_result
             self.assertIsNotNone(prepare_result)
             challenge = owner._source._prepared_challenge.challenge
@@ -121,34 +111,14 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
 
     def test_owner_can_close_before_preparation_without_losing_scope(self) -> None:
         with _preparation_fixture() as fixture:
-            owner = ProductionSequentialHttpResponseConstructionChallengeOwnerFactory(
-                home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                mounted_runtime=fixture.mounted_runtime,
-                verified_authority_scope=f"app_home:{fixture.app_home}",
-                computer_process_gates=ComputerExecutionProcessGates(),
-                metadata_classifier=SQLiteSequentialHttpDurableMetadataAdapter(
-                    app_home=fixture.app_home
-                ),
-                presenter_registry=None,
-                shell_origin=None,
-            ).create_owner()
+            owner = _owner(fixture)
             scope = owner._runtime_scope
             owner.close()
             self.assertTrue(owner._closed)
             self.assertFalse(scope.active)
 
     def test_close_reconciles_transferred_registration_after_publish_return_loss(self) -> None:
-        with (
-            _preparation_fixture() as fixture,
-            _web_presenter(fixture) as presenter,
-            patch.object(
-                owner_module,
-                "default_secret_vault_registry",
-                return_value=RecordingReadWriteVault(),
-            ),
-        ):
-            owner = _owner(fixture, presenter=presenter)
+        with _presented_owner() as (fixture, presenter, owner):
             source = owner._source
             destination = owner._approved_destination
             scope = owner._runtime_scope
@@ -157,12 +127,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
                 "_publish_registered_preparation",
                 side_effect=RuntimeError("publish return lost"),
             ):
-                result = owner.prepare_response_construction(
-                    _request(
-                        fixture,
-                        presenter_session_id=presenter.session.presenter_session_id,
-                    )
-                )
+                result = _prepare(owner, fixture, presenter)
             self.assertIs(
                 result.state,
                 SequentialRunResponseConstructionInitialChallengePreparationState.UNAVAILABLE,
@@ -178,16 +143,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
             self.assertTrue(owner._closed)
 
     def test_close_reconciles_ready_source_after_prepare_result_revalidation_failure(self) -> None:
-        with (
-            _preparation_fixture() as fixture,
-            _web_presenter(fixture) as presenter,
-            patch.object(
-                owner_module,
-                "default_secret_vault_registry",
-                return_value=RecordingReadWriteVault(),
-            ),
-        ):
-            owner = _owner(fixture, presenter=presenter)
+        with _presented_owner() as (fixture, presenter, owner):
             source = owner._source
             destination = owner._approved_destination
             scope = owner._runtime_scope
@@ -199,12 +155,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
                 ),
                 self.assertRaises(SequentialHttpChallengeOwnerUnavailableError),
             ):
-                owner.prepare_response_construction(
-                    _request(
-                        fixture,
-                        presenter_session_id=presenter.session.presenter_session_id,
-                    )
-                )
+                _prepare(owner, fixture, presenter)
             self.assertEqual(source._state, "ready")
 
             owner.close()
@@ -215,16 +166,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
             self.assertTrue(owner._closed)
 
     def test_cleanup_required_close_retries_attempt_before_abandon_and_scope_revoke(self) -> None:
-        with (
-            _preparation_fixture() as fixture,
-            _web_presenter(fixture) as presenter,
-            patch.object(
-                owner_module,
-                "default_secret_vault_registry",
-                return_value=RecordingReadWriteVault(),
-            ),
-        ):
-            owner = _owner(fixture, presenter=presenter)
+        with _presented_owner() as (fixture, presenter, owner):
             attempt = owner._preparation_attempt
             source = owner._source
             destination = owner._approved_destination
@@ -234,12 +176,7 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
                 "acknowledge_registration",
                 side_effect=RuntimeError("acknowledgement return lost"),
             ):
-                result = owner.prepare_response_construction(
-                    _request(
-                        fixture,
-                        presenter_session_id=presenter.session.presenter_session_id,
-                    )
-                )
+                result = _prepare(owner, fixture, presenter)
             self.assertIs(
                 result.state,
                 SequentialRunResponseConstructionInitialChallengePreparationState.CLEANUP_REQUIRED,
@@ -277,6 +214,27 @@ class SequentialResponseConstructionHttpProductionOwnerTests(unittest.TestCase):
             self.assertTrue(owner._closed)
 
 
+@contextmanager
+def _presented_owner():
+    with (
+        _preparation_fixture() as fixture,
+        _web_presenter(fixture) as presenter,
+        patch.object(
+            owner_module,
+            "default_secret_vault_registry",
+            return_value=RecordingReadWriteVault(),
+        ),
+    ):
+        owner = _owner(fixture, presenter=presenter)
+        yield fixture, presenter, owner
+
+
+def _prepare(owner, fixture, presenter):
+    return owner.prepare_response_construction(
+        _request(fixture, presenter_session_id=presenter.session.presenter_session_id)
+    )
+
+
 def _request(fixture, *, presenter_session_id: str):
     return SequentialRunResponseConstructionPrepareRequest(
         {
@@ -308,7 +266,7 @@ def _request(fixture, *, presenter_session_id: str):
     )
 
 
-def _owner(fixture, *, presenter):
+def _owner(fixture, *, presenter=None):
     return ProductionSequentialHttpResponseConstructionChallengeOwnerFactory(
         home=fixture.app_home,
         plugin_source_roots=(fixture.source_root,),
@@ -316,8 +274,8 @@ def _owner(fixture, *, presenter):
         verified_authority_scope=f"app_home:{fixture.app_home}",
         computer_process_gates=ComputerExecutionProcessGates(),
         metadata_classifier=SQLiteSequentialHttpDurableMetadataAdapter(app_home=fixture.app_home),
-        presenter_registry=presenter.registry,
-        shell_origin=presenter.session.shell_origin,
+        presenter_registry=presenter.registry if presenter is not None else None,
+        shell_origin=presenter.session.shell_origin if presenter is not None else None,
     ).create_owner()
 
 
