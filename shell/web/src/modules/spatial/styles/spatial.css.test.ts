@@ -6,7 +6,13 @@ import { describe, expect, test } from "vitest";
 import { readCssSource } from "../../../styles/foundation/cssSource.test.fixture";
 
 const CSS = readCssSource("../modules/spatial/styles/spatial.css");
+const reader = ".product-shell .spatial-enhancement:not(.spatial-enhancement--full)";
+const grid = '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)';
 
+function expectRule(selector: string, ...declarations: [string, ...string[]]): void {
+  const body = ruleBody(selector);
+  for (const declaration of declarations) expect(body, selector).toContain(declaration);
+}
 
 describe("spatial reader CSS contract", () => {
   test("uses an icon-only New record trigger in both spatial toolbar modes", () => {
@@ -23,11 +29,10 @@ describe("spatial reader CSS contract", () => {
       .toContain("min-height: 36px");
   });
   test("resolves the spatial renderer's palette through UIKit roles", () => {
- const palette = ruleBody(".spatial-enhancement");
- expect(palette).toContain("--spatial-text: var(--br-text)");
- expect(palette).toContain("--spatial-reader-response: var(--br-success)");
- expect(palette).toContain("--spatial-card-muted: var(--br-text-muted)");
-});
+    expectRule(".spatial-enhancement",
+      "--spatial-text: var(--br-text)", "--spatial-reader-response: var(--br-success)",
+      "--spatial-card-muted: var(--br-text-muted)");
+  });
 
   test("keeps Related out of the ordinary conversation reader", () => {
     expect(CSS).toContain('.spatial-enhancement:not(.spatial-enhancement--full)[data-reader-ready="false"] .spatial-alternative');
@@ -53,11 +58,9 @@ describe("spatial reader CSS contract", () => {
   });
 
   test("gives the opened pending disclosure a readable theme surface", () => {
-    const surface = ruleBody('.spatial-enhancement[data-source-pending="true"] .spatial-alternative[open]');
-    expect(surface).toContain("background: var(--br-surface)");
-    expect(surface).toContain("color: var(--br-text)");
-    expect(surface).toContain("box-sizing: border-box");
-    expect(ruleBody(".spatial-alternative__list[hidden]")).toContain("display: none !important");
+    expectRule('.spatial-enhancement[data-source-pending="true"] .spatial-alternative[open]',
+      "background: var(--br-surface)", "color: var(--br-text)", "box-sizing: border-box");
+    expectRule(".spatial-alternative__list[hidden]", "display: none !important");
   });
 
   test("retains the degraded semantic projection marker", () => {
@@ -65,19 +68,11 @@ describe("spatial reader CSS contract", () => {
   });
 
   test("keeps accessible particle placeholders inside the semantic field", () => {
-    const loading = ruleBody(".spatial-semantic-loading");
-    const skeleton = ruleBody(".spatial-particle-skeleton");
-    const label = ruleBody(".spatial-semantic-loading__label");
-
-    expect(loading).toContain("position: absolute");
-    expect(loading).toContain("inset: 0");
-    expect(loading).toContain("display: grid");
-    expect(loading).toContain("minmax(min(100%, 240px), 1fr)");
-    expect(loading).toContain("overflow: hidden");
-    expect(loading).toContain("pointer-events: none");
-    expect(skeleton).toContain("min-width: 0");
-    expect(skeleton).toContain("background: var(--br-inset)");
-    expect(label).toContain("clip-path: inset(50%)");
+    expectRule(".spatial-semantic-loading",
+      "position: absolute", "inset: 0", "display: grid", "minmax(min(100%, 240px), 1fr)",
+      "overflow: hidden", "pointer-events: none");
+    expectRule(".spatial-particle-skeleton", "min-width: 0", "background: var(--br-inset)");
+    expectRule(".spatial-semantic-loading__label", "clip-path: inset(50%)");
     expect(ruleBody(
       ".product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-semantic-loading",
       mediaBody("@media (max-width: 1039px)"),
@@ -89,223 +84,102 @@ describe("spatial reader CSS contract", () => {
   });
 
   test("keeps expected empty-conversation status out of the reader", () => {
-    expect(ruleBody(".spatial-status[hidden]")).toContain(
-      "display: none !important",
-    );
+    expectRule(".spatial-status[hidden]", "display: none !important");
   });
 
   test("stacks the transparent depth-tested GPU layer above CSS3D cards", () => {
-    const fullField = ruleBody(".spatial-enhancement--full .spatial-field");
-    expect(ruleBody(".spatial-three-canvas")).toContain("z-index: 2");
-    expect(ruleBody(".spatial-three-canvas")).toContain("pointer-events: none");
-    expect(ruleBody(".spatial-field")).toContain("pointer-events: none");
-    expect(fullField).toContain("inset: 0");
-    expect(fullField).toContain("pointer-events: auto");
-    expect(fullField).toContain("-webkit-user-select: none");
-    expect(fullField).toContain("user-select: none");
-    expect(ruleBody(".spatial-inspector")).toContain("pointer-events: auto");
+    expectRule(".spatial-three-canvas", "z-index: 2", "pointer-events: none");
+    expectRule(".spatial-field", "pointer-events: none");
+    expectRule(".spatial-enhancement--full .spatial-field",
+      "inset: 0", "pointer-events: auto", "-webkit-user-select: none", "user-select: none");
+    expectRule(".spatial-inspector", "pointer-events: auto");
     expect(mediaBody("@media (max-width: 900px)")).not.toContain(
       ".spatial-enhancement--full .spatial-field",
     );
-    expect(ruleBody(".spatial-css3d-host")).toContain("z-index: 1");
+    expectRule(".spatial-css3d-host", "z-index: 1");
   });
 
   test("gives one accessible source control readable front and rear faces", () => {
-    expect(ruleBody(".spatial-card")).toContain(
-      "backface-visibility: hidden",
-    );
-    expect(ruleBody(".spatial-source-card")).toContain(
-      "backface-visibility: visible",
-    );
-    expect(ruleBody(".spatial-source-card__face")).toContain(
-      "backface-visibility: hidden",
-    );
-    // Text scales with the reader's size setting; the fixed card never spills.
-    expect(ruleBody(".spatial-source-card__face")).toContain("overflow: hidden");
-    expect(ruleBody(".spatial-source-card__face")).toContain("mask-image");
-    expect(ruleBody(".spatial-source-card__face--back")).toContain(
-      "transform: rotateY(180deg)",
-    );
-    expect(
-      ruleBody(
-        '.spatial-source-card[data-spatial-face="front"] ' +
-          ".spatial-source-card__face--back",
-      ),
-    ).toContain("display: none");
-    expect(
-      ruleBody(
-        '.spatial-source-card[data-spatial-face="back"] ' +
-          ".spatial-source-card__face--front",
-      ),
-    ).toContain("display: none");
-    expect(ruleBody(".spatial-source-card::before")).toContain("display: none");
-    expect(ruleBody(".spatial-source-card__summary")).toContain(
-      "-webkit-line-clamp",
-    );
-    expect(ruleBody(".spatial-source-card__media:empty")).toContain(
-      "display: none",
-    );
-    expect(ruleBody(".spatial-source-card__media")).toContain(
-      "grid-template-columns: repeat(3",
-    );
-    expect(ruleBody(".spatial-source-card__thumbnail")).toContain(
-      "object-fit: contain",
-    );
-    expect(ruleBody(".spatial-source-card__file")).toContain(
-      "align-items: center",
-    );
-    expect(
-      ruleBody(".spatial-enhancement--full .spatial-source-card"),
-    ).toContain("padding: 0");
+    expectRule(".spatial-card", "backface-visibility: hidden");
+    expectRule(".spatial-source-card", "backface-visibility: visible");
+    // Text scales with the reader's size setting. The fixed card never spills.
+    expectRule(".spatial-source-card__face", "backface-visibility: hidden", "overflow: hidden", "mask-image");
+    expectRule(".spatial-source-card__face--back", "transform: rotateY(180deg)");
+    expectRule('.spatial-source-card[data-spatial-face="front"] .spatial-source-card__face--back', "display: none");
+    expectRule('.spatial-source-card[data-spatial-face="back"] .spatial-source-card__face--front', "display: none");
+    expectRule(".spatial-source-card::before", "display: none");
+    expectRule(".spatial-source-card__summary", "-webkit-line-clamp");
+    expectRule(".spatial-source-card__media:empty", "display: none");
+    expectRule(".spatial-source-card__media", "grid-template-columns: repeat(3");
+    expectRule(".spatial-source-card__thumbnail", "object-fit: contain");
+    expectRule(".spatial-source-card__file", "align-items: center");
+    expectRule(".spatial-enhancement--full .spatial-source-card", "padding: 0");
   });
 
-
-
   test("gives reader semantic-card clusters bounded depth and accessible interaction", () => {
-    expect(ruleBody(".spatial-reader-semantic-layer")).toContain(
-      "perspective: 900px",
-    );
-    expect(ruleBody(".spatial-reader-semantic-layer")).toContain(
-      "pointer-events: none",
-    );
-    expect(ruleBody(".spatial-reader-semantic-card")).toContain(
-      "opacity: var(--spatial-reader-opacity)",
-    );
-    expect(ruleBody(".spatial-reader-semantic-card")).toContain(
-      "translate3d(",
-    );
-    expect(ruleBody(".spatial-reader-semantic-card")).toContain(
-      "scale(var(--spatial-reader-scale))",
-    );
-    expect(ruleBody(".spatial-reader-semantic-card")).toContain(
-      "scale(var(--spatial-reader-preview-scale))",
-    );
-    expect(ruleBody(".spatial-reader-semantic-card")).toContain(
-      "pointer-events: auto",
-    );
-    expect(CSS).toContain(
-      '.spatial-reader-semantic-card[data-spatial-cluster-expanded="true"]',
-    );
-    expect(
-      ruleBody(
-        '.spatial-reader-semantic-card[data-spatial-previewed="true"]',
-      ),
-    ).toContain("--spatial-reader-preview-scale: 1.21");
-    expect(
-      ruleBody(
-        '.spatial-reader-semantic-card[data-spatial-previewed="true"]\n  .spatial-reader-semantic-card__summary',
-      ),
-    ).toContain("-webkit-line-clamp: 2");
-    expect(
-      ruleBody(".spatial-reader-semantic-card__details"),
-    ).toContain("max-height: 0");
-    expect(CSS).toContain(
-      '.spatial-reader-semantic-card[data-spatial-previewed="true"]\n  .spatial-reader-semantic-card__details',
-    );
-
-
+    expectRule(".spatial-reader-semantic-layer", "perspective: 900px", "pointer-events: none");
+    expectRule(".spatial-reader-semantic-card",
+      "opacity: var(--spatial-reader-opacity)", "translate3d(",
+      "scale(var(--spatial-reader-scale))", "scale(var(--spatial-reader-preview-scale))",
+      "pointer-events: auto");
+    expect(CSS).toContain('.spatial-reader-semantic-card[data-spatial-cluster-expanded="true"]');
+    const preview = '.spatial-reader-semantic-card[data-spatial-previewed="true"]';
+    expectRule(preview, "--spatial-reader-preview-scale: 1.21");
+    expectRule(`${preview}\n  .spatial-reader-semantic-card__summary`, "-webkit-line-clamp: 2");
+    expectRule(".spatial-reader-semantic-card__details", "max-height: 0");
+    expect(CSS).toContain(`${preview}\n  .spatial-reader-semantic-card__details`);
   });
 
   test("preserves complete thumbnail proportions in wall and full-spatial cards", () => {
-    const media = ruleBody(
-      ".spatial-reader-semantic-card__media,\n.spatial-card__media",
-    );
-    const thumbnail = ruleBody(
-      ".spatial-reader-semantic-card__thumbnail,\n.spatial-card__thumbnail",
-    );
-    const fullThumbnail = ruleBody(
-      ".spatial-enhancement--full .spatial-card__thumbnail",
-    );
-    const wallThumbnail = ruleBody(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card__thumbnail',
-    );
-
-    expect(media).toContain("overflow: hidden");
-    expect(thumbnail).toContain("object-fit: cover");
-    expect(thumbnail).toContain("height: 38px");
-    expect(fullThumbnail).toContain("width: 100%");
-    expect(fullThumbnail).toContain("max-width: 100%");
-    expect(fullThumbnail).toContain("height: auto");
-    expect(fullThumbnail).toContain("object-fit: contain");
-    expect(fullThumbnail).not.toContain("object-fit: cover");
-    expect(wallThumbnail).toContain("width: 100%");
-    expect(wallThumbnail).toContain("max-width: 100%");
-    expect(wallThumbnail).toContain("height: clamp(120px, 11vw, 180px)");
-    expect(wallThumbnail).toContain("object-fit: contain");
-    expect(wallThumbnail).not.toContain("object-fit: cover");
+    expectRule(".spatial-reader-semantic-card__media,\n.spatial-card__media", "overflow: hidden");
+    expectRule(".spatial-reader-semantic-card__thumbnail,\n.spatial-card__thumbnail",
+      "object-fit: cover", "height: 38px");
+    for (const [selector, height] of [
+      [".spatial-enhancement--full .spatial-card__thumbnail", "height: auto"],
+      [`${grid} .spatial-reader-semantic-card__thumbnail`, "height: clamp(120px, 11vw, 180px)"],
+    ] as const) {
+      const thumbnail = ruleBody(selector);
+      expect(thumbnail, selector).toContain("width: 100%");
+      expect(thumbnail, selector).toContain("max-width: 100%");
+      expect(thumbnail, selector).toContain(height);
+      expect(thumbnail, selector).toContain("object-fit: contain");
+      expect(thumbnail, selector).not.toContain("object-fit: cover");
+    }
   });
 
   test("presents a dedicated semantic grid on wide product workspaces", () => {
-    const heading = ruleBody(".spatial-heading");
-    const gridRoot = ruleBody(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)',
-    );
-    const gridToolbar = ruleBody(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-toolbar',
-    );
-    const rail = ruleBody('.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar');
-    const gridAtmosphere = ruleBody(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-atmosphere',
-    );
-    const gridPrimary = ruleBody(
-      '.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control--primary',
-    );
-    const gridLayer = ruleBody(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer',
-    );
-
+    const layer = `${grid} .spatial-reader-semantic-layer`;
+    const rail = `${reader} .spatial-toolbar`;
     expect(CSS).toContain("@media (min-width: 1040px)");
-    expect(CSS).toContain(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)',
-    );
+    expect(CSS).toContain(grid);
     expect(CSS).toContain(
       '.spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card',
     );
-    expect(gridLayer).toContain(
-      "grid-template-columns: repeat(2, minmax(0, 1fr))",
-    );
-    expect(gridLayer).toContain("grid-auto-rows: 4px");
-    expect(gridLayer).toContain("column-gap: 12px");
-    expect(gridLayer).toContain("row-gap: 8px");
-    expect(gridLayer).toContain("padding: 12px");
+    expectRule(layer, "grid-template-columns: repeat(2, minmax(0, 1fr))",
+      "grid-auto-rows: 4px", "column-gap: 12px", "row-gap: 8px", "padding: 12px");
     expect(CSS).toContain("min-height: 80px");
     // The fixed rail and card field occupy separate columns, with status above the cards.
-    expect(gridRoot).toContain("grid-template-columns: 52px minmax(0, 1fr)");
-    expect(gridRoot).toContain("grid-template-rows: auto minmax(0, 1fr)");
-    expect(ruleBody(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-status',
-    )).toContain("grid-row: 1");
-    expect(ruleBody(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-field',
-    )).toContain("grid-row: 2");
-    expect(gridLayer).toContain("overflow-y: auto");
+    expectRule(grid, "grid-template-columns: 52px minmax(0, 1fr)", "grid-template-rows: auto minmax(0, 1fr)");
+    expectRule(`${grid} .spatial-status`, "grid-row: 1");
+    expectRule(`${grid} .spatial-field`, "grid-row: 2");
+    expectRule(layer, "overflow-y: auto");
     expect(CSS).toContain("--spatial-reader-preview-scale: 1;");
 
-    expect(gridRoot).toContain("background: transparent");
-    expect(gridAtmosphere).toContain("mask-image: linear-gradient(");
-    expect(gridAtmosphere).toContain("transparent 100%");
-    expect(rail).toContain("flex-direction: column");
-    expect(rail).toContain("left: 0");
-    expect(rail).toContain("width: 52px");
-    expect(gridToolbar).toContain("grid-column: 1");
-    expect(gridToolbar).toContain("grid-row: 1 / -1");
-    expect(rail).toContain("border: 0");
-    expect(rail).toContain("background: transparent");
-    expect(rail).toContain("box-shadow: none");
-    expect(rail).not.toContain("backdrop-filter:");
-    expect(rail).not.toContain("border-bottom");
-    expect(heading).toContain("position: absolute");
-    expect(heading).toContain("clip-path: inset(50%)");
-    expect(CSS).not.toContain(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-heading {',
-    );
-    expect(gridPrimary).toContain("width: 36px");
-    expect(gridPrimary).toContain("height: 36px");
+    expectRule(grid, "background: transparent");
+    expectRule(`${grid} .spatial-atmosphere`, "mask-image: linear-gradient(", "transparent 100%");
+    expectRule(rail, "flex-direction: column", "left: 0", "width: 52px");
+    expectRule(`${grid} .spatial-toolbar`, "grid-column: 1", "grid-row: 1 / -1");
+    expectRule(rail, "border: 0", "background: transparent", "box-shadow: none");
+    expect(ruleBody(rail)).not.toContain("backdrop-filter:");
+    expect(ruleBody(rail)).not.toContain("border-bottom");
+    expectRule(".spatial-heading", "position: absolute", "clip-path: inset(50%)");
+    expect(CSS).not.toContain(`${grid} .spatial-heading {`);
+    expectRule(`${reader} .spatial-control--primary`, "width: 36px", "height: 36px");
     expect(CSS).not.toContain(".spatial-reader-semantic-empty");
   });
 
   test("reveals related-card controls on hover, keyboard focus, an open menu and touch", () => {
-    const card = '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-card';
+    const card = `${grid} .spatial-reader-semantic-card`;
     const toolbar = `${card} :is(.particle-size, .particle-menu)`;
     const hidden = ruleBody(toolbar);
     // It rises 12px over the card's edge, so the grid's 12px padding never clips it.
@@ -333,7 +207,6 @@ describe("spatial reader CSS contract", () => {
   });
 
   test("fades cards in only where a reorder keeps their state, and compacts only cards without a size", () => {
-    const grid = '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)';
     const gated = `${grid} .spatial-reader-semantic-layer[data-card-entrance="true"] > .spatial-reader-semantic-card`;
     expect(ruleBody(gated)).toContain("opacity 220ms ease");
     // Every starting style sits behind the moveBefore gate, so no reorder replays a fade.
@@ -348,14 +221,13 @@ describe("spatial reader CSS contract", () => {
   });
 
   test("draws the rail's controls and its short slider as one floating pill, with no divider line", () => {
-    const toolbar = ".product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar";
+    const toolbar = `${reader} .spatial-toolbar`;
     const pill = ruleBody(`${toolbar}::before`);
     expect(pill).toContain(
       "height: calc(36px * (1 + var(--rail-pill-mode) + var(--rail-pill-density) + var(--rail-pill-create) + var(--rail-pill-hidden-items)) + 6px + var(--rail-pill-filter) * (var(--rail-filter-height) + 23px))");
     expect(ruleBody(`${toolbar}:not([hidden])`)).toContain("--rail-filter-height: 140px");
     expect(ruleBody(toolbar)).not.toContain("border-inline-end");
     // The grid's slider has a fixed height inside the pill instead of filling the rail.
-    const grid = '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full)';
     const filter = ruleBody(`${grid} .spatial-reader-semantic-filter`);
     expect(filter).toContain("flex: none");
     expect(filter).toContain("height: var(--rail-filter-height)");
@@ -392,11 +264,7 @@ describe("spatial reader CSS contract", () => {
   });
 
   test("keeps the detached inspector out of the ordinary reader", () => {
-    expect(
-      ruleBody(
-        ".spatial-enhancement:not(.spatial-enhancement--full) .spatial-inspector",
-      ),
-    ).toContain("display: none");
+    expectRule(".spatial-enhancement:not(.spatial-enhancement--full) .spatial-inspector", "display: none");
   });
 
   test("keeps the reader perspective label visible and unconstrained", () => {
@@ -437,18 +305,12 @@ describe("spatial scene CSS contract", () => {
   });
 
   test("lights the full scene from one hologram token with a theme fallback", () => {
-    const palette = ruleBody(".spatial-enhancement");
-    expect(palette).toContain(
-      "--spatial-hologram: var(--br-spatial-hologram, var(--br-accent))",
-    );
     // Role tints belong to the skin too, in the hologram's family.
-    expect(palette).toContain("--spatial-card-user: var(--br-spatial-user, var(--br-accent))");
-    expect(palette).toContain(
-      "--spatial-card-assistant: var(--br-spatial-assistant, var(--br-success))",
-    );
-    expect(ruleBody(".spatial-enhancement--full")).toContain(
-      "var(--spatial-scene-background)",
-    );
+    expectRule(".spatial-enhancement",
+      "--spatial-hologram: var(--br-spatial-hologram, var(--br-accent))",
+      "--spatial-card-user: var(--br-spatial-user, var(--br-accent))",
+      "--spatial-card-assistant: var(--br-spatial-assistant, var(--br-success))");
+    expectRule(".spatial-enhancement--full", "var(--spatial-scene-background)");
   });
 
   test("keeps the atmosphere decorative, static and behind the scene", () => {
@@ -456,10 +318,8 @@ describe("spatial scene CSS contract", () => {
     expect(atmosphere).toContain("radial-gradient(");
     expect(atmosphere).toContain("var(--spatial-scene-background)");
     expect(atmosphere).not.toContain("animation");
-    expect(
-      ruleBody(".spatial-enhancement--full .spatial-atmosphere::after"),
-    ).toContain("pointer-events: none");
-    expect(ruleBody(".spatial-atmosphere")).toContain("z-index: -1");
+    expectRule(".spatial-enhancement--full .spatial-atmosphere::after", "pointer-events: none");
+    expectRule(".spatial-atmosphere", "z-index: -1");
   });
 
   test("styles full-spatial cards without owning their CSS3D geometry", () => {
@@ -468,15 +328,9 @@ describe("spatial scene CSS contract", () => {
     expect(card).not.toContain("transform:");
     expect(card).not.toContain("width:");
     expect(card).not.toContain("min-height:");
-    expect(
-      ruleBody(".spatial-enhancement--full .spatial-card::after"),
-    ).toContain("pointer-events: none");
-    expect(
-      ruleBody(".spatial-enhancement--full .spatial-source-card__face"),
-    ).toContain("var(--spatial-hologram)");
-    expect(
-      ruleBody(".spatial-enhancement--full .spatial-three-canvas"),
-    ).toContain("opacity: 1");
+    expectRule(".spatial-enhancement--full .spatial-card::after", "pointer-events: none");
+    expectRule(".spatial-enhancement--full .spatial-source-card__face", "var(--spatial-hologram)");
+    expectRule(".spatial-enhancement--full .spatial-three-canvas", "opacity: 1");
   });
 });
 
