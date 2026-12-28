@@ -114,21 +114,39 @@ class OnboardingStatusTests(unittest.TestCase):
                 )
 
             ready = readiness(_ready_plugin_inventory(home))
-            existing_home_before_tools_source = readiness(
-                _ready_plugin_inventory(
-                    home,
-                    omitted_plugin_id="ai.branespace.core.tools",
-                )
+
+            def repair_blockers(inventory, **options):
+                result = readiness(inventory, **options)
+                self.assertEqual(result.readiness_state, "repair_required")
+                self.assertFalse(result.restart_required)
+                return tuple((b.plugin_id, b.phase, b.code) for b in result.readiness_blockers)
+
+            for plugin_id in ("ai.branespace.core.tools", "ai.branespace.core.domain_records"):
+                with self.subTest(missing_source=plugin_id):
+                    inventory = _ready_plugin_inventory(home, omitted_plugin_id=plugin_id)
+                    self.assertEqual(
+                        repair_blockers(inventory),
+                        ((plugin_id, "source", "source_not_discovered"),),
+                    )
+            agent = "ai.branespace.core.agentic_engine"
+            self.assertIn(
+                (agent, "runtime", "sequential_default_missing"),
+                repair_blockers(_ready_plugin_inventory(home), sequential=False),
             )
-            missing_domain_record_contract_source = readiness(
-                _ready_plugin_inventory(
-                    home,
-                    omitted_plugin_id="ai.branespace.core.domain_records",
-                )
+            self.assertEqual(
+                repair_blockers(_ready_plugin_inventory(home, agentic_drift=True)),
+                ((agent, "activation", "activation_runtime_artifact_drift"),),
             )
-            missing_sequential_default = readiness(_ready_plugin_inventory(home), sequential=False)
-            drifted = readiness(_ready_plugin_inventory(home, agentic_drift=True))
-            stale_memory_settings = readiness(_ready_plugin_inventory(home), memory="stale")
+            self.assertEqual(
+                repair_blockers(_ready_plugin_inventory(home), memory="stale"),
+                (
+                    (
+                        "ai.branespace.memory.local_vector",
+                        "runtime",
+                        "plugin_settings_release_stale",
+                    ),
+                ),
+            )
 
         self.assertTrue(inference_only.has_default_preset)
         self.assertFalse(inference_only.has_default_embedding_preset)
@@ -145,82 +163,6 @@ class OnboardingStatusTests(unittest.TestCase):
         self.assertEqual(ready.suggested_inference_provider_key, "openai")
         self.assertEqual(ready.suggested_embedding_provider_key, "openai")
         self.assertFalse(ready.restart_required)
-        self.assertEqual(
-            tuple(
-                (blocker.plugin_id, blocker.phase, blocker.code)
-                for blocker in existing_home_before_tools_source.readiness_blockers
-            ),
-            (
-                (
-                    "ai.branespace.core.tools",
-                    "source",
-                    "source_not_discovered",
-                ),
-            ),
-        )
-        self.assertEqual(
-            existing_home_before_tools_source.readiness_state,
-            "repair_required",
-        )
-        self.assertFalse(existing_home_before_tools_source.restart_required)
-        self.assertEqual(
-            tuple(
-                (blocker.plugin_id, blocker.phase, blocker.code)
-                for blocker in missing_domain_record_contract_source.readiness_blockers
-            ),
-            (
-                (
-                    "ai.branespace.core.domain_records",
-                    "source",
-                    "source_not_discovered",
-                ),
-            ),
-        )
-        self.assertEqual(
-            missing_domain_record_contract_source.readiness_state,
-            "repair_required",
-        )
-        self.assertEqual(missing_sequential_default.readiness_state, "repair_required")
-        self.assertIn(
-            (
-                "ai.branespace.core.agentic_engine",
-                "runtime",
-                "sequential_default_missing",
-            ),
-            tuple(
-                (blocker.plugin_id, blocker.phase, blocker.code)
-                for blocker in missing_sequential_default.readiness_blockers
-            ),
-        )
-        self.assertEqual(drifted.readiness_state, "repair_required")
-        self.assertEqual(
-            tuple(
-                (blocker.plugin_id, blocker.phase, blocker.code)
-                for blocker in drifted.readiness_blockers
-            ),
-            (
-                (
-                    "ai.branespace.core.agentic_engine",
-                    "activation",
-                    "activation_runtime_artifact_drift",
-                ),
-            ),
-        )
-        self.assertFalse(drifted.restart_required)
-        self.assertEqual(stale_memory_settings.readiness_state, "repair_required")
-        self.assertEqual(
-            tuple(
-                (blocker.plugin_id, blocker.phase, blocker.code)
-                for blocker in stale_memory_settings.readiness_blockers
-            ),
-            (
-                (
-                    "ai.branespace.memory.local_vector",
-                    "runtime",
-                    "plugin_settings_release_stale",
-                ),
-            ),
-        )
         self.assertEqual(complete.default_inference.provider_key, "openai")
         self.assertEqual(complete.default_inference.model_id, "gpt-5.5")
         self.assertEqual(complete.default_embedding.provider_key, "ollama")
@@ -325,62 +267,29 @@ class OnboardingStatusTests(unittest.TestCase):
         self.assertEqual(providers["openai"].readiness_requirement, "runtime")
         self.assertEqual(response.providers[0].required, True)
         foundations = {item.plugin_id: item for item in result.foundations}
-        self.assertEqual(
-            foundations["ai.branespace.core.models"].readiness_requirement,
-            "source",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.spatial_semantics"].readiness_requirement,
-            "source",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.domain_records"].readiness_requirement,
-            "source",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.domain_records"].label,
-            "Core domain-record contracts",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.relevance"].readiness_requirement,
-            "source",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.relevance"].label,
-            "Core relevance contracts",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.memory"].readiness_requirement,
-            "source",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.computer_resources"].readiness_requirement,
-            "source",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.tools"].readiness_requirement,
-            "source",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.tools"].label,
-            "Core image-generation and Web-search contracts",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.core.agentic_engine"].readiness_requirement,
-            "runtime",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.relevance.local_vector"].readiness_requirement,
-            "runtime",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.memory.local_vector"].readiness_requirement,
-            "runtime",
-        )
-        self.assertEqual(
-            foundations["ai.branespace.provider.computer.local_macos"].readiness_requirement,
-            "runtime",
-        )
+        for plugin_id in (
+            "ai.branespace.core.models",
+            "ai.branespace.core.spatial_semantics",
+            "ai.branespace.core.domain_records",
+            "ai.branespace.core.relevance",
+            "ai.branespace.core.memory",
+            "ai.branespace.core.computer_resources",
+            "ai.branespace.core.tools",
+        ):
+            self.assertEqual(foundations[plugin_id].readiness_requirement, "source", plugin_id)
+        for plugin_id in (
+            "ai.branespace.core.agentic_engine",
+            "ai.branespace.relevance.local_vector",
+            "ai.branespace.memory.local_vector",
+            "ai.branespace.provider.computer.local_macos",
+        ):
+            self.assertEqual(foundations[plugin_id].readiness_requirement, "runtime", plugin_id)
+        for plugin_id, label in (
+            ("ai.branespace.core.domain_records", "Core domain-record contracts"),
+            ("ai.branespace.core.relevance", "Core relevance contracts"),
+            ("ai.branespace.core.tools", "Core image-generation and Web-search contracts"),
+        ):
+            self.assertEqual(foundations[plugin_id].label, label, plugin_id)
         self.assertFalse(foundations["ai.branespace.core.agentic_engine"].source_discovered)
         self.assertFalse(foundations["ai.branespace.relevance.local_vector"].source_discovered)
 
@@ -401,12 +310,7 @@ class OnboardingObservationTests(unittest.TestCase):
 
     def test_empty_result_matches_and_callbacks_have_no_lease_or_nested_queries(self):
         self._open_storage()
-        expected = inspect_onboarding(
-            home=self.home,
-            plugin_source_roots=PLUGIN_SOURCE_ROOTS,
-            storage_provider=self.provider,
-            executable_lookup=lambda _: None,
-        )
+        expected = self.inspect()
         active = 0
         leases = 0
         provider = self.provider
@@ -457,25 +361,14 @@ class OnboardingObservationTests(unittest.TestCase):
                         side_effect=AssertionError("nested query service"),
                     )
                 )
-            patches.enter_context(
-                patch(
-                    "branespace.app.services.onboarding.queries.discover_source_plugins",
-                    side_effect=source_callback,
+            for name, callback in (
+                ("onboarding.queries.discover_source_plugins", source_callback),
+                ("extensions.management.lifecycle.queries.read_plugin_catalog", catalog_callback),
+                ("onboarding.queries.current_onboarding_runtime_plugin_ids", runtime_callback),
+            ):
+                patches.enter_context(
+                    patch("branespace.app.services." + name, side_effect=callback)
                 )
-            )
-            patches.enter_context(
-                patch(
-                    "branespace.app.services.extensions.management.lifecycle.queries."
-                    "read_plugin_catalog",
-                    side_effect=catalog_callback,
-                )
-            )
-            patches.enter_context(
-                patch(
-                    "branespace.app.services.onboarding.queries.current_onboarding_runtime_plugin_ids",
-                    side_effect=runtime_callback,
-                )
-            )
             actual = inspect_onboarding(
                 home=self.home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
