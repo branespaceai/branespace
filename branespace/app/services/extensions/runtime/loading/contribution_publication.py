@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from branespace.app.runtime.plugins.declared_contract_catalog import declared_contract_catalog
 from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements import (
@@ -246,56 +246,26 @@ def publish_runtime_contributions(
             ),
         )
     )
-    model_inference_authorities = tuple(
-        authority
-        for contribution in eligible_contributions
-        for authority in contribution.model_inference_authorities
+
+    def collect[T](select: Callable[[RuntimeContribution], tuple[T, ...]]) -> tuple[T, ...]:
+        return tuple(
+            item for contribution in eligible_contributions for item in select(contribution)
+        )
+
+    model_inference_authorities = collect(lambda c: c.model_inference_authorities)
+    model_inference_downstream_requirements = collect(
+        lambda c: c.model_inference_downstream_requirements
     )
-    model_inference_downstream_requirements = tuple(
-        requirement
-        for contribution in eligible_contributions
-        for requirement in contribution.model_inference_downstream_requirements
+    app_lifecycle_hooks = collect(lambda c: c.app_lifecycle_hook_descriptors)
+    app_lifecycle_hook_handlers = collect(lambda c: c.app_lifecycle_hook_handlers)
+    agent_run_model_requirements = collect(lambda c: c.agent_run_model_requirements)
+    model_embedding_authorities = collect(lambda c: c.model_embedding_authorities)
+    model_provider_option_resolvers = collect(lambda c: c.model_provider_option_resolvers)
+    memory_active_generation_pin_resolvers = collect(
+        lambda c: c.memory_active_generation_pin_resolvers
     )
-    app_lifecycle_hooks = tuple(
-        hook
-        for contribution in eligible_contributions
-        for hook in contribution.app_lifecycle_hook_descriptors
-    )
-    app_lifecycle_hook_handlers = tuple(
-        handler
-        for contribution in eligible_contributions
-        for handler in contribution.app_lifecycle_hook_handlers
-    )
-    agent_run_model_requirements = tuple(
-        requirement
-        for contribution in eligible_contributions
-        for requirement in contribution.agent_run_model_requirements
-    )
-    model_embedding_authorities = tuple(
-        authority
-        for contribution in eligible_contributions
-        for authority in contribution.model_embedding_authorities
-    )
-    model_provider_option_resolvers = tuple(
-        resolver
-        for contribution in eligible_contributions
-        for resolver in contribution.model_provider_option_resolvers
-    )
-    memory_active_generation_pin_resolvers = tuple(
-        resolver
-        for contribution in eligible_contributions
-        for resolver in contribution.memory_active_generation_pin_resolvers
-    )
-    agent_run_memory_aware_requirements = tuple(
-        requirement
-        for contribution in eligible_contributions
-        for requirement in contribution.agent_run_memory_aware_requirements
-    )
-    computer_provider_runtime_facets = tuple(
-        facet
-        for contribution in eligible_contributions
-        for facet in contribution.computer_provider_runtime_facets
-    )
+    agent_run_memory_aware_requirements = collect(lambda c: c.agent_run_memory_aware_requirements)
+    computer_provider_runtime_facets = collect(lambda c: c.computer_provider_runtime_facets)
     model_embedding_runtime_artifact_facets = tuple(
         sorted(
             (
@@ -309,33 +279,16 @@ def publish_runtime_contributions(
     relevance_provider_runtime_facets = published_relevance_provider_runtime_facets(
         eligible_contributions
     )
-    if not provider_validation_failures:
-        return (
-            plugin_results,
-            active_capabilities,
-            provider_handlers,
-            model_inference_authorities,
-            model_inference_downstream_requirements,
-            app_lifecycle_hooks,
-            app_lifecycle_hook_handlers,
-            agent_run_model_requirements,
-            provider_contract_sidecars,
-            model_embedding_authorities,
-            model_provider_option_resolvers,
-            memory_active_generation_pin_resolvers,
-            agent_run_memory_aware_requirements,
-            computer_provider_runtime_facets,
-            model_embedding_runtime_artifact_facets,
-            relevance_provider_runtime_facets,
-        )
-
-    return (
-        [
+    if provider_validation_failures:
+        plugin_results = [
             fail_provider_validation(result, detail=provider_validation_failures[result.plugin_id])
             if result.plugin_id in provider_validation_failures
             else result
             for result in plugin_results
-        ],
+        ]
+
+    return (
+        plugin_results,
         active_capabilities,
         provider_handlers,
         model_inference_authorities,

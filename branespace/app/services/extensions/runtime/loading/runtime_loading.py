@@ -77,7 +77,11 @@ from .commands import (
     RuntimeRegistrationValidationError,
     run_runtime_entrypoint,
 )
-from .contribution_materialization import materialize_runtime_contribution
+from .contribution_materialization import (
+    _empty_runtime_contribution,
+    _EmptyRuntimeContribution,
+    materialize_runtime_contribution,
+)
 from .contribution_publication import RuntimeContribution as RuntimeContribution
 from .contribution_publication import publish_runtime_contributions as publish_runtime_contributions
 from .dtos import (
@@ -194,18 +198,14 @@ def _load_plugin_runtime_providers(
     publication_cursor, lifecycle_records, activation_statuses, publication_history = (
         selected_runtime_facts(storage_provider, expected_history=expected_history)
     )
-    lifecycle_error = activation_error = None
     discovery = discover_source_plugins(source_roots)
     activation_candidates = discover_activation_manifest_candidates(discovery)
 
-    if lifecycle_error is None and activation_error is None:
-        activated_plugins = currently_activated_plugin_manifests(
-            lifecycle_records=lifecycle_records,
-            activation_candidates=activation_candidates,
-            activation_statuses=activation_statuses,
-        )
-    else:
-        activated_plugins = ()
+    activated_plugins = currently_activated_plugin_manifests(
+        lifecycle_records=lifecycle_records,
+        activation_candidates=activation_candidates,
+        activation_statuses=activation_statuses,
+    )
     activation_namespace = activated_plugins
     if included is not None:
         activated_plugins = tuple(
@@ -370,23 +370,23 @@ def _load_plugin_runtime_providers(
         if contribution.plugin_result.plugin_id in loaded_plugin_ids
         for resolver in contribution.model_provider_account_catalog_resolvers
     )
-    agent_tool_authorities = tuple(
-        authority
-        for result in plugin_results
-        if result.plugin_id in loaded_plugin_ids
-        for authority in result.agent_tool_authorities
+
+    def loaded_items[T](
+        select: Callable[[PluginRuntimeLoadResult], tuple[T, ...]],
+    ) -> tuple[T, ...]:
+        return tuple(
+            item
+            for result in plugin_results
+            if result.plugin_id in loaded_plugin_ids
+            for item in select(result)
+        )
+
+    agent_tool_authorities = loaded_items(lambda result: result.agent_tool_authorities)
+    agent_tool_provider_option_resolvers = loaded_items(
+        lambda result: result.agent_tool_provider_option_resolvers
     )
-    agent_tool_provider_option_resolvers = tuple(
-        resolver
-        for result in plugin_results
-        if result.plugin_id in loaded_plugin_ids
-        for resolver in result.agent_tool_provider_option_resolvers
-    )
-    domain_record_external_authorities = tuple(
-        authority
-        for result in plugin_results
-        if result.plugin_id in loaded_plugin_ids
-        for authority in result.domain_record_external_authorities
+    domain_record_external_authorities = loaded_items(
+        lambda result: result.domain_record_external_authorities
     )
 
     return PluginRuntimeLoadingResult(
@@ -407,30 +407,14 @@ def _load_plugin_runtime_providers(
         model_inference_authorities=model_inference_authorities,
         model_embedding_authorities=model_embedding_authorities,
         agent_tool_authorities=agent_tool_authorities,
-        function_tool_contributions=tuple(
-            item
-            for result in plugin_results
-            if result.plugin_id in loaded_plugin_ids
-            for item in result._function_tool_contributions
+        function_tool_contributions=loaded_items(
+            lambda result: result._function_tool_contributions
         ),
-        authorization_profiles=tuple(
-            item
-            for result in plugin_results
-            if result.plugin_id in loaded_plugin_ids
-            for item in result._authorization_profiles
+        authorization_profiles=loaded_items(lambda result: result._authorization_profiles),
+        authorization_metadata_adapters=loaded_items(
+            lambda result: result._authorization_metadata_adapters
         ),
-        authorization_metadata_adapters=tuple(
-            item
-            for result in plugin_results
-            if result.plugin_id in loaded_plugin_ids
-            for item in result._authorization_metadata_adapters
-        ),
-        authorization_resources=tuple(
-            item
-            for result in plugin_results
-            if result.plugin_id in loaded_plugin_ids
-            for item in result._authorization_resources
-        ),
+        authorization_resources=loaded_items(lambda result: result._authorization_resources),
         domain_record_external_authorities=domain_record_external_authorities,
         agent_tool_provider_option_resolvers=agent_tool_provider_option_resolvers,
         model_provider_option_resolvers=model_provider_option_resolvers,
@@ -441,8 +425,8 @@ def _load_plugin_runtime_providers(
         app_lifecycle_hook_handlers=app_lifecycle_hook_handlers,
         source_error_count=len(discovery.errors),
         source_conflict_count=len(discovery.conflicts),
-        lifecycle_error=lifecycle_error,
-        activation_error=activation_error,
+        lifecycle_error=None,
+        activation_error=None,
         memory_active_generation_pin_resolvers=(memory_active_generation_pin_resolvers),
         agent_run_memory_aware_requirements=agent_run_memory_aware_requirements,
         computer_provider_runtime_facets=computer_provider_runtime_facets,
@@ -517,6 +501,13 @@ def load_runtime_contribution(
             PluginRuntimeLoadResult.no_runtime_entrypoint(activated.plugin_id)
         )
 
+    def failed(
+        plugin_id: str, state: PluginRuntimeLoadState, detail: str
+    ) -> _EmptyRuntimeContribution:
+        return _empty_runtime_contribution(
+            PluginRuntimeLoadResult(plugin_id=plugin_id, state=state, detail=detail)
+        )
+
     runtime_manifest_path = activated.manifest_path
     runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None = None
     if activated.runtime_artifact_revision is not None:
@@ -536,13 +527,7 @@ def load_runtime_contribution(
                     "runtime artifact stage does not match the activated artifact set."
                 )
         except (PluginRuntimeArtifactError, ValueError) as exc:
-            return _empty_runtime_contribution(
-                PluginRuntimeLoadResult(
-                    plugin_id=activated.plugin_id,
-                    state=PluginRuntimeLoadState.FAILED_IMPORT,
-                    detail=str(exc),
-                )
-            )
+            return failed(activated.plugin_id, PluginRuntimeLoadState.FAILED_IMPORT, str(exc))
         runtime_manifest_path = str(staged.root_path / "plugin.json")
 
     context = RuntimeRegistrationContext(plugin_id=activated.plugin_id)
@@ -562,58 +547,35 @@ def load_runtime_contribution(
                 runtime_artifact_snapshot=runtime_artifact_snapshot,
             )
     except RuntimeEntrypointImportError as exc:
-        return _empty_runtime_contribution(
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_IMPORT,
-                detail=str(exc),
-            )
-        )
+        return failed(activated.plugin_id, PluginRuntimeLoadState.FAILED_IMPORT, str(exc))
     except RuntimeRegistrationValidationError:
-        return _empty_runtime_contribution(
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail="python runtime registration failed validation.",
-            )
+        return failed(
+            activated.plugin_id,
+            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            "python runtime registration failed validation.",
         )
     except RuntimeEntrypointExecutionError:
-        return _empty_runtime_contribution(
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-                detail="python runtime entrypoint failed.",
-            )
-        )
-    except RuntimeProviderValidationError as exc:
-        return _empty_runtime_contribution(
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=str(exc),
-            )
+        return failed(
+            activated.plugin_id,
+            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+            "python runtime entrypoint failed.",
         )
     except (
+        RuntimeProviderValidationError,
         AgentRunContractValidationError,
         AgentRunMemoryAwareContractValidationError,
         CapabilityRegistrationError,
         ModelInferenceCompositeValidationError,
         ProviderContractSidecarValidationError,
     ) as exc:
-        return _empty_runtime_contribution(
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                detail=str(exc),
-            )
+        return failed(
+            activated.plugin_id, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION, str(exc)
         )
     except Exception:
-        return _empty_runtime_contribution(
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-                detail="python runtime entrypoint failed.",
-            )
+        return failed(
+            activated.plugin_id,
+            PluginRuntimeLoadState.FAILED_ENTRYPOINT,
+            "python runtime entrypoint failed.",
         )
 
     if activated.runtime_artifact_revision is not None:
@@ -634,13 +596,7 @@ def load_runtime_contribution(
                     "runtime artifact stage does not match the activated artifact set."
                 )
         except PluginRuntimeArtifactError as exc:
-            return _empty_runtime_contribution(
-                PluginRuntimeLoadResult(
-                    plugin_id=activated.plugin_id,
-                    state=PluginRuntimeLoadState.FAILED_IMPORT,
-                    detail=str(exc),
-                )
-            )
+            return failed(activated.plugin_id, PluginRuntimeLoadState.FAILED_IMPORT, str(exc))
 
     return materialize_runtime_contribution(
         activated,
@@ -650,44 +606,4 @@ def load_runtime_contribution(
         runtime_artifact_snapshot=runtime_artifact_snapshot,
         runtime_import_provenance=runtime_import_provenance,
         source_records=source_records,
-    )
-
-
-def _empty_runtime_contribution(
-    result: PluginRuntimeLoadResult,
-) -> tuple[
-    PluginRuntimeLoadResult,
-    None,
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-    tuple[()],
-]:
-    return (
-        result,
-        None,
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
-        (),
     )

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import replace
+from typing import Any
 
 from branespace.app.runtime.plugins.artifacts import PluginRuntimeArtifactSnapshot
 from branespace.app.runtime.plugins.snapshot_imports import (
@@ -177,78 +178,59 @@ def materialize_runtime_contribution(
     )
     if runtime_snapshot_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, runtime_snapshot_error)
-    provider_descriptors, staged_descriptor_error = typed_provider_descriptors_from_context(context)
-    if staged_descriptor_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_descriptor_error)
-    provider_handlers, staged_handler_error = typed_provider_handlers_from_context(context)
-    if staged_handler_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_handler_error)
-    relevance_provider_runtime_declarations, staged_relevance_provider_error = (
+    provider_descriptors, error = typed_provider_descriptors_from_context(context)
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+    provider_handlers, error = typed_provider_handlers_from_context(context)
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+    relevance_provider_runtime_declarations, error = (
         typed_relevance_provider_runtime_declarations_from_context(context)
     )
-    if staged_relevance_provider_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_relevance_provider_error,
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+    relevance_projection_worker_declarations, error = (
+        typed_relevance_projection_worker_declarations_from_context(
+            context,
+            relevance_declarations=relevance_provider_runtime_declarations,
         )
-    (
-        relevance_projection_worker_declarations,
-        staged_relevance_projection_worker_error,
-    ) = typed_relevance_projection_worker_declarations_from_context(
-        context,
-        relevance_declarations=relevance_provider_runtime_declarations,
     )
-    if staged_relevance_projection_worker_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_relevance_projection_worker_error,
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+    relevance_host_projection_planner_declarations, error = (
+        typed_relevance_host_projection_planner_declarations_from_context(
+            context,
+            relevance_declarations=relevance_provider_runtime_declarations,
+            worker_declarations=relevance_projection_worker_declarations,
         )
-    (
-        relevance_host_projection_planner_declarations,
-        staged_relevance_host_projection_planner_error,
-    ) = typed_relevance_host_projection_planner_declarations_from_context(
-        context,
-        relevance_declarations=relevance_provider_runtime_declarations,
-        worker_declarations=relevance_projection_worker_declarations,
     )
-    if staged_relevance_host_projection_planner_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_relevance_host_projection_planner_error,
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+    relevance_authority_local_readiness_declarations, error = (
+        typed_relevance_authority_local_readiness_declarations_from_context(
+            context,
+            relevance_declarations=relevance_provider_runtime_declarations,
         )
-    (
-        relevance_authority_local_readiness_declarations,
-        staged_relevance_authority_local_readiness_error,
-    ) = typed_relevance_authority_local_readiness_declarations_from_context(
-        context,
-        relevance_declarations=relevance_provider_runtime_declarations,
     )
-    if staged_relevance_authority_local_readiness_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_relevance_authority_local_readiness_error,
-        )
-    domain_record_external_authorities, staged_domain_record_error = (
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+    domain_record_external_authorities, error = (
         typed_domain_record_external_authorities_from_context(context)
     )
-    if staged_domain_record_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_domain_record_error)
-    (
-        agent_tool_authorities,
-        agent_tool_provider_option_resolvers,
-        staged_agent_tool_error,
-    ) = typed_agent_tool_contributions_from_context(
-        context,
-        providers=provider_descriptors,
-        handlers=provider_handlers,
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+    agent_tool_authorities, agent_tool_provider_option_resolvers, error = (
+        typed_agent_tool_contributions_from_context(
+            context,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
+        )
     )
-    if staged_agent_tool_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_agent_tool_error)
-    provider_contract_claims, staged_contract_claim_error = (
-        typed_provider_contract_claims_from_context(context)
-    )
-    if staged_contract_claim_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_contract_claim_error)
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+    provider_contract_claims, error = typed_provider_contract_claims_from_context(context)
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
     construction_operator_error = staged_construction_operator_validation_error(
         plugin_id=activated.plugin_id,
         providers=provider_descriptors,
@@ -258,64 +240,50 @@ def materialize_runtime_contribution(
     if construction_operator_error is not None:
         return _failed_runtime_contribution(activated.plugin_id, construction_operator_error)
 
-    computer_resource_resolvers, staged_computer_resolver_error = (
-        typed_computer_resource_resolvers_from_context(
+    computer_resource_resolvers, error = typed_computer_resource_resolvers_from_context(
+        context,
+        providers=provider_descriptors,
+    )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+
+    memory_active_generation_pin_resolvers, error = (
+        typed_memory_active_generation_pin_resolvers_from_context(
+            context,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
+        )
+    )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+
+    model_embedding_authorities, model_provider_option_resolvers, error = (
+        typed_model_embedding_contributions_from_context(
+            context,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
+        )
+    )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+
+    model_provider_account_catalog_resolvers, error = (
+        typed_model_provider_account_catalog_resolvers_from_context(
             context,
             providers=provider_descriptors,
         )
     )
-    if staged_computer_resolver_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_computer_resolver_error,
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+
+    app_lifecycle_hook_descriptors, app_lifecycle_hook_handlers, error = (
+        typed_app_lifecycle_contributions_from_context(
+            context,
+            plugin_id=activated.plugin_id,
         )
-
-    (
-        memory_active_generation_pin_resolvers,
-        staged_memory_pin_resolver_error,
-    ) = typed_memory_active_generation_pin_resolvers_from_context(
-        context,
-        providers=provider_descriptors,
-        handlers=provider_handlers,
     )
-    if staged_memory_pin_resolver_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_memory_pin_resolver_error,
-        )
-
-    (
-        model_embedding_authorities,
-        model_provider_option_resolvers,
-        staged_model_embedding_error,
-    ) = typed_model_embedding_contributions_from_context(
-        context,
-        providers=provider_descriptors,
-        handlers=provider_handlers,
-    )
-    if staged_model_embedding_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_model_embedding_error)
-
-    (
-        model_provider_account_catalog_resolvers,
-        staged_account_catalog_error,
-    ) = typed_model_provider_account_catalog_resolvers_from_context(
-        context,
-        providers=provider_descriptors,
-    )
-    if staged_account_catalog_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_account_catalog_error)
-
-    (
-        app_lifecycle_hook_descriptors,
-        app_lifecycle_hook_handlers,
-        staged_lifecycle_error,
-    ) = typed_app_lifecycle_contributions_from_context(
-        context,
-        plugin_id=activated.plugin_id,
-    )
-    if staged_lifecycle_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_lifecycle_error)
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
     handler_origin_error = None
     if activated.runtime_artifact_revision is not None:
         if runtime_import_provenance is None:
@@ -339,6 +307,15 @@ def materialize_runtime_contribution(
     relevance_artifact_handlers = provider_handlers
 
     entrypoint_module_name = entrypoint.partition(":")[0]
+
+    def retain(handler: Callable[..., Any]) -> Callable[..., Any]:
+        return retained_handler_with_runtime_import_scope(
+            handler,
+            module_name=entrypoint_module_name,
+            manifest_path=runtime_manifest_path,
+            runtime_artifact_snapshot=runtime_artifact_snapshot,
+        )
+
     computer_execution_handlers = tuple(
         handler
         for handler in provider_handlers
@@ -348,21 +325,11 @@ def materialize_runtime_contribution(
     provider_handlers = tuple(
         replace(
             handler,
-            handler=retained_handler_with_runtime_import_scope(
-                handler.handler,
-                module_name=entrypoint_module_name,
-                manifest_path=runtime_manifest_path,
-                runtime_artifact_snapshot=runtime_artifact_snapshot,
-            ),
+            handler=retain(handler.handler),
             model_request_preparer=(
                 None
                 if handler.model_request_preparer is None
-                else retained_handler_with_runtime_import_scope(
-                    handler.model_request_preparer,
-                    module_name=entrypoint_module_name,
-                    manifest_path=runtime_manifest_path,
-                    runtime_artifact_snapshot=runtime_artifact_snapshot,
-                )
+                else retain(handler.model_request_preparer)
             ),
             _runtime_artifact_snapshot=runtime_artifact_snapshot,
         )
@@ -371,16 +338,7 @@ def materialize_runtime_contribution(
         not in {COMPUTER_EXECUTE_CAPABILITY_NAME, COMPUTER_ARTIFACT_ACQUISITION_CAPABILITY_NAME}
     )
     app_lifecycle_hook_handlers = tuple(
-        replace(
-            handler,
-            handler=retained_handler_with_runtime_import_scope(
-                handler.handler,
-                module_name=entrypoint_module_name,
-                manifest_path=runtime_manifest_path,
-                runtime_artifact_snapshot=runtime_artifact_snapshot,
-            ),
-        )
-        for handler in app_lifecycle_hook_handlers
+        replace(handler, handler=retain(handler.handler)) for handler in app_lifecycle_hook_handlers
     )
     model_provider_option_resolvers = tuple(
         replace(
@@ -445,43 +403,33 @@ def materialize_runtime_contribution(
         for resolver in computer_resource_resolvers
     )
 
-    agent_run_model_requirements, staged_agent_requirement_error = (
-        typed_agent_run_model_requirements_from_context(
+    agent_run_model_requirements, error = typed_agent_run_model_requirements_from_context(
+        context,
+        providers=provider_descriptors,
+        handlers=provider_handlers,
+    )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+
+    agent_run_memory_aware_requirements, error = (
+        typed_agent_run_memory_aware_requirements_from_context(
             context,
             providers=provider_descriptors,
             handlers=provider_handlers,
         )
     )
-    if staged_agent_requirement_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_agent_requirement_error)
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
 
-    (
-        agent_run_memory_aware_requirements,
-        staged_memory_aware_requirement_error,
-    ) = typed_agent_run_memory_aware_requirements_from_context(
-        context,
-        providers=provider_descriptors,
-        handlers=provider_handlers,
-    )
-    if staged_memory_aware_requirement_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_memory_aware_requirement_error,
+    sequential_worker_declarations, error = (
+        typed_agent_run_sequential_worker_declarations_from_context(
+            context,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
         )
-
-    (
-        sequential_worker_declarations,
-        staged_sequential_worker_error,
-    ) = typed_agent_run_sequential_worker_declarations_from_context(
-        context,
-        providers=provider_descriptors,
-        handlers=provider_handlers,
     )
-    if staged_sequential_worker_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_sequential_worker_error,
-        )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
     try:
         agent_run_sequential_worker_facets = materialize_agent_run_sequential_worker_facets(
             activated,
@@ -493,28 +441,22 @@ def materialize_runtime_contribution(
     except AgentRunSequentialWorkerFacetValidationError as exc:
         return _failed_runtime_contribution(activated.plugin_id, str(exc))
 
-    model_inference_authorities, staged_authority_error = (
-        typed_model_inference_authorities_from_context(
-            context,
-            providers=provider_descriptors,
-        )
-    )
-    if staged_authority_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, staged_authority_error)
-
-    (
-        model_inference_downstream_requirements,
-        staged_downstream_requirement_error,
-    ) = typed_model_inference_downstream_requirements_from_context(
+    model_inference_authorities, error = typed_model_inference_authorities_from_context(
         context,
         providers=provider_descriptors,
-        handlers=provider_handlers,
     )
-    if staged_downstream_requirement_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            staged_downstream_requirement_error,
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
+
+    model_inference_downstream_requirements, error = (
+        typed_model_inference_downstream_requirements_from_context(
+            context,
+            providers=provider_descriptors,
+            handlers=provider_handlers,
         )
+    )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
 
     validation_error = validate_providers_against_activated_contracts(
         activated,
@@ -612,44 +554,35 @@ def materialize_runtime_contribution(
     except RelevanceAuthorityLocalReadinessFacetValidationError as exc:
         return _failed_runtime_contribution(activated.plugin_id, str(exc))
 
-    domain_record_contract_error = validate_domain_record_external_authority_runtime_contract(
+    error = validate_domain_record_external_authority_runtime_contract(
         activated,
         providers=provider_descriptors,
         handlers=provider_handlers,
         sidecars=provider_contract_sidecars,
         authorities=domain_record_external_authorities,
     )
-    if domain_record_contract_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            domain_record_contract_error,
-        )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
 
-    agent_tool_contract_error = validate_agent_tool_runtime_facets(
+    error = validate_agent_tool_runtime_facets(
         providers=provider_descriptors,
         handlers=provider_handlers,
         sidecars=provider_contract_sidecars,
         authorities=agent_tool_authorities,
         option_resolvers=agent_tool_provider_option_resolvers,
     )
-    if agent_tool_contract_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            agent_tool_contract_error,
-        )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
 
-    model_embedding_contract_error = validate_model_embedding_runtime_contract(
+    error = validate_model_embedding_runtime_contract(
         activated,
         providers=provider_descriptors,
         authorities=model_embedding_authorities,
         option_resolvers=model_provider_option_resolvers,
         sidecars=provider_contract_sidecars,
     )
-    if model_embedding_contract_error is not None:
-        return _failed_runtime_contribution(
-            activated.plugin_id,
-            model_embedding_contract_error,
-        )
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
 
     try:
         model_embedding_runtime_artifact_facets = (
@@ -665,14 +598,14 @@ def materialize_runtime_contribution(
     except ModelEmbeddingProviderRuntimeArtifactFacetValidationError as exc:
         return _failed_runtime_contribution(activated.plugin_id, str(exc))
 
-    memory_pin_contract_error = validate_memory_active_generation_pin_runtime_contract(
+    error = validate_memory_active_generation_pin_runtime_contract(
         activated,
         providers=provider_descriptors,
         resolvers=memory_active_generation_pin_resolvers,
         sidecars=provider_contract_sidecars,
     )
-    if memory_pin_contract_error is not None:
-        return _failed_runtime_contribution(activated.plugin_id, memory_pin_contract_error)
+    if error is not None:
+        return _failed_runtime_contribution(activated.plugin_id, error)
 
     try:
         computer_provider_runtime_facets = materialize_computer_provider_runtime_facets(
@@ -714,12 +647,7 @@ def materialize_runtime_contribution(
             activated,
             context=context,
             provenance=runtime_import_provenance,
-            retain=lambda normalizer: retained_handler_with_runtime_import_scope(
-                normalizer,
-                module_name=entrypoint_module_name,
-                manifest_path=runtime_manifest_path,
-                runtime_artifact_snapshot=runtime_artifact_snapshot,
-            ),
+            retain=lambda normalizer: retain(normalizer),
         )
     except ValueError:
         return _failed_runtime_contribution(
@@ -831,10 +759,7 @@ def _runtime_artifact_snapshot_validation_error(
     return None
 
 
-def _failed_runtime_contribution(
-    plugin_id: str,
-    detail: str,
-) -> tuple[
+_EmptyRuntimeContribution = tuple[
     PluginRuntimeLoadResult,
     None,
     tuple[()],
@@ -851,13 +776,14 @@ def _failed_runtime_contribution(
     tuple[()],
     tuple[()],
     tuple[()],
-]:
+]
+
+
+def _empty_runtime_contribution(
+    result: PluginRuntimeLoadResult,
+) -> _EmptyRuntimeContribution:
     return (
-        PluginRuntimeLoadResult(
-            plugin_id=plugin_id,
-            state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-            detail=detail,
-        ),
+        result,
         None,
         (),
         (),
@@ -873,4 +799,17 @@ def _failed_runtime_contribution(
         (),
         (),
         (),
+    )
+
+
+def _failed_runtime_contribution(
+    plugin_id: str,
+    detail: str,
+) -> _EmptyRuntimeContribution:
+    return _empty_runtime_contribution(
+        PluginRuntimeLoadResult(
+            plugin_id=plugin_id,
+            state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            detail=detail,
+        )
     )

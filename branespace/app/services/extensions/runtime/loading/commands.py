@@ -328,36 +328,19 @@ def runtime_handler_origin_error(
                 provenance=provenance,
                 handler_kind="app lifecycle handler",
             )
-        for resolver_ref in model_provider_option_resolvers:
-            _require_handler_origin(
-                resolver_ref.resolver,
-                provenance=provenance,
-                handler_kind="model provider options resolver",
-            )
-        for resolver_ref in agent_tool_provider_option_resolvers:
-            _require_handler_origin(
-                resolver_ref.resolver,
-                provenance=provenance,
-                handler_kind="agent tool provider options resolver",
-            )
-        for resolver_ref in model_provider_account_catalog_resolvers:
-            _require_handler_origin(
-                resolver_ref.resolver,
-                provenance=provenance,
-                handler_kind="model provider account catalog resolver",
-            )
-        for resolver_ref in memory_active_generation_pin_resolvers:
-            _require_handler_origin(
-                resolver_ref.resolver,
-                provenance=provenance,
-                handler_kind="Memory active-generation pin resolver",
-            )
-        for resolver_ref in computer_resource_resolvers:
-            _require_handler_origin(
-                resolver_ref.resolver,
-                provenance=provenance,
-                handler_kind="computer resource resolver",
-            )
+        for resolvers, kind in (
+            (model_provider_option_resolvers, "model provider options resolver"),
+            (agent_tool_provider_option_resolvers, "agent tool provider options resolver"),
+            (model_provider_account_catalog_resolvers, "model provider account catalog resolver"),
+            (memory_active_generation_pin_resolvers, "Memory active-generation pin resolver"),
+            (computer_resource_resolvers, "computer resource resolver"),
+        ):
+            for resolver_ref in resolvers:
+                _require_handler_origin(
+                    resolver_ref.resolver,
+                    provenance=provenance,
+                    handler_kind=kind,
+                )
     except RuntimeProviderValidationError as exc:
         return str(exc)
     return None
