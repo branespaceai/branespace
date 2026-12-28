@@ -1,3 +1,11 @@
+import {
+  requireNullableString,
+  requireRecord,
+  requireString,
+} from "../transport/responseValues";
+
+export { requireNullableString, requireRecord, requireString };
+
 const IDENTITY = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
@@ -19,16 +27,6 @@ export function requireExactRecord(
   return record;
 }
 
-export function requireRecord(
-  value: unknown,
-  label: string,
-): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value as Record<string, unknown>;
-}
-
 export function requireArray(
   value: unknown,
   label: string,
@@ -37,32 +35,6 @@ export function requireArray(
     throw new TypeError(`${label} is invalid.`);
   }
   return value;
-}
-
-export function requireString(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-  label: string,
-): string {
-  if (
-    typeof value !== "string" ||
-    value.length < minimum ||
-    value.length > maximum ||
-    value !== value.trim() ||
-    value.includes("\0")
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-export function requireNullableString(
-  value: unknown,
-  maximum: number,
-  label: string,
-): string | null {
-  return value === null ? null : requireString(value, 1, maximum, label);
 }
 
 export function requireBoundedText(

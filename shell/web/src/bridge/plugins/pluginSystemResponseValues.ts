@@ -1,6 +1,9 @@
 /** Bounded values admitted by the plugin inventory and contract projections. */
 
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
+import { requireNullableString, requireString } from "../transport/responseValues";
+
+export { requireNullableString, requireString };
 
 const PLUGIN_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const DECLARATION_ID = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
@@ -82,32 +85,6 @@ export function requireNullableBoolean(
   label: string,
 ): boolean | null {
   return value === null ? null : requireBoolean(value, label);
-}
-
-export function requireString(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-  label: string,
-): string {
-  if (
-    typeof value !== "string" ||
-    value.length < minimum ||
-    value.length > maximum ||
-    value !== value.trim() ||
-    value.includes("\0")
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-export function requireNullableString(
-  value: unknown,
-  maximum: number,
-  label: string,
-): string | null {
-  return value === null ? null : requireString(value, 1, maximum, label);
 }
 
 export function requirePluginId(value: unknown): string {

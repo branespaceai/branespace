@@ -9,6 +9,10 @@ import {
 } from "../../contracts/connections/connections";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { ApiClientError } from "../transport/apiClient";
+import {
+  requireNullableString as nullableBoundedString,
+  requireString as boundedString,
+} from "../transport/responseValues";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 
 const MAX_RESPONSE_BYTES = 4_194_304;
@@ -713,32 +717,6 @@ function count(value: unknown, label: string): number {
     throw new TypeError(`${label} is invalid.`);
   }
   return value;
-}
-
-function boundedString(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-  label: string,
-): string {
-  if (
-    typeof value !== "string" ||
-    value.length < minimum ||
-    value.length > maximum ||
-    value !== value.trim() ||
-    value.includes("\0")
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function nullableBoundedString(
-  value: unknown,
-  maximum: number,
-  label: string,
-): string | null {
-  return value === null ? null : boundedString(value, 1, maximum, label);
 }
 
 function identifier(value: unknown, label: string): string {

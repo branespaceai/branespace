@@ -1,4 +1,9 @@
 import { ApiClientError } from "../transport/apiClient";
+import {
+  boundedArray,
+  exactRecord,
+  requireString as boundedString,
+} from "../transport/responseValues";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   RelevanceAuthorizationMutationError,
@@ -691,59 +696,6 @@ function optionalEnum<T extends string>(
   label: string,
 ): T | undefined {
   return value === undefined ? undefined : requireEnum(value, values, label);
-}
-
-function boundedString(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-  label: string,
-): string {
-  if (
-    typeof value !== "string" ||
-    value.length < minimum ||
-    value.length > maximum ||
-    value !== value.trim() ||
-    value.includes("\0")
-  ) {
-    throw new TypeError(`${label} is invalid.`);
-  }
-  return value;
-}
-
-function boundedArray(
-  value: unknown,
-  minimum: number,
-  maximum: number,
-  label: string,
-): unknown[] {
-  if (
-    !Array.isArray(value) ||
-    value.length < minimum ||
-    value.length > maximum
-  ) {
-    throw new TypeError(`${label} are invalid.`);
-  }
-  return value;
-}
-
-function exactRecord(
-  value: unknown,
-  expectedKeys: readonly string[],
-  message: string,
-): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new TypeError(message);
-  }
-  const record = value as Record<string, unknown>;
-  const actualKeys = Object.keys(record);
-  if (
-    actualKeys.length !== expectedKeys.length ||
-    !expectedKeys.every((key) => Object.hasOwn(record, key))
-  ) {
-    throw new TypeError(message);
-  }
-  return record;
 }
 
 function allowedRecord(
