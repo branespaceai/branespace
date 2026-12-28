@@ -10,9 +10,8 @@ from branespace.kernel.domain.capabilities.contract_encoding import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 WEB_SEARCH_CAPABILITY_NAME = "web.search"
@@ -261,15 +260,9 @@ def _validate_provider_trace(value: Any) -> None:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise WebSearchContractValidationError(f"{field_name} must be an object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise WebSearchContractValidationError(f"{field_name} must be JSON-compatible.") from exc
-    if not isinstance(compatible, dict):
-        raise WebSearchContractValidationError(f"{field_name} must be an object.")
-    return compatible
+    return require_json_object(
+        value, field_name, WebSearchContractValidationError, expected="an object"
+    )
 
 
 def _require_allowed_and_required_fields(

@@ -15,8 +15,8 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     scoped_authority_scope_digest,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
+    require_json_object,
     to_json_compatible,
 )
 
@@ -424,21 +424,12 @@ def _settings(value: Any) -> Mapping[str, Any]:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise DomainRecordPluginLocalAuthorityContractValidationError(
-            f"{field_name} must be an object."
-        )
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise DomainRecordPluginLocalAuthorityContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise DomainRecordPluginLocalAuthorityContractValidationError(
-            f"{field_name} must be an object."
-        )
-    return compatible
+    return require_json_object(
+        value,
+        field_name,
+        DomainRecordPluginLocalAuthorityContractValidationError,
+        expected="an object",
+    )
 
 
 def _exact_fields(value: Mapping[str, Any], expected: frozenset[str], field_name: str) -> None:

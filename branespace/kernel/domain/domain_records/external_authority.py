@@ -19,9 +19,8 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     scoped_authority_scope_digest,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME = "domain.records.external_authority"
@@ -724,21 +723,12 @@ def _document_json(value: Any) -> Mapping[str, Any]:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise DomainRecordExternalAuthorityContractValidationError(
-            f"{field_name} must be an object."
-        )
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise DomainRecordExternalAuthorityContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise DomainRecordExternalAuthorityContractValidationError(
-            f"{field_name} must be an object."
-        )
-    return compatible
+    return require_json_object(
+        value,
+        field_name,
+        DomainRecordExternalAuthorityContractValidationError,
+        expected="an object",
+    )
 
 
 def _schema_version(value: Any, field_name: str) -> None:

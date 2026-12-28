@@ -15,9 +15,8 @@ from branespace.kernel.domain.models.model_inference import (
     ModelInferenceResponse,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
     freeze_json_like,
-    to_json_compatible,
+    require_json_object,
 )
 
 MODEL_INFER_CONTEXTUAL_CONTRACT_ID = "model.infer.contextual.v1"
@@ -196,17 +195,9 @@ def _validate_contextual_model_infer_request_payload(
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise ContextualModelInferenceContractValidationError(f"{field_name} must be an object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise ContextualModelInferenceContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise ContextualModelInferenceContractValidationError(f"{field_name} must be an object.")
-    return compatible
+    return require_json_object(
+        value, field_name, ContextualModelInferenceContractValidationError, expected="an object"
+    )
 
 
 def _canonical_uuid(value: Any, field_name: str) -> str:

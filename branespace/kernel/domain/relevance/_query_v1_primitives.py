@@ -12,8 +12,7 @@ from typing import Any
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.json_values import (
-    JsonValueValidationError,
-    to_json_compatible,
+    require_json_object,
 )
 
 RELEVANCE_QUERY_CAPABILITY_NAME = "relevance.query"
@@ -333,17 +332,9 @@ def _validate_vector_data(value: Any, *, dimensions: int) -> str:
 
 
 def _json_object(value: Any, field_name: str) -> dict[str, Any]:
-    if not isinstance(value, Mapping):
-        raise RelevanceQueryContractValidationError(f"{field_name} must be an object.")
-    try:
-        compatible = to_json_compatible(value)
-    except JsonValueValidationError as exc:
-        raise RelevanceQueryContractValidationError(
-            f"{field_name} must be JSON-compatible."
-        ) from exc
-    if not isinstance(compatible, dict):
-        raise RelevanceQueryContractValidationError(f"{field_name} must be an object.")
-    return compatible
+    return require_json_object(
+        value, field_name, RelevanceQueryContractValidationError, expected="an object"
+    )
 
 
 def _exact_fields(value: Mapping[str, Any], fields: frozenset[str], field_name: str) -> None:
