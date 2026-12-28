@@ -281,26 +281,18 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
             (
                 "SELECT * FROM events FORCE INDEX (events_ownership_resource) WHERE "
                 f"{recovery_locator('mysql')} IN (%(session_id)s, '?') AND "
-                f"event_type=%(kind)s AND "
-                f"{identity_match('relation_type')}"
-                f" AND EXISTS (SELECT 1 FROM JSON_TABLE(payload_json,'$.participants[*]' "
-                f"COLUMNS (brane_item JSON PATH '$')) brane_items WHERE ((CASE "
-                f"(JSON_TYPE(JSON_EXTRACT(brane_items.brane_item, '$.role')) COLLATE "
-                f"utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN "
-                f"'number' WHEN 'DECIMAL' THEN 'number' ELSE "
-                f"LOWER((JSON_TYPE(JSON_EXTRACT(brane_items.brane_item, '$.role')) COLLATE "
-                f"utf8mb4_0900_bin)) END)='string' AND (CASE "
-                f"(JSON_TYPE(JSON_EXTRACT(brane_items.brane_item, '$.target_id')) COLLATE "
-                f"utf8mb4_0900_bin) WHEN 'INTEGER' THEN 'number' WHEN 'DOUBLE' THEN "
-                f"'number' WHEN 'DECIMAL' THEN 'number' ELSE "
-                f"LOWER((JSON_TYPE(JSON_EXTRACT(brane_items.brane_item, '$.target_id')) "
-                f"COLLATE utf8mb4_0900_bin)) END)='string' AND "
-                f"(JSON_TYPE(JSON_EXTRACT(brane_items.brane_item, '$.role')) COLLATE "
-                f"utf8mb4_0900_bin)='STRING' AND (JSON_UNQUOTE(JSON_EXTRACT(brane_items.bran"
-                f"e_item, '$.role')) COLLATE utf8mb4_0900_bin) COLLATE utf8mb4_0900_bin = "
-                f"'resource' AND (JSON_UNQUOTE(JSON_EXTRACT(brane_items.brane_item, "
-                f"'$.target_id')) COLLATE utf8mb4_0900_bin) COLLATE utf8mb4_0900_bin = "
-                f"%(session_id)s)) ORDER BY sequence LIMIT 2"
+                f"event_type=%(kind)s AND {identity_match('relation_type')} "
+                # A scalar lookup keeps JSON_TABLE tied to the current event.
+                # MySQL 8.4 can evaluate it on an empty document under EXISTS.
+                "AND (SELECT 1 FROM JSON_TABLE(payload_json, '$.participants[*]' "
+                "COLUMNS (item JSON PATH '$')) p "
+                "WHERE JSON_TYPE(JSON_EXTRACT(p.item, '$.role')) COLLATE utf8mb4_0900_bin='STRING' "
+                "AND JSON_TYPE(JSON_EXTRACT(p.item, '$.target_id')) "
+                "COLLATE utf8mb4_0900_bin='STRING' "
+                "AND JSON_UNQUOTE(JSON_EXTRACT(p.item, '$.role')) COLLATE utf8mb4_0900_bin='resource' "
+                "AND JSON_UNQUOTE(JSON_EXTRACT(p.item, '$.target_id')) "
+                "COLLATE utf8mb4_0900_bin=%(session_id)s LIMIT 1)=1 "
+                "ORDER BY sequence LIMIT 2"
             ),
             {
                 "kind": RELATION_CREATED_EVENT_TYPE,

@@ -708,6 +708,35 @@ class PostgreSQLOwnershipObservationTests(OwnershipObservationContract, PostgreS
 class MySQLOwnershipObservationTests(OwnershipObservationContract, MySQLRestoreFixture):
     dialect = "mysql"
 
+    def test_recovery_owner_requires_direct_string_fields_on_one_participant(self):
+        turn = self.create()
+        with self.storage.session() as session, session.transaction() as scope:
+            target = turn.conversation_id
+            ownership = session.ownership.get_owned(target, self.principal)
+            original = session.events.get_event(ownership.source_event_id)
+            resource = dict(original.payload["participants"][0])
+            for participants in (
+                resource,
+                [[resource]],
+                [dict(resource, role=["resource"])],
+                [dict(resource, target_id=[target])],
+                [dict(resource, role="Resource")],
+                [dict(resource, target_id=target + " ")],
+                [dict(resource, role=None)],
+                [dict(resource, target_id=1)],
+                [dict(resource, target_id=str(uuid4())), dict(resource, role="owner")],
+            ):
+                payload = to_json_compatible(original.payload)
+                payload.update(relation_id=str(uuid4()), participants=participants)
+                session.events.append(
+                    event_type=original.event_type,
+                    source=original.source,
+                    actor_id=original.actor_id,
+                    payload=payload,
+                )
+            store = session.personal_inputs.bound(self.principal, scope)
+            self.assertEqual(store._recovery_owner(target), self.principal)
+
 
 class OracleOwnershipObservationTests(OwnershipObservationContract, OracleRestoreFixture):
     dialect = "oracle"
