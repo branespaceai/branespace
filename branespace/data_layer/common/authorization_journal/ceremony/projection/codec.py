@@ -290,7 +290,7 @@ def _decode_state(rows, events, auth):
     events = _events_checked(events, auth)
     entities = decode_entities(rows, events, auth)
     validations, validation_events, quarantines, quarantine_events = _publication_facts(
-        rows, events, entities
+        rows, events
     )
     binding, pointer, binding_event, pointer_event = _binding_and_pointer(
         head, events, entities, validations, validation_events

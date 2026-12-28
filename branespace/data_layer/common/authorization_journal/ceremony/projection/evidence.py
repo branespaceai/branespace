@@ -239,9 +239,12 @@ def _prior_pointer(events, effect):
     return _canonical_pointer(matches[0])
 
 
-def _publication_facts(rows, events, entities):
+def _publication_facts(rows, events):
+    def source_sequence(item):
+        return events[item[1]["source_event_id"]].sequence
+
     validations, validation_events, quarantines, quarantine_events = {}, {}, {}, {}
-    for key, row in rows[schema.VALIDATION].items():
+    for key, row in sorted(rows[schema.VALIDATION].items(), key=source_sequence):
         event = events[row["source_event_id"]]
         v = _publication_event(event, CANDIDATE_VALIDATED)
         cls = (
@@ -266,7 +269,7 @@ def _publication_facts(rows, events, entities):
         ):
             raise AuthorizationCeremonyUnavailable
         validations[v["operation_id"]], validation_events[v["operation_id"]] = validation, event
-    for key, row in rows[schema.QUARANTINE].items():
+    for key, row in sorted(rows[schema.QUARANTINE].items(), key=source_sequence):
         event = events[row["source_event_id"]]
         v = _publication_event(event, QUARANTINE_RECORDED)
         if row != dict(

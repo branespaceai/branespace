@@ -242,6 +242,15 @@ class CeremonyCurrentCodecTests(CurrentCeremonyFixture, unittest.TestCase):
                 changed[table][key] = dict(rows[table][key]) | {field: value}
                 self._assert_decode_rejected(changed, events, authorization_id)
 
+    def test_validation_order_follows_events_even_when_rows_arrive_reversed(self):
+        state, events = self._state(self._refreshed)
+        rows = encode_state(state)
+        self.assertEqual(len(rows[schema.VALIDATION]), 2)
+        rows[schema.VALIDATION] = dict(reversed(rows[schema.VALIDATION].items()))
+        auth = state.authorization_event.payload["authorization_id"]
+        decoded = decode_state(rows, events, authorization_id=auth)
+        self.assertEqual(tuple(decoded.publications[0]), tuple(state.publications[0]))
+
     def test_refresh_quarantine_and_unknown_outcome_keep_exact_evidence(self):
         previous, vault = self.initial()
         with self.network(({"access_token": "incomplete.rotation.codec.fixture"},)):
