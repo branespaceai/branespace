@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from textwrap import dedent
 
 from branespace.app.services.extensions.runtime import (
     APP_LIFECYCLE_READY_SIGNAL,
@@ -23,49 +24,48 @@ from tests.support.extensions.runtime_loading import (
 from tests.support.substrate.home import initialized_home
 
 
+def _activate_hook_plugin(home, plugin_dir, plugin_id, module, source):
+    write_runtime_module(plugin_dir, module, dedent(source))
+    manifest = write_manifest(
+        plugin_dir / "plugin.json", plugin_id=plugin_id, entrypoint=f"{module}:register"
+    )
+    activate_plugins(home, manifest)
+
+
 class PluginRuntimeLoadingTests(unittest.TestCase):
-    def test_runtime_loading_reports_entrypoint_failure_without_active_provider(self) -> None:
+    def _failed_chat_plugin(self, directory, plugin_id, module, source):
         with plugin_tree() as (root, plugin_root, cleanup):
             app_home = initialized_home(root)
-            plugin_dir = plugin_root / "broken"
-            write_runtime_module(
-                plugin_dir,
-                "broken_runtime",
-                "def register(context):\n    raise RuntimeError('fixture boom')\n",
-            )
-            manifest_path = write_chat_manifest(
-                plugin_dir, "ai.branespace.fixture.broken", "broken_runtime:register"
-            )
-            activate_plugins(app_home, manifest_path)
-
-            result = load_runtime(app_home, plugin_root, cleanup)
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_ENTRYPOINT)
-
-    def test_runtime_loading_reports_descriptor_failure_from_context_as_provider_validation(
-        self,
-    ) -> None:
-        with plugin_tree() as (root, plugin_root, cleanup):
-            app_home = initialized_home(root)
-            plugin_dir = plugin_root / "invalid-provider"
-            plugin_id = "ai.branespace.fixture.invalid"
-            write_runtime_module(
-                plugin_dir,
-                "invalid_provider_runtime",
-                handlerless_provider_source(plugin_id),
-            )
-            manifest_path = write_chat_manifest(
-                plugin_dir, plugin_id, "invalid_provider_runtime:register"
-            )
-            activate_plugins(app_home, manifest_path)
-
+            plugin_dir = plugin_root / directory
+            write_runtime_module(plugin_dir, module, source)
+            manifest = write_chat_manifest(plugin_dir, plugin_id, f"{module}:register")
+            activate_plugins(app_home, manifest)
             result = load_runtime(app_home, plugin_root, cleanup)
 
         self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
         self.assertEqual(len(result.plugin_results), 1)
-        plugin_result = result.plugin_results[0]
-        self.assertEqual(plugin_result.plugin_id, plugin_id)
+        self.assertEqual(result.plugin_results[0].plugin_id, plugin_id)
+        return result.plugin_results[0]
+
+    def test_runtime_loading_reports_entrypoint_failure_without_active_provider(self) -> None:
+        plugin_result = self._failed_chat_plugin(
+            "broken",
+            "ai.branespace.fixture.broken",
+            "broken_runtime",
+            "def register(context):\n    raise RuntimeError('fixture boom')\n",
+        )
+        self.assertIs(plugin_result.state, PluginRuntimeLoadState.FAILED_ENTRYPOINT)
+
+    def test_runtime_loading_reports_descriptor_failure_from_context_as_provider_validation(
+        self,
+    ) -> None:
+        plugin_id = "ai.branespace.fixture.invalid"
+        plugin_result = self._failed_chat_plugin(
+            "invalid-provider",
+            plugin_id,
+            "invalid_provider_runtime",
+            handlerless_provider_source(plugin_id),
+        )
         self.assertIs(
             plugin_result.state,
             PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
@@ -134,31 +134,24 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_dir = plugin_root / "startup-hook"
             marker_path = root / "runtime-register-count.txt"
-            write_runtime_module(
+            _activate_hook_plugin(
+                app_home,
                 plugin_dir,
+                "ai.branespace.fixture.startup_hook",
                 "runtime",
-                "\n".join(
-                    [
-                        "from pathlib import Path",
-                        f"MARKER = Path({str(marker_path)!r})",
-                        "",
-                        "def register(context):",
-                        "    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0",
-                        "    MARKER.write_text(str(count + 1), encoding='utf-8')",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        "        signal_name='app.lifecycle.ready',",
-                        "    )",
-                        "",
-                    ]
-                ),
+                f"""\
+                from pathlib import Path
+                MARKER = Path({str(marker_path)!r})
+
+                def register(context):
+                    count = int(MARKER.read_text(encoding='utf-8')) if MARKER.exists() else 0
+                    MARKER.write_text(str(count + 1), encoding='utf-8')
+                    context.register_app_lifecycle_hook(
+                        hook_id='startup',
+                        signal_name='app.lifecycle.ready',
+                    )
+                """,
             )
-            manifest_path = write_manifest(
-                plugin_dir / "plugin.json",
-                plugin_id="ai.branespace.fixture.startup_hook",
-                entrypoint="runtime:register",
-            )
-            activate_plugins(app_home, manifest_path)
 
             result = load_runtime(app_home, plugin_root, cleanup)
 
@@ -181,37 +174,29 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             app_home = initialized_home(root)
             plugin_dir = plugin_root / "activated"
             ready_marker = root / "ready-delivered.txt"
-            write_runtime_module(
+            _activate_hook_plugin(
+                app_home,
                 plugin_dir,
+                "ai.branespace.fixture.activated",
                 "activated_runtime",
-                "\n".join(
-                    [
-                        "from pathlib import Path",
-                        f"READY_MARKER = Path({str(ready_marker)!r})",
-                        "",
-                        "async def on_ready(context):",
-                        "    READY_MARKER.write_text(",
-                        "        f'{context.hook_plugin_id}:{context.hook_id}:{context.signal_name}',",
-                        "        encoding='utf-8',",
-                        "    )",
-                        "",
-                        "def register(context):",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        f"        signal_name={APP_LIFECYCLE_READY_SIGNAL!r},",
-                        "        handler=on_ready,",
-                        "    )",
-                        "",
-                    ]
-                ),
+                f"""\
+                from pathlib import Path
+                READY_MARKER = Path({str(ready_marker)!r})
+
+                async def on_ready(context):
+                    READY_MARKER.write_text(
+                        f'{{context.hook_plugin_id}}:{{context.hook_id}}:{{context.signal_name}}',
+                        encoding='utf-8',
+                    )
+
+                def register(context):
+                    context.register_app_lifecycle_hook(
+                        hook_id='startup',
+                        signal_name={APP_LIFECYCLE_READY_SIGNAL!r},
+                        handler=on_ready,
+                    )
+                """,
             )
-            manifest_path = write_manifest(
-                plugin_dir / "plugin.json",
-                plugin_id="ai.branespace.fixture.activated",
-                entrypoint="activated_runtime:register",
-                provides=(),
-            )
-            activate_plugins(app_home, manifest_path)
 
             result = load_runtime(app_home, plugin_root, cleanup)
 
@@ -234,40 +219,32 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             plugin_dir = plugin_root / "activated"
             register_marker = root / "runtime-register-count.txt"
             ready_marker = root / "ready-delivered.txt"
-            write_runtime_module(
+            _activate_hook_plugin(
+                app_home,
                 plugin_dir,
+                "ai.branespace.fixture.activated",
                 "activated_runtime",
-                "\n".join(
-                    [
-                        "from pathlib import Path",
-                        f"REGISTER_MARKER = Path({str(register_marker)!r})",
-                        f"READY_MARKER = Path({str(ready_marker)!r})",
-                        "",
-                        "async def on_ready(context):",
-                        "    READY_MARKER.write_text(context.hook_id, encoding='utf-8')",
-                        "",
-                        "def register(context):",
-                        "    if REGISTER_MARKER.exists():",
-                        "        count = int(REGISTER_MARKER.read_text(encoding='utf-8'))",
-                        "    else:",
-                        "        count = 0",
-                        "    REGISTER_MARKER.write_text(str(count + 1), encoding='utf-8')",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        f"        signal_name={APP_LIFECYCLE_READY_SIGNAL!r},",
-                        "        handler=on_ready,",
-                        "    )",
-                        "",
-                    ]
-                ),
+                f"""\
+                from pathlib import Path
+                REGISTER_MARKER = Path({str(register_marker)!r})
+                READY_MARKER = Path({str(ready_marker)!r})
+
+                async def on_ready(context):
+                    READY_MARKER.write_text(context.hook_id, encoding='utf-8')
+
+                def register(context):
+                    if REGISTER_MARKER.exists():
+                        count = int(REGISTER_MARKER.read_text(encoding='utf-8'))
+                    else:
+                        count = 0
+                    REGISTER_MARKER.write_text(str(count + 1), encoding='utf-8')
+                    context.register_app_lifecycle_hook(
+                        hook_id='startup',
+                        signal_name={APP_LIFECYCLE_READY_SIGNAL!r},
+                        handler=on_ready,
+                    )
+                """,
             )
-            manifest_path = write_manifest(
-                plugin_dir / "plugin.json",
-                plugin_id="ai.branespace.fixture.activated",
-                entrypoint="activated_runtime:register",
-                provides=(),
-            )
-            activate_plugins(app_home, manifest_path)
 
             mounted = load_and_mount_plugin_runtime(
                 home=app_home,
@@ -305,36 +282,28 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         with plugin_tree() as (root, plugin_root, cleanup):
             app_home = initialized_home(root)
             plugin_dir = plugin_root / "invalid-provider"
-            write_runtime_module(
+            _activate_hook_plugin(
+                app_home,
                 plugin_dir,
+                "ai.branespace.fixture.invalid_provider_hook",
                 "runtime",
-                "\n".join(
-                    [
-                        "async def on_ready(context):",
-                        "    raise AssertionError('failed plugins must not be delivered')",
-                        "",
-                        "def register(context):",
-                        "    context.register_app_lifecycle_hook(",
-                        "        hook_id='startup',",
-                        f"        signal_name={APP_LIFECYCLE_READY_SIGNAL!r},",
-                        "        handler=on_ready,",
-                        "    )",
-                        "    context.provide_capability(",
-                        "        provider_id='fixture.undeclared.chat',",
-                        "        capability_name='model.chat.infer',",
-                        "        risk_class='low',",
-                        "    )",
-                        "",
-                    ]
-                ),
+                f"""\
+                async def on_ready(context):
+                    raise AssertionError('failed plugins must not be delivered')
+
+                def register(context):
+                    context.register_app_lifecycle_hook(
+                        hook_id='startup',
+                        signal_name={APP_LIFECYCLE_READY_SIGNAL!r},
+                        handler=on_ready,
+                    )
+                    context.provide_capability(
+                        provider_id='fixture.undeclared.chat',
+                        capability_name='model.chat.infer',
+                        risk_class='low',
+                    )
+                """,
             )
-            manifest_path = write_manifest(
-                plugin_dir / "plugin.json",
-                plugin_id="ai.branespace.fixture.invalid_provider_hook",
-                entrypoint="runtime:register",
-                provides=(),
-            )
-            activate_plugins(app_home, manifest_path)
 
             result = load_runtime(app_home, plugin_root, cleanup)
 
@@ -351,26 +320,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIn("capability model.chat.infer is not declared", plugin_result.detail)
 
     def test_runtime_loading_reports_import_time_failure_without_active_provider(self) -> None:
-        with plugin_tree() as (root, plugin_root, cleanup):
-            app_home = initialized_home(root)
-            write_runtime_module(
-                plugin_root / "runtime-inert",
-                "activated_runtime",
-                "raise AssertionError('fixture import boom')\n",
-            )
-            manifest_path = write_chat_manifest(
-                plugin_root / "runtime-inert",
-                "ai.branespace.fixture.runtime_inert",
-                "activated_runtime:register",
-            )
-            activate_plugins(app_home, manifest_path)
-
-            result = load_runtime(app_home, plugin_root, cleanup)
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(len(result.plugin_results), 1)
-        plugin_result = result.plugin_results[0]
-        self.assertEqual(plugin_result.plugin_id, "ai.branespace.fixture.runtime_inert")
+        plugin_result = self._failed_chat_plugin(
+            "runtime-inert",
+            "ai.branespace.fixture.runtime_inert",
+            "activated_runtime",
+            "raise AssertionError('fixture import boom')\n",
+        )
         self.assertIs(
             plugin_result.state,
             PluginRuntimeLoadState.FAILED_IMPORT,
