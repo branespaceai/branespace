@@ -10,6 +10,7 @@ from hashlib import sha256
 from importlib import import_module
 
 from branespace.data_layer.common.transactions.observations import native_readers_match
+from branespace.data_layer.common.transactions.query_parts import graph_columns
 from branespace.kernel.domain.extensions.runtime import RuntimeValidationError, require_non_empty
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.domain.substrate.connections import (
@@ -36,31 +37,13 @@ from branespace.kernel.ports.tools.remote_client_selections import (
 
 from .read import _equal, _rows
 
-_EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_EVENT = graph_columns.EVENT_SEQUENCE_FIRST
 _FIELDS = {
     "lineage": tuple(f"{alias}_{field}" for alias in ("e", "p") for field in _EVENT),
-    "brane": ("id", "brane_type", "source_event_id", "created_at"),
-    "relation": (
-        "id",
-        "relation_type",
-        "source_event_id",
-        "created_at",
-        "weight",
-        "schema_version",
-    ),
-    "participant": ("relation_id", "position", "role", "target_type", "target_id"),
-    "adjacency": (
-        "anchor_target_type",
-        "anchor_target_id",
-        "relation_type",
-        "source_event_sequence",
-        "relation_id",
-        "peer_role",
-        "peer_target_type",
-        "peer_target_id",
-        "relation_created_at",
-        "source_event_id",
-    ),
+    "brane": graph_columns.BRANE,
+    "relation": graph_columns.RELATION,
+    "participant": graph_columns.PARTICIPANT,
+    "adjacency": graph_columns.ADJACENCY,
 }
 
 

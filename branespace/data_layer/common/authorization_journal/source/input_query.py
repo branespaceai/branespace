@@ -7,6 +7,7 @@ The caller owns the coherent read phase and validates the supplied rows purely.
 
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.transactions.query_parts import graph_columns
 from branespace.kernel.domain.substrate.connections import CONNECTION_CREATED_EVENT_TYPE
 from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_CONNECTION_RELATION
 from branespace.kernel.services.connections.oauth import (
@@ -20,15 +21,7 @@ from branespace.kernel.services.connections.oauth._journals.selection_events imp
     SELECTION_EVENTS,
 )
 
-_EVENT_COLUMNS = (
-    "id",
-    "sequence",
-    "event_type",
-    "actor_id",
-    "source",
-    "payload_json",
-    "created_at",
-)
+_EVENT_COLUMNS = graph_columns.EVENT_ID_FIRST
 _EVENT_ROLES = (
     "connection_head",
     "connection_creation",
@@ -42,20 +35,7 @@ _EVENT_ROLES = (
 )
 INPUT_COLUMNS = {
     **{f"input_{name}": _EVENT_COLUMNS for name in _EVENT_ROLES},
-    "input_connection": (
-        "connection_id",
-        "display_name",
-        "connection_type_id",
-        "declaring_plugin_id",
-        "connection_type_digest",
-        "status",
-        "settings_json",
-        "secret_refs_json",
-        "created_at",
-        "updated_at",
-        "disabled_at",
-        "deleted_at",
-    ),
+    "input_connection": graph_columns.CONNECTION,
     "input_registration_pointer": (
         "slot_digest",
         "revision",
@@ -82,28 +62,10 @@ INPUT_COLUMNS = {
         "source_event_id",
         "relation_event_id",
     ),
-    "input_branes": ("id", "brane_type", "source_event_id", "created_at"),
-    "input_relations": (
-        "id",
-        "relation_type",
-        "source_event_id",
-        "weight",
-        "schema_version",
-        "created_at",
-    ),
-    "input_participants": ("relation_id", "position", "role", "target_type", "target_id"),
-    "input_adjacency": (
-        "anchor_target_type",
-        "anchor_target_id",
-        "relation_type",
-        "source_event_sequence",
-        "relation_id",
-        "peer_role",
-        "peer_target_type",
-        "peer_target_id",
-        "relation_created_at",
-        "source_event_id",
-    ),
+    "input_branes": graph_columns.BRANE,
+    "input_relations": graph_columns.RELATION_CREATED_LAST,
+    "input_participants": graph_columns.PARTICIPANT,
+    "input_adjacency": graph_columns.ADJACENCY,
 }
 # All event roles share one outer join and one set of result columns.
 ROLE_ALIASES = {

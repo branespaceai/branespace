@@ -3,6 +3,7 @@
 from collections import defaultdict
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.transactions.query_parts import graph_columns
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.remote.sources import (
     CUSTOM_REMOTE_SOURCE_SCHEMA_ID,
@@ -106,22 +107,10 @@ def validate_input_graph(
             invalid()
         return
     adjacency = defaultdict(list)
-    names = (
-        "anchor_target_type",
-        "anchor_target_id",
-        "relation_type",
-        "source_event_sequence",
-        "relation_id",
-        "peer_role",
-        "peer_target_type",
-        "peer_target_id",
-        "relation_created_at",
-        "source_event_id",
-    )
     for row in facts["adjacency"]:
         if row["relation_id"] not in relations:
             invalid()
-        adjacency[row["relation_id"]].append(tuple(row[name] for name in names))
+        adjacency[row["relation_id"]].append(tuple(row[name] for name in graph_columns.ADJACENCY))
     for key, (kind, event, pair) in relations.items():
         expected = sorted(
             (

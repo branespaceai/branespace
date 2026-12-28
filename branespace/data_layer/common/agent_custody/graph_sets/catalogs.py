@@ -17,7 +17,7 @@ from branespace.data_layer.common.transactions.observations import (
     native_readers_match,
     read_graph_observation,
 )
-from branespace.data_layer.common.transactions.query_parts import statement
+from branespace.data_layer.common.transactions.query_parts import graph_columns, statement
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -37,48 +37,17 @@ from branespace.kernel.ports.tools.catalog_operations import (
 from .read import _rows
 from .selections import _bind, _table
 
-_CONNECTION_FIELDS = (
-    "connection_id",
-    "display_name",
-    "connection_type_id",
-    "declaring_plugin_id",
-    "connection_type_digest",
-    "status",
-    "settings_json",
-    "secret_refs_json",
-    "created_at",
-    "updated_at",
-    "disabled_at",
-    "deleted_at",
-)
+_CONNECTION_FIELDS = graph_columns.CONNECTION
 
-_EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_EVENT = graph_columns.EVENT_SEQUENCE_FIRST
 _FIELDS = {
     "history": _EVENT,
     "lineage": _EVENT,
     "parent": _EVENT,
-    "brane": ("id", "brane_type", "source_event_id", "created_at"),
-    "relation": (
-        "id",
-        "relation_type",
-        "source_event_id",
-        "created_at",
-        "weight",
-        "schema_version",
-    ),
-    "participant": ("relation_id", "position", "role", "target_type", "target_id"),
-    "adjacency": (
-        "anchor_target_type",
-        "anchor_target_id",
-        "relation_type",
-        "source_event_sequence",
-        "relation_id",
-        "peer_role",
-        "peer_target_type",
-        "peer_target_id",
-        "relation_created_at",
-        "source_event_id",
-    ),
+    "brane": graph_columns.BRANE,
+    "relation": graph_columns.RELATION,
+    "participant": graph_columns.PARTICIPANT,
+    "adjacency": graph_columns.ADJACENCY,
 }
 _GRAPH_BOUND = 4096
 

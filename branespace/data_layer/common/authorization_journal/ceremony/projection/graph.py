@@ -14,6 +14,7 @@ from uuid import UUID, uuid5
 from branespace.data_layer.common.authorization_journal.ceremony.commands.disconnect import (
     REQUEST_SCHEMA,
 )
+from branespace.data_layer.common.transactions.query_parts import graph_columns
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -285,23 +286,7 @@ class CurrentCeremonyGraph:
         for row in rows:
             if row["relation_id"] not in relations:
                 raise AuthorizationCeremonyUnavailable
-            actual[row["relation_id"]].append(
-                tuple(
-                    row[name]
-                    for name in (
-                        "anchor_target_type",
-                        "anchor_target_id",
-                        "relation_type",
-                        "source_event_sequence",
-                        "relation_id",
-                        "peer_role",
-                        "peer_target_type",
-                        "peer_target_id",
-                        "relation_created_at",
-                        "source_event_id",
-                    )
-                )
-            )
+            actual[row["relation_id"]].append(tuple(row[name] for name in graph_columns.ADJACENCY))
         for key, relation in relations.items():
             expected = sorted(
                 (

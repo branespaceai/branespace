@@ -8,6 +8,7 @@ from collections import defaultdict
 from functools import lru_cache
 from uuid import UUID, uuid5
 
+from branespace.data_layer.common.transactions.query_parts import graph_columns
 from branespace.kernel.domain.substrate.branes import Brane, RelationParticipant, RelationTargetType
 from branespace.kernel.services.connections.oauth._discovery.metadata_effects import (
     EFFECT_OPERATION_RELATION,
@@ -113,28 +114,6 @@ _MAX_GRAPH_KEYS = 4096
 _MAX_GRAPH_ROWS = 32768
 _BIND_BATCH = 900
 _SET_ROWS = 512
-_BRANE_COLUMNS = ("id", "brane_type", "source_event_id", "created_at")
-_RELATION_COLUMNS = (
-    "id",
-    "relation_type",
-    "source_event_id",
-    "created_at",
-    "weight",
-    "schema_version",
-)
-_PARTICIPANT_COLUMNS = ("relation_id", "position", "role", "target_type", "target_id")
-_ADJACENCY_COLUMNS = (
-    "anchor_target_type",
-    "anchor_target_id",
-    "relation_type",
-    "source_event_sequence",
-    "relation_id",
-    "peer_role",
-    "peer_target_type",
-    "peer_target_id",
-    "relation_created_at",
-    "source_event_id",
-)
 
 
 @lru_cache(maxsize=128)
@@ -177,7 +156,11 @@ def _set_statement(counts, adjacency, named_percent):
                 + ") matched JOIN relations r ON r.id=matched.id)",
             )
         )
-    columns = [("b", _BRANE_COLUMNS), ("r", _RELATION_COLUMNS), ("p", _PARTICIPANT_COLUMNS)]
+    columns = [
+        ("b", graph_columns.BRANE),
+        ("r", graph_columns.RELATION),
+        ("p", graph_columns.PARTICIPANT),
+    ]
     joins = [
         "LEFT JOIN branes b ON k.record_role='b' AND b.id=k.record_key",
         "LEFT JOIN relations r ON k.record_role='r' AND r.id=k.record_key",
@@ -187,7 +170,7 @@ def _set_statement(counts, adjacency, named_percent):
     if adjacency and expected:
         selected = _predicate("relation_id", expected, parameters, "gr", bind)
         keys.append("SELECT 'a',relation_id,rowid FROM relation_adjacency WHERE " + selected)
-        columns.append(("a", _ADJACENCY_COLUMNS))
+        columns.append(("a", graph_columns.ADJACENCY))
         joins.append(
             "LEFT JOIN relation_adjacency a ON k.record_role='a' AND a.rowid=k.record_position"
         )
@@ -414,15 +397,19 @@ class _GraphReadBatch:
         for row in rows:
             kind, key = row["record_role"], row["record_key"]
             if kind == "b":
-                self.branes[key] = {name: row["b_" + name] for name in _BRANE_COLUMNS}
+                self.branes[key] = {name: row["b_" + name] for name in graph_columns.BRANE}
             elif kind == "r":
-                self.relation_rows[key] = {name: row["r_" + name] for name in _RELATION_COLUMNS}
+                self.relation_rows[key] = {
+                    name: row["r_" + name] for name in graph_columns.RELATION
+                }
             elif kind == "p":
                 self.participants[key].append(
-                    {name: row["p_" + name] for name in _PARTICIPANT_COLUMNS[1:]}
+                    {name: row["p_" + name] for name in graph_columns.PARTICIPANT[1:]}
                 )
             elif kind == "a":
-                self.adjacency[key].append(tuple(row["a_" + name] for name in _ADJACENCY_COLUMNS))
+                self.adjacency[key].append(
+                    tuple(row["a_" + name] for name in graph_columns.ADJACENCY)
+                )
             else:
                 raise ValueError("Graph row has an invalid role.")
         return True

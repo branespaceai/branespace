@@ -18,6 +18,7 @@ from branespace.data_layer.common.authorization_journal.ceremony.projection.cust
     CUSTODY_OBSERVED,
     CUSTODY_RESERVED,
 )
+from branespace.data_layer.common.transactions.query_parts import graph_columns
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     validate_connection_id,
@@ -46,15 +47,7 @@ _MAX_OPERATIONS = 10
 # Ten roots, their finite entities/local paths, exact pointer witnesses and
 # reservation-only witnesses for the actors of those paths fit within this cap.
 _MAX_ROWS = 2048
-_EVENT_COLUMNS = (
-    "id",
-    "sequence",
-    "event_type",
-    "actor_id",
-    "source",
-    "payload_json",
-    "created_at",
-)
+_EVENT_COLUMNS = graph_columns.EVENT_ID_FIRST
 _ALIASES = {table: f"p{index}" for index, table in enumerate(schema.COLUMNS)}
 _ROOTS = (
     "initial_operation_id",
@@ -73,28 +66,10 @@ _PATHS = {
 }
 _GRAPH_COLUMNS = {
     "connection_events": ("id", "sequence", "event_type", "source", "payload_json"),
-    "branes": ("id", "brane_type", "source_event_id", "created_at"),
-    "relations": (
-        "id",
-        "relation_type",
-        "source_event_id",
-        "weight",
-        "schema_version",
-        "created_at",
-    ),
-    "participants": ("relation_id", "position", "role", "target_type", "target_id"),
-    "adjacency": (
-        "anchor_target_type",
-        "anchor_target_id",
-        "relation_type",
-        "source_event_sequence",
-        "relation_id",
-        "peer_role",
-        "peer_target_type",
-        "peer_target_id",
-        "relation_created_at",
-        "source_event_id",
-    ),
+    "branes": graph_columns.BRANE,
+    "relations": graph_columns.RELATION_CREATED_LAST,
+    "participants": graph_columns.PARTICIPANT,
+    "adjacency": graph_columns.ADJACENCY,
 }
 _GRAPH_ALIASES = {name: f"g{index}" for index, name in enumerate(_GRAPH_COLUMNS)}
 
@@ -504,7 +479,7 @@ def _parts(target, parameters, bind, dialect):
         for table, name in names.items()
     )
     keys = [key.replace(" FROM ", ",NULL AS record_position FROM ", 1) for key in keys]
-    graph_ctes, graph_keys, graph_columns, graph_joins = _graph_parts(dialect)
+    graph_ctes, graph_keys, graph_selects, graph_joins = _graph_parts(dialect)
     ctes.extend(graph_ctes)
     keys.extend(graph_keys)
     if dialect == "postgresql":
@@ -531,7 +506,7 @@ def _parts(target, parameters, bind, dialect):
         )
     columns.extend(f"e.{column} AS event_{column}" for column in _EVENT_COLUMNS)
     joins.append("LEFT JOIN events e ON k.record_role IN ('event','tail') AND e.id=k.record_key")
-    columns.extend(graph_columns)
+    columns.extend(graph_selects)
     joins.extend(graph_joins)
     if dialect in {"sqlite", "postgresql", "mysql"}:
         # These CTEs contain only the finite selected closure. Keep the planner
