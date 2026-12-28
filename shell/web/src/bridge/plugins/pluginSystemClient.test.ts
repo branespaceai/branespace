@@ -11,39 +11,31 @@ const PROVIDER_ID = "ai.branespace.example.model";
 
 describe("plugin runtime inventory bridge", () => {
   test("keeps installed-release activation history separate from current source and runtime activation", async () => {
-    const documents = inventoryDocuments();
-    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    const { entry, inspect } = inventoryFixture();
     Object.assign(entry, { activated: false, installed_release_activated: true, runtime_loaded: false });
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+    await expect(inspect()).resolves.toMatchObject({ entries: [{
       activated: false, installedReleaseActivated: true, runtimeLoaded: false,
     }] });
     delete entry.installed_release_activated;
-    expect((await operations.inspectPluginInventory()).entries[0]?.installedReleaseActivated).toBeUndefined();
+    expect((await inspect()).entries[0]?.installedReleaseActivated).toBeUndefined();
   });
 
   test.each(["true", 1, null, {}, []])("rejects malformed installed-release activation evidence %j", async value => {
-    const documents = inventoryDocuments();
-    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    const { entry, inspect } = inventoryFixture();
     entry.installed_release_activated = value;
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("Installed release activation state is invalid");
+    await expect(inspect()).rejects.toThrow("Installed release activation state is invalid");
   });
 
   test("rejects installed-release activation evidence for a disabled plugin", async () => {
-    const documents = inventoryDocuments();
-    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    const { entry, inspect } = inventoryFixture();
     Object.assign(entry, { activated: false, installed_release_activated: true, enabled: false, lifecycle_state: "disabled" });
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("installed release activation state is inconsistent");
+    await expect(inspect()).rejects.toThrow("installed release activation state is inconsistent");
   });
 
   test("rejects current activation without matching installed-release activation", async () => {
-    const documents = inventoryDocuments();
-    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    const { entry, inspect } = inventoryFixture();
     Object.assign(entry, { activated: true, installed_release_activated: false });
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("installed release activation state is inconsistent");
+    await expect(inspect()).rejects.toThrow("installed release activation state is inconsistent");
   });
 
   test("retains the exact runtime generation and complete activated identities", async () => {
@@ -83,181 +75,115 @@ describe("plugin runtime inventory bridge", () => {
   });
 
   test("preserves Core reload evidence independently from matching mounted manifest digests", async () => {
-    const documents = inventoryDocuments();
-    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    const { entry, inspect } = inventoryFixture();
     for (const value of [true, false, null]) {
       entry.runtime_reconciliation_required = value;
-      await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{ runtimeReconciliationRequired: value }] });
+      await expect(inspect()).resolves.toMatchObject({ entries: [{ runtimeReconciliationRequired: value }] });
     }
     delete entry.runtime_reconciliation_required;
-    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{ runtimeReconciliationRequired: null }] });
+    await expect(inspect()).resolves.toMatchObject({ entries: [{ runtimeReconciliationRequired: null }] });
   });
 
   test.each(["true", 1, {}, []])("rejects malformed Core reload evidence %j", async value => {
-    const documents = inventoryDocuments();
-    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    const { entry, inspect } = inventoryFixture();
     entry.runtime_reconciliation_required = value;
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("Runtime reconciliation state is invalid");
+    await expect(inspect()).rejects.toThrow("Runtime reconciliation state is invalid");
   });
 
   test("rejects reload evidence without a current canonical activation", async () => {
-    const documents = inventoryDocuments();
-    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    const { entry, inspect } = inventoryFixture();
     Object.assign(entry, { activated: false, runtime_reconciliation_required: true });
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("runtime reconciliation state is inconsistent");
+    await expect(inspect()).rejects.toThrow("runtime reconciliation state is inconsistent");
   });
 
   test("rejects duplicate activated runtime identities", async () => {
-    const documents = inventoryDocuments();
-    const runtime = documents["/api/v1/plugins/runtime"] as Record<
-      string,
-      unknown
-    >;
+    const { runtime, inspect } = inventoryFixture();
     runtime.activated_plugin_count = 2;
     runtime.activated_plugins = [
       ...(runtime.activated_plugins as unknown[]),
       ...(runtime.activated_plugins as unknown[]),
     ];
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "runtime identities are duplicated",
-    );
+    await expect(inspect()).rejects.toThrow("runtime identities are duplicated");
   });
 
   test("rejects omission-incoherent activated runtime identity counts", async () => {
-    const documents = inventoryDocuments();
-    const runtime = documents["/api/v1/plugins/runtime"] as Record<
-      string,
-      unknown
-    >;
+    const { runtime, inspect } = inventoryFixture();
     runtime.activated_plugin_count = 2;
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "runtime identity count is inconsistent",
-    );
+    await expect(inspect()).rejects.toThrow("runtime identity count is inconsistent");
   });
 
   test("rejects a non-canonical runtime generation identity", async () => {
-    const documents = inventoryDocuments();
-    const runtime = documents["/api/v1/plugins/runtime"] as Record<
-      string,
-      unknown
-    >;
+    const { runtime, inspect } = inventoryFixture();
     runtime.runtime_generation_id = "not-a-runtime-generation";
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "Runtime generation identity is invalid",
-    );
+    await expect(inspect()).rejects.toThrow("Runtime generation identity is invalid");
   });
 
   test("rejects an open-ended runtime witness", async () => {
-    const documents = inventoryDocuments();
-    const runtime = documents["/api/v1/plugins/runtime"] as Record<
-      string,
-      unknown
-    >;
+    const { runtime, inspect } = inventoryFixture();
     runtime.unexpected_runtime_authority = true;
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "Core projection shape is invalid",
-    );
+    await expect(inspect()).rejects.toThrow("Core projection shape is invalid");
   });
 
   test.each([
     {
       label: "plugin result states",
-      mutate(runtime: Record<string, unknown>) {
-        runtime.loaded_plugin_count = 0;
-      },
+      patch: { loaded_plugin_count: 0 },
       message: "runtime result counts are inconsistent",
     },
     {
       label: "active providers",
-      mutate(runtime: Record<string, unknown>) {
-        runtime.active_provider_count = 0;
-      },
+      patch: { active_provider_count: 0 },
       message: "Active provider runtime counts are inconsistent",
     },
     {
       label: "provider contract sidecars",
-      mutate(runtime: Record<string, unknown>) {
-        runtime.provider_contract_sidecar_count = 1;
-      },
+      patch: { provider_contract_sidecar_count: 1 },
       message: "Provider contract sidecar count is inconsistent",
     },
     {
       label: "app lifecycle hooks",
-      mutate(runtime: Record<string, unknown>) {
-        runtime.app_lifecycle_hook_count = 1;
-      },
+      patch: { app_lifecycle_hook_count: 1 },
       message: "App lifecycle hook count is inconsistent",
     },
-  ])("rejects inconsistent $label counts", async ({ mutate, message }) => {
-    const documents = inventoryDocuments();
-    const runtime = documents["/api/v1/plugins/runtime"] as Record<
-      string,
-      unknown
-    >;
-    mutate(runtime);
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(message);
+  ])("rejects inconsistent $label counts", async ({ patch, message }) => {
+    const { runtime, inspect } = inventoryFixture();
+    Object.assign(runtime, patch);
+    await expect(inspect()).rejects.toThrow(message);
   });
 
   test("accepts bounded optional publisher prose independently of lifecycle facts", async () => {
-    const documents = inventoryDocuments();
-    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
-    Object.assign(list.entries[0]!, { summary: "What this plugin does", description: "How to set it up." });
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+    const { entry, inspect } = inventoryFixture();
+    Object.assign(entry, { summary: "What this plugin does", description: "How to set it up." });
+    await expect(inspect()).resolves.toMatchObject({ entries: [{
       summary: "What this plugin does", description: "How to set it up.", activated: true, runtimeLoaded: true,
     }] });
-    list.entries[0]!.description = "x".repeat(4097);
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
-    list.entries[0]!.description = "bad\u0000text";
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
+    entry.description = "x".repeat(4097);
+    await expect(inspect()).rejects.toThrow("Plugin description is invalid.");
+    entry.description = "bad\u0000text";
+    await expect(inspect()).rejects.toThrow("Plugin description is invalid.");
   });
 
   test("uses Core's canonical preview alt and drops only an unusable preview", async () => {
-    const documents = inventoryDocuments();
-    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
-    Object.assign(list.entries[0]!, { summary: "What this plugin does", description: "How to set it up." });
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    expect((await operations.inspectPluginInventory()).entries[0]?.preview).toBeNull();
+    const { entry, inspect } = inventoryFixture();
+    Object.assign(entry, { summary: "What this plugin does", description: "How to set it up." });
+    expect((await inspect()).entries[0]?.preview).toBeNull();
     // Core trims "﻿Screenshot" to "Screenshot", the same edges JavaScript's trim() removes.
-    list.entries[0]!.preview = { alt: "Screenshot", descriptor_digest: DIGEST };
-    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+    entry.preview = { alt: "Screenshot", descriptor_digest: DIGEST };
+    await expect(inspect()).resolves.toMatchObject({ entries: [{
       preview: { alt: "Screenshot", descriptorDigest: DIGEST },
     }] });
     for (const preview of ["Studio", { alt: "﻿Screenshot", descriptor_digest: DIGEST }, { alt: "Studio" },
       { alt: "Studio", descriptor_digest: DIGEST, path: "x.png" }, { alt: " padded", descriptor_digest: DIGEST },
       { alt: "two\nlines", descriptor_digest: DIGEST }, { alt: "x".repeat(257), descriptor_digest: DIGEST },
       { alt: "Studio", descriptor_digest: "sha256:abc" }]) {
-      list.entries[0]!.preview = preview;
-      await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+      entry.preview = preview;
+      await expect(inspect()).resolves.toMatchObject({ entries: [{
         pluginId: "ai.branespace.example", summary: "What this plugin does", description: "How to set it up.",
         activated: true, runtimeLoaded: true, preview: null,
       }] });
     }
-    list.entries[0]!.description = "bad\u0000text";
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin description is invalid.");
+    entry.description = "bad\u0000text";
+    await expect(inspect()).rejects.toThrow("Plugin description is invalid.");
   });
 
   test("reads one bounded preview image over the bearer binary route", async () => {
@@ -282,22 +208,22 @@ describe("plugin runtime inventory bridge", () => {
   });
 
   test("preserves Core's source-only classification without inferring it for other plugins", async () => {
-    const documents = inventoryDocuments();
-    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    expect((await operations.inspectPluginInventory()).entries[0]?.sourceOnly).toBe(false);
-    Object.assign(list.entries[0]!, { source_only: true, activated: false, runtime_loaded: false });
-    const preflight = documents["/api/v1/plugins/preflight"] as { eligible_count: number; blocked_count: number; entries: Record<string, unknown>[] };
+    const { entry, preflight, inspect } = inventoryFixture();
+    expect((await inspect()).entries[0]?.sourceOnly).toBe(false);
+    Object.assign(entry, { source_only: true, activated: false, runtime_loaded: false });
     preflight.eligible_count = 0;
     preflight.blocked_count = 1;
-    Object.assign(preflight.entries[0]!, { preflight_state: "blocked", manifest_version: null,
-      blockers: [{ code: "activation_manifest_invalid", detail: "entrypoints must not be empty" }] });
-    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+    Object.assign(preflight.entries[0], {
+      preflight_state: "blocked",
+      manifest_version: null,
+      blockers: [{ code: "activation_manifest_invalid", detail: "entrypoints must not be empty" }],
+    });
+    await expect(inspect()).resolves.toMatchObject({ entries: [{
       sourceOnly: true, installed: true, enabled: true, activated: false, runtimeLoaded: false,
       preflightState: "blocked", preflightBlockers: [{ code: "activation_manifest_invalid", detail: "entrypoints must not be empty" }],
     }] });
-    list.entries[0]!.source_only = "true";
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("Source-only state");
+    entry.source_only = "true";
+    await expect(inspect()).rejects.toThrow("Source-only state");
   });
 
   test.each([
@@ -305,19 +231,14 @@ describe("plugin runtime inventory bridge", () => {
     { runtime_loaded: true },
     { source_discovered: false, manifest_path: null, source_version: null, source_manifest_digest: null },
   ])("rejects source-only classification with contradictory operational facts: %j", async (facts) => {
-    const documents = inventoryDocuments();
-    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
-    Object.assign(list.entries[0]!, { source_only: true, activated: false, runtime_loaded: false }, facts);
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    await expect(operations.inspectPluginInventory()).rejects.toThrow("Plugin list source-only state is inconsistent");
+    const { entry, inspect } = inventoryFixture();
+    Object.assign(entry, { source_only: true, activated: false, runtime_loaded: false }, facts);
+    await expect(inspect()).rejects.toThrow("Plugin list source-only state is inconsistent");
   });
 
   test("accepts only a boolean bundled starter marker and defaults older inventories to false", async () => {
-    const documents = inventoryDocuments();
-    const list = documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] };
-    const entry = list.entries[0]!;
-    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
-    const flag = async () => (await operations.inspectPluginInventory()).entries[0]?.bundledStarter;
+    const { entry, inspect } = inventoryFixture();
+    const flag = async () => (await inspect()).entries[0]?.bundledStarter;
     expect(await flag()).toBe(false);
     for (const value of [true, false]) {
       entry.bundled_starter = value;
@@ -346,17 +267,13 @@ describe("plugin runtime inventory bridge", () => {
   });
 
   test("retains runtime health errors for fail-closed reconciliation", async () => {
-    const documents = inventoryDocuments();
-    const runtime = runtimeDocument(documents);
+    const { runtime, inspect } = inventoryFixture();
     runtime.source_error_count = 2;
     runtime.source_conflict_count = 3;
     runtime.lifecycle_error = "runtime lifecycle unavailable";
     runtime.activation_error = "runtime activation unavailable";
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
 
-    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({
+    await expect(inspect()).resolves.toMatchObject({
       runtimeSourceErrorCount: 2,
       runtimeSourceConflictCount: 3,
       runtimeLifecycleError: "runtime lifecycle unavailable",
@@ -399,29 +316,7 @@ describe("plugin runtime inventory bridge", () => {
 
   test("rejects ready-delivery results for a different declared hook", () => {
     const runtime = runtimeDocument();
-    runtime.app_lifecycle_hook_count = 1;
-    runtime.app_lifecycle_hooks = [
-      {
-        hook_id: "ready",
-        hook_plugin_id: "ai.branespace.example",
-        signal_name: "app.lifecycle.ready",
-      },
-    ];
-    runtime.app_lifecycle_ready_delivery = {
-      signal_name: "app.lifecycle.ready",
-      delivered_count: 1,
-      skipped_count: 0,
-      failed_count: 0,
-      hook_results: [
-        {
-          hook_id: "ready",
-          hook_plugin_id: "ai.branespace.other",
-          signal_name: "app.lifecycle.ready",
-          state: "delivered",
-          detail: "delivered",
-        },
-      ],
-    };
+    readyDelivery(runtime, "ready", "ai.branespace.other", "delivered");
 
     expect(() => parsePluginRuntime(runtime)).toThrow(
       "App lifecycle ready delivery is inconsistent",
@@ -558,53 +453,22 @@ describe("plugin runtime inventory bridge", () => {
     runtimeLoadResult(runtime).provider_handler_ids = [opaqueProviderId];
     runtimeLoadResult(runtime).detail = "x".repeat(2_000);
     activeProvider(runtime).provider_id = opaqueProviderId;
-    runtime.app_lifecycle_hook_count = 1;
-    runtime.app_lifecycle_hooks = [
-      {
-        hook_id: opaqueHookId,
-        hook_plugin_id: "ai.branespace.example",
-        signal_name: "app.lifecycle.ready",
-      },
-    ];
-    runtime.app_lifecycle_ready_delivery = {
-      signal_name: "app.lifecycle.ready",
-      delivered_count: 1,
-      skipped_count: 0,
-      failed_count: 0,
-      hook_results: [
-        {
-          hook_id: opaqueHookId,
-          hook_plugin_id: "ai.branespace.example",
-          signal_name: "app.lifecycle.ready",
-          state: "delivered",
-          detail: "x".repeat(2_000),
-        },
-      ],
-    };
+    readyDelivery(runtime, opaqueHookId, "ai.branespace.example", "x".repeat(2_000));
 
     expect(() => parsePluginRuntime(runtime)).not.toThrow();
   });
 
   test("accepts a manifest-valid plugin identity longer than 255 bytes", async () => {
-    const documents = inventoryDocuments();
+    const { entry, preflight, runtime, inspect } = inventoryFixture();
     const pluginId = `ai.${"x".repeat(300)}`;
-    const list = documents["/api/v1/plugins"] as Record<string, unknown>;
-    const preflight = documents["/api/v1/plugins/preflight"] as Record<
-      string,
-      unknown
-    >;
-    const runtime = runtimeDocument(documents);
-    (list.entries as Record<string, unknown>[])[0].plugin_id = pluginId;
-    (preflight.entries as Record<string, unknown>[])[0].plugin_id = pluginId;
+    entry.plugin_id = pluginId;
+    preflight.entries[0].plugin_id = pluginId;
     runtimeLoadResult(runtime).plugin_id = pluginId;
     activeProvider(runtime).provider_plugin_id = pluginId;
     (runtime.activated_plugins as Record<string, unknown>[])[0].plugin_id =
       pluginId;
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
 
-    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({
+    await expect(inspect()).resolves.toMatchObject({
       entries: [{ pluginId }],
     });
   });
@@ -696,15 +560,9 @@ describe("plugin runtime inventory bridge", () => {
       count: "source_conflict_count",
     },
   ])("rejects incoherent $label arrays and counts", async ({ document, count }) => {
-    const documents = inventoryDocuments();
+    const { documents, inspect } = inventoryFixture();
     (documents[document] as Record<string, unknown>)[count] = 1;
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "source diagnostic counts are inconsistent",
-    );
+    await expect(inspect()).rejects.toThrow("source diagnostic counts are inconsistent");
   });
 
   test.each([
@@ -713,89 +571,78 @@ describe("plugin runtime inventory bridge", () => {
     ["skipped_count", 1],
     ["lifecycle_record_count", 0],
   ])("rejects an incoherent preflight %s", async (field, count) => {
-    const documents = inventoryDocuments();
-    const preflight = documents["/api/v1/plugins/preflight"] as Record<
-      string,
-      unknown
-    >;
+    const { preflight, inspect } = inventoryFixture();
     preflight[field] = count;
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "Plugin preflight counts are inconsistent",
-    );
+    await expect(inspect()).rejects.toThrow("Plugin preflight counts are inconsistent");
   });
 
   test("rejects an eligible preflight entry carrying blockers", async () => {
-    const documents = inventoryDocuments();
-    const preflight = documents["/api/v1/plugins/preflight"] as Record<
-      string,
-      unknown
-    >;
-    (preflight.entries as Record<string, unknown>[])[0].blockers = [
+    const { preflight, inspect } = inventoryFixture();
+    preflight.entries[0].blockers = [
       {
         code: "required_capability_unavailable",
         detail: "missing provider",
       },
     ];
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "Plugin preflight state is inconsistent",
-    );
+    await expect(inspect()).rejects.toThrow("Plugin preflight state is inconsistent");
   });
 
   test("rejects torn list and preflight projections", async () => {
-    const documents = inventoryDocuments();
-    const preflight = documents["/api/v1/plugins/preflight"] as Record<
-      string,
-      unknown
-    >;
+    const { preflight, inspect } = inventoryFixture();
     preflight.source_roots = ["/different/plugins"];
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "Plugin inventory projections are inconsistent",
-    );
+    await expect(inspect()).rejects.toThrow("Plugin inventory projections are inconsistent");
   });
 
   test("rejects open-ended preflight documents", async () => {
-    const documents = inventoryDocuments();
-    const preflight = documents["/api/v1/plugins/preflight"] as Record<
-      string,
-      unknown
-    >;
+    const { preflight, inspect } = inventoryFixture();
     preflight.unexpected_authority = true;
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "Core projection shape is invalid",
-    );
+    await expect(inspect()).rejects.toThrow("Core projection shape is invalid");
   });
 
   test("rejects impossible source and lifecycle identities", async () => {
-    const documents = inventoryDocuments();
-    const list = documents["/api/v1/plugins"] as Record<string, unknown>;
-    const entry = (list.entries as Record<string, unknown>[])[0];
+    const { entry, inspect } = inventoryFixture();
     entry.installed = false;
     entry.enabled = false;
-    const operations = createPluginInventoryOperations(
-      routeClient(async (path) => documents[path]),
-    );
-
-    await expect(operations.inspectPluginInventory()).rejects.toThrow(
-      "Plugin list lifecycle identity is inconsistent",
-    );
+    await expect(inspect()).rejects.toThrow("Plugin list lifecycle identity is inconsistent");
   });
 });
+
+function inventoryFixture() {
+  const documents = inventoryDocuments();
+  type Projection = Record<string, unknown> & { entries: Record<string, unknown>[] };
+  const list = documents["/api/v1/plugins"] as Projection;
+  const preflight = documents["/api/v1/plugins/preflight"] as Projection;
+  const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+  return {
+    documents,
+    entry: list.entries[0]!,
+    preflight,
+    runtime: runtimeDocument(documents),
+    inspect: () => operations.inspectPluginInventory(),
+  };
+}
+
+function readyDelivery(
+  runtime: Record<string, unknown>,
+  hookId: string,
+  returnedOwner: string,
+  detail: string,
+) {
+  const hook = {
+    hook_id: hookId,
+    hook_plugin_id: "ai.branespace.example",
+    signal_name: "app.lifecycle.ready",
+  };
+  runtime.app_lifecycle_hook_count = 1;
+  runtime.app_lifecycle_hooks = [hook];
+  runtime.app_lifecycle_ready_delivery = {
+    signal_name: "app.lifecycle.ready",
+    delivered_count: 1,
+    skipped_count: 0,
+    failed_count: 0,
+    hook_results: [{ ...hook, hook_plugin_id: returnedOwner, state: "delivered", detail }],
+  };
+}
 
 function runtimeDocument(
   documents: Record<string, unknown> = inventoryDocuments(),
