@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import inspect
-from dataclasses import FrozenInstanceError, fields, replace
+from dataclasses import FrozenInstanceError, asdict, fields, replace
 
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
@@ -58,46 +58,65 @@ from .memory_operation_binding_support import (
     _StringSubclass,
 )
 
+_IDENTITY_PROFILES = (
+    (
+        "memory_scope",
+        MemoryScopeProfile,
+        MEMORY_SCOPE_PROFILE_SCHEMA_ID,
+        "memory_scope_id",
+        "agent.memory_scope.personal.v1",
+    ),
+    (
+        "recipient",
+        MemoryRecipientProfile,
+        MEMORY_RECIPIENT_PROFILE_SCHEMA_ID,
+        "recipient_id",
+        "agent.memory_recipient.engine.v1",
+    ),
+    (
+        "downstream_flow",
+        MemoryDownstreamFlowProfile,
+        MEMORY_DOWNSTREAM_FLOW_PROFILE_SCHEMA_ID,
+        "downstream_flow_id",
+        "agent.memory_flow.model.v1",
+    ),
+    (
+        "policy",
+        MemoryPolicyProfile,
+        MEMORY_POLICY_PROFILE_SCHEMA_ID,
+        "policy_id",
+        "agent.memory_policy.local_first.v1",
+    ),
+    (
+        "limits",
+        MemoryLimitsProfile,
+        MEMORY_LIMITS_PROFILE_SCHEMA_ID,
+        "limits_id",
+        "agent.memory_limits.bounded.v1",
+    ),
+)
+_DERIVATIONS = (
+    (
+        derive_memory_observe_binding,
+        MEMORY_OBSERVE_CAPABILITY_NAME,
+        MEMORY_OBSERVE_BINDING_INVALID_REASON,
+    ),
+    (
+        derive_memory_recall_binding,
+        MEMORY_RECALL_CAPABILITY_NAME,
+        MEMORY_RECALL_BINDING_INVALID_REASON,
+    ),
+)
+
 
 class _MemoryOperationProfileCases:
     def test_five_identity_profiles_have_fixed_domain_separated_closed_fields(self) -> None:
-        cases = (
-            (
-                MemoryScopeProfile("agent.memory_scope.personal.v1"),
-                MEMORY_SCOPE_PROFILE_SCHEMA_ID,
-                "memory_scope_id",
-                "agent.memory_scope.personal.v1",
-            ),
-            (
-                MemoryRecipientProfile("agent.memory_recipient.engine.v1"),
-                MEMORY_RECIPIENT_PROFILE_SCHEMA_ID,
-                "recipient_id",
-                "agent.memory_recipient.engine.v1",
-            ),
-            (
-                MemoryDownstreamFlowProfile("agent.memory_flow.model.v1"),
-                MEMORY_DOWNSTREAM_FLOW_PROFILE_SCHEMA_ID,
-                "downstream_flow_id",
-                "agent.memory_flow.model.v1",
-            ),
-            (
-                MemoryPolicyProfile("agent.memory_policy.local_first.v1"),
-                MEMORY_POLICY_PROFILE_SCHEMA_ID,
-                "policy_id",
-                "agent.memory_policy.local_first.v1",
-            ),
-            (
-                MemoryLimitsProfile("agent.memory_limits.bounded.v1"),
-                MEMORY_LIMITS_PROFILE_SCHEMA_ID,
-                "limits_id",
-                "agent.memory_limits.bounded.v1",
-            ),
-        )
-        schema_ids = {schema_id for _, schema_id, _, _ in cases}
+        schema_ids = {schema_id for _, _, schema_id, _, _ in _IDENTITY_PROFILES}
         self.assertEqual(MEMORY_OPERATION_PROFILE_SCHEMA_VERSION, 1)
         self.assertEqual(len(schema_ids | {MEMORY_DEPENDENCY_PROFILE_SCHEMA_ID}), 6)
-        for profile, schema_id, identity_field, identity in cases:
+        for _, constructor, schema_id, identity_field, identity in _IDENTITY_PROFILES:
             with self.subTest(schema_id=schema_id):
+                profile = constructor(identity)
                 self.assertEqual(tuple(field.name for field in fields(profile)), (identity_field,))
                 self.assertEqual(getattr(profile, identity_field), identity)
                 self.assertFalse(hasattr(profile, "__dict__"))
@@ -105,27 +124,22 @@ class _MemoryOperationProfileCases:
                     setattr(profile, identity_field, "agent.changed.v1")
 
     def test_profile_type_and_identity_both_participate_in_digest(self) -> None:
+        def digest(schema_id: str, field: str, identity: str) -> str:
+            return scoped_authority_scope_digest(
+                {
+                    "schema_id": schema_id,
+                    "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
+                    field: identity,
+                }
+            )
+
         shared_identity = "agent.memory_profile.shared.v1"
-        scope_digest = scoped_authority_scope_digest(
-            {
-                "schema_id": MEMORY_SCOPE_PROFILE_SCHEMA_ID,
-                "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-                "memory_scope_id": shared_identity,
-            }
+        scope_digest = digest(MEMORY_SCOPE_PROFILE_SCHEMA_ID, "memory_scope_id", shared_identity)
+        recipient_digest = digest(
+            MEMORY_RECIPIENT_PROFILE_SCHEMA_ID, "recipient_id", shared_identity
         )
-        recipient_digest = scoped_authority_scope_digest(
-            {
-                "schema_id": MEMORY_RECIPIENT_PROFILE_SCHEMA_ID,
-                "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-                "recipient_id": shared_identity,
-            }
-        )
-        other_scope_digest = scoped_authority_scope_digest(
-            {
-                "schema_id": MEMORY_SCOPE_PROFILE_SCHEMA_ID,
-                "schema_version": MEMORY_OPERATION_PROFILE_SCHEMA_VERSION,
-                "memory_scope_id": "agent.memory_profile.other.v1",
-            }
+        other_scope_digest = digest(
+            MEMORY_SCOPE_PROFILE_SCHEMA_ID, "memory_scope_id", "agent.memory_profile.other.v1"
         )
         self.assertNotEqual(scope_digest, recipient_digest)
         self.assertNotEqual(scope_digest, other_scope_digest)
@@ -143,14 +157,7 @@ class _MemoryOperationProfileCases:
             None,
             1,
         )
-        constructors = (
-            MemoryScopeProfile,
-            MemoryRecipientProfile,
-            MemoryDownstreamFlowProfile,
-            MemoryPolicyProfile,
-            MemoryLimitsProfile,
-        )
-        for constructor in constructors:
+        for _, constructor, _, _, _ in _IDENTITY_PROFILES:
             for value in invalid_values:
                 with (
                     self.subTest(constructor=constructor.__name__, value=repr(value)),
@@ -179,19 +186,6 @@ class _MemoryOperationBindingDerivationCases:
     def test_observe_and_recall_bindings_are_exact_and_derive_all_six_digests(self) -> None:
         observe_arguments = _binding_arguments(MEMORY_OBSERVE_CAPABILITY_NAME)
         recall_arguments = _binding_arguments(MEMORY_RECALL_CAPABILITY_NAME)
-        profiles = {
-            key: value
-            for key, value in observe_arguments.items()
-            if key
-            in {
-                "memory_scope",
-                "recipient",
-                "downstream_flow",
-                "policy",
-                "limits",
-                "dependency",
-            }
-        }
 
         observe = derive_memory_observe_binding(  # type: ignore[arg-type]
             **observe_arguments
@@ -201,45 +195,16 @@ class _MemoryOperationBindingDerivationCases:
         self.assertIs(type(observe), MemoryObserveBinding)
         self.assertIs(type(recall), MemoryRecallBinding)
         self.assertNotEqual(observe.digest, recall.digest)
-        expected_digests = {
-            "memory_scope_digest": scoped_authority_scope_digest(
-                {
-                    "schema_id": MEMORY_SCOPE_PROFILE_SCHEMA_ID,
-                    "schema_version": 1,
-                    "memory_scope_id": profiles["memory_scope"].memory_scope_id,
-                }
-            ),
-            "recipient_digest": scoped_authority_scope_digest(
-                {
-                    "schema_id": MEMORY_RECIPIENT_PROFILE_SCHEMA_ID,
-                    "schema_version": 1,
-                    "recipient_id": profiles["recipient"].recipient_id,
-                }
-            ),
-            "downstream_flow_digest": scoped_authority_scope_digest(
-                {
-                    "schema_id": MEMORY_DOWNSTREAM_FLOW_PROFILE_SCHEMA_ID,
-                    "schema_version": 1,
-                    "downstream_flow_id": profiles["downstream_flow"].downstream_flow_id,
-                }
-            ),
-            "policy_digest": scoped_authority_scope_digest(
-                {
-                    "schema_id": MEMORY_POLICY_PROFILE_SCHEMA_ID,
-                    "schema_version": 1,
-                    "policy_id": profiles["policy"].policy_id,
-                }
-            ),
-            "limits_digest": scoped_authority_scope_digest(
-                {
-                    "schema_id": MEMORY_LIMITS_PROFILE_SCHEMA_ID,
-                    "schema_version": 1,
-                    "limits_id": profiles["limits"].limits_id,
-                }
-            ),
-        }
-        for field_name, digest in expected_digests.items():
+        for key, _, schema_id, identity_field, _ in _IDENTITY_PROFILES:
+            field_name = f"{key}_digest"
             with self.subTest(field_name=field_name):
+                digest = scoped_authority_scope_digest(
+                    {
+                        "schema_id": schema_id,
+                        "schema_version": 1,
+                        identity_field: getattr(observe_arguments[key], identity_field),
+                    }
+                )
                 self.assertEqual(observe.payload[field_name], digest)
                 self.assertEqual(recall.payload[field_name], digest)
         self.assertEqual(
@@ -281,26 +246,19 @@ class _MemoryOperationBindingDerivationCases:
         arguments = _binding_arguments(MEMORY_OBSERVE_CAPABILITY_NAME)
         owner = arguments["provider_activation"]
         assert type(owner) is ActivatedPluginManifestDigest
-        first_dependency = MemoryDependencyProfile.for_observe(
-            "agent.memory.dependencies.vector.v1",
-            owner,
-            document_embedding=MemoryDocumentEmbeddingDependency(
-                _embedding_binding(owner, suffix="one")
-            ),
+        first_dependency, second_dependency = (
+            MemoryDependencyProfile.for_observe(
+                "agent.memory.dependencies.vector.v1",
+                owner,
+                document_embedding=MemoryDocumentEmbeddingDependency(
+                    _embedding_binding(owner, suffix=suffix)
+                ),
+            )
+            for suffix in ("one", "two")
         )
-        second_dependency = MemoryDependencyProfile.for_observe(
-            "agent.memory.dependencies.vector.v1",
-            owner,
-            document_embedding=MemoryDocumentEmbeddingDependency(
-                _embedding_binding(owner, suffix="two")
-            ),
-        )
-
-        first = derive_memory_observe_binding(  # type: ignore[arg-type]
-            **(arguments | {"dependency": first_dependency})
-        )
-        second = derive_memory_observe_binding(  # type: ignore[arg-type]
-            **(arguments | {"dependency": second_dependency})
+        first, second = (
+            derive_memory_observe_binding(**(arguments | {"dependency": dependency}))  # type: ignore[arg-type]
+            for dependency in (first_dependency, second_dependency)
         )
 
         self.assertNotEqual(first_dependency.digest, second_dependency.digest)
@@ -320,18 +278,7 @@ class _MemoryOperationBindingDerivationCases:
             {"dependency": MemoryDownstreamFlowProfile("agent.memory_dependencies.default.v1")},
             {"memory_scope": _MemoryScopeProfileSubclass("agent.memory_scope.personal.v1")},
         )
-        for derive, capability_name, reason in (
-            (
-                derive_memory_observe_binding,
-                MEMORY_OBSERVE_CAPABILITY_NAME,
-                MEMORY_OBSERVE_BINDING_INVALID_REASON,
-            ),
-            (
-                derive_memory_recall_binding,
-                MEMORY_RECALL_CAPABILITY_NAME,
-                MEMORY_RECALL_BINDING_INVALID_REASON,
-            ),
-        ):
+        for derive, capability_name, reason in _DERIVATIONS:
             for override in wrong_profiles:
                 arguments = _binding_arguments(capability_name) | override
                 with (
@@ -384,10 +331,7 @@ class _MemoryOperationBindingDerivationCases:
             "limits",
             "dependency",
         }
-        for derive, capability_name in (
-            (derive_memory_observe_binding, MEMORY_OBSERVE_CAPABILITY_NAME),
-            (derive_memory_recall_binding, MEMORY_RECALL_CAPABILITY_NAME),
-        ):
+        for derive, capability_name, _ in _DERIVATIONS:
             parameter_names = set(inspect.signature(derive).parameters)
             with self.subTest(derive=derive.__name__):
                 self.assertEqual(parameter_names & forbidden_parameters, set())
@@ -402,18 +346,7 @@ class _MemoryOperationBindingDerivationCases:
                     )
 
     def test_invalid_non_authorizing_evidence_is_reduced_to_fixed_reason(self) -> None:
-        for derive, capability_name, reason in (
-            (
-                derive_memory_observe_binding,
-                MEMORY_OBSERVE_CAPABILITY_NAME,
-                MEMORY_OBSERVE_BINDING_INVALID_REASON,
-            ),
-            (
-                derive_memory_recall_binding,
-                MEMORY_RECALL_CAPABILITY_NAME,
-                MEMORY_RECALL_BINDING_INVALID_REASON,
-            ),
-        ):
+        for derive, capability_name, reason in _DERIVATIONS:
             arguments = _binding_arguments(capability_name)
             caller_activation = arguments["caller_activation"]
             provider = arguments["provider"]
@@ -430,39 +363,18 @@ class _MemoryOperationBindingDerivationCases:
                         manifest_digest=caller_activation.manifest_digest,
                     )
                 },
-                {
-                    "provider": _ActiveCapabilityProviderDescriptorSubclass(
-                        provider_id=provider.provider_id,
-                        provider_plugin_id=provider.provider_plugin_id,
-                        capability_name=provider.capability_name,
-                        risk_class=provider.risk_class,
-                    )
-                },
+                {"provider": _ActiveCapabilityProviderDescriptorSubclass(**asdict(provider))},
                 {
                     "provider_activation": _ActivatedPluginManifestDigestSubclass(
-                        plugin_id=provider_activation.plugin_id,
-                        manifest_digest=provider_activation.manifest_digest,
-                        runtime_artifact_revision=(provider_activation.runtime_artifact_revision),
+                        **asdict(provider_activation)
                     )
                 },
                 {
                     "provider_contract": _ProviderContractSidecarResultSubclass(
-                        provider_id=provider_contract.provider_id,
-                        provider_plugin_id=provider_contract.provider_plugin_id,
-                        capability_name=provider_contract.capability_name,
-                        activated_manifest_digest=(provider_contract.activated_manifest_digest),
-                        runtime_artifact_revision=(provider_contract.runtime_artifact_revision),
-                        steward_plugin_id=provider_contract.steward_plugin_id,
-                        contract_id=provider_contract.contract_id,
-                        contract_digest=provider_contract.contract_digest,
+                        **asdict(provider_contract)
                     )
                 },
-                {
-                    "provider": replace(
-                        provider,
-                        risk_class=RiskClass.LOW,
-                    )
-                },
+                {"provider": replace(provider, risk_class=RiskClass.LOW)},
                 {
                     "provider_activation": replace(
                         provider_activation,
