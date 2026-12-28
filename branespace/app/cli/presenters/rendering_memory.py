@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from branespace.app.cli.presenters.rendering_values import print_sanitized_fields
+from branespace.app.cli.presenters.rendering_values import (
+    sanitized_output_value as sanitized_memory_revectorization_output_value,
+)
 from branespace.app.services.memory.revectorizations import (
     MemoryRevectorizationCancelResult,
     MemoryRevectorizationStartResult,
@@ -14,21 +18,14 @@ def print_memory_revectorization_start_result(
     print(f"Branespace home: {sanitized_memory_revectorization_output_value(result.app_home)}")
     print(f"Memory revectorization start: {state}")
     print(f"reason: {sanitized_memory_revectorization_start_reason(state, result.result_reason)}")
-    print(f"command_name: {sanitized_memory_revectorization_output_value(result.command_name)}")
-    print(f"command_origin: {sanitized_memory_revectorization_output_value(result.command_origin)}")
-    print(
-        f"capability_name: {sanitized_memory_revectorization_output_value(result.capability_name)}"
-    )
-    print(
-        "requested_provider_id: "
-        f"{sanitized_memory_revectorization_output_value(result.requested_provider_id)}"
-    )
-    print(
-        f"memory_scope_id: {sanitized_memory_revectorization_output_value(result.memory_scope_id)}"
-    )
-    print(
-        "expected_settings_revision: "
-        f"{sanitized_memory_revectorization_output_value(result.expected_settings_revision)}"
+    print_sanitized_fields(
+        result,
+        "command_name",
+        "command_origin",
+        "capability_name",
+        "requested_provider_id",
+        "memory_scope_id",
+        "expected_settings_revision",
     )
     if result.approval_digest is not None:
         print(
@@ -47,8 +44,7 @@ def print_memory_revectorization_start_result(
         print(
             "Approval permits this collection rebuild and Memory's use of this exact embedding model."
         )
-    print(f"job_id: {sanitized_memory_revectorization_output_value(result.job_id)}")
-    print(f"job_state: {sanitized_memory_revectorization_output_value(result.job_state)}")
+    print_sanitized_fields(result, "job_id", "job_state")
 
 
 def print_memory_revectorization_cancel_result(
@@ -58,27 +54,17 @@ def print_memory_revectorization_cancel_result(
     print(f"Branespace home: {sanitized_memory_revectorization_output_value(result.app_home)}")
     print(f"Memory revectorization cancel: {state}")
     print(f"reason: {sanitized_memory_revectorization_cancel_reason(state, result.result_reason)}")
-    print(f"command_name: {sanitized_memory_revectorization_output_value(result.command_name)}")
-    print(f"command_origin: {sanitized_memory_revectorization_output_value(result.command_origin)}")
-    print(
-        f"capability_name: {sanitized_memory_revectorization_output_value(result.capability_name)}"
-    )
-    print(
-        "requested_job_id: "
-        f"{sanitized_memory_revectorization_output_value(result.requested_job_id)}"
-    )
-    print(
-        "requested_provider_id: "
-        f"{sanitized_memory_revectorization_output_value(result.requested_provider_id)}"
-    )
-    print(
-        f"memory_scope_id: {sanitized_memory_revectorization_output_value(result.memory_scope_id)}"
-    )
-    print(f"job_id: {sanitized_memory_revectorization_output_value(result.job_id)}")
-    print(f"job_state: {sanitized_memory_revectorization_output_value(result.job_state)}")
-    print(
-        "authorization_state: "
-        f"{sanitized_memory_revectorization_output_value(result.authorization_state)}"
+    print_sanitized_fields(
+        result,
+        "command_name",
+        "command_origin",
+        "capability_name",
+        "requested_job_id",
+        "requested_provider_id",
+        "memory_scope_id",
+        "job_id",
+        "job_state",
+        "authorization_state",
     )
 
 
@@ -88,42 +74,22 @@ def print_memory_revectorization_status_result(
     state = sanitized_memory_revectorization_status_state(result.result_state)
     print(f"Memory revectorization status: {state}")
     print(f"reason: {sanitized_memory_revectorization_status_reason(state)}")
-    print(f"job_id: {sanitized_memory_revectorization_output_value(result.job_id)}")
-    print(f"job_type: {sanitized_memory_revectorization_output_value(result.job_type)}")
-    print(f"job_state: {sanitized_memory_revectorization_output_value(result.job_state)}")
-    print(
-        "memory_provider_id: "
-        f"{sanitized_memory_revectorization_output_value(result.memory_provider_id)}"
+    print_sanitized_fields(
+        result,
+        "job_id",
+        "job_type",
+        "job_state",
+        "memory_provider_id",
+        "memory_provider_plugin_id",
+        "memory_scope_id",
+        "desired_settings_revision",
+        "target_embedding_provider_id",
+        "target_embedding_model_id",
+        "target_vector_space_digest",
+        "authorization_state",
+        "created_at",
+        "updated_at",
     )
-    print(
-        "memory_provider_plugin_id: "
-        f"{sanitized_memory_revectorization_output_value(result.memory_provider_plugin_id)}"
-    )
-    print(
-        f"memory_scope_id: {sanitized_memory_revectorization_output_value(result.memory_scope_id)}"
-    )
-    print(
-        "desired_settings_revision: "
-        f"{sanitized_memory_revectorization_output_value(result.desired_settings_revision)}"
-    )
-    print(
-        "target_embedding_provider_id: "
-        f"{sanitized_memory_revectorization_output_value(result.target_embedding_provider_id)}"
-    )
-    print(
-        "target_embedding_model_id: "
-        f"{sanitized_memory_revectorization_output_value(result.target_embedding_model_id)}"
-    )
-    print(
-        "target_vector_space_digest: "
-        f"{sanitized_memory_revectorization_output_value(result.target_vector_space_digest)}"
-    )
-    print(
-        "authorization_state: "
-        f"{sanitized_memory_revectorization_output_value(result.authorization_state)}"
-    )
-    print(f"created_at: {sanitized_memory_revectorization_output_value(result.created_at)}")
-    print(f"updated_at: {sanitized_memory_revectorization_output_value(result.updated_at)}")
 
 
 def memory_revectorization_start_cli_succeeded(
@@ -233,12 +199,3 @@ def sanitized_memory_revectorization_status_reason(state: str) -> str:
         "input_invalid": "Memory revectorization status input is invalid.",
         "unavailable": "Memory revectorization status is unavailable.",
     }[state]
-
-
-def sanitized_memory_revectorization_output_value(value: object | None) -> str:
-    if value is None:
-        return "none"
-    rendered = str(value)
-    if not rendered or rendered != rendered.strip() or not rendered.isprintable():
-        return "invalid"
-    return rendered

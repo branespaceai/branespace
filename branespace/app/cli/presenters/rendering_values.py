@@ -38,3 +38,18 @@ def yes_no_unknown(value: bool | None) -> str:
 
 def record_word(count: int) -> str:
     return "record" if count == 1 else "records"
+
+
+def sanitized_output_value(value: object | None) -> str:
+    if value is None:
+        return "none"
+    rendered = str(value)
+    if not rendered or rendered != rendered.strip() or not rendered.isprintable():
+        return "invalid"
+    return rendered
+
+
+def print_sanitized_fields(result: object, *fields: str) -> None:
+    """Print only the explicitly named result fields in their display order."""
+    for name in fields:
+        print(f"{name}: {sanitized_output_value(getattr(result, name))}")

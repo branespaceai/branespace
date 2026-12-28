@@ -3,7 +3,14 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from branespace.app.cli.presenters.rendering_values import format_cli_value, yes_no
+from branespace.app.cli.presenters.rendering_values import (
+    format_cli_value,
+    print_sanitized_fields,
+    yes_no,
+)
+from branespace.app.cli.presenters.rendering_values import (
+    sanitized_output_value as sanitized_agent_run_output_value,
+)
 from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetDefaultMutationResult,
     AgentRunCompositionPresetDefaultResult,
@@ -209,32 +216,23 @@ def print_agent_run_invocation_result(result: AgentRunInvocationResult) -> None:
     print(f"Branespace home: {sanitized_agent_run_output_value(result.app_home)}")
     print(f"Agent run: {state}")
     print(f"reason: {sanitized_agent_run_invocation_reason(state, result.invocation_reason)}")
-    print(f"command_name: {sanitized_agent_run_output_value(result.command_name)}")
-    print(f"command_origin: {sanitized_agent_run_output_value(result.command_origin)}")
-    print(f"initiator_kind: {sanitized_agent_run_output_value(result.initiator_kind)}")
-    print(f"initiator_id: {sanitized_agent_run_output_value(result.initiator_id)}")
-    print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
-    print(
-        "requested_agent_provider_id: "
-        f"{sanitized_agent_run_output_value(result.requested_agent_provider_id)}"
+    print_sanitized_fields(
+        result,
+        "command_name",
+        "command_origin",
+        "initiator_kind",
+        "initiator_id",
+        "caller_plugin_id",
+        "requested_agent_provider_id",
+        "requested_model_provider_id",
+        "selected_model_id",
+        "agent_run_invocation_id",
+        "job_id",
+        "run_id",
+        "move_id",
+        "child_model_invocation_id",
+        "trace_event_id",
     )
-    print(
-        "requested_model_provider_id: "
-        f"{sanitized_agent_run_output_value(result.requested_model_provider_id)}"
-    )
-    print(f"selected_model_id: {sanitized_agent_run_output_value(result.selected_model_id)}")
-    print(
-        "agent_run_invocation_id: "
-        f"{sanitized_agent_run_output_value(result.agent_run_invocation_id)}"
-    )
-    print(f"job_id: {sanitized_agent_run_output_value(result.job_id)}")
-    print(f"run_id: {sanitized_agent_run_output_value(result.run_id)}")
-    print(f"move_id: {sanitized_agent_run_output_value(result.move_id)}")
-    print(
-        "child_model_invocation_id: "
-        f"{sanitized_agent_run_output_value(result.child_model_invocation_id)}"
-    )
-    print(f"trace_event_id: {sanitized_agent_run_output_value(result.trace_event_id)}")
     print(f"trace_event_sequence: {result.trace_event_sequence or 'none'}")
     if type(result) is MemoryAwareAgentRunInvocationResult:
         print_memory_aware_agent_run_metadata(result)
@@ -247,35 +245,18 @@ def print_agent_run_invocation_result(result: AgentRunInvocationResult) -> None:
 
 
 def print_memory_aware_agent_run_metadata(result: MemoryAwareAgentRunInvocationResult) -> None:
-    print(f"execution_profile: {sanitized_agent_run_output_value(result.execution_profile)}")
-    print(
-        "agent_provider_plugin_id: "
-        f"{sanitized_agent_run_output_value(result.agent_provider_plugin_id)}"
-    )
-    print(
-        "model_provider_plugin_id: "
-        f"{sanitized_agent_run_output_value(result.model_provider_plugin_id)}"
-    )
-    print(f"binding_schema_id: {sanitized_agent_run_output_value(result.binding_schema_id)}")
-    print(f"binding_digest: {sanitized_agent_run_output_value(result.binding_digest)}")
-    print(
-        "authority_scope_schema_id: "
-        f"{sanitized_agent_run_output_value(result.authority_scope_schema_id)}"
-    )
-    print(
-        f"authority_scope_digest: {sanitized_agent_run_output_value(result.authority_scope_digest)}"
-    )
-    print(
-        "model_authority_scope_schema_id: "
-        f"{sanitized_agent_run_output_value(result.model_authority_scope_schema_id)}"
-    )
-    print(
-        "model_authority_scope_digest: "
-        f"{sanitized_agent_run_output_value(result.model_authority_scope_digest)}"
-    )
-    print(
-        "runtime_requirement_digest: "
-        f"{sanitized_agent_run_output_value(result.runtime_requirement_digest)}"
+    print_sanitized_fields(
+        result,
+        "execution_profile",
+        "agent_provider_plugin_id",
+        "model_provider_plugin_id",
+        "binding_schema_id",
+        "binding_digest",
+        "authority_scope_schema_id",
+        "authority_scope_digest",
+        "model_authority_scope_schema_id",
+        "model_authority_scope_digest",
+        "runtime_requirement_digest",
     )
     print_memory_aware_agent_run_lanes("memory_recall", result.memory_recall_lanes)
     print_memory_aware_agent_run_lanes("memory_observe", result.memory_observe_lanes)
@@ -320,25 +301,19 @@ def print_agent_run_inspection_result(
     print(
         f"reason: {sanitized_agent_run_inspection_reason(resolved_state, result.inspection_reason)}"
     )
-    print(f"job_id: {sanitized_agent_run_output_value(result.job_id)}")
-    print(
-        "agent_run_invocation_id: "
-        f"{sanitized_agent_run_output_value(result.agent_run_invocation_id)}"
-    )
-    print(f"run_id: {sanitized_agent_run_output_value(result.run_id)}")
-    print(f"move_id: {sanitized_agent_run_output_value(result.move_id)}")
-    print(
-        "child_model_invocation_id: "
-        f"{sanitized_agent_run_output_value(result.child_model_invocation_id)}"
-    )
-    print(f"job_state: {sanitized_agent_run_output_value(result.job_state)}")
-    print(f"run_state: {sanitized_agent_run_output_value(result.run_state)}")
-    print(f"move_state: {sanitized_agent_run_output_value(result.move_state)}")
-    print(f"relation_id: {sanitized_agent_run_output_value(result.relation_id)}")
-    print(f"outer_trace_event_id: {sanitized_agent_run_output_value(result.outer_trace_event_id)}")
-    print(
-        "failure_closure_event_id: "
-        f"{sanitized_agent_run_output_value(result.failure_closure_event_id)}"
+    print_sanitized_fields(
+        result,
+        "job_id",
+        "agent_run_invocation_id",
+        "run_id",
+        "move_id",
+        "child_model_invocation_id",
+        "job_state",
+        "run_state",
+        "move_state",
+        "relation_id",
+        "outer_trace_event_id",
+        "failure_closure_event_id",
     )
     print(f"validation_error_count: {len(result.errors)}")
 
@@ -453,15 +428,6 @@ def sanitized_agent_run_inspection_reason(state: str, reason: str) -> str:
     }[state]
 
 
-def sanitized_agent_run_output_value(value: object | None) -> str:
-    if value is None:
-        return "none"
-    rendered = str(value)
-    if not rendered or rendered != rendered.strip() or not rendered.isprintable():
-        return "invalid"
-    return rendered
-
-
 def print_agent_run_authority_command_result(
     result: AgentRunAuthorityCommandResult,
 ) -> None:
@@ -474,37 +440,23 @@ def print_agent_run_authority_command_result(
     print(f"Agent run authority {operation}: {status}")
     print(f"command_name: {command_name}")
     print(f"command_origin: {LOCAL_CLI_COMMAND_ORIGIN}")
-    print(f"app_home: {sanitized_agent_run_output_value(result.app_home)}")
-    print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
-    print(f"capability_name: {sanitized_agent_run_output_value(result.capability_name)}")
-    print(f"risk_class: {sanitized_agent_run_output_value(result.risk_class)}")
-    print(f"agent_provider_id: {sanitized_agent_run_output_value(result.agent_provider_id)}")
-    print(
-        "agent_provider_plugin_id: "
-        f"{sanitized_agent_run_output_value(result.agent_provider_plugin_id)}"
-    )
-    print(f"model_provider_id: {sanitized_agent_run_output_value(result.model_provider_id)}")
-    print(
-        "model_provider_plugin_id: "
-        f"{sanitized_agent_run_output_value(result.model_provider_plugin_id)}"
-    )
-    print(f"selected_model_id: {sanitized_agent_run_output_value(result.selected_model_id)}")
-    print(f"execution_profile: {sanitized_agent_run_output_value(result.execution_profile)}")
-    print(f"binding_digest: {sanitized_agent_run_output_value(result.binding_digest)}")
-    print(
-        "authority_scope_schema_id: "
-        f"{sanitized_agent_run_output_value(result.authority_scope_schema_id)}"
-    )
-    print(
-        f"authority_scope_digest: {sanitized_agent_run_output_value(result.authority_scope_digest)}"
-    )
-    print(
-        "model_authority_scope_schema_id: "
-        f"{sanitized_agent_run_output_value(result.model_authority_scope_schema_id)}"
-    )
-    print(
-        "model_authority_scope_digest: "
-        f"{sanitized_agent_run_output_value(result.model_authority_scope_digest)}"
+    print_sanitized_fields(
+        result,
+        "app_home",
+        "caller_plugin_id",
+        "capability_name",
+        "risk_class",
+        "agent_provider_id",
+        "agent_provider_plugin_id",
+        "model_provider_id",
+        "model_provider_plugin_id",
+        "selected_model_id",
+        "execution_profile",
+        "binding_digest",
+        "authority_scope_schema_id",
+        "authority_scope_digest",
+        "model_authority_scope_schema_id",
+        "model_authority_scope_digest",
     )
     if operation == "grant":
         print(f"already_granted: {yes_no(result.already_granted)}")
@@ -526,22 +478,23 @@ def print_memory_aware_agent_run_authority_result(
     print(f"Memory-aware agent lane authority {operation}: {status}")
     print(f"command_name: {command_name}")
     print(f"command_origin: {LOCAL_CLI_COMMAND_ORIGIN}")
-    print(f"app_home: {sanitized_agent_run_output_value(result.app_home)}")
-    print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
-    print(f"capability_name: {sanitized_agent_run_output_value(result.capability_name)}")
-    print(f"risk_class: {sanitized_agent_run_output_value(result.risk_class)}")
-    print(f"provider_id: {sanitized_agent_run_output_value(result.provider_id)}")
-    print(f"provider_plugin_id: {sanitized_agent_run_output_value(result.provider_plugin_id)}")
+    print_sanitized_fields(
+        result,
+        "app_home",
+        "caller_plugin_id",
+        "capability_name",
+        "risk_class",
+        "provider_id",
+        "provider_plugin_id",
+    )
     print(f"participant_ordinal: {result.participant_ordinal}")
     print(f"participant_required: {yes_no(result.participant_required)}")
-    print(f"binding_schema_id: {sanitized_agent_run_output_value(result.binding_schema_id)}")
-    print(f"binding_digest: {sanitized_agent_run_output_value(result.binding_digest)}")
-    print(
-        "authority_scope_schema_id: "
-        f"{sanitized_agent_run_output_value(result.authority_scope_schema_id)}"
-    )
-    print(
-        f"authority_scope_digest: {sanitized_agent_run_output_value(result.authority_scope_digest)}"
+    print_sanitized_fields(
+        result,
+        "binding_schema_id",
+        "binding_digest",
+        "authority_scope_schema_id",
+        "authority_scope_digest",
     )
     if operation == "grant":
         print(f"already_granted: {yes_no(result.already_granted)}")
@@ -579,26 +532,22 @@ def print_model_embedding_authority_command_result(
     result: ModelEmbeddingAuthorityCommandResult,
 ) -> None:
     print(f"Model embedding authority {result.operation}: {result.status}")
-    print(f"app_home: {sanitized_agent_run_output_value(result.app_home)}")
-    print(f"caller_plugin_id: {sanitized_agent_run_output_value(result.caller_plugin_id)}")
-    print(f"capability_name: {sanitized_agent_run_output_value(result.capability_name)}")
-    print(f"risk_class: {sanitized_agent_run_output_value(result.risk_class)}")
-    print(f"provider_id: {sanitized_agent_run_output_value(result.provider_id)}")
-    print(f"provider_plugin_id: {sanitized_agent_run_output_value(result.provider_plugin_id)}")
-    print(f"provider_class: {sanitized_agent_run_output_value(result.provider_class)}")
-    print(f"model_id: {sanitized_agent_run_output_value(result.model_id)}")
-    print(f"data_egress_class: {sanitized_agent_run_output_value(result.data_egress_class)}")
-    print(f"connection_type_id: {sanitized_agent_run_output_value(result.connection_type_id)}")
-    print(
-        f"vector_space_schema_id: {sanitized_agent_run_output_value(result.vector_space_schema_id)}"
-    )
-    print(f"vector_space_digest: {sanitized_agent_run_output_value(result.vector_space_digest)}")
-    print(
-        "authority_scope_schema_id: "
-        f"{sanitized_agent_run_output_value(result.authority_scope_schema_id)}"
-    )
-    print(
-        f"authority_scope_digest: {sanitized_agent_run_output_value(result.authority_scope_digest)}"
+    print_sanitized_fields(
+        result,
+        "app_home",
+        "caller_plugin_id",
+        "capability_name",
+        "risk_class",
+        "provider_id",
+        "provider_plugin_id",
+        "provider_class",
+        "model_id",
+        "data_egress_class",
+        "connection_type_id",
+        "vector_space_schema_id",
+        "vector_space_digest",
+        "authority_scope_schema_id",
+        "authority_scope_digest",
     )
     if result.operation == "grant":
         print(f"already_granted: {yes_no(result.already_granted)}")
