@@ -67,6 +67,10 @@ describe("Agentic workspace interaction boundary", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(getAgentSession).toHaveBeenCalledTimes(3);
     expect(host.querySelector<HTMLElement>(".agentic-session-loading")?.hidden).toBe(true);
+    const waitingReceipts = tools.recoverSubmission.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(tools.recoverSubmission).toHaveBeenCalledTimes(waitingReceipts + 1);
+    expect(getAgentSession).toHaveBeenCalledTimes(3);
     poll.resolve(prior);
     await vi.advanceTimersByTimeAsync(0);
     expect(history.firstElementChild).toBe(message);

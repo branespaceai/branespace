@@ -28,6 +28,9 @@ export class SessionController {
   #selectedSession: AgentSessionView | undefined;
   #catalogSummary: AgentSessionSummary | undefined;
   #sessionReadSequence = 0;
+  #sessionRead: BoundedRequest | undefined;
+  #catalogChangedWhileReading = false;
+  #waitingForReadRetry = false;
   #sessionSnapshotSequence = 0;
   #sessionPollTimer: number | undefined;
   #sessionStream: AbortController | undefined;
@@ -37,7 +40,7 @@ export class SessionController {
   readonly #visibilityChanged = () => {
     if (this.options.isDisposed()) return;
     if (document.visibilityState === "hidden") this.deactivate();
-    else if (this.options.isActive() || this.hasPendingWork()) void this.refreshSelectedSession(true);
+    else if (!this.#sessionRead && (this.options.isActive() || this.hasPendingWork())) void this.refreshSelectedSession(true);
   };
   constructor(private readonly options: SessionOptions) {
     document.addEventListener("visibilitychange", this.#visibilityChanged);
@@ -54,6 +57,7 @@ export class SessionController {
   applySessionView(view: AgentSessionView): void {
     if (!this.options.getElements() || this.options.isDisposed() || view.summary.sessionId !== this.options.sessionId) return;
     this.#sessionSnapshotSequence += 1;
+    this.#waitingForReadRetry = false;
     this.clearSessionPoll();
     let selected = mergeSessionViews(this.#selectedSession, view);
     for (const turn of this.#pendingSemanticTurns.values()) {
@@ -77,6 +81,7 @@ export class SessionController {
     document.removeEventListener("visibilitychange", this.#visibilityChanged);
     this.stopSessionStream();
     this.clearSessionPoll();
+    this.#sessionRead?.abort();
     this.#semanticNavigationRequest?.abort();
     this.#semanticNavigationRequest = undefined;
     this.#semanticNavigationSequence += 1;
@@ -97,6 +102,28 @@ export class SessionController {
     if (elements === undefined || sequence !== this.#sessionReadSequence) return;
     setLoadingIndicator(elements.sessionLoading, "Loading conversation…", false);
     elements.reader.removeAttribute("aria-busy");
+  }
+
+  private startSessionRead(): BoundedRequest {
+    // Explicit reactivation and command reconciliation supersede an older read.
+    this.#sessionRead?.abort();
+    this.#catalogChangedWhileReading = false;
+    this.#waitingForReadRetry = false;
+    return this.#sessionRead = this.options.request(QUERY_DEADLINE_MS);
+  }
+
+  private supersededByCatalog(view: AgentSessionView): boolean {
+    return this.#catalogChangedWhileReading && this.#selectedSession !== undefined &&
+      (this.#catalogSummary === undefined ||
+        this.#catalogSummary.revision > Math.max(view.summary.revision, this.#selectedSession.summary.revision));
+  }
+
+  private finishSessionRead(request: BoundedRequest): void {
+    request.finish();
+    if (this.#sessionRead !== request) return;
+    this.#sessionRead = undefined;
+    // The returned transcript may already cover every intervening revision.
+    if (this.#catalogChangedWhileReading) this.observeCatalogSessionSummary(this.#catalogSummary);
   }
 
   async refreshSelectedSession(background = false): Promise<void> {
@@ -127,7 +154,7 @@ export class SessionController {
       return;
     }
     const snapshotSequence = this.#sessionSnapshotSequence;
-    const request = this.options.request(QUERY_DEADLINE_MS);
+    const request = this.startSessionRead();
     elements.sessionStatus.setAttribute("aria-busy", "true");
     try {
       void this.options.recoverSubmission();
@@ -135,6 +162,7 @@ export class SessionController {
       if (
         sequence !== this.#sessionReadSequence ||
         snapshotSequence !== this.#sessionSnapshotSequence ||
+        this.supersededByCatalog(view) ||
         this.options.isDisposed()
       ) {
         return;
@@ -154,9 +182,11 @@ export class SessionController {
           this.#selectedSession?.summary.activeTurnState;
         if (
           background ||
+          this.#catalogChangedWhileReading ||
           (activeTurnState !== null && activeTurnState !== undefined) ||
           this.options.isUncertain()
         ) {
+          this.#waitingForReadRetry = true;
           this.scheduleSessionPoll(
             this.isVisible()
               ? this.activePollDelay()
@@ -167,7 +197,7 @@ export class SessionController {
         this.options.onReadFailed();
       }
     } finally {
-      request.finish();
+      this.finishSessionRead(request);
       if (sequence === this.#sessionReadSequence && this.options.getElements() !== undefined) {
         elements.sessionStatus.removeAttribute("aria-busy");
         this.hideSessionLoading(sequence);
@@ -189,7 +219,12 @@ export class SessionController {
     }
     this.#sessionPollTimer = window.setTimeout(() => {
       this.#sessionPollTimer = undefined;
-      void this.refreshSelectedSession(true);
+      // A receipt check may come due before the transcript request completes.
+      if (!this.#sessionRead) void this.refreshSelectedSession(true);
+      else {
+        this.scheduleSessionPoll(delayMs, allowInactiveApprovalFence);
+        if (this.options.isUncertain()) void this.options.recoverSubmission();
+      }
     }, this.isVisible() ? delayMs : Math.max(delayMs, SESSION_INACTIVE_APPROVAL_FENCE_MS));
   }
 
@@ -207,6 +242,12 @@ export class SessionController {
       return;
     }
     this.#catalogSummary = summary;
+    // Keep the latest revision, but let the failed read's retry timer fire.
+    if (this.#waitingForReadRetry && this.#sessionPollTimer !== undefined) return;
+    if (this.#sessionRead) {
+      this.#catalogChangedWhileReading = true;
+      return;
+    }
     const selected = this.#selectedSession?.summary;
     if (selected === undefined &&
       (this.options.getElements() === undefined || this.isVisible() || !this.hasPendingWork())) {
@@ -277,7 +318,7 @@ export class SessionController {
 
     const sequence = ++this.#sessionReadSequence;
     const snapshotSequence = this.#sessionSnapshotSequence;
-    const request = this.options.request(QUERY_DEADLINE_MS);
+    const request = this.startSessionRead();
     if (this.#selectedSession === undefined) this.showSessionLoading("Refreshing conversation…");
     elements.sessionStatus.setAttribute("aria-busy", "true");
     try {
@@ -286,6 +327,7 @@ export class SessionController {
       if (
         sequence !== this.#sessionReadSequence ||
         snapshotSequence !== this.#sessionSnapshotSequence ||
+        this.supersededByCatalog(view) ||
         this.options.isDisposed()
       ) {
         return;
@@ -304,10 +346,11 @@ export class SessionController {
         // The current stream may be half-open or otherwise unable to deliver a
         // newer snapshot. A bounded read-only poll is safe and will replace it;
         // any intervening stream snapshot cancels this timer in applySessionView.
+        this.#waitingForReadRetry = true;
         this.scheduleSessionPoll(this.activePollDelay());
       }
     } finally {
-      request.finish();
+      this.finishSessionRead(request);
       if (sequence === this.#sessionReadSequence && this.options.getElements() !== undefined) {
         elements.sessionStatus.removeAttribute("aria-busy");
         this.hideSessionLoading(sequence);

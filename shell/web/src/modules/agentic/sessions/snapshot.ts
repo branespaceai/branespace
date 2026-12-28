@@ -80,7 +80,8 @@ export function mergeSessionViews(
       left.acceptedEventSequence - right.acceptedEventSequence ||
       left.turnId.localeCompare(right.turnId),
   );
-  const summary = incoming.summary.turnCount < current.summary.turnCount
+  const summary = incoming.summary.turnCount < current.summary.turnCount ||
+    (incoming.summary.turnCount === current.summary.turnCount && incoming.summary.revision < current.summary.revision)
     ? current.summary : incoming.summary;
   const complete = mergedTurns.length >= summary.turnCount;
   return fenceTerminalActiveTurn({

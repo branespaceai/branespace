@@ -223,6 +223,128 @@ describe("Agentic workspace interaction boundary", () => {
     }
   });
 
+  function workingSessions(length: number) {
+    return Array.from({ length }, (_, index) => {
+      const sessionId = `3aaaaaaa-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+      return sessionWithTurn(emptySessionFor(sessionId), {
+        ...completedSessionTurn([`Working session ${index + 1}.`], completedSubmission()),
+        sessionId, state: "running", revision: 2,
+        outputMessageId: null, outputTextBlocks: [], terminalAt: null,
+      });
+    });
+  }
+
+  test("keeps one slow transcript read per working session when the browser returns", async () => {
+    const sessions = workingSessions(4);
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const blocked = deferred<void>();
+    const stream = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ signal }) => waitForAbort(signal));
+    const read = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>(async ({ sessionId }) => {
+      if (document.visibilityState === "hidden") await blocked.promise;
+      return sessions.find(view => view.summary.sessionId === sessionId)!;
+    });
+    const commands = testHostOperations(sessions.map(s => s.summary), new Map(sessions.map((session, index) =>
+      [`view-${index}`, testSessionOperations(session, { getAgentSession: read, streamAgentSession: stream })])));
+    const runtime = await createAgenticModule({ runtime: { listProviders: vi.fn() }, commands }).activate(moduleContext());
+    disposers.push(runtime);
+    try {
+      for (const [index, { summary }] of sessions.entries()) {
+        const context = viewContext({ schemaVersion: 1, sessionId: summary.sessionId }, `view-${index}`);
+        const controller = await runtime.createView(AGENTIC_WORKSPACE_CONTRIBUTION_ID, context);
+        disposers.push(controller);
+        const mounted = await controller.mount(document.createElement("div"), context);
+        if (mounted) disposers.push(mounted);
+        await controller.activate?.();
+        await waitFor(() => stream.mock.calls.length === index + 1);
+        if (index < sessions.length - 1) await controller.deactivate?.();
+      }
+      vi.useFakeTimers();
+      visibility.mockReturnValue("hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(stream.mock.calls.every(([request]) => request.signal?.aborted)).toBe(true);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(read).toHaveBeenCalledTimes(8);
+      visibility.mockReturnValue("visible");
+      document.dispatchEvent(new Event("visibilitychange"));
+      expect(read).toHaveBeenCalledTimes(8);
+      blocked.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stream.mock.calls.map(([request]) => request.sessionId)).toEqual([
+        ...sessions.map(s => s.summary.sessionId), sessions.at(-1)!.summary.sessionId,
+      ]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(read).toHaveBeenCalledTimes(11);
+    } finally { blocked.resolve(); visibility.mockRestore(); vi.useRealTimers(); }
+  });
+
+  test("reconnects the stream when a slow read trails a catalog revision already on screen", async () => {
+    let publish!: (summary: AgentSessionSummary) => void;
+    const older = emptySession();
+    const current = { ...older, summary: { ...older.summary, title: "Current", revision: 3 } };
+    const pending = deferred<AgentSessionView>();
+    const stream = vi.fn<NonNullable<AgenticViewOperations["streamAgentSession"]>>(async ({ signal }) => waitForAbort(signal));
+    const read = vi.fn().mockResolvedValueOnce(current).mockReturnValueOnce(pending.promise);
+    const { controller, context } = await renderAgentic({ getAgentSession: read, streamAgentSession: stream,
+      subscribeAgentSessionSummary: (_id, listener) => { publish = listener; return { dispose() {} }; } });
+    await waitFor(() => stream.mock.calls.length === 1);
+    const title = vi.spyOn(context, "setTitle");
+    await controller.deactivate?.();
+    await controller.activate?.();
+    await waitFor(() => read.mock.calls.length === 2);
+    publish(current.summary);
+    pending.resolve(older);
+    await waitFor(() => stream.mock.calls.length === 2);
+    expect(title).not.toHaveBeenCalledWith(older.summary.title);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([false, true])("coalesces newer catalog revisions while a read is slow (already current: %s)", async caughtUp => {
+    let publish!: (summary: AgentSessionSummary) => void;
+    const initial = emptySession();
+    const latest = { ...initial, summary: { ...initial.summary, title: "Latest", revision: 4 } };
+    const pending = deferred<AgentSessionView>();
+    const read = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockResolvedValueOnce(initial).mockReturnValueOnce(pending.promise).mockResolvedValue(latest);
+    const { context } = await renderAgentic({ getAgentSession: read,
+      subscribeAgentSessionSummary: (_id, listener) => { publish = listener; return { dispose() {} }; } });
+    const title = vi.spyOn(context, "setTitle");
+    for (const revision of [2, 3, 4]) publish({ ...initial.summary, revision });
+    expect(read).toHaveBeenCalledTimes(2);
+    pending.resolve(caughtUp ? latest : initial);
+    await waitFor(() => title.mock.calls.some(([value]) => value === "Latest"));
+    expect(read).toHaveBeenCalledTimes(caughtUp ? 2 : 3);
+    expect(title).not.toHaveBeenCalledWith(initial.summary.title);
+  });
+
+  test("keeps the transcript retry delay when the catalog advances during a timeout and backoff", async () => {
+    let publish!: (summary: AgentSessionSummary) => void;
+    const initial = emptySession();
+    const latest = { ...initial, summary: { ...initial.summary, title: "Recovered", revision: 4 } };
+    const read = vi.fn<NonNullable<AgenticViewOperations["getAgentSession"]>>()
+      .mockResolvedValueOnce(initial).mockImplementationOnce(async ({ signal }) => {
+        await waitForAbort(signal);
+        throw new DOMException("Timed out", "AbortError");
+      }).mockResolvedValue(latest);
+    const { context } = await renderAgentic({ getAgentSession: read,
+      subscribeAgentSessionSummary: (_id, listener) => { publish = listener; return { dispose() {} }; } });
+    const title = vi.spyOn(context, "setTitle");
+    vi.useFakeTimers();
+    try {
+      publish({ ...initial.summary, revision: 2 });
+      await vi.advanceTimersByTimeAsync(7_999);
+      publish({ ...initial.summary, revision: 3 });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read.mock.calls[1]![0].signal?.aborted).toBe(true);
+      expect(read).toHaveBeenCalledTimes(2);
+      publish(latest.summary);
+      await vi.advanceTimersByTimeAsync(749);
+      expect(read).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(title).toHaveBeenCalledWith("Recovered");
+    } finally { vi.useRealTimers(); }
+  });
+
   test("leaves bounded transport capacity for authorization when navigating many working sessions", async () => {
     const maximumConnections = 6;
     let occupied = 0;
@@ -241,14 +363,7 @@ describe("Agentic workspace interaction boundary", () => {
       peak = Math.max(peak, occupied);
       return () => { occupied -= 1; waiters.values().next().value?.(); };
     };
-    const sessions = Array.from({ length: maximumConnections + 2 }, (_, index) => {
-      const sessionId = `3aaaaaaa-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
-      return sessionWithTurn(emptySessionFor(sessionId), {
-        ...completedSessionTurn([`Working session ${index + 1}.`], completedSubmission()),
-        sessionId, state: "running", revision: 2,
-        outputMessageId: null, outputTextBlocks: [], terminalAt: null,
-      });
-    });
+    const sessions = workingSessions(maximumConnections + 2);
     const viewIds = sessions.map((_, index) => `2aaaaaaa-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
     const operations = sessions.map(session => testSessionOperations(session, {
       inspectModelOnlyRunAuthority: vi.fn(async ({ selection, signal }) => {
@@ -367,6 +482,7 @@ describe("Agentic workspace interaction boundary", () => {
     await controller.deactivate?.();
     await controller.activate?.();
     await waitFor(() => getAgentSession.mock.calls.length === 2);
+    expect(getAgentSession.mock.calls[0]![0].signal?.aborted).toBe(true);
     olderQuery.resolve(emptySession());
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     expect(sessionLoading.hidden).toBe(false);
