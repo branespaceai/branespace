@@ -2,13 +2,9 @@ from __future__ import annotations
 
 import io
 import json
-import tempfile
 import unittest
 from contextlib import closing
-from pathlib import Path
 from unittest.mock import patch
-
-from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main
 from branespace.app.runtime.storage.selection import initialize_selected_core
@@ -39,6 +35,7 @@ from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.support.http.local_server import LocalHttpTestCase
 from tests.support.memory.providers.plugin import (
     MEMORY_SETTINGS_PLUGIN_ID,
     install_enable_activate,
@@ -79,11 +76,9 @@ NO_EFFECT_TABLES = (
 )
 
 
-class PluginSettingsAcceptanceTests(unittest.TestCase):
+class PluginSettingsAcceptanceTests(LocalHttpTestCase):
     def setUp(self) -> None:
-        self._temporary_directory = tempfile.TemporaryDirectory()
-        self.addCleanup(self._temporary_directory.cleanup)
-        root = Path(self._temporary_directory.name)
+        root = self.new_root()
         self.app_home = ensure_home(root / ".branespace")
         initialize_selected_core(self.app_home)
         self.source_root = root / "plugins"
@@ -96,16 +91,11 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             handler_log_path=self.handler_log_path,
         )
         self.source_roots = (self.source_root, REPOSITORY_PLUGIN_ROOT)
-        install_enable_activate(
-            self.app_home,
-            plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
-            source_roots=self.source_roots,
-        )
+        self._activate(MEMORY_SETTINGS_PLUGIN_ID)
 
     def test_exact_provider_neutral_save_is_metadata_only_and_mutates_only_settings_truth(
         self,
     ) -> None:
-        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
         self._configure_settings_connection(unavailable=False)
         before_counts = self._table_counts(("events", "settings", *NO_EFFECT_TABLES))
         before_event_count = len(self._event_types())
@@ -137,7 +127,6 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
         )
 
     def test_saved_targets_remain_exact_after_provider_disablement(self) -> None:
-        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
         self._configure_settings_connection(unavailable=False)
         saved = self._replace(PROVIDER_NEUTRAL_SETTINGS)
         settings_event_count = self._event_types().count(PLUGIN_SETTINGS_REPLACED_EVENT_TYPE)
@@ -169,7 +158,6 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
     def test_trusted_explicit_unavailable_model_is_rejected_without_write(
         self,
     ) -> None:
-        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
         self._configure_settings_connection(unavailable=False)
         unsupported = {
             **PROVIDER_NEUTRAL_SETTINGS,
@@ -178,18 +166,8 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
                 "model_id": "unsupported-fixture-embedding-model",
             },
         }
-        runtime_snapshot = load_plugin_runtime_providers(
-            home=self.app_home,
-            plugin_source_roots=self.source_roots,
-        )
-
-        inspection = inspect_model_provider_option(
-            home=self.app_home,
-            plugin_source_roots=self.source_roots,
-            runtime_snapshot=runtime_snapshot,
-            provider_id=SETTINGS_EMBEDDING_PROVIDER_ID,
-            model_id="unsupported-fixture-embedding-model",
-            capability_name="model.embed",
+        runtime_snapshot, inspection = self._inspect_embedding(
+            "unsupported-fixture-embedding-model"
         )
         with self.assertRaises(PluginSettingsCommandValidationError):
             self._replace(unsupported, runtime_snapshot=runtime_snapshot)
@@ -206,20 +184,8 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
     def test_unavailable_provider_metadata_preserves_manual_exact_save(
         self,
     ) -> None:
-        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
         self._configure_settings_connection(unavailable=True)
-        runtime_snapshot = load_plugin_runtime_providers(
-            home=self.app_home,
-            plugin_source_roots=self.source_roots,
-        )
-        inspection = inspect_model_provider_option(
-            home=self.app_home,
-            plugin_source_roots=self.source_roots,
-            runtime_snapshot=runtime_snapshot,
-            provider_id=SETTINGS_EMBEDDING_PROVIDER_ID,
-            model_id=SETTINGS_EMBEDDING_MODEL_ID,
-            capability_name="model.embed",
-        )
+        runtime_snapshot, inspection = self._inspect_embedding(SETTINGS_EMBEDDING_MODEL_ID)
         saved = self._replace(
             PROVIDER_NEUTRAL_SETTINGS,
             runtime_snapshot=runtime_snapshot,
@@ -259,7 +225,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
                 app_home=self.app_home,
                 plugin_source_roots=self.source_roots,
             )
-        client = TestClient(app)
+        client = self.client(app)
 
         http_read = client.get(PLUGIN_SETTINGS_PATH, headers=AUTHORIZATION)
         self.assertEqual(http_read.status_code, 200, http_read.text)
@@ -297,6 +263,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
         )
 
     def _configure_settings_connection(self, *, unavailable: bool) -> None:
+        self._activate(SETTINGS_PROVIDER_PLUGIN_ID)
         connection = create_connection(
             storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
@@ -314,6 +281,20 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             connection_id=connection.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
+
+    def _inspect_embedding(self, model_id: str):
+        runtime = self.enterContext(
+            load_plugin_runtime_providers(home=self.app_home, plugin_source_roots=self.source_roots)
+        )
+        inspection = inspect_model_provider_option(
+            home=self.app_home,
+            plugin_source_roots=self.source_roots,
+            runtime_snapshot=runtime,
+            provider_id=SETTINGS_EMBEDDING_PROVIDER_ID,
+            model_id=model_id,
+            capability_name="model.embed",
+        )
+        return runtime, inspection
 
     def _option_queries(self) -> list[dict[str, object]]:
         if not self.query_log_path.exists():
