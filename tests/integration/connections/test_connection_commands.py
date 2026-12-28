@@ -423,114 +423,56 @@ class ConnectionCommandTests(unittest.TestCase):
                 schema,
             )
 
-    def test_connection_settings_reject_unsupported_schema_keywords(self) -> None:
-        schema = closed_object_schema({"mode": {"type": "string", "const": "safe"}})
+    def test_connection_settings_reject_invalid_schema_declarations(self) -> None:
+        keyword_error = "unsupported schema keyword"
+        required_error = "required setting is not declared"
+        type_error = "schema type is not supported"
+        const_mode = {"type": "string", "const": "safe"}
+        pattern = closed_object_schema({"mode": {"type": "string", "pattern": "^safe$"}})
+        malformed = closed_object_schema({})
+        malformed["required"] = "mode"
+        nested = closed_object_schema({"nested": malformed})
 
-        with self.assertRaisesRegex(
-            ConnectionContractResolutionError, "unsupported schema keyword"
-        ):
-            validate_connection_settings_against_schema(
+        def undeclared_required():
+            return {**closed_object_schema({}), "required": ["mode"]}
+
+        cases = (
+            (
+                "const supplied",
                 {"mode": "unsafe"},
-                schema,
-            )
-
-    def test_connection_settings_reject_unsupported_keywords_for_omitted_optional_properties(
-        self,
-    ) -> None:
-        schema = closed_object_schema({"mode": {"type": "string", "const": "safe"}})
-
-        with self.assertRaisesRegex(
-            ConnectionContractResolutionError, "unsupported schema keyword"
-        ):
-            validate_connection_settings_against_schema({}, schema)
-
-    def test_connection_settings_reject_unsupported_keywords_in_nested_optional_schema(
-        self,
-    ) -> None:
-        schema = closed_object_schema(
-            {"advanced": closed_object_schema({"mode": {"type": "string", "pattern": "^safe$"}})}
+                closed_object_schema({"mode": const_mode}),
+                keyword_error,
+            ),
+            ("const omitted", {}, closed_object_schema({"mode": dict(const_mode)}), keyword_error),
+            ("nested pattern", {}, closed_object_schema({"advanced": pattern}), keyword_error),
+            (
+                "unclosed optional object",
+                {},
+                closed_object_schema({"advanced": {"type": "object", "properties": {}}}),
+                "additionalProperties false",
+            ),
+            (
+                "malformed nested required",
+                {},
+                closed_object_schema({"advanced": nested}),
+                "required must be a list",
+            ),
+            ("undeclared root", {}, undeclared_required(), required_error),
+            (
+                "undeclared nested",
+                {},
+                closed_object_schema({"advanced": undeclared_required()}),
+                required_error,
+            ),
+            ("missing type", {}, closed_object_schema({"mode": {}}), type_error),
+            ("array type", {}, closed_object_schema({"mode": {"type": "array"}}), type_error),
         )
-
-        with self.assertRaisesRegex(
-            ConnectionContractResolutionError, "unsupported schema keyword"
-        ):
-            validate_connection_settings_against_schema({}, schema)
-
-    def test_connection_settings_reject_omitted_optional_object_missing_closed_schema(
-        self,
-    ) -> None:
-        schema = closed_object_schema({"advanced": {"type": "object", "properties": {}}})
-
-        with self.assertRaisesRegex(
-            ConnectionContractResolutionError, "additionalProperties false"
-        ):
-            validate_connection_settings_against_schema({}, schema)
-
-    def test_connection_settings_reject_malformed_required_in_nested_optional_schema(
-        self,
-    ) -> None:
-        schema = closed_object_schema(
-            {
-                "advanced": closed_object_schema(
-                    {
-                        "nested": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "properties": {},
-                            "required": "mode",
-                        }
-                    }
-                )
-            }
-        )
-
-        with self.assertRaisesRegex(ConnectionContractResolutionError, "required must be a list"):
-            validate_connection_settings_against_schema({}, schema)
-
-    def test_connection_settings_reject_root_required_field_not_declared(
-        self,
-    ) -> None:
-        schema = closed_object_schema({})
-        schema["required"] = ["mode"]
-
-        with self.assertRaisesRegex(
-            ConnectionContractResolutionError, "required setting is not declared"
-        ):
-            validate_connection_settings_against_schema({}, schema)
-
-    def test_connection_settings_reject_nested_optional_required_field_not_declared(
-        self,
-    ) -> None:
-        schema = closed_object_schema(
-            {
-                "advanced": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "properties": {},
-                    "required": ["mode"],
-                }
-            }
-        )
-
-        with self.assertRaisesRegex(
-            ConnectionContractResolutionError, "required setting is not declared"
-        ):
-            validate_connection_settings_against_schema({}, schema)
-
-    def test_connection_settings_reject_missing_or_unsupported_type_for_omitted_property(
-        self,
-    ) -> None:
-        invalid_properties = (
-            ({"mode": {}}, "schema type is not supported"),
-            ({"mode": {"type": "array"}}, "schema type is not supported"),
-        )
-
-        for properties, message in invalid_properties:
-            with self.subTest(properties=properties):
-                schema = closed_object_schema(properties)
-
-                with self.assertRaisesRegex(ConnectionContractResolutionError, message):
-                    validate_connection_settings_against_schema({}, schema)
+        for case, settings, schema, message in cases:
+            with (
+                self.subTest(case=case),
+                self.assertRaisesRegex(ConnectionContractResolutionError, message),
+            ):
+                validate_connection_settings_against_schema(settings, schema)
 
     def test_set_global_default_connection_requires_active_matching_connection(self) -> None:
         with active_openai_home() as app_home:
