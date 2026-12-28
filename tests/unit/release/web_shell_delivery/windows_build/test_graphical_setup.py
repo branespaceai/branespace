@@ -82,6 +82,15 @@ class GraphicalSetupTests(unittest.TestCase):
                 "archive_sha256": prepare._digest(old_archive),
                 "archive_bytes": old_archive.stat().st_size,
             }
+            if owner == "direct":
+                for name, field in (
+                    ("payload.json", "manifest"),
+                    ("payload.cat", "catalog"),
+                    ("BranespaceInstaller.exe", "installer"),
+                ):
+                    prior = old / "payload" / name
+                    prior.write_bytes(f"prior/{name}".encode())
+                    previous_report[field + "_sha256"] = prepare._digest(prior)
             (old / "payload-verification.json").write_text(json.dumps(previous_report))
         (self.direct / "install.ps1").write_bytes(self.script)
         (self.managed / "branespace.0.1.0.9.nupkg").write_bytes(self.recipe)
@@ -131,13 +140,28 @@ class GraphicalSetupTests(unittest.TestCase):
         self.assertIn('new System.Version("10.0.22631.0")', program)
         self.assertIn('new System.Version("11.0.0.0")', program)
         self.assertLess(
-            program.index("if (recovery == null) CheckWindows();"),
+            program.index("if (recovery == null || !managed) CheckWindows();"),
             program.index("using (var stage ="),
         )
         recovery = (output / "Recovery.cs").read_text()
         for name in ("application.zip", "BranespaceInstaller.exe", "payload.json", "payload.cat"):
             self.assertIn(prepare._digest(self.managed / "payload" / name), recovery)
             self.assertNotIn(prepare._digest(self.direct / "payload" / name), recovery)
+            self.assertIn(prepare._digest(self.direct / "payload" / name), program)
+            self.assertIn(prepare._digest(self.previous[0] / "payload" / name), program)
+        self.assertNotIn(prepare._digest(self.previous[1] / "payload/application.zip"), program)
+
+    def test_archive_alone_identifies_the_old_owner_but_cannot_supply_a_repair(self):
+        payload = self.previous[0] / "payload"
+        (payload / "payload.cat").unlink()
+        with self.assertRaisesRegex(ValueError, "Incomplete"):
+            self.prepare()
+        (payload / "payload.json").unlink()
+        (payload / "BranespaceInstaller.exe").unlink()
+        output = self.prepare()
+        _, label = prepare._label(payload / "application.zip")
+        self.assertIn(label, (output / "owners.txt").read_text())
+        self.assertNotIn(label, (output / "Program.cs").read_text())
 
     def test_setup_refuses_unbound_host_requirements(self):
         for owner in (self.direct, self.managed):
@@ -155,6 +179,9 @@ class GraphicalSetupTests(unittest.TestCase):
             self.managed / "payload/BranespaceInstaller.exe",
             self.managed / "payload/application.zip",
             self.previous[0] / "payload/application.zip",
+            self.previous[0] / "payload/BranespaceInstaller.exe",
+            self.previous[0] / "payload/payload.cat",
+            self.previous[0] / "payload/payload.json",
         ):
             original = path.read_bytes()
             with self.subTest(path=path):
@@ -167,6 +194,19 @@ class GraphicalSetupTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "requires Windows .NET Framework")
     def test_native_manager_failures_preserve_only_shareable_installer_details(self):
         source = self.prepare()
+        # Point the disposable test library at its own directory, never Program Files.
+        program = source / "Program.cs"
+        host = "Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"
+        text = program.read_text()
+        self.assertEqual(text.count(host), 1)
+        program.write_text(
+            text.replace(
+                host,
+                "Path.Combine(Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location),",
+            )
+        )
+        with zipfile.ZipFile(self.previous[0] / "payload/application.zip") as old:
+            (source / "prior.label").write_bytes(old.read("distribution.json"))
         system = Path(os.environ["SYSTEMROOT"]) / "System32"
         subprocess.run(
             [

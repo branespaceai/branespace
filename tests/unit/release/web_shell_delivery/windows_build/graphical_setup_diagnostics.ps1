@@ -7,7 +7,7 @@ $library = Join-Path $Source 'diagnostics-test.dll'
 if (Test-Path -LiteralPath $library) { throw 'Expected a fresh test directory' }
 Push-Location -LiteralPath $Source
 try {
-    & (Join-Path $runtime 'csc.exe') /nologo /target:library /warnaserror+ /out:diagnostics-test.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs Recovery.cs protected.cs staging.cs
+    & (Join-Path $runtime 'csc.exe') /nologo /target:library /warnaserror+ /out:diagnostics-test.dll /resource:owners.txt,owners /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs Recovery.cs protected.cs staging.cs
     if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
     $type = [Reflection.Assembly]::LoadFile($library).GetType('Branespace.Setup')
     $supports = $type.GetMethod('SupportsWindows', [Reflection.BindingFlags]'Static,NonPublic')
@@ -56,6 +56,26 @@ try {
         $intent.Replace("`n", "`r`n"), $intent.Replace(('a' * 64), ('a' * 63)))) {
         try { $null=$constructor.Invoke(@($invalid)); throw 'An unrelated or invalid request was accepted' }
         catch { if ($_.Exception.GetBaseException() -isnot [IO.IOException]) {throw} }
+    }
+    # A direct worker requires an older direct installation, even during the two renames.
+    $choose = $type.GetMethod('DirectTarget', [Reflection.BindingFlags]'Static,NonPublic')
+    $owners = Get-Content -LiteralPath (Join-Path $Source 'owners.txt')
+    $old = [string[]]($owners -like '* direct 0.1.0.8').Split(' ')
+    $managed = [string[]]($owners -like '* chocolatey 0.1.0.8').Split(' ')
+    $worker = ($owners -like '* direct 0.1.0.9').Split(' ')[0]
+    $target = $choose.Invoke($null, @($worker, $old, $accepted))
+    foreach ($argsToCheck in @(
+        @($worker, $managed, $accepted), @($worker, $null, $accepted),
+        @($managed[0], $old, $accepted), @(('0' * 64), $old, $accepted)
+    )) {
+        try { $null = $choose.Invoke($null, $argsToCheck); throw 'Unverified repair was allowed' }
+        catch { if ($_.Exception.GetBaseException() -isnot [IO.IOException]) {throw} }
+    }
+    $prior = Join-Path $Source "Branespace.branespace-previous.$request"
+    $null = New-Item -ItemType Directory -Path $prior
+    Copy-Item -LiteralPath (Join-Path $Source 'prior.label') -Destination (Join-Path $prior 'distribution.json')
+    if (!$target -or $choose.Invoke($null, @($worker, $null, $accepted)) -ne $target) {
+        throw 'Lost direct repair target between native renames'
     }
     $pendingDir = Join-Path $Source 'lib\branespace'
     $null = New-Item -ItemType Directory -Path $pendingDir
