@@ -406,122 +406,59 @@ def sequential_preset_snapshot_payload(
             "snapshot event requires an active preset."
         )
     document = record.document
-    if type(document) in {
-        SequentialAgentRunCompositionPresetDocumentV5,
-        SequentialAgentRunFunctionToolPresetDocument,
-    }:
-        return _event_payload(
-            {
-                "family": sequential_preset_family(document),
-                "execution_profile": sequential_preset_execution_profile(document),
-                "preset_id": record.preset_id,
-                "display_name": document.display_name,
-                "agent_provider_id": document.agent_provider_id,
-                "agent_provider_plugin_id": document.agent_provider_plugin_id,
-                "model_provider_id": document.model_provider_id,
-                "model_provider_plugin_id": document.model_provider_plugin_id,
-                "model_id": document.model_id,
-                "compaction_provider_id": document.compaction_provider_id,
-                "compaction_provider_plugin_id": document.compaction_provider_plugin_id,
-                "memory_mode": document.memory_mode.value,
-                "memory_plugin_id": document.memory_plugin_id,
-                "memory_recall_provider_id": document.memory_recall_provider_id,
-                "memory_observe_provider_id": document.memory_observe_provider_id,
-                "memory_scope_id": document.memory_scope_id,
-                "computer_selection_id": document.computer_selection_id.value,
-                "image_generation_provider_id": document.image_generation_provider_id,
-                "image_generation_provider_plugin_id": (
-                    document.image_generation_provider_plugin_id
-                ),
-                "image_generation_model_id": document.image_generation_model_id,
-                "web_search_provider_id": document.web_search_provider_id,
-                "web_search_provider_plugin_id": document.web_search_provider_plugin_id,
-                "web_search_model_id": document.web_search_model_id,
-                "revision": record.revision,
-                "status": record.status.value,
-                "created_at": record.created_at,
-                "updated_at": record.updated_at,
-                "deleted_at": None,
-                "command_origin": validate_command_origin(command_origin),
-            }
-            | (
-                {
-                    "function_tool_bindings": [
-                        item.payload for item in document.function_tool_bindings.bindings
-                    ],
-                    "function_tool_binding_set_digest": document.function_tool_bindings.digest,
-                }
-                if type(document) is SequentialAgentRunFunctionToolPresetDocument
-                else {}
-            )
+    payload: dict[str, Any] = {
+        "family": sequential_preset_family(document),
+        "execution_profile": sequential_preset_execution_profile(document),
+        "preset_id": record.preset_id,
+        "display_name": document.display_name,
+        "agent_provider_id": document.agent_provider_id,
+        "agent_provider_plugin_id": document.agent_provider_plugin_id,
+        "model_provider_id": document.model_provider_id,
+        "model_provider_plugin_id": document.model_provider_plugin_id,
+        "model_id": document.model_id,
+        "compaction_provider_id": document.compaction_provider_id,
+        "compaction_provider_plugin_id": document.compaction_provider_plugin_id,
+        "memory_mode": document.memory_mode.value,
+        "memory_plugin_id": document.memory_plugin_id,
+        "memory_recall_provider_id": document.memory_recall_provider_id,
+        "memory_observe_provider_id": document.memory_observe_provider_id,
+        "memory_scope_id": document.memory_scope_id,
+    }
+    # The family check above admits only the six exact document types.
+    if isinstance(document, SequentialAgentRunCompositionPresetDocumentV5):
+        payload["computer_selection_id"] = document.computer_selection_id.value
+    else:
+        payload["computer_resource_reference"] = document.computer_resource_reference
+
+    if isinstance(
+        document,
+        (
+            SequentialAgentRunCompositionPresetDocumentV2,
+            SequentialAgentRunCompositionPresetDocumentV5,
+        ),
+    ):
+        payload.update(
+            image_generation_provider_id=document.image_generation_provider_id,
+            image_generation_provider_plugin_id=document.image_generation_provider_plugin_id,
+            image_generation_model_id=document.image_generation_model_id,
+            web_search_provider_id=document.web_search_provider_id,
+            web_search_provider_plugin_id=document.web_search_provider_plugin_id,
+            web_search_model_id=document.web_search_model_id,
         )
-    if type(document) in {
-        SequentialAgentRunCompositionPresetDocumentV2,
-        SequentialAgentRunCompositionPresetDocumentV3,
-        SequentialAgentRunCompositionPresetDocumentV4,
-    }:
-        return _event_payload(
-            {
-                "family": sequential_preset_family(document),
-                "execution_profile": sequential_preset_execution_profile(document),
-                "preset_id": record.preset_id,
-                "display_name": document.display_name,
-                "agent_provider_id": document.agent_provider_id,
-                "agent_provider_plugin_id": document.agent_provider_plugin_id,
-                "model_provider_id": document.model_provider_id,
-                "model_provider_plugin_id": document.model_provider_plugin_id,
-                "model_id": document.model_id,
-                "compaction_provider_id": document.compaction_provider_id,
-                "compaction_provider_plugin_id": document.compaction_provider_plugin_id,
-                "memory_mode": document.memory_mode.value,
-                "memory_plugin_id": document.memory_plugin_id,
-                "memory_recall_provider_id": document.memory_recall_provider_id,
-                "memory_observe_provider_id": document.memory_observe_provider_id,
-                "memory_scope_id": document.memory_scope_id,
-                "computer_resource_reference": document.computer_resource_reference,
-                "image_generation_provider_id": document.image_generation_provider_id,
-                "image_generation_provider_plugin_id": (
-                    document.image_generation_provider_plugin_id
-                ),
-                "image_generation_model_id": document.image_generation_model_id,
-                "web_search_provider_id": document.web_search_provider_id,
-                "web_search_provider_plugin_id": document.web_search_provider_plugin_id,
-                "web_search_model_id": document.web_search_model_id,
-                "revision": record.revision,
-                "status": record.status.value,
-                "created_at": record.created_at,
-                "updated_at": record.updated_at,
-                "deleted_at": None,
-                "command_origin": validate_command_origin(command_origin),
-            }
-        )
-    return _event_payload(
-        {
-            "family": sequential_preset_family(record.document),
-            "execution_profile": SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE,
-            "preset_id": record.preset_id,
-            "display_name": document.display_name,
-            "agent_provider_id": document.agent_provider_id,
-            "agent_provider_plugin_id": document.agent_provider_plugin_id,
-            "model_provider_id": document.model_provider_id,
-            "model_provider_plugin_id": document.model_provider_plugin_id,
-            "model_id": document.model_id,
-            "compaction_provider_id": document.compaction_provider_id,
-            "compaction_provider_plugin_id": document.compaction_provider_plugin_id,
-            "memory_mode": document.memory_mode.value,
-            "memory_plugin_id": document.memory_plugin_id,
-            "memory_recall_provider_id": document.memory_recall_provider_id,
-            "memory_observe_provider_id": document.memory_observe_provider_id,
-            "memory_scope_id": document.memory_scope_id,
-            "computer_resource_reference": document.computer_resource_reference,
-            "revision": record.revision,
-            "status": record.status.value,
-            "created_at": record.created_at,
-            "updated_at": record.updated_at,
-            "deleted_at": None,
-            "command_origin": validate_command_origin(command_origin),
-        }
+    payload.update(
+        revision=record.revision,
+        status=record.status.value,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+        deleted_at=None,
+        command_origin=validate_command_origin(command_origin),
     )
+    if type(document) is SequentialAgentRunFunctionToolPresetDocument:
+        payload["function_tool_bindings"] = [
+            item.payload for item in document.function_tool_bindings.bindings
+        ]
+        payload["function_tool_binding_set_digest"] = document.function_tool_bindings.digest
+    return _event_payload(payload)
 
 
 def sequential_preset_deleted_payload(
