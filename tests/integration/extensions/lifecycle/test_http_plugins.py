@@ -424,7 +424,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             plugin_id = "ai.branespace.fixture.loaded"
             register_marker = root / "runtime-register-count.txt"
             ready_marker = root / "ready-delivered.txt"
-            app, _, _ = _activated_server(
+            app, app_home, _ = _activated_server(
                 root,
                 plugin_id,
                 "Loaded Plugin",
@@ -435,6 +435,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
 
                 async def on_ready(context):
                     READY_MARKER.write_text(context.hook_id, encoding='utf-8')
+                    context.record_observation(kind='ready')
 
                 def register(context):
                     if REGISTER_MARKER.exists():
@@ -465,8 +466,13 @@ class HttpPluginSurfaceTests(unittest.TestCase):
             self.assertIn("app_lifecycle_ready_delivery", response.json())
             self.assertFalse(response.json()["started"])
             self.assertIsNone(response.json()["app_lifecycle_ready_delivery"])
+            self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
             with TestClient(app):
-                pass
+                self.assertEqual(ready_marker.read_text(encoding="utf-8"), "startup")
+            events = read_plugin_runtime_observation_events(app_home)
+            self.assertEqual(len(events), 1)
+            self.assertEqual(events[0].payload["kind"], "ready")
+            self.assertEqual(events[0].payload["data"], {})
 
     def test_server_lifespan_starts_mounted_plugin_runtime_once(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -477,24 +483,12 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 root,
                 plugin_id,
                 "Loaded Plugin",
-                f"""\
-                from pathlib import Path
-                READY_MARKER = Path({str(ready_marker)!r})
-
-                async def on_ready(context):
-                    if READY_MARKER.exists():
-                        count = int(READY_MARKER.read_text(encoding='utf-8'))
-                    else:
-                        count = 0
-                    READY_MARKER.write_text(str(count + 1), encoding='utf-8')
-
-                def register(context):
-                    context.register_app_lifecycle_hook(
-                        hook_id='startup',
-                        signal_name='app.lifecycle.ready',
-                        handler=on_ready,
-                    )
-                """,
+                _ready_hook(
+                    "from pathlib import Path\n"
+                    f"marker = Path({str(ready_marker)!r})\n"
+                    "count = int(marker.read_text(encoding='utf-8')) if marker.exists() else 0\n"
+                    "marker.write_text(str(count + 1), encoding='utf-8')"
+                ),
             )
 
             self.assertFalse(ready_marker.exists())
@@ -586,25 +580,6 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 response.json()["app_lifecycle_ready_delivery"]["failed_count"],
                 0,
             )
-
-    def test_read_only_plugin_runtime_http_request_does_not_record_observation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            plugin_id = "ai.branespace.fixture.observer"
-            app, app_home, _ = _activated_server(
-                root,
-                plugin_id,
-                "Observer Plugin",
-                _ready_hook("context.record_observation(kind='ready')"),
-            )
-            response = TestClient(app).get("/api/v1/plugins/runtime")
-
-            self.assertEqual(response.status_code, 200)
-            self.assertFalse(app.state.plugin_runtime.started)
-            self.assertIsNone(response.json()["app_lifecycle_ready_delivery"])
-            self.assertEqual(read_plugin_runtime_observation_events(app_home), ())
-            with TestClient(app):
-                pass
 
     def test_malformed_plugin_runtime_observation_fails_hook_without_event(self) -> None:
         from branespace.app.services.extensions.runtime import AppLifecycleHookDeliveryState
