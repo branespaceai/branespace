@@ -1,8 +1,34 @@
-import { Show } from "solid-js";
+import { For, Show } from "solid-js";
 
 import { fetchPermissionDecision } from "../../bridge/governance/permissions/permissionDecisionClient";
 import type { PermissionDecisionResponse } from "../../contracts/governance/permissions/permissionDecision";
 import { PermissionReadPanel } from "./PermissionReadPanel";
+
+const states = {
+  unavailable: { label: "Unavailable", tone: "status-badge--warn", summary: "Unavailable" },
+  allowed: { label: "Allowed", tone: "status-badge--pass", summary: "Probe is admitted" },
+  denied: { label: "Denied", tone: "status-badge--fail", summary: "Probe is denied" },
+};
+
+function decisionState(snapshot: PermissionDecisionResponse | undefined): keyof typeof states {
+  if (!snapshot?.decisionAvailable) return "unavailable";
+  return snapshot.allowed ? "allowed" : "denied";
+}
+
+const rows: readonly [string, (value: PermissionDecisionResponse) => string][] = [
+  ["State", decisionState],
+  ["Reason", (value) => value.reason ?? "none"],
+  ["Caller", (value) => value.callerPluginId],
+  ["Capability", (value) => value.capabilityName],
+  ["Provider status", (value) => `${value.providerStatus} (${value.providerCount})`],
+  ["Provider", (value) => value.providerId ?? "none"],
+  ["Provider plugin", (value) => value.providerPluginId ?? "none"],
+  ["Risk", (value) => value.riskClass ?? "none"],
+  ["Caller active", (value) => (value.callerActive ? "yes" : "no")],
+  ["Caller requires", (value) => (value.callerDeclaresCapability ? "yes" : "no")],
+  ["Diagnostics", diagnosticSummary],
+  ["Home", (value) => value.appHome],
+];
 
 export function PermissionDecisionPanel() {
   return (
@@ -10,8 +36,11 @@ export function PermissionDecisionPanel() {
       id="permission-decision"
       title="Permission decision"
       read={fetchPermissionDecision}
-      badge={(snapshot) => <DecisionBadge snapshot={snapshot()} />}
-      summary={decisionSummary}
+      badge={(snapshot) => {
+        const state = () => states[decisionState(snapshot())];
+        return <span class={`status-badge ${state().tone}`}>{state().label}</span>;
+      }}
+      summary={(decision) => states[decisionState(decision)].summary}
     >
       {(decision) => (
         <>
@@ -31,94 +60,19 @@ export function PermissionDecisionPanel() {
             </div>
           </Show>
           <dl class="dogfood-result permission-decision-result" aria-live="polite">
-            <DecisionResultRow label="State" value={decisionState(decision())} />
-            <DecisionResultRow label="Reason" value={decision().reason ?? "none"} />
-            <DecisionResultRow
-              label="Caller"
-              value={decision().callerPluginId}
-            />
-            <DecisionResultRow
-              label="Capability"
-              value={decision().capabilityName}
-            />
-            <DecisionResultRow
-              label="Provider status"
-              value={`${decision().providerStatus} (${decision().providerCount})`}
-            />
-            <DecisionResultRow
-              label="Provider"
-              value={decision().providerId ?? "none"}
-            />
-            <DecisionResultRow
-              label="Provider plugin"
-              value={decision().providerPluginId ?? "none"}
-            />
-            <DecisionResultRow
-              label="Risk"
-              value={decision().riskClass ?? "none"}
-            />
-            <DecisionResultRow
-              label="Caller active"
-              value={decision().callerActive ? "yes" : "no"}
-            />
-            <DecisionResultRow
-              label="Caller requires"
-              value={decision().callerDeclaresCapability ? "yes" : "no"}
-            />
-            <DecisionResultRow
-              label="Diagnostics"
-              value={diagnosticSummary(decision())}
-            />
-            <DecisionResultRow label="Home" value={decision().appHome} />
+            <For each={rows}>
+              {([label, value]) => (
+                <div class="dogfood-result__row">
+                  <dt>{label}</dt>
+                  <dd>{value(decision())}</dd>
+                </div>
+              )}
+            </For>
           </dl>
         </>
       )}
     </PermissionReadPanel>
   );
-}
-
-function DecisionBadge(props: {
-  snapshot: PermissionDecisionResponse | undefined;
-}) {
-  const badgeClass = () => {
-    if (props.snapshot === undefined || !props.snapshot.decisionAvailable) {
-      return "status-badge--warn";
-    }
-    return props.snapshot.allowed ? "status-badge--pass" : "status-badge--fail";
-  };
-  const badgeLabel = () => {
-    if (props.snapshot === undefined || !props.snapshot.decisionAvailable) {
-      return "Unavailable";
-    }
-    return props.snapshot.allowed ? "Allowed" : "Denied";
-  };
-  return <span class={`status-badge ${badgeClass()}`}>{badgeLabel()}</span>;
-}
-
-function DecisionResultRow(props: { label: string; value: string }) {
-  return (
-    <div class="dogfood-result__row">
-      <dt>{props.label}</dt>
-      <dd>{props.value}</dd>
-    </div>
-  );
-}
-
-function decisionSummary(snapshot: PermissionDecisionResponse): string {
-  if (!snapshot.decisionAvailable) {
-    return "Unavailable";
-  }
-  return snapshot.allowed ? "Probe is admitted" : "Probe is denied";
-}
-
-function decisionState(snapshot: PermissionDecisionResponse): string {
-  if (!snapshot.decisionAvailable) {
-    return "unavailable";
-  }
-  if (snapshot.allowed) {
-    return "allowed";
-  }
-  return "denied";
 }
 
 function diagnosticSummary(snapshot: PermissionDecisionResponse): string {
