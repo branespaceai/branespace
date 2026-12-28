@@ -166,60 +166,39 @@ class ModelEmbeddingInvocationPayloadTests(unittest.TestCase):
         self,
     ) -> None:
         cases = (
-            (
-                "completed",
-                MODEL_EMBEDDING_RESPONSE_VALID_REASON,
-                None,
-                None,
-                None,
-            ),
+            ("completed", MODEL_EMBEDDING_RESPONSE_VALID_REASON, {}),
             (
                 "failed",
                 MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
-                MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-                MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
-                None,
+                {
+                    "provider_error_type": MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+                    "provider_error_reason": MODEL_EMBEDDING_PROVIDER_FAILED_REASON,
+                },
             ),
             (
                 "failed",
                 MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
-                MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
-                MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
-                None,
+                {
+                    "provider_error_type": MODEL_EMBEDDING_PROVIDER_ERROR_TYPE,
+                    "provider_error_reason": MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+                },
             ),
-            (
-                "failed",
-                MODEL_EMBEDDING_AUTHORITY_DENIED_REASON,
-                None,
-                None,
-                None,
-            ),
-            (
-                "failed",
-                MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON,
-                None,
-                None,
-                None,
-            ),
+            ("failed", MODEL_EMBEDDING_AUTHORITY_DENIED_REASON, {}),
+            ("failed", MODEL_EMBEDDING_REVALIDATION_UNAVAILABLE_REASON, {}),
             (
                 "response_invalid",
                 MODEL_EMBEDDING_RESPONSE_CONTRACT_INVALID_REASON,
-                None,
-                None,
-                MODEL_EMBEDDING_RESPONSE_ERROR_TYPE,
+                {"response_error": MODEL_EMBEDDING_RESPONSE_ERROR_TYPE},
             ),
         )
-        for state, reason, error_type, error_reason, response_error in cases:
+        for state, reason, errors in cases:
             with self.subTest(state=state, reason=reason):
                 arguments = terminal_payload_arguments(
-                    terminal_state=state,
-                    terminal_reason=reason,
-                    provider_error_type=error_type,
-                    provider_error_reason=error_reason,
-                    response_error=response_error,
+                    terminal_state=state, terminal_reason=reason, **errors
                 )
-
                 payload = model_embedding_terminal_payload(**arguments)
+                for key in ("provider_error_type", "provider_error_reason", "response_error"):
+                    self.assertEqual(payload[key], arguments[key])
 
                 self.assertEqual(
                     frozenset(payload),
@@ -236,17 +215,7 @@ class ModelEmbeddingInvocationPayloadTests(unittest.TestCase):
 
     def test_payload_parsers_reject_content_fields_and_true_persistence_flags(self) -> None:
         started = dict(model_embedding_started_payload(**started_payload_arguments()))
-        terminal = dict(
-            model_embedding_terminal_payload(
-                **terminal_payload_arguments(
-                    terminal_state="completed",
-                    terminal_reason=MODEL_EMBEDDING_RESPONSE_VALID_REASON,
-                    provider_error_type=None,
-                    provider_error_reason=None,
-                    response_error=None,
-                )
-            )
-        )
+        terminal = dict(model_embedding_terminal_payload(**terminal_payload_arguments()))
         invalid_payloads = (
             (parse_model_embedding_started_payload, {**started, "text": _CONTENT_SENTINEL}),
             (parse_model_embedding_started_payload, {**started, "payload_persisted": True}),
@@ -289,13 +258,7 @@ class ModelEmbeddingInvocationPayloadTests(unittest.TestCase):
                 model_embedding_started_payload(**(started_payload_arguments() | mutation))
 
     def test_terminal_payload_rejects_unfixed_pairs_and_nonempty_summaries(self) -> None:
-        valid = terminal_payload_arguments(
-            terminal_state="completed",
-            terminal_reason=MODEL_EMBEDDING_RESPONSE_VALID_REASON,
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=None,
-        )
+        valid = terminal_payload_arguments()
         invalid_overrides = (
             {"terminal_state": "succeeded"},
             {"terminal_reason": "raw_provider_response"},
@@ -367,15 +330,7 @@ class ModelEmbeddingInvocationEventRecorderTests(unittest.TestCase):
             self.assertEqual(started.payload, expected_started_payload())
             self.assertEqual(
                 terminal.payload,
-                model_embedding_terminal_payload(
-                    **terminal_payload_arguments(
-                        terminal_state="completed",
-                        terminal_reason=MODEL_EMBEDDING_RESPONSE_VALID_REASON,
-                        provider_error_type=None,
-                        provider_error_reason=None,
-                        response_error=None,
-                    )
-                ),
+                model_embedding_terminal_payload(**terminal_payload_arguments()),
             )
 
     def test_missing_post_commit_readback_is_outcome_unknown(self) -> None:
@@ -471,52 +426,35 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                     )
                 )
 
-    def test_committed_started_fact_with_lost_readback_suppresses_provider(self) -> None:
-        with (
-            granted_embedding() as fixture,
-            select_core_storage(fixture.app_home) as selected,
-        ):
-            provider = EmbeddingFactFaultProvider(selected.conversation_storage(), "missing")
-            provider.enabled = True
-            result = _invoke_with_trace(fixture, storage_provider=provider)
-
-            self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
-            self.assertEqual(
-                result.invocation_result.invocation_reason,
-                MODEL_EMBEDDING_STARTED_OUTCOME_UNKNOWN_REASON,
-            )
-            self.assertIsNone(result.invocation_result.response_envelope)
-            self.assertEqual(fixture.provider_call_count, 0)
-            self.assert_embedding_event_types(
-                fixture.app_home,
-                [MODEL_EMBEDDING_STARTED_EVENT_TYPE],
-            )
-            self.assert_sentinels_absent(fixture.app_home, result)
-
-    def test_committed_terminal_fact_with_lost_readback_suppresses_vectors(self) -> None:
+    def assert_missing_readback(self, event_type, *, reason, calls, events):
         with (
             granted_embedding() as fixture,
             select_core_storage(fixture.app_home) as selected,
         ):
             provider = EmbeddingFactFaultProvider(
-                selected.conversation_storage(),
-                "missing",
-                event_type=MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
+                selected.conversation_storage(), "missing", event_type=event_type
             )
             provider.enabled = True
             result = _invoke_with_trace(fixture, storage_provider=provider)
-
-            self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
-            self.assertIsNone(result.invocation_result.response_envelope)
-            self.assertEqual(fixture.provider_call_count, 1)
-            self.assert_embedding_event_types(
-                fixture.app_home,
-                [
-                    MODEL_EMBEDDING_STARTED_EVENT_TYPE,
-                    MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
-                ],
+            self.assert_withheld(
+                fixture, result, "outcome_unknown", reason, calls=calls, events=events
             )
-            self.assert_sentinels_absent(fixture.app_home, result)
+
+    def test_committed_started_fact_with_lost_readback_suppresses_provider(self) -> None:
+        self.assert_missing_readback(
+            MODEL_EMBEDDING_STARTED_EVENT_TYPE,
+            reason=MODEL_EMBEDDING_STARTED_OUTCOME_UNKNOWN_REASON,
+            calls=0,
+            events=[MODEL_EMBEDDING_STARTED_EVENT_TYPE],
+        )
+
+    def test_committed_terminal_fact_with_lost_readback_suppresses_vectors(self) -> None:
+        self.assert_missing_readback(
+            MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
+            reason="model_embedding_terminal_outcome_unknown",
+            calls=1,
+            events=[MODEL_EMBEDDING_STARTED_EVENT_TYPE, MODEL_EMBEDDING_COMPLETED_EVENT_TYPE],
+        )
 
     def test_confirmed_started_fact_precedes_provider_effect(self) -> None:
         with granted_embedding() as fixture:
@@ -568,15 +506,14 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             ):
                 result = _invoke_with_trace(fixture)
 
-            self.assertEqual(result.invocation_result.invocation_state, "unavailable")
-            self.assertEqual(
-                result.invocation_result.invocation_reason,
+            self.assert_withheld(
+                fixture,
+                result,
+                "unavailable",
                 "model_embedding_invocation_record_failed",
+                calls=0,
+                events=[],
             )
-            self.assertIsNone(result.invocation_result.response_envelope)
-            self.assertEqual(fixture.provider_call_count, 0)
-            self.assert_embedding_event_types(fixture.app_home, [])
-            self.assert_sentinels_absent(fixture.app_home, result)
 
     def test_provider_attempt_unknown_records_one_sanitized_failed_terminal(self) -> None:
         with granted_embedding() as fixture:
@@ -609,18 +546,14 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             ) as provider_attempt:
                 result = _invoke_with_trace(fixture)
 
-            self.assertEqual(result.invocation_result.invocation_state, "provider_failed")
-            self.assertEqual(
-                result.invocation_result.invocation_reason,
-                MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
-            )
-            self.assertIsNone(result.invocation_result.response_envelope)
             self.assertEqual(provider_attempt.call_count, 1)
-            self.assertEqual(fixture.provider_call_count, 0)
-            events = self.read_embedding_events(fixture.app_home)
-            self.assertEqual(
-                [event.event_type for event in events],
-                [MODEL_EMBEDDING_STARTED_EVENT_TYPE, MODEL_EMBEDDING_FAILED_EVENT_TYPE],
+            events = self.assert_withheld(
+                fixture,
+                result,
+                "provider_failed",
+                MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
+                calls=0,
+                events=[MODEL_EMBEDDING_STARTED_EVENT_TYPE, MODEL_EMBEDDING_FAILED_EVENT_TYPE],
             )
             self.assertEqual(
                 events[1].payload["terminal_reason"],
@@ -634,47 +567,32 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                 events[1].payload["provider_error_reason"],
                 MODEL_EMBEDDING_PROVIDER_OUTCOME_UNKNOWN_REASON,
             )
-            self.assert_sentinels_absent(fixture.app_home, result)
+
+    def assert_terminal_uncertain(self, error):
+        with granted_embedding() as fixture:
+            with patch.object(
+                invocation_events, "record_model_embedding_terminal_event", side_effect=error
+            ):
+                result = _invoke_with_trace(fixture)
+
+            self.assert_withheld(
+                fixture,
+                result,
+                "outcome_unknown",
+                "model_embedding_terminal_outcome_unknown",
+                calls=1,
+                events=[MODEL_EMBEDDING_STARTED_EVENT_TYPE],
+            )
 
     def test_terminal_commit_uncertainty_returns_no_vectors_and_does_not_retry(
         self,
     ) -> None:
-        with granted_embedding() as fixture:
-            with patch.object(
-                invocation_events,
-                "record_model_embedding_terminal_event",
-                side_effect=RuntimeError(_PROVIDER_SENTINEL),
-            ):
-                result = _invoke_with_trace(fixture)
-
-            self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
-            self.assertEqual(
-                result.invocation_result.invocation_reason,
-                "model_embedding_terminal_outcome_unknown",
-            )
-            self.assertIsNone(result.invocation_result.response_envelope)
-            self.assertEqual(fixture.provider_call_count, 1)
-            self.assert_embedding_event_types(
-                fixture.app_home,
-                [MODEL_EMBEDDING_STARTED_EVENT_TYPE],
-            )
-            self.assert_sentinels_absent(fixture.app_home, result)
+        self.assert_terminal_uncertain(RuntimeError(_PROVIDER_SENTINEL))
 
     def test_terminal_readback_uncertainty_returns_no_vectors_and_does_not_retry(
         self,
     ) -> None:
-        with granted_embedding() as fixture:
-            with patch.object(
-                invocation_events,
-                "record_model_embedding_terminal_event",
-                side_effect=TimeoutError(_PROVIDER_SENTINEL),
-            ):
-                result = _invoke_with_trace(fixture)
-
-            self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
-            self.assertIsNone(result.invocation_result.response_envelope)
-            self.assertEqual(fixture.provider_call_count, 1)
-            self.assert_sentinels_absent(fixture.app_home, result)
+        self.assert_terminal_uncertain(TimeoutError(_PROVIDER_SENTINEL))
 
     def test_response_bearing_repr_suppresses_input_vectors_and_provider_details(self) -> None:
         request = ModelEmbeddingRequest.from_payload(model_embedding_request(_CONTENT_SENTINEL))
@@ -701,14 +619,18 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
         events = self.read_embedding_events(app_home)
         self.assertEqual([event.event_type for event in events], expected)
 
-    def assert_sentinels_absent(self, app_home: Path, result) -> None:
-        rendered = repr(result)
-        for sentinel in (_CONTENT_SENTINEL, _VECTOR_SENTINEL, _PROVIDER_SENTINEL):
-            self.assertNotIn(sentinel, rendered)
-        for event in self.read_embedding_events(app_home):
-            rendered_event = repr(event)
+    def assert_withheld(self, fixture, result, state, reason, *, calls, events):
+        self.assertEqual(result.invocation_result.invocation_state, state)
+        self.assertEqual(result.invocation_result.invocation_reason, reason)
+        self.assertIsNone(result.invocation_result.response_envelope)
+        self.assertEqual(fixture.provider_call_count, calls)
+        recorded = self.read_embedding_events(fixture.app_home)
+        self.assertEqual([event.event_type for event in recorded], events)
+        for item in (result, *recorded):
+            rendered = repr(item)
             for sentinel in (_CONTENT_SENTINEL, _VECTOR_SENTINEL, _PROVIDER_SENTINEL):
-                self.assertNotIn(sentinel, rendered_event)
+                self.assertNotIn(sentinel, rendered)
+        return recorded
 
     def read_embedding_events(self, app_home: Path):
         return read_events_by_type(
@@ -750,11 +672,11 @@ def started_payload_arguments() -> dict[str, object]:
 
 def terminal_payload_arguments(
     *,
-    terminal_state: str,
-    terminal_reason: str,
-    provider_error_type: str | None,
-    provider_error_reason: str | None,
-    response_error: str | None,
+    terminal_state: str = "completed",
+    terminal_reason: str = MODEL_EMBEDDING_RESPONSE_VALID_REASON,
+    provider_error_type: str | None = None,
+    provider_error_reason: str | None = None,
+    response_error: str | None = None,
 ) -> dict[str, object]:
     started = started_payload_arguments()
     started.pop("command_name")
