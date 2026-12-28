@@ -12,6 +12,7 @@ from branespace.app.services.relevance.query.federation import (
     RelevanceFederationError,
     RelevanceFederationLaneKind,
     RelevanceFederationLaneOutcome,
+    RelevanceFederationProjection,
     RelevanceFederationRoute,
     RelevanceFederationState,
     federate_relevance_lanes,
@@ -51,7 +52,7 @@ def _route(
     )
 
 
-def _validated_response(
+def _responding_lane(
     route: RelevanceFederationRoute,
     *,
     targets: tuple[int, ...] = (8,),
@@ -63,7 +64,7 @@ def _validated_response(
     freshness: str = "current",
     corpus_revision: int = 9,
     indexed_through_revision: int = 9,
-) -> RelevanceQueryResponse:
+) -> RelevanceFederationLaneOutcome:
     payload = copy.deepcopy(_response(claims=[]))
     payload["route_digest"] = route.request_route_digest
     payload["state"] = state
@@ -98,7 +99,18 @@ def _validated_response(
             claim["score"]["value"] = scores[rank - 1]
         claims.append(claim)
     payload["claims"] = claims
-    return RelevanceQueryResponse.from_payload(payload)
+    return RelevanceFederationLaneOutcome(
+        route=route, response=RelevanceQueryResponse.from_payload(payload)
+    )
+
+
+def _nonparticipating_lanes(count: int) -> tuple[RelevanceFederationLaneOutcome, ...]:
+    return tuple(
+        RelevanceFederationLaneOutcome(
+            route=_route(index + 1, route_kind=RelevanceRouteKind.NOT_PARTICIPATING)
+        )
+        for index in range(count)
+    )
 
 
 class RelevanceFederationTests(unittest.TestCase):
@@ -125,92 +137,52 @@ class RelevanceFederationTests(unittest.TestCase):
         )
 
         complete_route = _route(1)
-        partial = include_relevance_discovery_failures(
-            federate_relevance_lanes(
-                (
-                    RelevanceFederationLaneOutcome(
-                        route=complete_route,
-                        response=_validated_response(complete_route, targets=()),
-                    ),
-                ),
-                max_results=8,
-            ),
-            (discovery,),
-        )
+
+        def complete() -> RelevanceFederationProjection:
+            return federate_relevance_lanes(
+                (_responding_lane(complete_route, targets=()),), max_results=8
+            )
+
+        partial = include_relevance_discovery_failures(complete(), (discovery,))
         self.assertIs(partial.state, RelevanceFederationState.PARTIAL)
         self.assertEqual(len(partial.participating_routes), 1)
 
-        with self.assertRaisesRegex(RelevanceFederationError, "duplicate source-plugin"):
-            include_relevance_discovery_failures(
-                federate_relevance_lanes(
-                    (
-                        RelevanceFederationLaneOutcome(
-                            route=complete_route,
-                            response=_validated_response(complete_route, targets=()),
-                        ),
-                    ),
-                    max_results=8,
-                ),
-                (
-                    RelevanceFederationDiscoveryFailure(
-                        source_plugin_id=complete_route.source_plugin_id,
-                        failure_code="relevance.route_unavailable",
-                    ),
-                ),
+        for projection, source in (
+            (complete(), complete_route.source_plugin_id),
+            (partial, "example.unresolved"),
+        ):
+            duplicate = RelevanceFederationDiscoveryFailure(
+                source_plugin_id=source, failure_code="relevance.route_unavailable"
             )
-        with self.assertRaisesRegex(RelevanceFederationError, "duplicate source-plugin"):
-            include_relevance_discovery_failures(
-                partial,
-                (
-                    RelevanceFederationDiscoveryFailure(
-                        source_plugin_id="example.unresolved",
-                        failure_code="relevance.route_unavailable",
-                    ),
-                ),
-            )
+            with (
+                self.subTest(source=source),
+                self.assertRaisesRegex(RelevanceFederationError, "duplicate source-plugin"),
+            ):
+                include_relevance_discovery_failures(projection, (duplicate,))
+
+        at_capacity = federate_relevance_lanes(
+            _nonparticipating_lanes(MAX_RELEVANCE_FEDERATION_LANES), max_results=8
+        )
         with self.assertRaisesRegex(RelevanceFederationError, "route bound"):
-            include_relevance_discovery_failures(
-                federate_relevance_lanes(
-                    tuple(
-                        RelevanceFederationLaneOutcome(
-                            route=_route(
-                                index + 1,
-                                route_kind=RelevanceRouteKind.NOT_PARTICIPATING,
-                            )
-                        )
-                        for index in range(MAX_RELEVANCE_FEDERATION_LANES)
-                    ),
-                    max_results=8,
-                ),
-                (discovery,),
-            )
+            include_relevance_discovery_failures(at_capacity, (discovery,))
 
     def test_projection_explicitly_records_every_route_outcome(self) -> None:
-        complete_route = _route(1)
-        incomplete_route = _route(2)
-        failed_route = _route(3, request_route=False)
-        absent_route = _route(4, route_kind=RelevanceRouteKind.NOT_PARTICIPATING)
         lanes = (
-            RelevanceFederationLaneOutcome(
-                route=complete_route,
-                response=_validated_response(complete_route),
+            _responding_lane(_route(1)),
+            _responding_lane(
+                _route(2),
+                targets=(20,),
+                state="degraded",
+                coverage="partial",
+                freshness="indeterminate",
+                indexed_through_revision=8,
             ),
             RelevanceFederationLaneOutcome(
-                route=incomplete_route,
-                response=_validated_response(
-                    incomplete_route,
-                    targets=(20,),
-                    state="degraded",
-                    coverage="partial",
-                    freshness="indeterminate",
-                    indexed_through_revision=8,
-                ),
+                route=_route(3, request_route=False), failure_code="provider_timeout"
             ),
             RelevanceFederationLaneOutcome(
-                route=failed_route,
-                failure_code="provider_timeout",
+                route=_route(4, route_kind=RelevanceRouteKind.NOT_PARTICIPATING)
             ),
-            RelevanceFederationLaneOutcome(route=absent_route),
         )
 
         projection = federate_relevance_lanes(lanes, max_results=8)
@@ -246,30 +218,11 @@ class RelevanceFederationTests(unittest.TestCase):
             projection.payload["state"] = "complete"  # type: ignore[index]
 
     def test_ordinal_fusion_is_deterministic_fair_and_ignores_raw_scores(self) -> None:
-        first_route = _route(1)
-        second_route = _route(2)
-        first_lane = RelevanceFederationLaneOutcome(
-            route=first_route,
-            response=_validated_response(
-                first_route,
-                targets=(30, 40),
-                scores=("0.0001", "999999"),
-            ),
-        )
-        second_lane = RelevanceFederationLaneOutcome(
-            route=second_route,
-            response=_validated_response(
-                second_route,
-                targets=(20, 50),
-                scores=("-999999", "999999"),
-            ),
-        )
+        first_lane = _responding_lane(_route(1), targets=(30, 40), scores=("0.0001", "999999"))
+        second_lane = _responding_lane(_route(2), targets=(20, 50), scores=("-999999", "999999"))
 
         forward = federate_relevance_lanes((first_lane, second_lane), max_results=4)
-        reversed_result = federate_relevance_lanes(
-            (second_lane, first_lane),
-            max_results=4,
-        )
+        reversed_result = federate_relevance_lanes((second_lane, first_lane), max_results=4)
 
         self.assertEqual(forward.payload, reversed_result.payload)
         target_ids = tuple(item["target"]["brane_id"] for item in forward.results)
@@ -297,25 +250,17 @@ class RelevanceFederationTests(unittest.TestCase):
             self.assertNotIn("score", contribution)
 
     def test_presentable_target_retains_one_representative_contribution_per_lane(self) -> None:
-        first_route = _route(1)
-        second_route = _route(2)
-        first_lane = RelevanceFederationLaneOutcome(
-            route=first_route,
-            response=_validated_response(
-                first_route,
-                targets=(80, 81),
-                facet_ids=("example.record.name", "example.record.notes"),
-                shared_presentable_target=500,
-            ),
+        first_lane = _responding_lane(
+            _route(1),
+            targets=(80, 81),
+            facet_ids=("example.record.name", "example.record.notes"),
+            shared_presentable_target=500,
         )
-        second_lane = RelevanceFederationLaneOutcome(
-            route=second_route,
-            response=_validated_response(
-                second_route,
-                targets=(82,),
-                facet_ids=("example.record.summary",),
-                shared_presentable_target=500,
-            ),
+        second_lane = _responding_lane(
+            _route(2),
+            targets=(82,),
+            facet_ids=("example.record.summary",),
+            shared_presentable_target=500,
         )
 
         projection = federate_relevance_lanes((first_lane, second_lane), max_results=4)
@@ -342,28 +287,20 @@ class RelevanceFederationTests(unittest.TestCase):
         self.assertEqual(len(projection.results), 1)
 
     def test_original_score_is_preserved_per_contribution_without_affecting_fusion(self) -> None:
-        first_route = _route(1)
-        second_route = _route(2)
-        first_response = _validated_response(first_route, scores=("0.64",))
-        second_response = _validated_response(second_route, scores=("999999",))
-        projection = federate_relevance_lanes(
-            (
-                RelevanceFederationLaneOutcome(route=first_route, response=first_response),
-                RelevanceFederationLaneOutcome(route=second_route, response=second_response),
-            ),
-            max_results=4,
+        lanes = (
+            _responding_lane(_route(1), scores=("0.64",)),
+            _responding_lane(_route(2), scores=("999999",)),
         )
+        projection = federate_relevance_lanes(lanes, max_results=4)
 
         self.assertEqual(len(projection.results), 1)
         result = projection.results[0]
         self.assertEqual(result["rank"], 1)
         self.assertNotIn("score", result)
         self.assertNotIn("score_details", result)
-        for contribution, response in zip(
-            result["contributions"], (first_response, second_response), strict=True
-        ):
+        for contribution, score in zip(result["contributions"], ("0.64", "999999"), strict=True):
             self.assertEqual(contribution["provider_rank"], 1)
-            self.assertEqual(contribution["score_details"], response.claims[0]["score"])
+            self.assertEqual(contribution["score_details"], {**_claim()["score"], "value": score})
             self.assertNotIn("metric", contribution["score_details"])
 
     def test_unscored_claim_is_not_given_a_rank_derived_score(self) -> None:
@@ -396,25 +333,15 @@ class RelevanceFederationTests(unittest.TestCase):
         self.assertEqual(contribution["provider_rank"], 1)
 
     def test_lane_and_result_bounds_fail_closed(self) -> None:
-        route = _route(1)
-        response = _validated_response(route)
+        lane = _responding_lane(_route(1))
 
         with self.assertRaisesRegex(RelevanceFederationError, "does not match"):
-            RelevanceFederationLaneOutcome(
-                route=_route(2),
-                response=response,
-            )
+            RelevanceFederationLaneOutcome(route=_route(2), response=lane.response)
         with self.assertRaisesRegex(RelevanceFederationError, "duplicate"):
-            lane = RelevanceFederationLaneOutcome(route=route, response=response)
             federate_relevance_lanes((lane, lane), max_results=1)
         with self.assertRaisesRegex(RelevanceFederationError, "route bound"):
             federate_relevance_lanes(
-                tuple(
-                    RelevanceFederationLaneOutcome(
-                        route=_route(index + 1, route_kind=RelevanceRouteKind.NOT_PARTICIPATING)
-                    )
-                    for index in range(MAX_RELEVANCE_FEDERATION_LANES + 1)
-                ),
+                _nonparticipating_lanes(MAX_RELEVANCE_FEDERATION_LANES + 1),
                 max_results=1,
             )
         for invalid_limit in (0, MAX_RELEVANCE_FEDERATION_LANES + 1_000, True):
@@ -426,10 +353,7 @@ class RelevanceFederationTests(unittest.TestCase):
 
     def test_states_distinguish_complete_partial_and_unavailable(self) -> None:
         route = _route(1)
-        ready = RelevanceFederationLaneOutcome(
-            route=route,
-            response=_validated_response(route, targets=()),
-        )
+        ready = _responding_lane(route, targets=())
         self.assertIs(
             federate_relevance_lanes((ready,), max_results=1).state,
             RelevanceFederationState.COMPLETE,
