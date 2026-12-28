@@ -4,7 +4,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
@@ -23,7 +22,10 @@ from branespace.surfaces.http.transport.request_validation import (
     parse_json_body,
     require_optional_unpadded_request_string,
     require_unpadded_request_string,
-    sanitized_validation_errors,
+    validate_request_model,
+)
+from branespace.surfaces.http.transport.request_validation import (
+    sanitized_validation_errors as sanitized_validation_errors,
 )
 
 capabilities_router = APIRouter(prefix="/api/v1", tags=["capabilities"])
@@ -107,13 +109,7 @@ async def post_capability_invocation(
 
 
 def validate_invocation_request(body: object) -> CapabilityInvocationRequest:
-    try:
-        return CapabilityInvocationRequest.model_validate(body)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-        ) from exc
+    return validate_request_model(CapabilityInvocationRequest, body)
 
 
 def status_code_for_projection(projection: CapabilityInvocationCommandProjection) -> int:

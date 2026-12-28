@@ -145,6 +145,22 @@ async def parse_bounded_model[RequestModel: BaseModel](
         ) from None
 
 
+def validate_request_model[RequestModel: BaseModel](
+    model: type[RequestModel],
+    body: object,
+    *,
+    headers: dict[str, str] | None = None,
+) -> RequestModel:
+    try:
+        return model.model_validate(body)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=sanitized_validation_errors(exc),
+            headers=headers,
+        ) from exc
+
+
 def sanitized_validation_errors(exc: ValidationError) -> list[dict[str, object]]:
     return [
         {

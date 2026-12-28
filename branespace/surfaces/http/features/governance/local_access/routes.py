@@ -16,6 +16,12 @@ from branespace.surfaces.http.features.governance.local_access.schemas import (
     ShellAuthorityHandoffRequest,
     ShellAuthorityHandoffResponse,
 )
+from branespace.surfaces.http.transport.request_validation import (
+    sanitized_error_location as sanitized_error_location,
+)
+from branespace.surfaces.http.transport.request_validation import (
+    sanitized_validation_errors,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["shell-authority"])
 
@@ -122,23 +128,6 @@ def validate_handoff_request(body: object) -> ShellAuthorityHandoffRequest:
             headers=dict(NO_STORE_HEADERS),
         )
     return request
-
-
-def sanitized_validation_errors(exc: ValidationError) -> list[dict[str, object]]:
-    return [
-        {
-            "type": str(error.get("type", "value_error")),
-            "loc": sanitized_error_location(error),
-            "msg": str(error.get("msg", "Invalid request body.")),
-        }
-        for error in exc.errors()
-    ]
-
-
-def sanitized_error_location(error: dict[str, object]) -> tuple[object, ...]:
-    if error.get("type") == "extra_forbidden":
-        return ("body", "extra")
-    return tuple(error.get("loc", ()))
 
 
 def status_code_for_projection(projection: ShellAuthorityHandoffProjection) -> int:
