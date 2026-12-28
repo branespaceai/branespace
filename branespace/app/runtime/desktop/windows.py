@@ -973,8 +973,10 @@ def _elevate_application_update(resources: Path, selection: str) -> str:
         try:
             independent = updater_is_independent(info.process)
         except OSError:
-            independent = False
-        return "launched" if independent else "unconfirmed"
+            independent = None
+        if independent is None:
+            return "unconfirmed"
+        return "launched" if independent else "blocked"
     finally:
         if info.process:
             kernel.CloseHandle(info.process)

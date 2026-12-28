@@ -53,6 +53,9 @@
   ],
   "generic_error": "Branespace could not complete the operation. Check its app files and saved database. Use Review storage if a database update is needed. Your data has been retained.",
   "update_handoff": {
+    "stop": "\nIf a workspace is running, choose Stop after your work finishes. Once it stops, check for updates again.",
+    "confirm": "\nYour system will ask for administrator approval. Keep the installer open and follow any prompts in the launcher. Active work postpones the update. Idle workspaces restart automatically.",
+    "blocked": ["Update could not continue", "Windows could not keep a separate installer running. If an installer window is still open, leave this launcher open until the installer stops. Do not start a second update."],
     "unconfirmed": ["Close the Branespace Launcher?", "Windows did not confirm the handoff. If the installer window says it is waiting for this launcher to close, choose Yes now. Keep the installer open to see the result.\n\nIf the installer is missing or has stopped, choose No. Do not start a second update."],
     "failed": ["Update could not be started", "Branespace could not start the update. If an installer window is open, it will show the result."]
   },

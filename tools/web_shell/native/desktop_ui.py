@@ -434,19 +434,14 @@ class DesktopWindow:
     def offer_application_update(self, reply, message):
         if self.busy or self.closing or self.installer_unconfirmed:
             return
-        if self.foreground is not None and self.foreground.poll() is None:
-            self.dialogs.showinfo(
-                "Branespace updates",
-                message + "\nAfter your work finishes, choose Stop, then check for updates again.",
-                parent=self.root,
-            )
-            return
-        if self.confirm(
-            "Update Branespace?",
-            message + "\nYour system will ask for administrator approval. This window then closes "
-            "and the installer shows progress. Active work postpones the update; idle workspaces "
-            "restart automatically.",
+        prompts = _TEXT["update_handoff"]
+        # Retiring an exited child also retires the current request epoch.
+        if self.foreground is not None and (
+            sys.platform == "win32" or self.foreground.poll() is None
         ):
+            self.dialogs.showinfo("Branespace updates", message + prompts["stop"], parent=self.root)
+            return
+        if self.confirm("Update Branespace?", message + prompts["confirm"]):
             self.busy = True
             self.epoch += 1
             self.render()
@@ -538,26 +533,23 @@ class DesktopWindow:
             if kind == "apply-update":
                 self.busy = False
                 status = reply.get("status") if reply.get("state") == "update_launch" else "failed"
-                if status == "launched":
-                    self.closing = True
-                    self.destroy()
-                    return
-                messages = _TEXT["update_handoff"]
-                if sys.platform == "win32" and status == "unconfirmed":
-                    # The installer may be waiting on this very process. Never
-                    # infer a successful launch or dispatch another installer.
-                    self.installer_unconfirmed = True
+                if status == "cancelled":
+                    continue
+                if status != "launched":
+                    if sys.platform != "win32" or status not in ("blocked", "unconfirmed"):
+                        status = "failed"
+                    self.installer_unconfirmed = status != "failed"
                     self.render()
-                    title, detail = messages["unconfirmed"]
-                    if self.dialogs.askyesno(
-                        title, detail + self.update_info, parent=self.root, default="no"
-                    ):
-                        self.closing = True
-                elif status != "cancelled":
-                    self.render()
-                    title, detail = messages["failed"]
-                    self.dialogs.showerror(title, detail + self.update_info, parent=self.root)
-                continue
+                    title, detail = _TEXT["update_handoff"][status]
+                    detail += self.update_info
+                    if status != "unconfirmed":
+                        self.dialogs.showerror(title, detail, parent=self.root)
+                        continue
+                    if not self.dialogs.askyesno(title, detail, parent=self.root, default="no"):
+                        continue
+                self.closing = True
+                self.destroy()
+                return
             if kind == "package-repair-plan":
                 self.busy = False
                 self.finish_package_review(reply)
