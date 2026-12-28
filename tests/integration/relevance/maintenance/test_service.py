@@ -369,20 +369,48 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
         )
         self.assertIs(self._job(second.job_id).state, JobState.COMPLETED)
 
-    def test_lost_finalize_response_recovers_after_target_coalesces(self) -> None:
+    def _interrupted_batch(self, *, committed: bool):
         record = self._create(_metadata(1), target=1)
-        first_process = _MaintenanceHarness(home=self.home, current_revision=1)
-        self.assertIs(
-            first_process.run_once().state,
-            RelevanceHostProjectionMaintenanceState.APPLIED,
-        )
-        first_process.fail_next_execute = True
-        self.assertIs(
-            first_process.run_once().state,
-            RelevanceHostProjectionMaintenanceState.RETRY,
-        )
+        service = _MaintenanceHarness(home=self.home, current_revision=1)
+        if committed:
+            service.fail_next_execute = True
+        else:
+            service.fail_next_execute_uncommitted = True
+        return self._assert_retry(service, record)
+
+    def _lost_finalize_response(self):
+        record = self._create(_metadata(1), target=1)
+        service = _MaintenanceHarness(home=self.home, current_revision=1)
+        self.assertIs(service.run_once().state, RelevanceHostProjectionMaintenanceState.APPLIED)
+        service.fail_next_execute = True
+        return self._assert_retry(service, record)
+
+    def _assert_retry(self, service, record):
+        self.assertIs(service.run_once().state, RelevanceHostProjectionMaintenanceState.RETRY)
         opened = self._record(record.job_id)
+        self.assertEqual(opened.job_id, record.job_id)
         self.assertIsNotNone(opened.inflight_operation)
+        return service, opened, opened.inflight_operation
+
+    def _assert_frozen(self, result, record, operation):
+        self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN)
+        self.assertFalse(result.more_work)
+        frozen = self._record(record.job_id)
+        self.assertIs(
+            frozen.lifecycle_state,
+            RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN,
+        )
+        self.assertEqual(frozen.inflight_operation, operation)
+        self.assertEqual(frozen.terminal_provider_outcome, "outcome_unknown")
+        self.assertIsNotNone(frozen.terminal_provider_outcome_digest)
+        self.assertEqual(frozen.checkpoint.revision, 0)
+        self.assertIsNone(frozen.checkpoint.provider_receipt_digest)
+        self.assertIs(self._job(record.job_id).state, JobState.RUNNING)
+        self.assertIsNone(frozen.invalidated_at)
+        return frozen
+
+    def test_lost_finalize_response_recovers_after_target_coalesces(self) -> None:
+        first_process, opened, _ = self._lost_finalize_response()
 
         with closing(connect_existing_database(database_path(self.home))) as connection:
             store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
@@ -409,7 +437,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
         self.assertEqual(restarted.requests[0]["phase"], "recover_receipt")
         self.assertNotIn("items", restarted.requests[0])
         self.assertNotIn("tombstones", restarted.requests[0])
-        checkpoint = self._record(record.job_id).checkpoint
+        checkpoint = self._record(opened.job_id).checkpoint
         self.assertEqual(checkpoint.indexed_through_revision, 1)
         self.assertEqual(checkpoint.target_corpus_revision, 2)
         self.assertIs(checkpoint.coverage, RelevanceHostProjectionCoverageState.LAGGING)
@@ -419,20 +447,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
         )
 
     def test_unavailable_receipt_lookup_retries_the_exact_inflight_operation(self) -> None:
-        record = self._create(_metadata(1), target=1)
-        first_process = _MaintenanceHarness(home=self.home, current_revision=1)
-        self.assertIs(
-            first_process.run_once().state,
-            RelevanceHostProjectionMaintenanceState.APPLIED,
-        )
-        first_process.fail_next_execute = True
-        self.assertIs(
-            first_process.run_once().state,
-            RelevanceHostProjectionMaintenanceState.RETRY,
-        )
-        opened = self._record(record.job_id)
-        operation = opened.inflight_operation
-        assert operation is not None
+        first_process, record, operation = self._lost_finalize_response()
 
         restarted = _MaintenanceHarness(
             home=self.home,
@@ -604,17 +619,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
     def test_terminal_not_committed_recovery_invalidates_without_checkpoint_advance(
         self,
     ) -> None:
-        record = self._create(_metadata(1), target=1)
-        first_process = _MaintenanceHarness(home=self.home, current_revision=1)
-        first_process.fail_next_execute_uncommitted = True
-
-        self.assertIs(
-            first_process.run_once().state,
-            RelevanceHostProjectionMaintenanceState.RETRY,
-        )
-        opened = self._record(record.job_id)
-        operation = opened.inflight_operation
-        assert operation is not None
+        _, record, operation = self._interrupted_batch(committed=False)
 
         restarted = _MaintenanceHarness(home=self.home, current_revision=1)
         restarted.abort_on_recovery = True
@@ -645,34 +650,13 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
     def test_unknown_embedding_effect_freezes_generation_without_automatic_retry(
         self,
     ) -> None:
-        record = self._create(_metadata(1), target=1)
-        first_process = _MaintenanceHarness(home=self.home, current_revision=1)
-        first_process.fail_next_execute = True
-        self.assertIs(
-            first_process.run_once().state,
-            RelevanceHostProjectionMaintenanceState.RETRY,
-        )
-        opened = self._record(record.job_id)
-        operation = opened.inflight_operation
-        assert operation is not None
+        _, record, operation = self._interrupted_batch(committed=True)
 
         restarted = _MaintenanceHarness(home=self.home, current_revision=1)
         restarted.unknown_on_recovery = True
         result = restarted.run_once()
 
-        self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN)
-        self.assertFalse(result.more_work)
-        frozen = self._record(record.job_id)
-        self.assertIs(
-            frozen.lifecycle_state,
-            RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN,
-        )
-        self.assertEqual(frozen.inflight_operation, operation)
-        self.assertEqual(frozen.terminal_provider_outcome, "outcome_unknown")
-        self.assertIsNotNone(frozen.terminal_provider_outcome_digest)
-        self.assertEqual(frozen.checkpoint.revision, 0)
-        self.assertIsNone(frozen.checkpoint.provider_receipt_digest)
-        self.assertIs(self._job(record.job_id).state, JobState.RUNNING)
+        frozen = self._assert_frozen(result, record, operation)
         self.assertIs(
             restarted.run_once().state,
             RelevanceHostProjectionMaintenanceState.IDLE,
@@ -690,66 +674,28 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
         self.assertEqual(drifted_route.created_routes, [])
 
     def test_malformed_recovery_proof_freezes_instead_of_retrying_forever(self) -> None:
-        record = self._create(_metadata(1), target=1)
-        first_process = _MaintenanceHarness(home=self.home, current_revision=1)
-        first_process.fail_next_execute = True
-        self.assertIs(first_process.run_once().state, RelevanceHostProjectionMaintenanceState.RETRY)
-        opened = self._record(record.job_id)
-        operation = opened.inflight_operation
-        assert operation is not None
+        _, record, operation = self._interrupted_batch(committed=True)
 
         restarted = _MaintenanceHarness(home=self.home, current_revision=1)
         restarted.invalid_recovery_proof = True
         result = restarted.run_once()
 
-        self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN)
-        self.assertFalse(result.more_work)
-        frozen = self._record(record.job_id)
-        self.assertEqual(frozen.inflight_operation, operation)
-        self.assertEqual(frozen.terminal_provider_outcome, "outcome_unknown")
-        self.assertIsNotNone(frozen.terminal_provider_outcome_digest)
+        self._assert_frozen(result, record, operation)
 
     def test_route_drift_with_inflight_operation_freezes_instead_of_invalidating(
         self,
     ) -> None:
-        record = self._create(_metadata(1), target=1)
-        service = _MaintenanceHarness(home=self.home, current_revision=1)
-        service.fail_next_execute = True
-        self.assertIs(
-            service.run_once().state,
-            RelevanceHostProjectionMaintenanceState.RETRY,
-        )
-        operation = self._record(record.job_id).inflight_operation
-        assert operation is not None
+        service, record, operation = self._interrupted_batch(committed=True)
         request_count = len(service.requests)
         service._drifted = True
 
         result = service.run_once()
 
-        self.assertIs(result.state, RelevanceHostProjectionMaintenanceState.OUTCOME_UNKNOWN)
-        self.assertFalse(result.more_work)
-        frozen = self._record(record.job_id)
-        self.assertIs(
-            frozen.lifecycle_state,
-            RelevanceHostProjectionLifecycleState.OUTCOME_UNKNOWN,
-        )
-        self.assertEqual(frozen.inflight_operation, operation)
-        self.assertEqual(frozen.terminal_provider_outcome, "outcome_unknown")
-        self.assertIsNone(frozen.invalidated_at)
+        self._assert_frozen(result, record, operation)
         self.assertEqual(len(service.requests), request_count)
-        self.assertIs(self._job(record.job_id).state, JobState.RUNNING)
 
     def test_terminal_recovery_proof_requires_every_exact_operation_fence(self) -> None:
-        record = self._create(_metadata(1), target=1)
-        first_process = _MaintenanceHarness(home=self.home, current_revision=1)
-        first_process.fail_next_execute_uncommitted = True
-        self.assertIs(
-            first_process.run_once().state,
-            RelevanceHostProjectionMaintenanceState.RETRY,
-        )
-        opened = self._record(record.job_id)
-        operation = opened.inflight_operation
-        assert operation is not None
+        first_process, opened, operation = self._interrupted_batch(committed=False)
         request = build_relevance_host_projection_worker_request(
             storage=first_process._storage,
             record=opened,
@@ -826,7 +772,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
                     record=opened,
                     operation=operation,
                 )
-        retained = self._record(record.job_id)
+        retained = self._record(opened.job_id)
         self.assertIs(
             retained.lifecycle_state,
             RelevanceHostProjectionLifecycleState.ACTIVE,
@@ -905,16 +851,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
                 self.assertEqual(self._promoted().job_id, promoted.job_id)
 
     def test_generic_invalidation_cannot_erase_an_inflight_operation(self) -> None:
-        record = self._create(_metadata(1), target=1)
-        service = _MaintenanceHarness(home=self.home, current_revision=1)
-        service.fail_next_execute = True
-        self.assertIs(
-            service.run_once().state,
-            RelevanceHostProjectionMaintenanceState.RETRY,
-        )
-        opened = self._record(record.job_id)
-        operation = opened.inflight_operation
-        assert operation is not None
+        _, opened, operation = self._interrupted_batch(committed=True)
         with closing(connect_existing_database(database_path(self.home))) as connection:
             store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
             with self.assertRaisesRegex(
@@ -931,7 +868,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
                     now=NOW,
                 )
 
-        retained = self._record(record.job_id)
+        retained = self._record(opened.job_id)
         self.assertIs(retained.lifecycle_state, RelevanceHostProjectionLifecycleState.ACTIVE)
         self.assertEqual(retained.inflight_operation, operation)
 
