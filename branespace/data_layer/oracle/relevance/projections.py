@@ -4,6 +4,7 @@ from contextlib import closing
 from oracledb import Connection, IntegrityError
 
 from branespace.data_layer.common.relevance.commands import automatic_recovery as recovery
+from branespace.data_layer.common.relevance.current import projection_reads
 from branespace.data_layer.common.relevance.current.projection_checks import (
     _authorization,
     _positive_revision,
@@ -168,100 +169,21 @@ class OracleRelevanceHostProjectionCoordinationStore:
         )
         return None if row is None else record_from_row(row)
 
-    def get_build_for_route(
-        self, maintenance_route_digest: str
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return _operations.get_route_record(
-            self._connection,
-            maintenance_route_digest,
-            states=("active", "promotion_reserved", "outcome_unknown"),
-        )
+    # Keep each selector in the concrete reader inventory used by planning.
+    get_build_for_route = projection_reads.get_build_for_route
+    get_build_for_source = projection_reads.get_build_for_source
+    get_outcome_unknown_for_source = projection_reads.get_outcome_unknown_for_source
+    get_latest_for_route = projection_reads.get_latest_for_route
+    get_latest_for_source = projection_reads.get_latest_for_source
+    get_latest_for_source_provider = projection_reads.get_latest_for_source_provider
+    get_promoted_for_route = projection_reads.get_promoted_for_route
+    get_promoted_for_source = projection_reads.get_promoted_for_source
 
-    def get_build_for_source(
-        self, *, source_authority_id: str, source_corpus_id: str, source_plugin_id: str
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return _operations.get_source_build(
-            self._connection,
-            source_authority_id=source_authority_id,
-            source_corpus_id=source_corpus_id,
-            source_plugin_id=source_plugin_id,
-            states=("active", "promotion_reserved", "outcome_unknown"),
-        )
+    def _projection_operations(self):
+        return _operations
 
-    def get_outcome_unknown_for_source(
-        self, *, source_authority_id: str, source_corpus_id: str, source_plugin_id: str
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return _operations.get_source_build(
-            self._connection,
-            source_authority_id=source_authority_id,
-            source_corpus_id=source_corpus_id,
-            source_plugin_id=source_plugin_id,
-            states=("outcome_unknown",),
-        )
-
-    def get_latest_for_route(
-        self, maintenance_route_digest: str
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return _operations.get_latest_route_generation(
-            self._connection, maintenance_route_digest=maintenance_route_digest
-        )
-
-    def get_latest_for_source(
-        self,
-        *,
-        source_plugin_id: str,
-        source_authority_id: str | None = None,
-        source_corpus_id: str | None = None,
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return _operations.get_latest_source_generation(
-            self._connection,
-            source_plugin_id=source_plugin_id,
-            source_authority_id=source_authority_id,
-            source_corpus_id=source_corpus_id,
-        )
-
-    def get_latest_for_source_provider(
-        self,
-        *,
-        source_authority_id: str,
-        source_corpus_id: str,
-        source_plugin_id: str,
-        provider_id: str,
-        provider_plugin_id: str,
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return _operations.get_latest_source_provider_generation(
-            self._connection,
-            source_authority_id=source_authority_id,
-            source_corpus_id=source_corpus_id,
-            source_plugin_id=source_plugin_id,
-            provider_id=provider_id,
-            provider_plugin_id=provider_plugin_id,
-        )
-
-    def get_promoted_for_route(
-        self, maintenance_route_digest: str
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return _operations.get_route_record(
-            self._connection, maintenance_route_digest, states=("promoted",)
-        )
-
-    def get_promoted_for_source(
-        self,
-        *,
-        source_authority_id: str,
-        source_corpus_id: str,
-        source_plugin_id: str,
-        provider_id: str,
-        provider_plugin_id: str,
-    ) -> RelevanceHostProjectionCoordinationRecord | None:
-        return _bases.get_promoted_source_generation(
-            self._connection,
-            source_authority_id=source_authority_id,
-            source_corpus_id=source_corpus_id,
-            source_plugin_id=source_plugin_id,
-            provider_id=provider_id,
-            provider_plugin_id=provider_plugin_id,
-        )
+    def _projection_bases(self):
+        return _bases
 
     def list_recoverable(
         self, *, limit: int
