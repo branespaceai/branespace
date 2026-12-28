@@ -39,7 +39,7 @@ from branespace.surfaces.http.features.extensions.domain_records.schemas import 
 from branespace.surfaces.http.transport.idempotency import require_idempotency_key
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
-    sanitized_validation_errors,
+    validate_request_model,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["domain-records"])
@@ -267,14 +267,7 @@ async def parse_request[RequestType: BaseModel](
         reject_duplicate_keys=True,
         headers=NO_STORE_HEADERS,
     )
-    try:
-        return request_type.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    return validate_request_model(request_type, payload, headers=NO_STORE_HEADERS)
 
 
 def require_authority(services: HttpServices, authorization: list[str] | None) -> str:

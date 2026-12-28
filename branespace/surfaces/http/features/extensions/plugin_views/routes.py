@@ -29,7 +29,7 @@ from branespace.surfaces.http.features.extensions.plugin_views.schemas import (
 )
 from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
-    sanitized_validation_errors,
+    validate_request_model,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["plugin-views"])
@@ -209,14 +209,7 @@ async def parse_request(request: Request) -> PluginViewAssetReadRequest:
         reject_duplicate_keys=True,
         headers=NO_STORE_HEADERS,
     )
-    try:
-        return PluginViewAssetReadRequest.model_validate(payload)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    return validate_request_model(PluginViewAssetReadRequest, payload, headers=NO_STORE_HEADERS)
 
 
 def require_authority(services: HttpServices, authorization: list[str] | None) -> str:

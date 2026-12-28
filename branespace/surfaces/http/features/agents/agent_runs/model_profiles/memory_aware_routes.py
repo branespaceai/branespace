@@ -5,7 +5,6 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
@@ -58,7 +57,7 @@ from branespace.surfaces.http.transport.idempotency import require_idempotency_k
 from branespace.surfaces.http.transport.request_validation import (
     parse_json_body,
     require_unpadded_request_string,
-    sanitized_validation_errors,
+    validate_request_model,
 )
 
 router = APIRouter(prefix="/api/v1/agent-runs", tags=["agent-runs"])
@@ -293,14 +292,7 @@ def require_memory_aware_idempotency_key(value: list[str] | None) -> str:
 def validate_memory_aware_agent_run_request(
     body: object,
 ) -> MemoryAwareAgentRunCommandRequest:
-    try:
-        return MemoryAwareAgentRunCommandRequest.model_validate(body)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    return validate_request_model(MemoryAwareAgentRunCommandRequest, body, headers=NO_STORE_HEADERS)
 
 
 def selections_from_request(selections: list[object]) -> tuple[MemoryAwareAgentRunSelection, ...]:

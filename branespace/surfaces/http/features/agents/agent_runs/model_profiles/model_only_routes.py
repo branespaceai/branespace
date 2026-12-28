@@ -33,6 +33,7 @@ from branespace.surfaces.http.transport.request_validation import (
     parse_bounded_json_body,
     require_unpadded_request_string,
     sanitized_validation_errors,
+    validate_request_model,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["agent-runs"])
@@ -261,14 +262,7 @@ async def post_agent_run(
 
 
 def validate_agent_run_request(body: object) -> AgentRunCommandRequest:
-    try:
-        return AgentRunCommandRequest.model_validate(body)
-    except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=sanitized_validation_errors(exc),
-            headers=NO_STORE_HEADERS,
-        ) from exc
+    return validate_request_model(AgentRunCommandRequest, body, headers=NO_STORE_HEADERS)
 
 
 async def parse_agent_run_model_authority_request(
