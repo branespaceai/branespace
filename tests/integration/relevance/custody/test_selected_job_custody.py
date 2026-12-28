@@ -182,7 +182,7 @@ class SelectedJobCustodyContract:
             self.assertEqual(session.runtime.get_job(record.job_id).state, JobState.FAILED)
             self.assertEqual(session.relevance_projections.get(record.job_id), invalidated)
 
-    def test_application_creates_one_job_and_coordination_then_rejects_a_stale_generation(self):
+    def test_queued_job_rejects_stale_creation_conflicting_reindex_and_revoked_acquisition(self):
         self.prepare()
         self.permission()
         owner = self.owner()
@@ -197,6 +197,21 @@ class SelectedJobCustodyContract:
         with self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable):
             self.create_job(owner)
         self.assertEqual(self.facts(), before)
+
+        with self.assertRaises(RelevanceReindexConflict):
+            self.create_job(owner, 2, operator_requested=True, expected_previous_job_id=None)
+        self.assertEqual(self.facts(), before)
+
+        self.permission(active=False)
+        before = self.facts()
+        with self.assertRaises(RelevanceHostProjectionPermissionUnavailable):
+            owner.acquire_job(record=record, authority_scope=self.authority, now=NOW)
+        self.assertEqual(self.facts(), before)
+        retained, job = self.current(record.job_id)
+        self.assertEqual(retained, record)
+        self.assertEqual(job.state, JobState.QUEUED)
+        self.permission()
+        self.assertIsNone(owner.invalidate_if_maintenance_unauthorized(record=record, now=NOW))
 
     def test_missing_or_changed_authority_creates_nothing(self):
         self.prepare()
@@ -235,22 +250,6 @@ class SelectedJobCustodyContract:
         with self.assertRaises(RelevanceHostProjectionPermissionUnavailable):
             self.create_job(owner)
         self.assertEqual(self.facts(), before)
-
-    def test_actual_revoke_after_inspection_prevents_acquisition(self):
-        self.prepare()
-        self.permission()
-        owner = self.owner()
-        record = self.create_job(owner)
-        self.permission(active=False)
-        before = self.facts()
-        with self.assertRaises(RelevanceHostProjectionPermissionUnavailable):
-            owner.acquire_job(record=record, authority_scope=self.authority, now=NOW)
-        self.assertEqual(self.facts(), before)
-        retained, job = self.current(record.job_id)
-        self.assertEqual(retained, record)
-        self.assertEqual(job.state, JobState.QUEUED)
-        self.permission()
-        self.assertIsNone(owner.invalidate_if_maintenance_unauthorized(record=record, now=NOW))
 
     def test_revoked_custody_can_reacquire_only_an_already_open_operation(self):
         self.prepare()
@@ -291,7 +290,7 @@ class SelectedJobCustodyContract:
             len([e for e in self.facts() if e.event_type == "kernel.job.state_changed"]), 1
         )
 
-    def test_creation_failure_rolls_back_the_canonical_job(self):
+    def test_job_creation_acquisition_and_terminal_failures_roll_back_atomically(self):
         self.prepare()
         self.permission()
         owner = self.owner()
@@ -304,47 +303,32 @@ class SelectedJobCustodyContract:
             create(store, **values)
             raise RuntimeError("synthetic coordination response failure")
 
-        with patch.object(adapter, "create", fail_after_create), self.assertRaises(RuntimeError):
+        with (
+            patch.object(adapter, "create", fail_after_create),
+            self.assertRaisesRegex(RuntimeError, "^synthetic coordination response failure$"),
+        ):
             self.create_job(owner)
         self.assertEqual(self.facts(), before)
-        self.assertEqual(self.create_job(owner).authorization.target_generation.generation, 1)
-
-    def test_failed_acquisition_rolls_back_running_event_and_acquisition_together(self):
-        self.prepare()
-        self.permission()
-        owner = self.owner()
         record = self.create_job(owner)
+        self.assertEqual(record.authorization.target_generation.generation, 1)
+
         before = self.facts()
-        with self.storage.session() as session:
-            adapter = type(session.relevance_projections)
         acquire = adapter.acquire
 
         def fail_after_acquire(store, **values):
             acquire(store, **values)
             raise RuntimeError("synthetic acquisition response failure")
 
-        with patch.object(adapter, "acquire", fail_after_acquire), self.assertRaises(RuntimeError):
+        with (
+            patch.object(adapter, "acquire", fail_after_acquire),
+            self.assertRaisesRegex(RuntimeError, "^synthetic acquisition response failure$"),
+        ):
             owner.acquire_job(record=record, authority_scope=self.authority, now=NOW)
         self.assertEqual(self.facts(), before)
         retained, job = self.current(record.job_id)
         self.assertEqual(retained, record)
         self.assertEqual(job.state, JobState.QUEUED)
 
-    def test_confirmed_reindex_cannot_replace_a_changed_predecessor(self):
-        self.prepare()
-        self.permission()
-        owner = self.owner()
-        self.create_job(owner)
-        before = self.facts()
-        with self.assertRaises(RelevanceReindexConflict):
-            self.create_job(owner, 2, operator_requested=True, expected_previous_job_id=None)
-        self.assertEqual(self.facts(), before)
-
-    def test_terminal_job_state_changes_are_atomic_and_idempotent(self):
-        self.prepare()
-        self.permission()
-        owner = self.owner()
-        record = self.create_job(owner)
         with self.storage.session() as session, session.transaction():
             session.relevance_projections.invalidate(
                 job_id=record.job_id,
@@ -366,7 +350,7 @@ class SelectedJobCustodyContract:
 
         with (
             patch.object(RuntimeService, "transition_job_in_current_transaction", fail_terminal),
-            self.assertRaises(RuntimeError),
+            self.assertRaisesRegex(RuntimeError, "^synthetic terminal response failure$"),
         ):
             owner.terminalize_job(record.job_id, JobState.FAILED)
         self.assertEqual(self.facts(), before)
