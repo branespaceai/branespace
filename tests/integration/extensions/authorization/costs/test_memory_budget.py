@@ -44,6 +44,11 @@ class MemoryOperationBudgetTests(unittest.TestCase):
         self.assertEqual(len(operations[0]["acquisitions"]), 1)
         self.assertEqual(len(operations[0]["cuts"]), 1)
 
+    def test_cache_miss_and_context_begin_share_one_writer(self):
+        (begin,) = [op for op in self.report["operations"] if op["budget_row"] == "context.begin"]
+        self.assertEqual(len(begin["acquisitions"]), 1)
+        self.assertEqual(len(begin["cuts"]), 1)
+
     def test_recall_settlement_owns_one_acquisition_and_snapshot(self):
         operations = [item for item in self.report["operations"] if item["name"] == "move.terminal"]
         self.assertEqual(len(operations), 1)

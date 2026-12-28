@@ -70,7 +70,7 @@ def name_operations(meter):
     from branespace.app.services.memory.provider_databases.corpus_controller import (
         SelectedMemoryCorpusController,
     )
-    from branespace.app.services.models.context import journal
+    from branespace.app.services.models.context import cache, journal
     from branespace.app.services.models.embedding.bound_operation import _BoundEmbeddingOperation
     from branespace.data_layer.sqlite.agents.conversation_turns.provider import (
         SQLiteConversationStorageProvider,
@@ -195,6 +195,22 @@ def name_operations(meter):
                 )
             )
 
+        # A cache miss begins the journal in the lookup writer. On a hit,
+        # ContextJournal.begin below still owns a separate acquisition.
+        journal_transaction = cache._journal_transaction
+
+        @contextmanager
+        @functools.wraps(journal_transaction)
+        def lookup_and_begin(provider, **kwargs):
+            with (
+                meter.operation(
+                    "context.begin", owner=provider, provider=provider, budget_row="context.begin"
+                ),
+                journal_transaction(provider, **kwargs) as value,
+            ):
+                yield value
+
+        patches.enter_context(patch.object(cache, "_journal_transaction", lookup_and_begin))
         begin = journal.ContextJournal.begin.__func__
 
         @functools.wraps(begin)
