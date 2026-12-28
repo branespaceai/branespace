@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from enum import StrEnum
 from threading import Lock
@@ -21,32 +20,24 @@ from branespace.app.services.agents.runs.sequential.construction.operation.sourc
     _SequentialPublicTextSubjectCodec,
     _SequentialResponseConstructionLifecycle,
 )
+from branespace.app.services.agents.runs.sequential.construction.operation.validation import (
+    _command_result,
+    _released_result,
+    _sink_action_matches,
+    _sink_withhold_reason,
+)
 from branespace.app.services.construction_flows.contracts import (
     _ConstructionSinkResult,
     _ConstructionSubjectSnapshot,
 )
-from branespace.kernel.domain.agents.construction.sequential_response_construction import (
-    AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,
-    AgentRunSequentialPublicResponseDisclosure,
-    AgentRunSequentialPublicTextSubject,
-)
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
-    AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
-    AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION,
     AgentRunSequentialDisclosureDisposition,
-    AgentRunSequentialResponseConstructionCommandResult,
     AgentRunSequentialResponseConstructionCommandResultState,
     canonical_agent_run_sequential_response_construction_command_result_bytes,
-    revalidate_agent_run_sequential_response_construction_command_result,
-)
-from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
-    AgentRunSequentialObservationLaneState,
 )
 from branespace.kernel.domain.construction_flows.executions import (
     ConstructionFlowOutcome,
     InvokeSinkAction,
-    approved_release_commitment,
-    generation_commitment,
 )
 from branespace.kernel.domain.construction_flows.plans import (
     ConstructionSinkBinding,
@@ -389,21 +380,7 @@ def _released_result_bytes(
     codec: _SequentialPublicTextSubjectCodec,
     lifecycle: _SequentialResponseConstructionLifecycle,
 ) -> bytes:
-    codec.validate_snapshot(snapshot)
-    subject = AgentRunSequentialPublicTextSubject(json.loads(snapshot.payload))
-    disclosure = AgentRunSequentialPublicResponseDisclosure(
-        {
-            "schema_id": AGENT_RUN_SEQUENTIAL_PUBLIC_RESPONSE_DISCLOSURE_SCHEMA_ID,
-            "schema_version": 1,
-            "blocks": subject.payload["blocks"],
-        }
-    )
-    result = _command_result(
-        lifecycle=lifecycle,
-        state=AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED,
-        disposition=AgentRunSequentialDisclosureDisposition.RELEASED,
-        disclosure=disclosure,
-    )
+    result = _released_result(snapshot=snapshot, codec=codec, lifecycle=lifecycle)
     return canonical_agent_run_sequential_response_construction_command_result_bytes(result)
 
 
@@ -456,96 +433,6 @@ def _emit_content_free_result(
             return _completion(LocalCliSequentialResponseConstructionCompletionState.FAILED)
         sink._handoff_state = _LocalCliSinkHandoffState.OUTCOME_UNKNOWN
         return _completion(LocalCliSequentialResponseConstructionCompletionState.OUTCOME_UNKNOWN)
-
-
-def _command_result(
-    *,
-    lifecycle: _SequentialResponseConstructionLifecycle,
-    state: AgentRunSequentialResponseConstructionCommandResultState,
-    disposition: AgentRunSequentialDisclosureDisposition,
-    disclosure: AgentRunSequentialPublicResponseDisclosure | None,
-) -> AgentRunSequentialResponseConstructionCommandResult:
-    result = AgentRunSequentialResponseConstructionCommandResult(
-        schema_id=AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_ID,
-        schema_version=AGENT_RUN_SEQUENTIAL_RESPONSE_CONSTRUCTION_COMMAND_RESULT_SCHEMA_VERSION,
-        state=state,
-        lifecycle_present=True,
-        challenge_id=lifecycle.challenge_id,
-        invocation_id=lifecycle.invocation_id,
-        job_id=lifecycle.job_id,
-        run_id=lifecycle.run_id,
-        delegation_id=lifecycle.delegation_id,
-        reason_code=(
-            None
-            if state is AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED
-            else state.value
-        ),
-        duplicate_state=None,
-        resource_quarantined=lifecycle.resource_quarantined,
-        disclosure_disposition=disposition,
-        disclosure=disclosure,
-        observation_lane_state=AgentRunSequentialObservationLaneState(
-            lifecycle.observation_lane_state
-        ),
-    )
-    return revalidate_agent_run_sequential_response_construction_command_result(result)
-
-
-def _sink_action_matches(
-    *,
-    plan: SealedConstructionPlan,
-    action: InvokeSinkAction,
-    snapshot: _ConstructionSubjectSnapshot,
-    expected_execution_id: ConstructionExecutionId,
-) -> bool:
-    try:
-        generation = action.generation
-        expected_generation = generation_commitment(
-            execution_id=generation.execution_id,
-            execution_commitment=generation.execution_commitment,
-            ordinal=generation.ordinal,
-            subject_contract=generation.subject_contract,
-            subject_commitment=generation.subject_commitment,
-            predecessor_commitment=generation.predecessor_commitment,
-            producing_stage_commitment=generation.producing_stage_commitment,
-        )
-        expected_release = approved_release_commitment(
-            execution_id=action.execution_id,
-            plan_commitment=action.plan_commitment,
-            execution_commitment=action.execution_commitment,
-            generation_commitment=generation.generation_commitment,
-            gate_result_commitment=action.gate_result_commitment,
-            sink_binding_commitment=action.sink_binding_commitment,
-        )
-        return (
-            action.plan_commitment == plan.plan_commitment
-            and action.execution_id == expected_execution_id
-            and action.sink_binding_commitment == plan.sink_binding_commitment
-            and generation.execution_id == action.execution_id
-            and generation.execution_commitment == action.execution_commitment
-            and generation.ordinal == len(plan.stages)
-            and generation.subject_contract == plan.subject_contract
-            and generation.subject_commitment == snapshot.commitment
-            and expected_generation == generation.generation_commitment
-            and expected_release == action.release_commitment
-            and snapshot.subject_contract == plan.subject_contract
-        )
-    except BaseException:
-        return False
-
-
-def _sink_withhold_reason(
-    reason: ConstructionAdmissionReason,
-    *,
-    already_claimed: bool,
-) -> ConstructionWithholdReason:
-    if already_claimed:
-        return ConstructionWithholdReason.SINK_UNAVAILABLE
-    if reason is ConstructionAdmissionReason.AUTHORITY_DENIED:
-        return ConstructionWithholdReason.SINK_AUTHORITY_DENIED
-    if reason is ConstructionAdmissionReason.IDENTITY_DRIFT:
-        return ConstructionWithholdReason.SINK_IDENTITY_DRIFT
-    return ConstructionWithholdReason.SINK_UNAVAILABLE
 
 
 def _completion(
