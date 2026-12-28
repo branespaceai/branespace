@@ -229,82 +229,52 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             self.assertIsNotNone(result.options)
             assert result.options is not None
             payload = to_json_compatible(result.options.payload)
-            self.assertEqual(
-                set(payload),
-                {
-                    "schema_id",
-                    "schema_version",
-                    "execution_profile",
-                    "host_generation_id",
-                    "agent_provider_id",
-                    "model_options",
-                    "memory_disabled_available",
-                    "memory_bound_options",
-                    "computer_options",
-                },
+            binding = fixture.computer_resource.binding
+            descriptor = to_json_compatible(
+                fixture.computer_plan.payload["safe_resource_descriptor"]
             )
-            self.assertEqual(payload["schema_id"], SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID)
-            self.assertEqual(payload["schema_version"], 2)
-            self.assertEqual(
-                payload["execution_profile"],
-                AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
-            )
-            self.assertEqual(
-                payload["host_generation_id"],
-                fixture.binding.payload["host_generation_id"],
-            )
-            self.assertEqual(payload["agent_provider_id"], AGENT_PROVIDER_ID)
             self.assertIs(payload["memory_disabled_available"], True)
             self.assertEqual(
-                payload["model_options"],
-                [
-                    {
-                        "model_provider_id": MODEL_INFER_PROVIDER_ID,
-                        "model_id": RETENTION_MODEL_ID,
-                        "model_provider_class": "deterministic_test",
-                        "model_data_egress_class": "none",
-                    }
-                ],
-            )
-            self.assertEqual(
-                payload["memory_bound_options"],
-                [
-                    {
-                        "memory_recall_provider_id": _provider_id(1, "recall"),
-                        "memory_observe_provider_id": _provider_id(1, "observe"),
-                        "memory_plugin_id": PROVIDER_ONE_PLUGIN_ID,
-                        "memory_scope_id": _MEMORY_SCOPE_ID,
-                    },
-                    {
-                        "memory_recall_provider_id": _provider_id(2, "recall"),
-                        "memory_observe_provider_id": _provider_id(2, "observe"),
-                        "memory_plugin_id": PROVIDER_TWO_PLUGIN_ID,
-                        "memory_scope_id": _MEMORY_SCOPE_ID,
-                    },
-                ],
-            )
-            self.assertEqual(len(payload["computer_options"]), 1)
-            computer = payload["computer_options"][0]
-            self.assertEqual(
-                set(computer),
-                {"computer_selection_id", "resource_reference", "descriptor"},
-            )
-            binding = fixture.computer_resource.binding
-            self.assertEqual(
-                computer["computer_selection_id"],
-                derive_computer_selection_id(
-                    provider_plugin_id=binding["provider_plugin_id"],
-                    provider_id=binding["provider_id"],
-                    provider_resource_id=binding["provider_resource_id"],
-                ).value,
-            )
-            self.assertEqual(
-                computer["resource_reference"],
-                computer["descriptor"]["resource_reference"],
-            )
-            self.assertEqual(
-                computer["descriptor"],
-                to_json_compatible(fixture.computer_plan.payload["safe_resource_descriptor"]),
+                payload,
+                {
+                    "schema_id": SEQUENTIAL_RUN_COMPOSITION_OPTIONS_SCHEMA_ID,
+                    "schema_version": 2,
+                    "execution_profile": AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
+                    "host_generation_id": fixture.binding.payload["host_generation_id"],
+                    "agent_provider_id": AGENT_PROVIDER_ID,
+                    "memory_disabled_available": True,
+                    "model_options": [
+                        {
+                            "model_provider_id": MODEL_INFER_PROVIDER_ID,
+                            "model_id": RETENTION_MODEL_ID,
+                            "model_provider_class": "deterministic_test",
+                            "model_data_egress_class": "none",
+                        }
+                    ],
+                    "memory_bound_options": [
+                        {
+                            "memory_recall_provider_id": _provider_id(index, "recall"),
+                            "memory_observe_provider_id": _provider_id(index, "observe"),
+                            "memory_plugin_id": plugin_id,
+                            "memory_scope_id": _MEMORY_SCOPE_ID,
+                        }
+                        for index, plugin_id in (
+                            (1, PROVIDER_ONE_PLUGIN_ID),
+                            (2, PROVIDER_TWO_PLUGIN_ID),
+                        )
+                    ],
+                    "computer_options": [
+                        {
+                            "computer_selection_id": derive_computer_selection_id(
+                                provider_plugin_id=binding["provider_plugin_id"],
+                                provider_id=binding["provider_id"],
+                                provider_resource_id=binding["provider_resource_id"],
+                            ).value,
+                            "resource_reference": descriptor["resource_reference"],
+                            "descriptor": descriptor,
+                        }
+                    ],
+                },
             )
             forbidden = {
                 "activated_manifest_digest",
@@ -549,17 +519,6 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
         object.__setattr__(forged, "memory_recall_provider_id", "memory.recall.example")
         object.__setattr__(forged, "memory_observe_provider_id", "memory.observe.example")
         object.__setattr__(forged, "memory_scope_id", "invalid scope")
-        forged_result = query_sequential_run_composition_options(
-            home=None,
-            plugin_source_roots=(),
-            mounted_runtime=object(),  # type: ignore[arg-type]
-            agent_provider_id="agent.example",
-            memory_scope_candidates=(forged,),
-        )
-        self.assertIs(
-            forged_result.state,
-            SequentialRunCompositionOptionsState.UNAVAILABLE,
-        )
 
         forged_option = object.__new__(SequentialRunMemoryBoundCompositionOption)
         object.__setattr__(
@@ -599,46 +558,32 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             )
             for index in range(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_MAX_MEMORY_CANDIDATES + 1)
         )
-        overflow = query_sequential_run_composition_options(
-            home=None,
-            plugin_source_roots=(),
-            mounted_runtime=object(),  # type: ignore[arg-type]
-            agent_provider_id="agent.example",
-            memory_scope_candidates=candidates,
-        )
-        self.assertIs(overflow.state, SequentialRunCompositionOptionsState.UNAVAILABLE)
-        self.assertEqual(overflow.reason, SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
-
         candidate = candidates[0]
-        duplicate = query_sequential_run_composition_options(
-            home=None,
-            plugin_source_roots=(),
-            mounted_runtime=object(),  # type: ignore[arg-type]
-            agent_provider_id="agent.example",
-            memory_scope_candidates=(candidate, candidate),
-        )
-        self.assertIs(duplicate.state, SequentialRunCompositionOptionsState.UNAVAILABLE)
-
-        wrong_container = query_sequential_run_composition_options(
-            home=None,
-            plugin_source_roots=(),
-            mounted_runtime=object(),  # type: ignore[arg-type]
-            agent_provider_id="agent.example",
-            memory_scope_candidates=[candidate],  # type: ignore[arg-type]
-        )
-        self.assertIs(wrong_container.state, SequentialRunCompositionOptionsState.UNAVAILABLE)
-
-        incomplete_model = query_sequential_run_composition_options(
-            home=None,
-            plugin_source_roots=(),
-            mounted_runtime=object(),  # type: ignore[arg-type]
-            agent_provider_id="agent.example",
-            exact_model_provider_id="model.provider.example",
-        )
-        self.assertIs(
-            incomplete_model.state,
-            SequentialRunCompositionOptionsState.UNAVAILABLE,
-        )
+        for label, kwargs in (
+            ("forged", {"memory_scope_candidates": (forged,)}),
+            ("overflow", {"memory_scope_candidates": candidates}),
+            ("duplicate", {"memory_scope_candidates": (candidate, candidate)}),
+            ("wrong container", {"memory_scope_candidates": [candidate]}),
+            ("incomplete model", {"exact_model_provider_id": "model.provider.example"}),
+        ):
+            with (
+                self.subTest(case=label),
+                patch(
+                    "branespace.app.services.agents.runs.sequential.inspection.options.resolve_home"
+                ) as resolve_home,
+            ):
+                result = query_sequential_run_composition_options(
+                    home=None,
+                    plugin_source_roots=(),
+                    mounted_runtime=object(),  # type: ignore[arg-type]
+                    agent_provider_id="agent.example",
+                    **kwargs,  # type: ignore[arg-type]
+                )
+                resolve_home.assert_not_called()
+                self.assertIs(result.state, SequentialRunCompositionOptionsState.UNAVAILABLE)
+                self.assertEqual(
+                    result.reason, SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON
+                )
 
 
 def _query(
