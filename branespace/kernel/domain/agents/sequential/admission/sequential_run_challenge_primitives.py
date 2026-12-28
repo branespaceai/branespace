@@ -829,15 +829,7 @@ def _validate_optional_tool_provider_group(
         text(field_name, value)
 
 
-def _validate_common_prepare_fields(payload: dict[str, Any], *, native_tools: bool) -> None:
-    for field_name in ("agent_provider_id", "model_provider_id", "model_id"):
-        text(field_name, payload[field_name])
-    optional_uuid("presenter_session_id", payload["presenter_session_id"])
-    _validate_memory_group(payload, fields=_MEMORY_PREPARE_FIELDS)
-    if native_tools:
-        _validate_optional_tool_provider_group(payload, prefix="image_generation")
-        _validate_optional_tool_provider_group(payload, prefix="web_search")
-    uuid("resource_reference", payload["resource_reference"])
+def _validate_computer_delegation_fields(payload: dict[str, Any]) -> None:
     payload["computer_cwd"] = text(
         "computer_cwd",
         payload["computer_cwd"],
@@ -856,6 +848,18 @@ def _validate_common_prepare_fields(payload: dict[str, Any], *, native_tools: bo
         minimum=1,
         maximum=SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS,
     )
+
+
+def _validate_common_prepare_fields(payload: dict[str, Any], *, native_tools: bool) -> None:
+    for field_name in ("agent_provider_id", "model_provider_id", "model_id"):
+        text(field_name, payload[field_name])
+    optional_uuid("presenter_session_id", payload["presenter_session_id"])
+    _validate_memory_group(payload, fields=_MEMORY_PREPARE_FIELDS)
+    if native_tools:
+        _validate_optional_tool_provider_group(payload, prefix="image_generation")
+        _validate_optional_tool_provider_group(payload, prefix="web_search")
+    uuid("resource_reference", payload["resource_reference"])
+    _validate_computer_delegation_fields(payload)
     payload["request"] = _validate_agent_request(payload["request"])
     request_metadata = payload["request"].get("metadata", {})
     operation_workspace = request_metadata.get("branespace.operation_workspace.v1")
@@ -886,6 +890,10 @@ def _validate_common_displayed_plan_fields(payload: dict[str, Any], *, remote=Fa
         _validate_presenter_shape(payload)
     _authority_scope(payload["authority_scope"])
     literal("warning_id", payload["warning_id"], SEQUENTIAL_RUN_COMPUTER_WARNING_ID)
+    _validate_displayed_execution_fields(payload)
+
+
+def _validate_displayed_execution_fields(payload: dict[str, Any]) -> None:
     _canonical_base64url_32("presenter_nonce", payload["presenter_nonce"])
     literal(
         "agent_worker_trust_class",
@@ -915,24 +923,7 @@ def _validate_common_displayed_plan_fields(payload: dict[str, Any], *, remote=Fa
     uuid("resource_reference", payload["resource_reference"])
     sha256("resource_descriptor_digest", payload["resource_descriptor_digest"])
     literal("principal_class", payload["principal_class"], SEQUENTIAL_RUN_PRINCIPAL_CLASS)
-    payload["computer_cwd"] = text(
-        "computer_cwd",
-        payload["computer_cwd"],
-        maximum=4_096,
-    )
-    payload["computer_predicates"] = _validate_computer_predicates(payload["computer_predicates"])
-    integer(
-        "computer_allowance",
-        payload["computer_allowance"],
-        minimum=1,
-        maximum=AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
-    )
-    integer(
-        "delegation_lifetime_seconds",
-        payload["delegation_lifetime_seconds"],
-        minimum=1,
-        maximum=SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS,
-    )
+    _validate_computer_delegation_fields(payload)
     literal("concurrency", payload["concurrency"], 1)
     for field_name in (
         "agent_binding_digest",

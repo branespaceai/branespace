@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import timedelta
 from typing import Any
 
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
@@ -21,41 +20,29 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     _DISPLAYED_PLAN_FIELDS as _V1_DISPLAYED_PLAN_FIELDS,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_plans import (
-    _MEMORY_PLAN_FIELDS,
     _MEMORY_PREPARE_FIELDS,
-    _validate_computer_predicates,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_plans import (
     _PREPARE_REQUEST_FIELDS as _V1_PREPARE_REQUEST_FIELDS,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_primitives import (
     SEQUENTIAL_RUN_ACTOR_ID,
-    SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
-    SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
-    SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS,
     SEQUENTIAL_RUN_COMMAND_NAME,
-    SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS,
     SEQUENTIAL_RUN_MAX_DISPLAYED_PLAN_ENVELOPE_BYTES,
     SEQUENTIAL_RUN_MAX_PREPARE_REQUEST_BYTES,
-    SEQUENTIAL_RUN_PRINCIPAL_CLASS,
     SequentialRunChallengeValidationError,
     _authority_scope,
-    _canonical_base64url_32,
     _command_origin,
-    _time,
     _validate_agent_request,
+    _validate_computer_delegation_fields,
+    _validate_displayed_execution_fields,
     _validate_memory_group,
-    _validate_model_class_pair,
     _validate_presenter_shape,
-)
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
     canonical_limit,
     exact_object,
     freeze,
-    integer,
     literal,
     optional_uuid,
     profile,
@@ -63,9 +50,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
     strict_json_snapshot,
     text,
     uuid,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
-    AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
 )
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
 
@@ -137,24 +121,7 @@ def validate_sequential_run_response_construction_prepare_request_payload(
     optional_uuid("presenter_session_id", payload["presenter_session_id"])
     _validate_memory_group(payload, fields=_MEMORY_PREPARE_FIELDS)
     uuid("resource_reference", payload["resource_reference"])
-    payload["computer_cwd"] = text(
-        "computer_cwd",
-        payload["computer_cwd"],
-        maximum=4_096,
-    )
-    payload["computer_predicates"] = _validate_computer_predicates(payload["computer_predicates"])
-    integer(
-        "computer_allowance",
-        payload["computer_allowance"],
-        minimum=1,
-        maximum=AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
-    )
-    integer(
-        "delegation_lifetime_seconds",
-        payload["delegation_lifetime_seconds"],
-        minimum=1,
-        maximum=SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS,
-    )
+    _validate_computer_delegation_fields(payload)
     payload["request"] = _validate_agent_request(payload["request"])
     payload["response_construction_selection"] = (
         parse_agent_run_sequential_response_construction_selection(
@@ -194,72 +161,7 @@ def validate_sequential_run_response_construction_displayed_plan_payload(
         payload["warning_id"],
         SEQUENTIAL_RUN_RESPONSE_CONSTRUCTION_WARNING_ID,
     )
-    _canonical_base64url_32("presenter_nonce", payload["presenter_nonce"])
-    literal(
-        "agent_worker_trust_class",
-        payload["agent_worker_trust_class"],
-        SEQUENTIAL_RUN_AGENT_WORKER_TRUST_CLASS,
-    )
-    literal(
-        "agent_worker_containment",
-        payload["agent_worker_containment"],
-        SEQUENTIAL_RUN_AGENT_WORKER_CONTAINMENT,
-    )
-    for field_name in (
-        "agent_provider_id",
-        "agent_provider_plugin_id",
-        "model_provider_id",
-        "model_provider_plugin_id",
-        "model_id",
-    ):
-        text(field_name, payload[field_name])
-    sha256("agent_runtime_artifact_revision", payload["agent_runtime_artifact_revision"])
-    if payload["agent_provider_plugin_id"] == payload["model_provider_plugin_id"]:
-        raise SequentialRunChallengeValidationError(
-            "agent and model providers must be owned by different plugins."
-        )
-    _validate_model_class_pair(payload)
-    _validate_memory_group(payload, fields=_MEMORY_PLAN_FIELDS)
-    uuid("resource_reference", payload["resource_reference"])
-    sha256("resource_descriptor_digest", payload["resource_descriptor_digest"])
-    literal("principal_class", payload["principal_class"], SEQUENTIAL_RUN_PRINCIPAL_CLASS)
-    payload["computer_cwd"] = text(
-        "computer_cwd",
-        payload["computer_cwd"],
-        maximum=4_096,
-    )
-    payload["computer_predicates"] = _validate_computer_predicates(payload["computer_predicates"])
-    integer(
-        "computer_allowance",
-        payload["computer_allowance"],
-        minimum=1,
-        maximum=AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE,
-    )
-    integer(
-        "delegation_lifetime_seconds",
-        payload["delegation_lifetime_seconds"],
-        minimum=1,
-        maximum=SEQUENTIAL_RUN_MAX_DELEGATION_LIFETIME_SECONDS,
-    )
-    literal("concurrency", payload["concurrency"], 1)
-    for field_name in (
-        "agent_binding_digest",
-        "computer_binding_digest",
-        "policy_digest",
-        "limits_digest",
-    ):
-        sha256(field_name, payload[field_name])
-    literal(
-        "computer_output_flow_id",
-        payload["computer_output_flow_id"],
-        SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
-    )
-    issued = _time("issued_at", payload["issued_at"])
-    expires = _time("challenge_expires_at", payload["challenge_expires_at"])
-    if expires != issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS):
-        raise SequentialRunChallengeValidationError(
-            "challenge_expires_at must be exactly 300 seconds after issued_at."
-        )
+    _validate_displayed_execution_fields(payload)
     literal("request_schema_id", payload["request_schema_id"], AGENT_RUN_REQUEST_SCHEMA_ID)
     payload["request"] = _validate_agent_request(payload["request"])
     display = parse_agent_run_sequential_response_construction_display(
