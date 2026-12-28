@@ -2,6 +2,12 @@
 
 from dataclasses import replace
 
+from branespace.data_layer.common.agent_custody.tool_invocations.pending_history import (
+    read_budget_parents,
+)
+from branespace.data_layer.common.agent_custody.tool_invocations.readback_set import (
+    read_invocation_history,
+)
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_MOVE_TYPE,
@@ -12,6 +18,9 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_RESULT_BYTES,
+    MAX_TOOL_CALLS,
+    require_correlation_id,
+    require_digest,
 )
 from branespace.kernel.ports.tools.invocations import (
     ToolInvocationPersistenceError,
@@ -99,6 +108,80 @@ def reservation_call_ordinal(store, reservation, approval, inputs) -> int:
         pending_move_id=reservation.payload["move_id"],
         nonce=reservation.payload["nonce"],
         **({} if inputs is None else {"_history_inputs": inputs}),
+    )
+
+
+def _available_call_ordinal(
+    self,
+    *,
+    job_id,
+    run_id,
+    worker_generation,
+    source_model_move_id,
+    proposal_id,
+    binding_digest,
+    limits,
+    argument_bytes,
+    result_limit_bytes,
+    pending_move_id=None,
+    nonce=None,
+    _history_inputs=None,
+):
+    for identity in (job_id, run_id, worker_generation, source_model_move_id, proposal_id):
+        require_correlation_id(identity)
+    require_digest(binding_digest)
+    rejection_query, history_readers = self._pending_readers()
+    acquired = None
+    if _history_inputs is None:
+        rejected = self._proposal_rejected(source_model_move_id)
+    else:
+        acquired = _history_inputs.acquire(
+            run_id=run_id,
+            job_id=job_id,
+            rejection=(source_model_move_id, rejection_query),
+        )
+        rejected = _history_inputs.rejected()
+    if rejected:
+        raise ToolInvocationPersistenceError("tool_proposal_already_rejected")
+    limits = checked_run_limits(limits, argument_bytes, result_limit_bytes)
+    rows = acquired if acquired is not None else self._reservation_rows(run_id)
+    if len(rows) >= MAX_TOOL_CALLS:
+        raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
+    dialect, readback = self._invocation_readers()
+    previous = read_invocation_history(self, rows, dialect=dialect, implementations=readback)
+    expected_moves = expected_tool_moves(
+        previous,
+        limits=limits,
+        nonce=nonce,
+        job_id=job_id,
+        run_id=run_id,
+        worker_generation=worker_generation,
+        proposal_id=proposal_id,
+        pending_move_id=pending_move_id,
+    )
+    moves, run, job = read_budget_parents(
+        self,
+        run_id,
+        job_id,
+        _history_inputs,
+        history_readers,
+        pending_move_id=pending_move_id,
+    )
+    require_live_prefix(
+        moves,
+        run,
+        job,
+        expected_moves,
+        pending_move_id=pending_move_id,
+        job_id=job_id,
+        source_model_move_id=source_model_move_id,
+    )
+    return next_call_ordinal(
+        previous,
+        binding_digest=binding_digest,
+        limits=limits,
+        argument_bytes=argument_bytes,
+        result_limit_bytes=result_limit_bytes,
     )
 
 

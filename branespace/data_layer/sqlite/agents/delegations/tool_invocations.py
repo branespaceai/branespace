@@ -13,24 +13,18 @@ from branespace.data_layer.common.agent_custody.tool_invocations import (
     transitions,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.checks import (
-    checked_run_limits,
-    expected_tool_moves,
     live_parent_values,
-    next_call_ordinal,
-    require_live_prefix,
     require_reservation_prefix,
     reservation_call_ordinal,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.pending_history import (
     capture_history_readers,
     pending_history_inputs,
-    read_budget_parents,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.readback import (
     read_invocation_rows,
 )
 from branespace.data_layer.common.agent_custody.tool_invocations.readback_set import (
-    read_invocation_history,
     read_invocations,
     require_unused_reservation,
 )
@@ -80,7 +74,6 @@ from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObs
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_TOOL_CALLS,
     require_correlation_id,
-    require_digest,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.ports.tools.invocations import (
@@ -474,96 +467,33 @@ class SQLiteToolInvocationStore:
                 **({} if inputs is None else {"_history_inputs": inputs}),
             )
 
-    def _available_call_ordinal(
-        self,
-        *,
-        job_id,
-        run_id,
-        worker_generation,
-        source_model_move_id,
-        proposal_id,
-        binding_digest,
-        limits,
-        argument_bytes,
-        result_limit_bytes,
-        pending_move_id=None,
-        nonce=None,
-        _history_inputs=None,
-    ):
-        for identity in (job_id, run_id, worker_generation, source_model_move_id, proposal_id):
-            require_correlation_id(identity)
-        require_digest(binding_digest)
-        acquired = None
-        if _history_inputs is None:
-            rejected = (
-                self._connection.execute(
-                    _PENDING_REJECTION_QUERY,
-                    (TOOL_PROPOSAL_REJECTED_EVENT, source_model_move_id),
-                ).fetchone()
-                is not None
-            )
-        else:
-            acquired = _history_inputs.acquire(
-                run_id=run_id,
-                job_id=job_id,
-                rejection=(source_model_move_id, _PENDING_REJECTION_QUERY),
-            )
-            rejected = _history_inputs.rejected()
-        if rejected:
-            raise ToolInvocationPersistenceError("tool_proposal_already_rejected")
-        limits = checked_run_limits(limits, argument_bytes, result_limit_bytes)
-        rows = (
-            acquired
-            if acquired is not None
-            else self._connection.execute(
-                _PENDING_RESERVATIONS_QUERY,
-                (
-                    TOOL_INVOCATION_EVENT_SOURCE,
-                    TOOL_INVOCATION_RESERVED_EVENT,
-                    run_id,
-                    MAX_TOOL_CALLS + 1,
-                ),
-            ).fetchall()
+    _available_call_ordinal = checks._available_call_ordinal
+
+    def _invocation_readers(self):
+        return "sqlite", _READBACK_READERS
+
+    def _pending_readers(self):
+        return _PENDING_REJECTION_QUERY, _PENDING_HISTORY_READERS
+
+    def _proposal_rejected(self, source_model_move_id):
+        return (
+            self._connection.execute(
+                _PENDING_REJECTION_QUERY,
+                (TOOL_PROPOSAL_REJECTED_EVENT, source_model_move_id),
+            ).fetchone()
+            is not None
         )
-        if len(rows) >= MAX_TOOL_CALLS:
-            raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
-        previous = read_invocation_history(
-            self, rows, dialect="sqlite", implementations=_READBACK_READERS
-        )
-        expected_moves = expected_tool_moves(
-            previous,
-            limits=limits,
-            nonce=nonce,
-            job_id=job_id,
-            run_id=run_id,
-            worker_generation=worker_generation,
-            proposal_id=proposal_id,
-            pending_move_id=pending_move_id,
-        )
-        moves, run, job = read_budget_parents(
-            self,
-            run_id,
-            job_id,
-            _history_inputs,
-            _PENDING_HISTORY_READERS,
-            pending_move_id=pending_move_id,
-        )
-        require_live_prefix(
-            moves,
-            run,
-            job,
-            expected_moves,
-            pending_move_id=pending_move_id,
-            job_id=job_id,
-            source_model_move_id=source_model_move_id,
-        )
-        return next_call_ordinal(
-            previous,
-            binding_digest=binding_digest,
-            limits=limits,
-            argument_bytes=argument_bytes,
-            result_limit_bytes=result_limit_bytes,
-        )
+
+    def _reservation_rows(self, run_id):
+        return self._connection.execute(
+            _PENDING_RESERVATIONS_QUERY,
+            (
+                TOOL_INVOCATION_EVENT_SOURCE,
+                TOOL_INVOCATION_RESERVED_EVENT,
+                run_id,
+                MAX_TOOL_CALLS + 1,
+            ),
+        ).fetchall()
 
     @contextmanager
     def _read_boundary(self) -> Iterator[None]:
