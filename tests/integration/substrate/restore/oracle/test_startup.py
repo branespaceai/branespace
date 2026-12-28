@@ -180,12 +180,31 @@ class OracleBackupCatalogMigrationTests(unittest.TestCase):
 
     def test_forward_view_repair_preserves_data_history_and_runtime_access(self):
         from branespace.data_layer.oracle.database import catalog, migrations, schema
-        from branespace.data_layer.oracle.runtime import personal, provider_selection
+        from branespace.data_layer.oracle.database import connection as connections
+        from branespace.data_layer.oracle.runtime import personal, privileges, provider_selection
         from tests.support.substrate.oracle_identity import initialize_fixture
 
         target = migrations.load_migrations()
         previous = tuple(item for item in target if item.version < "0037.")
+        read_only = "SELECT read_only FROM user_views WHERE view_name='RELEVANCE_MESSAGE_VECTORS'"
+        # Reconstruct the 0036 fixture with its own readiness and grant inventories.
+        tables = connections._SUBSTRATE_TABLES - {
+            "CONVERSATION_TURN_HEADS",
+            "WORKER_WAKE_STATE",
+            "EVENT_TYPE_HEADS",
+            "JOB_EVENT_HEADS",
+            "TURN_PROJECTION_CHANGES",
+            "AGENT_RELATION_TARGETS",
+            "AGENT_JOB_INVOCATIONS",
+            "INPUT_PROJECTION_CHANGES",
+            "MESSAGE_EMBEDDING_SPACES",
+            "MESSAGE_EMBEDDING_SLOT_UPGRADES",
+        }
+        views = tuple(v for v in privileges.CORE_READONLY_VIEWS if v != "MESSAGE_EMBEDDING_INDEXES")
         with ExitStack() as stack:
+            for module in (connections, privileges):
+                stack.enter_context(patch.object(module, "_SUBSTRATE_TABLES", tables))
+            stack.enter_context(patch.object(privileges, "CORE_READONLY_VIEWS", views))
             for module in (migrations, schema, personal, provider_selection):
                 stack.enter_context(patch.object(module, "load_migrations", return_value=previous))
             fixture = initialize_fixture(self)
@@ -198,8 +217,9 @@ class OracleBackupCatalogMigrationTests(unittest.TestCase):
                     connection,
                     "SELECT version,name,checksum,outcome FROM core_schema_migrations ORDER BY version",
                 )
+                self.assertEqual(rows(connection, read_only), ({"read_only": "N"},))
                 with self.assertRaisesRegex(CoreStorageUnavailable, "unsupported view inventory"):
-                    catalog.read_catalog(connection)
+                    catalog.read_catalog(connection, fixed_tables=tables)
 
         before = CoreStorageRevision(
             fixture.identity, 1, "1" * 64, fixture.identity.bootstrap_digest
@@ -208,7 +228,21 @@ class OracleBackupCatalogMigrationTests(unittest.TestCase):
         bootstrap = OraclePersonalCoreStorageBootstrap(fixture.owner, fixture.runtime)
         pending = len(target) - len(previous)
         self.assertEqual(len(bootstrap.inspect_maintenance(before, after).pending), pending)
-        self.assertEqual(bootstrap.maintain(before, after, migrations.manifest_digest()), pending)
+        # Observe 0037 itself before 0054 replaces the same view a second time.
+        execute = migrations.execute
+        repaired = []
+
+        def observe(connection, statement, *args, **kwargs):
+            result = execute(connection, statement, *args, **kwargs)
+            if statement == target[len(previous)].source:
+                repaired.extend(rows(connection, read_only))
+            return result
+
+        with patch.object(migrations, "execute", observe):
+            self.assertEqual(
+                bootstrap.maintain(before, after, migrations.manifest_digest()), pending
+            )
+        self.assertEqual(repaired, [{"read_only": "Y"}])
         bootstrap.require_ready(fixture.identity)
         bootstrap.require_revision(after)
         with open_connection(fixture.owner) as connection:
