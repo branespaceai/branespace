@@ -152,6 +152,97 @@ export function RegistryManager(props: RegistryManagerProps) {
     );
   }
 
+  function CheckButton() {
+    return (
+      <Button variant="secondary"
+        class="system-action"
+        type="button"
+        disabled={props.operations === undefined || busy() || !candidateUrl()}
+        onClick={() => void checkRegistry()}
+      >
+        Check registry
+      </Button>
+    );
+  }
+
+  function ConfirmButton(view: { anonymousAccess: boolean }) {
+    const addLabel = system ? "Confirm and add" : "Confirm and add registry";
+    const enabledLabel = system ? "Already added and enabled" : "Registry already added and enabled";
+    return (
+      <Button variant="secondary"
+        class="system-action"
+        type="button"
+        disabled={busy() || !view.anonymousAccess || checkedSource()?.enabled === true}
+        onClick={() => void confirmRegistry()}
+      >
+        {checkedSource() === undefined
+          ? addLabel
+          : checkedSource()?.enabled ? enabledLabel : "Enable existing registry"}
+      </Button>
+    );
+  }
+
+  function RegistryProof() {
+    return (
+      <>
+        <Show when={checking()}>
+          <UiLoadingIndicator
+            class="registry-catalog__loading"
+            label="Checking registry identity with Core…"
+            variant="linear"
+          />
+        </Show>
+
+        <Show when={checked()}>
+          {(candidate) => (
+            <div class="registry-proof" aria-label="Checked registry identity">
+              <h4>{candidate().probe.registryName}</h4>
+              <dl>
+                <div><dt>Registry ID</dt><dd><code>{candidate().probe.registryId}</code></dd></div>
+                <div><dt>Identity digest</dt><dd><code>{candidate().probe.identityDigest}</code></dd></div>
+                <div><dt>{system ? "Validated endpoint" : "Core-validated endpoint"}</dt><dd><code>{candidate().probe.baseUrl}</code></dd></div>
+                <div><dt>{system ? "Catalog API" : "Core-validated catalog API"}</dt><dd><code>{candidate().probe.apiBaseUrl}</code></dd></div>
+                <div><dt>Protocol</dt><dd>{candidate().probe.protocolVersion}</dd></div>
+                <div><dt>Anonymous catalog</dt><dd>{candidate().probe.anonymousAccess ? "yes" : "no"}</dd></div>
+              </dl>
+              <Show when={!system}>
+                <h5>Presented key fingerprints</h5>
+                <Show
+                  when={candidate().probe.trustedKeys.length > 0}
+                  fallback={<p>No registry keys were presented.</p>}
+                >
+                  <ul class="registry-keys">
+                    <For each={candidate().probe.trustedKeys}>
+                      {(key) => (
+                        <li>
+                          <span>{key.keyId} · {key.algorithm} · {key.status}</span>
+                          <code>{key.fingerprint}</code>
+                        </li>
+                      )}
+                    </For>
+                  </ul>
+                </Show>
+                <UiAlert severity="warning">
+                  {candidate().probe.acquisitionUnavailableReason}
+                </UiAlert>
+              </Show>
+              <UiAlert severity="warning">
+                {candidate().kind === "official"
+                  ? officialRegistryConfirmation
+                  : system
+                    ? "Confirmation pins this custom registry's exact presented identity for metadata browsing only. This is trust on first use."
+                    : "Confirming pins this custom registry's exact presented identity for metadata browsing only. This is trust on first use; it is not publisher, release, or package authentication."}
+              </UiAlert>
+              <Show when={!system && props.onContinueActionChange === undefined}>
+                <ConfirmButton anonymousAccess={candidate().probe.anonymousAccess} />
+              </Show>
+            </div>
+          )}
+        </Show>
+      </>
+    );
+  }
+
   if (system) {
     return (
       <section
@@ -319,33 +410,7 @@ export function RegistryManager(props: RegistryManagerProps) {
             <Show when={error()}>
               {(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}
             </Show>
-            <Show when={checking()}>
-              <UiLoadingIndicator
-                class="registry-catalog__loading"
-                label="Checking registry identity with Core…"
-                variant="linear"
-              />
-            </Show>
-            <Show when={checked()}>
-              {(candidate) => (
-                <div class="registry-proof" aria-label="Checked registry identity">
-                  <h4>{candidate().probe.registryName}</h4>
-                  <dl>
-                    <div><dt>Registry ID</dt><dd><code>{candidate().probe.registryId}</code></dd></div>
-                    <div><dt>Identity digest</dt><dd><code>{candidate().probe.identityDigest}</code></dd></div>
-                    <div><dt>Validated endpoint</dt><dd><code>{candidate().probe.baseUrl}</code></dd></div>
-                    <div><dt>Catalog API</dt><dd><code>{candidate().probe.apiBaseUrl}</code></dd></div>
-                    <div><dt>Protocol</dt><dd>{candidate().probe.protocolVersion}</dd></div>
-                    <div><dt>Anonymous catalog</dt><dd>{candidate().probe.anonymousAccess ? "yes" : "no"}</dd></div>
-                  </dl>
-                  <UiAlert severity="warning">
-                    {candidate().kind === "official"
-                      ? officialRegistryConfirmation
-                      : "Confirmation pins this custom registry's exact presented identity for metadata browsing only. This is trust on first use."}
-                  </UiAlert>
-                </div>
-              )}
-            </Show>
+            <RegistryProof />
 
             <div class="registry-subdialog__actions">
               <Button variant="quiet"
@@ -356,37 +421,8 @@ export function RegistryManager(props: RegistryManagerProps) {
               >
                 Cancel
               </Button>
-              <Show
-                when={checked()}
-                fallback={
-                  <Button variant="secondary"
-                    class="system-action"
-                    type="button"
-                    disabled={props.operations === undefined || busy() || !candidateUrl()}
-                    onClick={() => void checkRegistry()}
-                  >
-                    Check registry
-                  </Button>
-                }
-              >
-                {(candidate) => (
-                  <Button variant="secondary"
-                    class="system-action"
-                    type="button"
-                    disabled={
-                      busy() ||
-                      !candidate().probe.anonymousAccess ||
-                      checkedSource()?.enabled === true
-                    }
-                    onClick={() => void confirmRegistry()}
-                  >
-                    {checkedSource() === undefined
-                      ? "Confirm and add"
-                      : checkedSource()?.enabled
-                        ? "Already added and enabled"
-                        : "Enable existing registry"}
-                  </Button>
-                )}
+              <Show when={checked()} fallback={<CheckButton />}>
+                {(candidate) => <ConfirmButton anonymousAccess={candidate().probe.anonymousAccess} />}
               </Show>
             </div>
           </RegistrySubdialog>
@@ -541,14 +577,7 @@ export function RegistryManager(props: RegistryManagerProps) {
 
       <div class="registry-manager__actions">
         <Show when={props.onContinueActionChange === undefined}>
-        <Button variant="secondary"
-          class="system-action"
-          type="button"
-          disabled={props.operations === undefined || busy() || !candidateUrl()}
-          onClick={() => void checkRegistry()}
-        >
-          Check registry
-        </Button>
+          <CheckButton />
         </Show>
         <Show when={props.context === "onboarding" && !localOnly()}>
           <Button variant="quiet"
@@ -566,80 +595,7 @@ export function RegistryManager(props: RegistryManagerProps) {
         </UiTooltip>
       </div>
 
-      <Show when={checking()}>
-        <UiLoadingIndicator
-          class="registry-catalog__loading"
-          label="Checking registry identity with Core…"
-          variant="linear"
-        />
-      </Show>
-
-      <Show when={checked()}>
-        {(candidate) => (
-          <div class="registry-proof" aria-label="Checked registry identity">
-            <h4>{candidate().probe.registryName}</h4>
-            <dl>
-              <div><dt>Registry ID</dt><dd><code>{candidate().probe.registryId}</code></dd></div>
-              <div><dt>Identity digest</dt><dd><code>{candidate().probe.identityDigest}</code></dd></div>
-              <div><dt>Core-validated endpoint</dt><dd><code>{candidate().probe.baseUrl}</code></dd></div>
-              <div><dt>Core-validated catalog API</dt><dd><code>{candidate().probe.apiBaseUrl}</code></dd></div>
-              <div><dt>Protocol</dt><dd>{candidate().probe.protocolVersion}</dd></div>
-              <div><dt>Anonymous catalog</dt><dd>{candidate().probe.anonymousAccess ? "yes" : "no"}</dd></div>
-            </dl>
-            <h5>Presented key fingerprints</h5>
-            <Show
-              when={candidate().probe.trustedKeys.length > 0}
-              fallback={<p>No registry keys were presented.</p>}
-            >
-              <ul class="registry-keys">
-                <For each={candidate().probe.trustedKeys}>
-                  {(key) => (
-                    <li>
-                      <span>{key.keyId} · {key.algorithm} · {key.status}</span>
-                      <code>{key.fingerprint}</code>
-                    </li>
-                  )}
-                </For>
-              </ul>
-            </Show>
-            <UiAlert severity="warning">
-              {candidate().probe.acquisitionUnavailableReason}
-            </UiAlert>
-            <Show
-              when={candidate().kind === "official"}
-              fallback={
-                <UiAlert severity="warning">
-                  Confirming pins this custom registry's exact presented identity
-                  for metadata browsing only. This is trust on first use; it is
-                  not publisher, release, or package authentication.
-                </UiAlert>
-              }
-            >
-              <UiAlert severity="warning">
-                {officialRegistryConfirmation}
-              </UiAlert>
-            </Show>
-            <Show when={props.onContinueActionChange === undefined}>
-            <Button variant="secondary"
-              class="system-action"
-              type="button"
-              disabled={
-                busy() ||
-                !candidate().probe.anonymousAccess ||
-                checkedSource()?.enabled === true
-              }
-              onClick={() => void confirmRegistry()}
-            >
-              {checkedSource() === undefined
-                ? "Confirm and add registry"
-                : checkedSource()?.enabled
-                  ? "Registry already added and enabled"
-                  : "Enable existing registry"}
-            </Button>
-            </Show>
-          </div>
-        )}
-      </Show>
+      <RegistryProof />
 
       <Show when={error()}>
         {(text) => <UiAlert severity="error" title="Registry could not be prepared" role="alert">
