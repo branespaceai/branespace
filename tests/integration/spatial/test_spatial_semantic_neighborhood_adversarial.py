@@ -52,22 +52,21 @@ from tests.integration.spatial.spatial_adversarial_fixtures import (
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 
+def _graph_record(home, identity, session_id, output):
+    return _stored_record(
+        home,
+        identity=identity,
+        session_id=session_id,
+        submitted_text="Shared graph semantics",
+        output_text=output,
+    )
+
+
 def _graph_records(app_home: Path, focus_session_id: str):
-    focus_record = _stored_record(
-        app_home,
-        identity=10,
-        session_id=focus_session_id,
-        submitted_text="Shared graph semantics",
-        output_text="Focus answer",
+    return (
+        _graph_record(app_home, 10, focus_session_id, "Focus answer"),
+        _graph_record(app_home, 20, _id(2), "Candidate answer"),
     )
-    candidate = _stored_record(
-        app_home,
-        identity=20,
-        session_id=_id(2),
-        submitted_text="Shared graph semantics",
-        output_text="Candidate answer",
-    )
-    return focus_record, candidate
 
 
 def _relation(focus_record, candidate):
@@ -109,30 +108,15 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
             _insert_session(connection, focus_session_id, archived=False, sequence=1)
             _insert_session(connection, active_session_id, archived=False, sequence=2)
             _insert_session(connection, archived_session_id, archived=True, sequence=3)
-            _insert_candidate_turn(
-                connection,
-                session_id=focus_session_id,
-                identity=10,
-                state="completed",
-            )
-            _insert_candidate_turn(
-                connection,
-                session_id=active_session_id,
-                identity=20,
-                state="completed",
-            )
-            _insert_candidate_turn(
-                connection,
-                session_id=active_session_id,
-                identity=30,
-                state="failed",
-            )
-            _insert_candidate_turn(
-                connection,
-                session_id=archived_session_id,
-                identity=40,
-                state="completed",
-            )
+            for session, identity, state in (
+                (focus_session_id, 10, "completed"),
+                (active_session_id, 20, "completed"),
+                (active_session_id, 30, "failed"),
+                (archived_session_id, 40, "completed"),
+            ):
+                _insert_candidate_turn(
+                    connection, session_id=session, identity=identity, state=state
+                )
 
             snapshot = SpatialSemanticCandidateStore(connection).read_snapshot(
                 focus_session_id=focus_session_id,
@@ -153,42 +137,15 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir)
             focus_session_id = _id(1)
-            focus_record = _stored_record(
-                app_home,
-                identity=10,
-                session_id=focus_session_id,
-                submitted_text="Shared graph semantics",
-                output_text="Focus answer",
-            )
+            focus_record = _graph_record(app_home, 10, focus_session_id, "Focus answer")
             later_session_id = _id(4)
             earlier_session_id = _id(3)
-            later = _stored_record(
-                app_home,
-                identity=40,
-                session_id=later_session_id,
-                submitted_text="Shared graph semantics",
-                output_text="Later answer",
-            )
-            earlier = _stored_record(
-                app_home,
-                identity=30,
-                session_id=earlier_session_id,
-                submitted_text="Shared graph semantics",
-                output_text="Earlier answer",
-            )
+            later = _graph_record(app_home, 40, later_session_id, "Later answer")
+            earlier = _graph_record(app_home, 30, earlier_session_id, "Earlier answer")
+            source = focus_record.submitted_message_id
             response_relations = (
-                (
-                    focus_record.submitted_message_id,
-                    later_session_id,
-                    later.submitted_message_id,
-                    500_000,
-                ),
-                (
-                    focus_record.submitted_message_id,
-                    earlier_session_id,
-                    earlier.submitted_message_id,
-                    500_000,
-                ),
+                (source, later_session_id, later.submitted_message_id, 500_000),
+                (source, earlier_session_id, earlier.submitted_message_id, 500_000),
             )
             service = _service_with_admitted_test_provider(
                 app_home=app_home,
@@ -647,21 +604,16 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 focus_records=(focus_record,), candidate_records=(candidate, later_completion)
             )
             query = _focus_query(focus_session_id)
-            archival_service = _service_with_admitted_test_provider(
-                app_home=app_home,
-                plugin_source_roots=(),
-                provider_invoker=_provider_returning(relation),
-            )
-            with _projected_snapshot(archival_service, snapshot, snapshot, archived):
-                archival_result = archival_service.query(query)
 
-            completion_service = _service_with_admitted_test_provider(
-                app_home=app_home,
-                plugin_source_roots=(),
-                provider_invoker=_provider_returning(relation),
-            )
-            with _projected_snapshot(completion_service, snapshot, snapshot, completed):
-                completion_result = completion_service.query(query)
+            def query_after(provider, *updates):
+                service = _service_with_admitted_test_provider(
+                    app_home=app_home, plugin_source_roots=(), provider_invoker=provider
+                )
+                with _projected_snapshot(service, snapshot, *updates):
+                    return service.query(query)
+
+            archival_result = query_after(_provider_returning(relation), snapshot, archived)
+            completion_result = query_after(_provider_returning(relation), snapshot, completed)
 
             content_id = candidate.submitted_content_object_id
             content_path = app_home / "objects" / "sha256" / content_id[:2] / content_id
@@ -672,13 +624,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 content_path.write_bytes(b"post-provider-content-drift")
                 return result
 
-            content_service = _service_with_admitted_test_provider(
-                app_home=app_home,
-                plugin_source_roots=(),
-                provider_invoker=corrupting_provider,
-            )
-            with _projected_snapshot(content_service, snapshot):
-                content_result = content_service.query(query)
+            content_result = query_after(corrupting_provider)
 
         for result in (archival_result, completion_result, content_result):
             with self.subTest(result=result):
