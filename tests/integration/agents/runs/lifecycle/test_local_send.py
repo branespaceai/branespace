@@ -16,6 +16,7 @@ from branespace.app.services.agents.runs.managed.custody import (
     _session,
 )
 from branespace.app.services.agents.runs.managed.wire import encode_facts
+from branespace.app.services.governance.identity.storage import origin_storage_scope
 from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialCustodyUnknown,
 )
@@ -226,9 +227,12 @@ class LocalManagedSendTests(unittest.TestCase):
         self.assertFalse(self.delivered)
 
     def test_changed_local_node_revision_blocks_new_effect_ledger_transition(self):
-        self.send()
+        provider = self.enterContext(origin_storage_scope(self.fixture.home))
+        self.send(storage_provider=provider)
         custody = self.delivered[0]["custody"]
         custody.assign(self.assignment(custody))
+        self.assertIsNotNone(self.stored().assignment)
+        self.delivered[0]["guard"]()
         with self.fixture.transaction() as tx:
             tx.node_registry.activate(
                 self.binding.binding_id,

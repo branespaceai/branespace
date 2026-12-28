@@ -711,7 +711,8 @@ class PluginRuntimeArtifactStagingTests(unittest.TestCase):
         with artifact_workspace() as (home, source):
             write_source_file(source, "runtime.py", b"content")
             runtime_root = home / "runtime_artifacts"
-            runtime_root.mkdir(mode=0o755)
+            runtime_root.mkdir()
+            runtime_root.chmod(0o755)
 
             with self.assertRaisesRegex(PluginRuntimeArtifactIntegrityError, "private"):
                 _stage(home=home, source=source, paths=["runtime.py"])

@@ -5,14 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 import unittest
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.services.agents.sequential_presets import (
+    function_tool_authority,
+    function_tool_grant_storage,
+)
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolAuthorityConflict,
     FunctionToolAuthorityOutcomeUnknown,
     FunctionToolAuthorityUnavailable,
-    FunctionToolProfileAuthority,
 )
 from branespace.app.services.agents.sessions.context.function_tool_context import (
     FunctionToolTurnContextPermissionRequired,
@@ -417,19 +421,31 @@ class StableMemoryContextConsentTests(unittest.TestCase):
     def test_unknown_grant_acknowledgement_reconciles_same_key_without_new_effects(self):
         review = self._inspect()
         command = self.authorize_command(self.request, review)
-        completed = FunctionToolProfileAuthority._completed
+        cleanup = function_tool_grant_storage._require_cleanup
+        injected = []
 
-        def lose_ack(authority, *values):
-            result = completed(authority, *values)
-            if result:
-                raise OSError("Synthetic grant acknowledgement failure")
-            return result
+        @contextmanager
+        def lose_writer_ack(provider, history):
+            def lose_ack(session):
+                cleanup(session)
+                if session is writer:
+                    injected.append(True)
+                    raise OSError("Synthetic grant acknowledgement failure")
+
+            with (
+                patch.object(function_tool_grant_storage, "_require_cleanup", lose_ack),
+                function_tool_grant_storage.grant_writer(provider, history) as (writer, scope),
+            ):
+                yield writer, scope
 
         with (
-            patch.object(FunctionToolProfileAuthority, "_completed", lose_ack),
-            self.assertRaises(FunctionToolAuthorityOutcomeUnknown),
+            patch.object(function_tool_authority, "grant_writer", lose_writer_ack),
+            self.assertRaisesRegex(
+                FunctionToolAuthorityOutcomeUnknown, "^tool_profile_grant_outcome_unknown$"
+            ),
         ):
             self.reviews.authorize_all(**command)
+        self.assertEqual(injected, [True])
         self.assertEqual(self._context(self._inspect()).grant_status, "active")
         events = self.fixture.events.list_events()
         with patch.object(

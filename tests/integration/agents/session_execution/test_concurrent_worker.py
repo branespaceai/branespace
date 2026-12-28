@@ -226,13 +226,14 @@ class ConcurrentSessionWorkerTests(unittest.TestCase):
                         await self.wait_started(index)
                     with patch.object(
                         self.service,
-                        "claim_next_turn",
+                        "poll_next_turn",
                         side_effect=RuntimeError("claim unavailable"),
-                    ):
+                    ) as poll:
                         self.command.release[0].set()
                         async with asyncio.timeout(10):
                             while not worker._stopping:
                                 await asyncio.sleep(0.01)
+                        poll.assert_called_once()
                         self.assertEqual(
                             await self.states(client, turns),
                             ["completed", "running", "running", "running", "queued", "queued"],

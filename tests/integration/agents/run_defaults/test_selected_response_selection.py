@@ -71,7 +71,7 @@ class ResponseSelectionRouteContract:
                         ),
                     )
                 ),
-                headers=server.AUTH,
+                headers=server.foundation.AUTHORIZATION,
             )
         )
 

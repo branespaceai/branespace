@@ -76,6 +76,7 @@ class ContextualWorkerContract:
             initialize_local_identity_in_session(session, scope=scope)
         for plugin_id in (
             plugins.MODEL_PLUGIN_ID,
+            "ai.branespace.context.compaction",
             plugins.EXTERNAL_AGENT_PLUGIN_ID,
         ):
             result = self.activate(plugin_id, self.roots)
@@ -662,7 +663,7 @@ class ContextualWorkerContract:
 
 class SQLiteContextualWorkerTests(ContextualWorkerContract, unittest.TestCase):
     setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
-    reopen = native.SQLiteConversationStorageTests.reopen
+    reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(
@@ -671,5 +672,5 @@ class SQLiteContextualWorkerTests(ContextualWorkerContract, unittest.TestCase):
     "disposable PostgreSQL was not explicitly supplied",
 )
 class PostgreSQLContextualWorkerTests(ContextualWorkerContract, unittest.TestCase):
-    setUp = native.PostgreSQLConversationStorageTests.setUp
-    reopen = native.PostgreSQLConversationStorageTests.reopen
+    setUp = runtime_fixture.PostgreSQLRuntimeStorageTests.setUp
+    reopen = runtime_fixture.PostgreSQLRuntimeStorageTests.reopen

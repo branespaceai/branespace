@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,8 +34,10 @@ _WORKER_GENERATION_ID = "60000000-0000-4000-8000-000000000002"
 
 class SequentialHttpLiveInspectionRouteTests(unittest.TestCase):
     def test_authenticated_get_reaches_exact_custody_slot_after_bearer_gate(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            arranged = http_metadata_cases._http_running_lifecycle(Path(temporary))
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            arranged = http_metadata_cases._http_running_lifecycle(
+                Path(temporary), resources=resources
+            )
             control = _ExactHttpLiveControl(arranged)
             publication_lane = _PublicationLane()
             slot = _SequentialHttpLiveControlSlot(publication_lane)
