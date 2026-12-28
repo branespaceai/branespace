@@ -98,71 +98,51 @@ def register_admin_parsers(
     add_home_argument: ParserArgumentAdder,
     add_plugin_source_roots_argument: ParserArgumentAdder,
 ) -> None:
-    plugins_parser = subcommands.add_parser(
-        "plugins",
-        help="Inspect local plugin source and lifecycle state.",
-    )
-    plugin_subcommands = plugins_parser.add_subparsers(
-        dest="plugin_command",
-        required=True,
-    )
-    plugins_list_parser = plugin_subcommands.add_parser(
-        "list",
-        help="List source-discovered and durable plugin lifecycle state.",
-    )
-    add_home_argument(plugins_list_parser)
-    add_plugin_source_roots_argument(plugins_list_parser)
-    plugins_list_parser.set_defaults(func=run_plugins_list)
+    def group(name: str, dest: str, help_text: str) -> Any:
+        parser = subcommands.add_parser(name, help=help_text)
+        return parser.add_subparsers(dest=dest, required=True)
 
-    plugins_preflight_parser = plugin_subcommands.add_parser(
-        "preflight",
-        help="Report read-only activation preflight diagnostics for durable plugins.",
-    )
-    add_home_argument(plugins_preflight_parser)
-    add_plugin_source_roots_argument(plugins_preflight_parser)
-    plugins_preflight_parser.set_defaults(func=run_plugins_preflight)
+    plugins = group("plugins", "plugin_command", "Inspect local plugin source and lifecycle state.")
+    for verb, help_text, handler in (
+        ("list", "List source-discovered and durable plugin lifecycle state.", run_plugins_list),
+        (
+            "preflight",
+            "Report read-only activation preflight diagnostics for durable plugins.",
+            run_plugins_preflight,
+        ),
+        (
+            "activate",
+            "Record durable activation of an enabled plugin's contracts.",
+            run_plugins_activate,
+        ),
+        (
+            "install",
+            "Install a source-discovered plugin into durable local lifecycle state.",
+            run_plugins_install,
+        ),
+        (
+            "enable",
+            "Record durable local intent to enable an installed plugin.",
+            run_plugins_enable,
+        ),
+        (
+            "disable",
+            "Record durable local intent to disable an enabled plugin.",
+            run_plugins_disable,
+        ),
+    ):
+        parser = plugins.add_parser(verb, help=help_text)
+        if verb in ("activate", "install", "enable", "disable"):
+            parser.add_argument("plugin_id", help=f"Canonical plugin id to {verb}.")
+        add_home_argument(parser)
+        if verb in ("list", "preflight", "activate", "install"):
+            add_plugin_source_roots_argument(parser)
+        parser.set_defaults(func=handler)
 
-    plugins_activate_parser = plugin_subcommands.add_parser(
-        "activate",
-        help="Record durable activation of an enabled plugin's contracts.",
-    )
-    plugins_activate_parser.add_argument("plugin_id", help="Canonical plugin id to activate.")
-    add_home_argument(plugins_activate_parser)
-    add_plugin_source_roots_argument(plugins_activate_parser)
-    plugins_activate_parser.set_defaults(func=run_plugins_activate)
-
-    plugins_install_parser = plugin_subcommands.add_parser(
-        "install",
-        help="Install a source-discovered plugin into durable local lifecycle state.",
-    )
-    plugins_install_parser.add_argument("plugin_id", help="Canonical plugin id to install.")
-    add_home_argument(plugins_install_parser)
-    add_plugin_source_roots_argument(plugins_install_parser)
-    plugins_install_parser.set_defaults(func=run_plugins_install)
-
-    plugins_enable_parser = plugin_subcommands.add_parser(
-        "enable",
-        help="Record durable local intent to enable an installed plugin.",
-    )
-    plugins_enable_parser.add_argument("plugin_id", help="Canonical plugin id to enable.")
-    add_home_argument(plugins_enable_parser)
-    plugins_enable_parser.set_defaults(func=run_plugins_enable)
-
-    plugins_disable_parser = plugin_subcommands.add_parser(
-        "disable",
-        help="Record durable local intent to disable an enabled plugin.",
-    )
-    plugins_disable_parser.add_argument("plugin_id", help="Canonical plugin id to disable.")
-    add_home_argument(plugins_disable_parser)
-    plugins_disable_parser.set_defaults(func=run_plugins_disable)
-
-    plugin_settings_parser = subcommands.add_parser(
+    plugin_settings_subcommands = group(
         "plugin-settings",
-        help="Read and replace activated plugin settings snapshots.",
-    )
-    plugin_settings_subcommands = plugin_settings_parser.add_subparsers(
-        dest="plugin_settings_command",
-        required=True,
+        "plugin_settings_command",
+        "Read and replace activated plugin settings snapshots.",
     )
     plugin_settings_list_parser = plugin_settings_subcommands.add_parser(
         "list",
@@ -225,84 +205,54 @@ def register_admin_parsers(
     add_plugin_source_roots_argument(plugin_settings_schemas_parser)
     plugin_settings_schemas_parser.set_defaults(func=run_plugin_settings_schemas)
 
-    secrets_parser = subcommands.add_parser(
+    secrets = group(
         "secrets",
-        help="Manage local secret material through configured vault backends.",
+        "secrets_command",
+        "Manage local secret material through configured vault backends.",
     )
-    secret_subcommands = secrets_parser.add_subparsers(
-        dest="secrets_command",
-        required=True,
-    )
-    secrets_store_parser = secret_subcommands.add_parser(
-        "store",
-        help="Store secret material read from stdin behind a secret ref.",
-    )
-    add_home_argument(secrets_store_parser)
-    secrets_store_parser.add_argument(
-        "--secret-ref",
-        required=True,
-        help="Compact secret ref to store, such as os:example.name.",
-    )
-    secrets_store_parser.add_argument(
-        "--secret-value-stdin",
-        action="store_true",
-        required=True,
-        help="Read the raw secret value from stdin.",
-    )
-    secrets_store_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who stored the secret.",
-    )
-    secrets_store_parser.set_defaults(func=run_secrets_store)
+    for verb, past_tense, help_text, stdin_help, handler in (
+        (
+            "store",
+            "stored",
+            "Store secret material read from stdin behind a secret ref.",
+            "Read the raw secret value from stdin.",
+            run_secrets_store,
+        ),
+        (
+            "update",
+            "updated",
+            "Update secret material read from stdin for a secret ref.",
+            "Read the replacement raw secret value from stdin.",
+            run_secrets_update,
+        ),
+        (
+            "delete",
+            "deleted",
+            "Delete secret material behind a secret ref.",
+            None,
+            run_secrets_delete,
+        ),
+    ):
+        parser = secrets.add_parser(verb, help=help_text)
+        add_home_argument(parser)
+        parser.add_argument(
+            "--secret-ref",
+            required=True,
+            help=f"Compact secret ref to {verb}, such as os:example.name.",
+        )
+        if stdin_help is not None:
+            parser.add_argument(
+                "--secret-value-stdin", action="store_true", required=True, help=stdin_help
+            )
+        parser.add_argument(
+            "--actor-id",
+            default=None,
+            help=f"Optional local actor id recording who {past_tense} the secret.",
+        )
+        parser.set_defaults(func=handler)
 
-    secrets_update_parser = secret_subcommands.add_parser(
-        "update",
-        help="Update secret material read from stdin for a secret ref.",
-    )
-    add_home_argument(secrets_update_parser)
-    secrets_update_parser.add_argument(
-        "--secret-ref",
-        required=True,
-        help="Compact secret ref to update, such as os:example.name.",
-    )
-    secrets_update_parser.add_argument(
-        "--secret-value-stdin",
-        action="store_true",
-        required=True,
-        help="Read the replacement raw secret value from stdin.",
-    )
-    secrets_update_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who updated the secret.",
-    )
-    secrets_update_parser.set_defaults(func=run_secrets_update)
-
-    secrets_delete_parser = secret_subcommands.add_parser(
-        "delete",
-        help="Delete secret material behind a secret ref.",
-    )
-    add_home_argument(secrets_delete_parser)
-    secrets_delete_parser.add_argument(
-        "--secret-ref",
-        required=True,
-        help="Compact secret ref to delete, such as os:example.name.",
-    )
-    secrets_delete_parser.add_argument(
-        "--actor-id",
-        default=None,
-        help="Optional local actor id recording who deleted the secret.",
-    )
-    secrets_delete_parser.set_defaults(func=run_secrets_delete)
-
-    connections_parser = subcommands.add_parser(
-        "connections",
-        help="Manage durable local connection metadata.",
-    )
-    connection_subcommands = connections_parser.add_subparsers(
-        dest="connections_command",
-        required=True,
+    connection_subcommands = group(
+        "connections", "connections_command", "Manage durable local connection metadata."
     )
     from branespace.app.cli.commands.common.oauth_authorizations import (
         register_oauth_authorization_parsers,
