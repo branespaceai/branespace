@@ -6,9 +6,7 @@ import importlib.util
 import sqlite3
 import subprocess
 import sys
-import uuid
 from contextlib import contextmanager
-from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,7 +25,6 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
-from branespace.app.services.extensions.runtime.loading.dtos import ActivatedPluginManifestDigest
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CapabilityInvocationPreflightInspectionResult,
 )
@@ -65,9 +62,16 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
+from tests.integration.spatial.record_neighborhood_fixtures import (
+    _id,
+    _provider_result,
+    _provider_runtime,
+    _rank_preflight,
+)
 from tests.support.http.fakes import StaticStatusService
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 
+_LOCAL_LEXICAL_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
 LOCAL_LEXICAL_FIXTURE_DIRECTORY = CONFORMANCE_PLUGIN_SOURCE_ROOT / "spatial.local_lexical"
 
 
@@ -170,27 +174,13 @@ def _provider_invoking_runtime(runtime, *, payloads: list[object]):
 def _provider_invocation_result(
     kwargs: dict[str, object],
     response: object,
+    *,
+    provider_plugin_id: str | None = _LOCAL_LEXICAL_PLUGIN_ID,
 ) -> CapabilityProviderInvocationResult:
-    return CapabilityProviderInvocationResult(
-        app_home=None,
+    return _provider_result(
+        kwargs,
         command_name="branespace spatial semantic-neighborhood query",
-        command_origin=str(kwargs["command_origin"]),
-        command_allowed=True,
-        command_reason="command origin allowed.",
-        caller_plugin_id=str(kwargs["caller_plugin_id"]),
-        capability_name=str(kwargs["capability_name"]),
-        requested_provider_id=str(kwargs["provider_id"]),
-        invocation_state="succeeded",
-        invocation_reason="provider handler returned a JSON object.",
-        preparation=None,
-        request_envelope=None,
-        response_envelope=SimpleNamespace(
-            provider_plugin_id="ai.branespace.spatial.local_lexical",
-            data=response,
-        ),
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
+        response_envelope=SimpleNamespace(provider_plugin_id=provider_plugin_id, data=response),
     )
 
 
@@ -273,29 +263,11 @@ def _item(
 
 def _provider_returning(
     *relations: tuple[object, object, object, object],
-    provider_plugin_id: str | None = "ai.branespace.spatial.local_lexical",
+    provider_plugin_id: str | None = _LOCAL_LEXICAL_PLUGIN_ID,
 ):
     def invoke(**kwargs: object) -> CapabilityProviderInvocationResult:
-        return CapabilityProviderInvocationResult(
-            app_home=None,
-            command_name="branespace spatial semantic-neighborhood query",
-            command_origin=str(kwargs["command_origin"]),
-            command_allowed=True,
-            command_reason="command origin allowed.",
-            caller_plugin_id=str(kwargs["caller_plugin_id"]),
-            capability_name=str(kwargs["capability_name"]),
-            requested_provider_id=str(kwargs["provider_id"]),
-            invocation_state="succeeded",
-            invocation_reason="provider handler returned a JSON object.",
-            preparation=None,
-            request_envelope=None,
-            response_envelope=SimpleNamespace(
-                provider_plugin_id=provider_plugin_id,
-                data=_response_payload(*relations),
-            ),
-            provider_error_type=None,
-            provider_error_reason=None,
-            response_error=None,
+        return _provider_invocation_result(
+            kwargs, _response_payload(*relations), provider_plugin_id=provider_plugin_id
         )
 
     return invoke
@@ -328,16 +300,8 @@ def _activated_local_lexical_runtime(app_home: Path):
         yield source_roots, runtime
 
 
-_ADMITTED_TEST_IDENTITY = ActivatedPluginManifestDigest(
-    plugin_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
-    manifest_digest="sha256:" + ("1" * 64),
-    runtime_artifact_revision="sha256:" + ("2" * 64),
-)
-
-
-_ADMITTED_TEST_RUNTIME = replace(
-    PluginRuntimeLoadingResult.empty(),
-    activated_manifest_digests=(_ADMITTED_TEST_IDENTITY,),
+_ADMITTED_TEST_IDENTITY, _ADMITTED_TEST_RUNTIME = _provider_runtime(
+    SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID
 )
 
 
@@ -348,46 +312,12 @@ def _admitted_test_provider_preflight(
     runtime = _ADMITTED_TEST_RUNTIME if supplied_runtime is None else supplied_runtime
     if type(runtime) is not PluginRuntimeLoadingResult:
         raise AssertionError("test provider runtime snapshot is unavailable")
-    return CapabilityInvocationPreflightInspectionResult(
-        app_home=Path(str(kwargs["home"])),
-        command_name="kernel.capability_invocations.invoke",
-        command_origin=str(kwargs["command_origin"]),
-        command_allowed=True,
-        command_reason="command origin allowed.",
-        caller_plugin_id="ai.branespace.spatial.local_lexical",
+    return _rank_preflight(
+        kwargs,
+        plugin_id=_LOCAL_LEXICAL_PLUGIN_ID,
         capability_name=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
-        requested_provider_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
-        preflight_state="ready",
-        preflight_reason="provider route is ready.",
-        admission_state="ready",
-        admission_reason="provider route is ready.",
-        database_error=None,
-        grant_read_error=None,
-        runtime_lifecycle_error=None,
-        runtime_activation_error=None,
-        runtime_failed_import_count=0,
-        runtime_failed_entrypoint_count=0,
-        runtime_failed_provider_validation_count=0,
-        source_error_count=0,
-        source_conflict_count=0,
-        route_state="routed",
-        route_reason="exact provider selected.",
-        provider_count=1,
-        provider_omitted_count=0,
-        selected_provider_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
-        selected_provider_plugin_id="ai.branespace.spatial.local_lexical",
-        selected_capability_name=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CAPABILITY_NAME,
-        selected_risk_class="low",
-        permission_allowed=True,
-        permission_reason="capability risk does not require a grant.",
-        caller_active=True,
-        caller_declares_capability=True,
-        providers=(),
-        provider_handler_count=1,
-        selected_provider_handler_registered=True,
-        selected_provider_handler_accepts_context=False,
-        handler_ready=True,
-        runtime_loading_result=runtime,
+        provider_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_DEFAULT_PROVIDER_ID,
+        runtime=runtime,
     )
 
 
@@ -597,10 +527,6 @@ def _insert_candidate_turn(
             identity + 2,
         ),
     )
-
-
-def _id(value: int) -> str:
-    return str(uuid.UUID(int=value))
 
 
 def _spatial_storage(home, runtime=None):
