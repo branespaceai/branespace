@@ -13,6 +13,7 @@ from branespace.surfaces.http.features.governance.secrets.contracts import (
     DefaultConnectionCredentialStatusProjection,
     SecretCommandProjection,
 )
+from branespace.surfaces.http.transport.response_projection import projection_fields
 
 
 class SecretStoreRequest(BaseModel):
@@ -65,12 +66,7 @@ class DefaultConnectionCredentialStatusResponse(BaseModel):
         cls,
         projection: DefaultConnectionCredentialStatusProjection,
     ) -> DefaultConnectionCredentialStatusResponse:
-        return cls(
-            schema_version=projection.schema_version,
-            connection_type_id=projection.connection_type_id,
-            requirement_name=projection.requirement_name,
-            configured=projection.configured,
-        )
+        return cls(**projection_fields(projection, DefaultConnectionCredentialStatusResponse))
 
 
 class DefaultConnectionCredentialCommandResponse(BaseModel):
@@ -102,23 +98,7 @@ class DefaultConnectionCredentialCommandResponse(BaseModel):
         cls,
         projection: DefaultConnectionCredentialCommandProjection,
     ) -> DefaultConnectionCredentialCommandResponse:
-        return cls(
-            schema_version=projection.schema_version,
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            result_state=projection.result_state,
-            result_reason=projection.result_reason,
-            idempotency_state=projection.idempotency_state,
-            idempotency_reason=projection.idempotency_reason,
-            idempotency_record_state=projection.idempotency_record_state,
-            idempotency_failure_category=projection.idempotency_failure_category,
-            idempotency_failure_reason=projection.idempotency_failure_reason,
-            connection_type_id=projection.connection_type_id,
-            requirement_name=projection.requirement_name,
-            configured=projection.configured,
-            operation=projection.operation,
-            managed_profile_reconciliation=(projection.managed_profile_reconciliation),
-        )
+        return cls(**projection_fields(projection, DefaultConnectionCredentialCommandResponse))
 
 
 class SecretCommandResponse(BaseModel):
@@ -140,20 +120,7 @@ class SecretCommandResponse(BaseModel):
         cls,
         projection: SecretCommandProjection,
     ) -> SecretCommandResponse:
-        return cls(
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            result_state=projection.result_state,
-            result_reason=projection.result_reason,
-            idempotency_state=projection.idempotency_state,
-            idempotency_reason=projection.idempotency_reason,
-            idempotency_record_state=projection.idempotency_record_state,
-            idempotency_failure_category=projection.idempotency_failure_category,
-            idempotency_failure_reason=projection.idempotency_failure_reason,
-            secret_ref=projection.secret_ref,
-            namespace=projection.namespace,
-            event_type=projection.event_type,
-        )
+        return cls(**projection_fields(projection, SecretCommandResponse))
 
 
 class ConnectionOnboardingCommandResponse(BaseModel):
@@ -179,20 +146,9 @@ class ConnectionOnboardingCommandResponse(BaseModel):
         projection: ConnectionOnboardingCommandProjection,
     ) -> ConnectionOnboardingCommandResponse:
         return cls(
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            result_state=projection.result_state,
-            result_reason=projection.result_reason,
-            idempotency_state=projection.idempotency_state,
-            idempotency_reason=projection.idempotency_reason,
-            idempotency_record_state=projection.idempotency_record_state,
-            idempotency_failure_category=projection.idempotency_failure_category,
-            idempotency_failure_reason=projection.idempotency_failure_reason,
-            event_type=projection.event_type,
-            secret_event_types=projection.secret_event_types,
-            default_set=projection.default_set,
-            already_disabled=projection.already_disabled,
-            already_deleted=projection.already_deleted,
+            **projection_fields(
+                projection, ConnectionOnboardingCommandResponse, exclude=("connection",)
+            ),
             connection=(
                 ConnectionRecordResponse.from_projection(projection.connection)
                 if projection.connection is not None

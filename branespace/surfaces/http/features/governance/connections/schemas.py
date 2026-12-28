@@ -12,6 +12,7 @@ from branespace.surfaces.http.features.governance.connections.contracts import (
     ConnectionListProjection,
     ConnectionRecordProjection,
 )
+from branespace.surfaces.http.transport.response_projection import projection_fields
 
 
 class ConnectionCreateRequest(BaseModel):
@@ -93,12 +94,7 @@ class ConnectionDefaultResponse(BaseModel):
         cls,
         projection: ConnectionDefaultProjection,
     ) -> ConnectionDefaultResponse:
-        return cls(
-            connection_type_id=projection.connection_type_id,
-            connection_id=projection.connection_id,
-            available=projection.available,
-            reason=projection.reason,
-        )
+        return cls(**projection_fields(projection, ConnectionDefaultResponse))
 
 
 class ConnectionListResponse(BaseModel):
@@ -149,18 +145,7 @@ class ConnectionCommandResponse(BaseModel):
         projection: ConnectionCommandProjection,
     ) -> ConnectionCommandResponse:
         return cls(
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            result_state=projection.result_state,
-            result_reason=projection.result_reason,
-            idempotency_state=projection.idempotency_state,
-            idempotency_reason=projection.idempotency_reason,
-            idempotency_record_state=projection.idempotency_record_state,
-            idempotency_failure_category=projection.idempotency_failure_category,
-            idempotency_failure_reason=projection.idempotency_failure_reason,
-            event_type=projection.event_type,
-            already_disabled=projection.already_disabled,
-            already_deleted=projection.already_deleted,
+            **projection_fields(projection, ConnectionCommandResponse, exclude=("connection",)),
             connection=(
                 ConnectionRecordResponse.from_projection(projection.connection)
                 if projection.connection is not None
@@ -188,20 +173,7 @@ class ConnectionDefaultCommandResponse(BaseModel):
         cls,
         projection: ConnectionDefaultCommandProjection,
     ) -> ConnectionDefaultCommandResponse:
-        return cls(
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            result_state=projection.result_state,
-            result_reason=projection.result_reason,
-            idempotency_state=projection.idempotency_state,
-            idempotency_reason=projection.idempotency_reason,
-            idempotency_record_state=projection.idempotency_record_state,
-            idempotency_failure_category=projection.idempotency_failure_category,
-            idempotency_failure_reason=projection.idempotency_failure_reason,
-            connection_type_id=projection.connection_type_id,
-            connection_id=projection.connection_id,
-            set_at=projection.set_at,
-        )
+        return cls(**projection_fields(projection, ConnectionDefaultCommandResponse))
 
 
 def json_object(value: Any) -> dict[str, Any]:
