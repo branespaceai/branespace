@@ -78,26 +78,33 @@ def catalog_provider_for_route(runtime, route):
     return catalog_id
 
 
+def _same_runtime(home, roots, mounted, runtime, provider):
+    return (
+        _require_mounted_runtime_current(
+            home=home,
+            plugin_source_roots=roots,
+            mounted_runtime=mounted,
+            selected_plugin_ids=(provider.provider_plugin_id,),
+        )
+        is runtime
+    )
+
+
 def account_models(
     *, app_home, source_roots, mounted_runtime, runtime, route, vault=None, expected_route=None
 ):
-    if (
-        _require_mounted_runtime_current(
-            home=app_home,
+    def read_route():
+        return native_tool_check_route(
+            storage_provider=runtime_storage_provider(app_home, runtime),
+            app_home=app_home,
             plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            selected_plugin_ids=(route.provider.provider_plugin_id,),
+            resolved=route,
         )
-        is not runtime
-    ):
+
+    if not _same_runtime(app_home, source_roots, mounted_runtime, runtime, route.provider):
         raise ValueError("native tool catalog runtime changed")
     catalog_id = catalog_provider_for_route(runtime, route)
-    fingerprint = native_tool_check_route(
-        storage_provider=runtime_storage_provider(app_home, runtime),
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        resolved=route,
-    )
+    fingerprint = read_route()
     if expected_route is not None and fingerprint != expected_route:
         raise ValueError("native tool catalog connection changed")
     result = list_model_provider_account_catalog_from_mounted_runtime(
@@ -110,25 +117,9 @@ def account_models(
     )
     if result.state != "ready":
         raise ValueError("native tool catalog unavailable")
-    if (
-        _require_mounted_runtime_current(
-            home=app_home,
-            plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            selected_plugin_ids=(route.provider.provider_plugin_id,),
-        )
-        is not runtime
-    ):
+    if not _same_runtime(app_home, source_roots, mounted_runtime, runtime, route.provider):
         raise ValueError("native tool catalog runtime changed")
-    if (
-        native_tool_check_route(
-            storage_provider=runtime_storage_provider(app_home, runtime),
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            resolved=route,
-        )
-        != fingerprint
-    ):
+    if read_route() != fingerprint:
         raise ValueError("native tool catalog connection changed")
     return tuple(item.model_id for item in result.models)
 
@@ -157,6 +148,24 @@ def discover_native_tool_options(
     history = runtime._publication_metadata.history
     with storage_provider.session(readonly=True) as session, session.read_snapshot():
         session.history.require_current(history)
+
+    def read_route(route):
+        return native_tool_check_route(
+            storage_provider=storage_provider,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            resolved=route,
+        )
+
+    def candidates_for(route, model_ids):
+        return read_agent_tool_candidates(
+            storage_provider=storage_provider,
+            app_home=app_home,
+            source_roots=source_roots,
+            route=route,
+            model_ids=model_ids,
+        )
+
     catalogs = {}
     captured_routes = []
     saved_routes = []
@@ -180,23 +189,12 @@ def discover_native_tool_options(
             except ValueError:
                 # An unconfigured optional provider contributes no usable targets.
                 continue
-            before = native_tool_check_route(
-                storage_provider=storage_provider,
-                app_home=app_home,
-                plugin_source_roots=source_roots,
-                resolved=route,
-            )
+            before = read_route(route)
             captured_routes.append(before)
             if saved_model is not None:
                 saved_routes.append((route, before))
             if route.resolver.catalog_provider_id is None:
-                options = read_agent_tool_candidates(
-                    storage_provider=storage_provider,
-                    app_home=app_home,
-                    source_roots=source_roots,
-                    route=route,
-                    model_ids=(saved_model,),
-                )
+                options = candidates_for(route, (saved_model,))
                 capability_options.extend(
                     NativeToolCandidate(
                         capability,
@@ -214,15 +212,7 @@ def discover_native_tool_options(
                     if item.availability == "available"
                 )
                 continue
-            if (
-                _require_mounted_runtime_current(
-                    home=app_home,
-                    plugin_source_roots=source_roots,
-                    mounted_runtime=mounted_runtime,
-                    selected_plugin_ids=(provider.provider_plugin_id,),
-                )
-                is not runtime
-            ):
+            if not _same_runtime(app_home, source_roots, mounted_runtime, runtime, provider):
                 raise ValueError("native tool runtime changed")
             catalog_id = catalog_provider_for_route(runtime, route)
             # Image and search normally share a catalog. Never fetch it twice.
@@ -247,37 +237,17 @@ def discover_native_tool_options(
                 model_ids = catalogs[catalog_key]
             if not model_ids:
                 continue
-            options = read_agent_tool_candidates(
-                storage_provider=storage_provider,
-                app_home=app_home,
-                source_roots=source_roots,
-                route=route,
-                model_ids=model_ids,
-            )
+            options = candidates_for(route, model_ids)
             suggestions = set()
             if include_evidence and saved_model is None:
                 # A provider's default options are hints. Only exact account-visible choices
                 # below can appear, and their individual availability still governs checks.
                 suggestions = {
                     option.model_id
-                    for option in read_agent_tool_candidates(
-                        storage_provider=storage_provider,
-                        app_home=app_home,
-                        source_roots=source_roots,
-                        route=route,
-                        model_ids=(None,),
-                    )
+                    for option in candidates_for(route, (None,))
                     if option.availability != "unavailable"
                 }
-            if (
-                native_tool_check_route(
-                    storage_provider=storage_provider,
-                    app_home=app_home,
-                    plugin_source_roots=source_roots,
-                    resolved=route,
-                )
-                != before
-            ):
+            if read_route(route) != before:
                 raise ValueError("native tool connection changed")
             with storage_provider.session(readonly=True) as session, session.read_snapshot():
                 session.history.require_current(history)
@@ -327,21 +297,9 @@ def discover_native_tool_options(
     with storage_provider.session(readonly=True) as session, session.read_snapshot():
         session.history.require_current(history)
     for route, before in saved_routes:
-        current = native_tool_check_route(
-            storage_provider=storage_provider,
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            resolved=route,
-        )
-        if (
-            current != before
-            or _require_mounted_runtime_current(
-                home=app_home,
-                plugin_source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                selected_plugin_ids=(route.provider.provider_plugin_id,),
-            )
-            is not runtime
+        current = read_route(route)
+        if current != before or not _same_runtime(
+            app_home, source_roots, mounted_runtime, runtime, route.provider
         ):
             raise ValueError("saved native tool route changed")
     # This is only a transient presentation cursor. It grants no discovery,

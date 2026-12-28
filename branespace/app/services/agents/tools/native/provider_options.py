@@ -160,16 +160,19 @@ def _resolve_agent_tool_provider_options(
             _source_discovery=_source_discovery,
             _activation_candidates=_activation_candidates,
         )
-        if (
-            route.resolver.catalog_provider_id is not None
-            and _require_mounted_runtime_current(
-                home=app_home,
-                plugin_source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                selected_plugin_ids=(provider_plugin_id,),
+
+        def runtime_changed():
+            return (
+                _require_mounted_runtime_current(
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                    mounted_runtime=mounted_runtime,
+                    selected_plugin_ids=(provider_plugin_id,),
+                )
+                is not runtime
             )
-            is not runtime
-        ):
+
+        if route.resolver.catalog_provider_id is not None and runtime_changed():
             return ()
         options = read_agent_tool_candidates(
             app_home=app_home,
@@ -211,13 +214,7 @@ def _resolve_agent_tool_provider_options(
         if (
             _include_unverified
             and any(item.availability == "unverified" for item in options)
-            and _require_mounted_runtime_current(
-                home=app_home,
-                plugin_source_roots=source_roots,
-                mounted_runtime=mounted_runtime,
-                selected_plugin_ids=(provider_plugin_id,),
-            )
-            is not runtime
+            and runtime_changed()
         ):
             return ()
         return tuple(
@@ -303,42 +300,27 @@ def select_agent_tool_provider_route(
     _source_discovery=None,
     _activation_candidates=None,
 ) -> AgentToolProviderRoute:
+    def matching(entries):
+        return _exact_one(
+            item
+            for item in entries
+            if item.provider_id == provider_id
+            and item.provider_plugin_id == provider_plugin_id
+            and item.capability_name == capability_name
+        )
+
     provider = _exact_one(
         item
         for item in runtime.active_capabilities.descriptors_for(capability_name)
         if item.provider_id == provider_id and item.provider_plugin_id == provider_plugin_id
     )
-    authority = _exact_one(
-        item
-        for item in runtime.agent_tool_authorities
-        if item.provider_id == provider_id
-        and item.provider_plugin_id == provider_plugin_id
-        and item.capability_name == capability_name
-    )
-    handler = _exact_one(
-        item
-        for item in runtime.provider_handlers
-        if item.provider_id == provider_id
-        and item.provider_plugin_id == provider_plugin_id
-        and item.capability_name == capability_name
-    )
-    resolver = _exact_one(
-        item
-        for item in runtime.agent_tool_provider_option_resolvers
-        if item.provider_id == provider_id
-        and item.provider_plugin_id == provider_plugin_id
-        and item.capability_name == capability_name
-    )
+    authority = matching(runtime.agent_tool_authorities)
+    handler = matching(runtime.provider_handlers)
+    resolver = matching(runtime.agent_tool_provider_option_resolvers)
     activation = _exact_one(
         item for item in runtime.activated_manifest_digests if item.plugin_id == provider_plugin_id
     )
-    contract = _exact_one(
-        item
-        for item in runtime.provider_contract_sidecars
-        if item.provider_id == provider_id
-        and item.provider_plugin_id == provider_plugin_id
-        and item.capability_name == capability_name
-    )
+    contract = matching(runtime.provider_contract_sidecars)
     if (
         type(provider) is not ActiveCapabilityProviderDescriptor
         or type(authority) is not AgentToolProviderAuthorityDescriptor
