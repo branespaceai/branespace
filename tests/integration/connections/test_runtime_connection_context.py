@@ -496,37 +496,24 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         self.assertEqual(context.operation_binding_context, {"identity": "sealed"})
         self.assertIsNot(context.operation_binding_context, binding_context)
 
-    def test_provider_context_rejects_mutable_operation_binding_context(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-
-            with self.assertRaises(ValueError):
-                openai_context(app_home, operation_binding_context={"mutable": []})
-
-    def test_provider_context_rejects_scalar_subclass_binding_context(self) -> None:
+    def test_provider_context_rejects_mutability_in_operation_bindings(self) -> None:
         class MutableString(str):
             pass
 
-        binding_context = MutableString("binding-context")
-        binding_context.mutable_values = []
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-
-            with self.assertRaises(ValueError):
-                openai_context(app_home, operation_binding_context=binding_context)
-
-    def test_provider_context_rejects_frozen_binding_context_with_mutable_fields(
-        self,
-    ) -> None:
         @dataclass(frozen=True)
         class FrozenButMutable:
             values: list[str]
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(tmpdir)
-
-            with self.assertRaises(ValueError):
-                openai_context(app_home, operation_binding_context=FrozenButMutable(values=[]))
+        scalar = MutableString("binding-context")
+        scalar.mutable_values = []
+        for binding in ({"mutable": []}, scalar, FrozenButMutable(values=[])):
+            with (
+                self.subTest(binding=type(binding).__name__),
+                tempfile.TemporaryDirectory() as tmpdir,
+            ):
+                app_home = initialized_home(tmpdir)
+                with self.assertRaises(ValueError):
+                    openai_context(app_home, operation_binding_context=binding)
 
     def test_provider_context_resolves_own_default_connection_and_secret(self) -> None:
         with active_openai_home() as app_home:
@@ -622,65 +609,39 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
         self.assertIn("default connection missing", str(error.exception))
 
-    def test_provider_context_rejects_disabled_default_connection(self) -> None:
-        with active_openai_home() as app_home:
-            created = create_openai_default_connection(app_home)
-            disable_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            context = openai_context(app_home, RecordingReadableVault({"env:OPENAI_API_KEY": "x"}))
+    def test_provider_context_rejects_disabled_or_deleted_default_connection(self) -> None:
+        for action in (disable_connection, delete_connection):
+            with self.subTest(action=action.__name__), active_openai_home() as app_home:
+                created = create_openai_default_connection(app_home)
+                action(
+                    storage_provider=sqlite_storage_provider(app_home),
+                    home=app_home,
+                    connection_id=created.connection_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+                vault = RecordingReadableVault({"env:OPENAI_API_KEY": "x"})
+                context = openai_context(app_home, vault)
+                with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                    context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+                self.assertIn("default connection unavailable", str(error.exception))
 
-            with self.assertRaises(RuntimeConnectionResolutionError) as error:
-                context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-
-        self.assertIn("default connection unavailable", str(error.exception))
-
-    def test_provider_context_rejects_deleted_default_connection(self) -> None:
-        with active_openai_home() as app_home:
-            created = create_openai_default_connection(app_home)
-            delete_connection(
-                storage_provider=sqlite_storage_provider(app_home),
-                home=app_home,
-                connection_id=created.connection_id,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            context = openai_context(app_home, RecordingReadableVault({"env:OPENAI_API_KEY": "x"}))
-
-            with self.assertRaises(RuntimeConnectionResolutionError) as error:
-                context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-
-        self.assertIn("default connection unavailable", str(error.exception))
-
-    def test_runtime_connection_rejects_missing_secret_requirement(self) -> None:
-        with active_openai_home() as app_home:
-            create_openai_default_connection(app_home)
-            connection = openai_context(
-                app_home, RecordingReadableVault({})
-            ).require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-
-            with self.assertRaises(RuntimeConnectionResolutionError) as error:
-                connection.require_secret("missing")
-
-        self.assertIn("secret requirement missing", str(error.exception))
-        self.assertIsNone(error.exception.__cause__)
-
-    def test_runtime_connection_rejects_missing_secret_value_without_leaking_ref(self) -> None:
-        with active_openai_home() as app_home:
-            create_openai_default_connection(app_home)
-            connection = openai_context(
-                app_home, RecordingReadableVault({})
-            ).require_default_connection(OPENAI_CONNECTION_TYPE_ID)
-
-            with self.assertRaises(RuntimeConnectionResolutionError) as error:
-                connection.require_secret("api_key")
-
-        message = str(error.exception)
-        self.assertIn("secret value not found", message)
-        self.assertNotIn("OPENAI_API_KEY", message)
-        self.assertIsNone(error.exception.__cause__)
+    def test_runtime_connection_distinguishes_missing_secret_requirement_and_value(self) -> None:
+        for requirement, expected, reads in (
+            ("missing", "secret requirement missing", []),
+            ("api_key", "secret value not found", ["env:OPENAI_API_KEY"]),
+        ):
+            with self.subTest(requirement=requirement), active_openai_home() as app_home:
+                create_openai_default_connection(app_home)
+                vault = RecordingReadableVault({})
+                connection = openai_context(app_home, vault).require_default_connection(
+                    OPENAI_CONNECTION_TYPE_ID
+                )
+                with self.assertRaises(RuntimeConnectionResolutionError) as error:
+                    connection.require_secret(requirement)
+                self.assertIn(expected, str(error.exception))
+                self.assertNotIn("OPENAI_API_KEY", str(error.exception))
+                self.assertIsNone(error.exception.__cause__)
+                self.assertEqual(vault.read_refs, reads)
 
     def test_runtime_connection_sanitizes_leaky_vault_errors(self) -> None:
         connection = runtime_connection_for_test(
