@@ -15,6 +15,7 @@ from branespace.data_layer.common.transactions.phase import StorageObservationPh
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
+    TransactionScopeError,
 )
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.storage.test_model import SelectedModelFixture
@@ -319,12 +320,60 @@ class ModelSettlementContract(SelectedModelFixture):
             self.assertIsNone(reader.events.get_event(mutations[0].id))
         self.assert_closed(1)
 
+    def test_caught_repeat_of_fixed_command_poisoned_the_whole_writer(self):
+        self.arrange()
+        rejected = []
+
+        def repeated(phase, apply, command, *, scope):
+            value = apply(command, scope=scope)
+            self.assertIsNotNone(value)
+            with self.assertRaises(TransactionScopeError):
+                apply(command, scope=scope)
+            rejected.append(True)
+            return value
+
+        with _settlement_call(repeated), self.assertRaises(SequentialMoveOutcomeUnknown):
+            self.invoke()
+        self.assertEqual(rejected, [True])
+        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
+        self.assert_closed(1)
+
 
 class SQLiteModelSettlementTests(ModelSettlementContract, unittest.TestCase):
     def setUp(self):
         self.setup_model(test_profile.SQLiteProfileTests.setUp)
 
     reopen = test_profile.SQLiteProfileTests.reopen
+
+    def test_post_write_move_drift_rolls_back_the_full_model_return(self):
+        import sqlite3
+        from contextlib import closing
+
+        from branespace.data_layer.sqlite.database.manager import database_path
+
+        self.arrange()
+        with closing(sqlite3.connect(database_path(self.home))) as fixture:
+            fixture.execute(
+                """CREATE TRIGGER fixture_model_drift AFTER UPDATE OF state ON moves
+                   WHEN NEW.state='completed' BEGIN
+                     UPDATE moves SET created_at='2000-01-01T00:00:00.000Z' WHERE id=NEW.id;
+                   END"""
+            ).close()
+        rejections = []
+
+        def observed(phase, apply, command, *, scope):
+            try:
+                return apply(command, scope=scope)
+            except TransactionScopeError as error:
+                rejections.append(str(error))
+                raise
+
+        with _settlement_call(observed), self.assertRaises(SequentialMoveOutcomeUnknown):
+            self.invoke()
+        self.assertEqual(rejections, ["Model Move differs from its completed transition."])
+        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
+        self.assertEqual(len(self.requests()), 1)
+        self.assert_closed(1)
 
     def _prompt_domains(self):
         with (

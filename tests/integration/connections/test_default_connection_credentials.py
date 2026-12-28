@@ -15,18 +15,23 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
 )
 from branespace.app.services.governance.connections import (
     DefaultConnectionCredentialError,
+    DefaultConnectionCredentialUnavailable,
     configure_default_connection_credential,
     create_connection,
+    inspect_default_connection_credential,
     list_connections,
     set_global_default_connection,
 )
 from branespace.app.services.governance.local_access.http_secrets import (
     configure_default_connection_credential_from_local_http,
 )
+from branespace.app.services.governance.local_access.http_setup import setup_request_digest
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
 )
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyScope
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -42,6 +47,69 @@ REQUIREMENT_NAME = "api_key"
 
 
 class DefaultConnectionCredentialTests(unittest.TestCase):
+    def test_configured_requires_the_bound_secret_to_exist_without_reading_it(self) -> None:
+        missing_ref = "os:openai.missing"
+        restored_secret = "restored-test-credential"
+        with active_openai_home() as app_home:
+            vault = MemorySecretVault()
+            set_default_ref(app_home, "OpenAI missing credential", missing_ref)
+
+            before = inspect_default_connection_credential(**credential_args(app_home, vault))
+            restored = configure_openai(app_home, vault, restored_secret)
+            after = inspect_default_connection_credential(**credential_args(app_home, vault))
+
+        self.assertFalse(before.configured)
+        self.assertEqual(vault.read_calls, 0)
+        self.assertEqual(restored.operation, "created")
+        self.assertTrue(after.configured)
+        self.assertEqual(vault.write_calls, [("store", missing_ref)])
+
+    def test_status_reports_backend_unavailability_without_misclassifying_configuration(
+        self,
+    ) -> None:
+        raw_secret = "backend-unavailable-test-credential"
+        with active_openai_home() as app_home:
+            vault = MemorySecretVault()
+            configure_openai(app_home, vault, raw_secret)
+            writes_before_unavailability = tuple(vault.write_calls)
+            vault.has_secret_unavailable = True
+
+            with self.assertRaises(DefaultConnectionCredentialUnavailable) as status_context:
+                inspect_default_connection_credential(**credential_args(app_home, vault))
+            with self.assertRaises(DefaultConnectionCredentialUnavailable) as configure_context:
+                configure_openai(app_home, vault, "must-not-be-written")
+
+        self.assertEqual(
+            str(status_context.exception),
+            "default connection credential status is unavailable.",
+        )
+        self.assertEqual(
+            str(configure_context.exception),
+            "default connection credential service is unavailable.",
+        )
+        for context in (status_context, configure_context):
+            self.assertNotIn(raw_secret, str(context.exception))
+            self.assertNotIn("must-not-be-written", str(context.exception))
+            self.assertNotIn("private backend detail", str(context.exception))
+            self.assertNotIn("os:", str(context.exception))
+        self.assertEqual(tuple(vault.write_calls), writes_before_unavailability)
+
+    def test_read_only_default_secret_ref_is_inspectable_but_not_rotated(self) -> None:
+        for namespace in ("env", "dotenv"):
+            with self.subTest(namespace=namespace), active_openai_home() as app_home:
+                raw_ref = f"{namespace}:OPENAI_API_KEY"
+                vault = MemorySecretVault({raw_ref: "existing-test-credential"})
+                set_default_ref(app_home, "OpenAI environment", raw_ref)
+
+                status = inspect_default_connection_credential(**credential_args(app_home, vault))
+                with self.assertRaises(DefaultConnectionCredentialError) as context:
+                    configure_openai(app_home, vault, "replacement-test-credential")
+
+                self.assertTrue(status.configured)
+                self.assertEqual(vault.write_calls, [])
+                self.assertNotIn(raw_ref, str(context.exception))
+                self.assertNotIn("replacement-test-credential", str(context.exception))
+
     def assert_automatic_creation_refused(
         self,
         *,
@@ -89,6 +157,78 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
         self.assertIn(reason, str(context.exception))
         self.assertEqual(vault.write_calls, [])
         self.assertEqual(connections, ())
+
+    def test_local_http_idempotency_does_not_repeat_the_vault_effect(self) -> None:
+        first_secret = "idempotent-first-test-credential"
+        second_secret = "idempotent-second-test-credential"
+        with active_openai_home() as app_home:
+            vault = MemorySecretVault()
+            authority_scope = f"app_home:{app_home}"
+            kwargs = dict(
+                **credential_args(app_home, vault),
+                authority_scope=authority_scope,
+                idempotency_key="default-credential-create-1",
+            )
+
+            first = configure_default_connection_credential_from_local_http(
+                **kwargs, secret_value=first_secret
+            )
+            duplicate = configure_default_connection_credential_from_local_http(
+                **kwargs, secret_value=second_secret
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                row = connection.execute(
+                    """
+                    SELECT *
+                    FROM command_idempotency
+                    WHERE command_name = ? AND idempotency_key = ?
+                    """,
+                    (
+                        "kernel.connections.default_credential.configure",
+                        "default-credential-create-1",
+                    ),
+                ).fetchone()
+                events = SQLiteEventStore(connection).list_events()
+
+        self.assertEqual(first.result_state, "completed")
+        self.assertEqual(duplicate.result_state, "outcome_unknown")
+        self.assertEqual(duplicate.idempotency_state, "duplicate_completed")
+        self.assertIsNotNone(first.default_credential)
+        self.assertIsNone(duplicate.default_credential)
+        self.assertEqual(len(vault.write_calls), 1)
+        self.assertIsNotNone(row)
+        assert row is not None
+        persisted = dict(row)
+        scope = CommandIdempotencyScope(
+            command_name="kernel.connections.default_credential.configure",
+            command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            authority_scope=authority_scope,
+        )
+        structural_payload = {
+            "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+            "requirement_name": REQUIREMENT_NAME,
+        }
+        self.assertEqual(
+            persisted["request_digest"],
+            setup_request_digest(scope=scope, payload=structural_payload),
+        )
+        for secret in (first_secret, second_secret):
+            secret_derived_digest = setup_request_digest(
+                scope=scope,
+                payload={**structural_payload, "secret_value": secret},
+            )
+            surfaces = (
+                repr(first),
+                repr(duplicate),
+                json.dumps(persisted, sort_keys=True),
+                repr(events),
+            )
+            for surface in surfaces:
+                self.assertNotIn(secret, surface)
+                self.assertNotIn(secret_derived_digest, surface)
+        self.assert_no_secret_derivative_fields(persisted)
+        for event in events:
+            self.assert_no_secret_derivative_fields(event.payload)
 
     def test_post_vault_metadata_failure_stays_outcome_unknown_and_is_not_retried(
         self,

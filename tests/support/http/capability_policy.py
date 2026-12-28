@@ -1,7 +1,8 @@
 """Shared transport and persistence checks for capability policy HTTP endpoints."""
 
 import asyncio
-from contextlib import closing
+import json
+from contextlib import closing, contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -9,6 +10,8 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
 )
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 
 
 class CapabilityPolicyHttpContract:
@@ -38,6 +41,46 @@ class CapabilityPolicyHttpContract:
         self.assertEqual(
             self.client.get(self.path, headers=self.headers).json()["policy"], self.custom
         )
+
+    def assert_save_and_replace(self, inspect_fresh, *, scope_id, key):
+        self.assertEqual(self.events(), ())
+        saved = self.put(self.custom)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        revision = saved.json()["revision"]
+        self.assertGreater(revision, 0)
+        recovered = inspect_fresh()
+        self.assertEqual((recovered.revision, recovered.policy), (revision, self.custom))
+        self.assertEqual(self.put(self.baseline).status_code, 409)
+        self.assertEqual(self.put(self.custom, revision).json(), saved.json())
+        self.assertEqual(len(self.events()), 1)
+        replaced = self.put(self.baseline, revision)
+        self.assertEqual(replaced.status_code, 200)
+        self.assertGreater(replaced.json()["revision"], revision)
+        self.assertEqual([row[0] for row in self.events()], ["kernel.setting.set"] * 2)
+        payload = json.loads(self.events()[-1][1])
+        self.assertEqual(
+            payload,
+            {
+                "scope_type": "capability_policy",
+                "scope_id": scope_id,
+                "key": key,
+                "value": self.baseline,
+            },
+        )
+
+    def put_with_lost_commit_acknowledgement(self):
+        real_transaction = SQLiteUnitOfWork.transaction
+
+        @contextmanager
+        def uncertain(unit, *, defer_unstarted: bool = False):
+            with real_transaction(unit, defer_unstarted=defer_unstarted) as scope:
+                yield scope
+            raise TransactionCommitOutcomeUnknownError("synthetic acknowledgement lost")
+
+        with patch.object(SQLiteUnitOfWork, "transaction", uncertain):
+            response = self.put(self.custom)
+        self.assert_unknown(response)
+        self.assertEqual(len(self.events()), 1)
 
     def assert_lost_projection(self, target, operation):
         def lost_projection(**arguments):

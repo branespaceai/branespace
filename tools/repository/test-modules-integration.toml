@@ -4,6 +4,7 @@
 "tests.integration.capabilities.contracts.test_capability_contract_catalog" = { category = "integration", parallel = true }
 "tests.integration.capabilities.contracts.test_capability_contract_manifest" = { category = "integration", parallel = true }
 "tests.integration.capabilities.contracts.test_source_contract_presentation" = { category = "integration", parallel = true }
+"tests.integration.capabilities.invocations.test_capability_invocation_preflight" = { category = "integration", parallel = true }
 "tests.integration.capabilities.invocations.test_capability_invocation_traces" = { category = "integration", parallel = true }
 "tests.integration.capabilities.invocations.test_capability_invocations" = { category = "integration", parallel = true }
 "tests.integration.capabilities.invocations.test_cli_capability_invocations" = { category = "integration", parallel = true }
@@ -28,6 +29,7 @@
 "tests.integration.computer.surfaces.test_parity" = { category = "integration", parallel = true }
 "tests.integration.computer.surfaces.test_presenter_orchestration" = "integration"
 "tests.integration.connections.test_cli_connections_and_secrets" = { category = "integration", parallel = true }
+"tests.integration.connections.test_connection_onboarding" = { category = "integration", parallel = true }
 "tests.integration.connections.test_connection_schema_bounds" = { category = "integration", parallel = true }
 "tests.integration.connections.test_connections_oracle" = "integration"
 "tests.integration.connections.test_connections_sqlite" = "integration"
@@ -83,6 +85,7 @@
 "tests.integration.extensions.authorization.lifecycle.test_callback_exchange" = "integration"
 "tests.integration.extensions.authorization.lifecycle.test_ceremony_journal" = { category = "integration", parallel = true }
 "tests.integration.extensions.authorization.lifecycle.test_ceremony_read_memo" = "integration"
+"tests.integration.extensions.authorization.lifecycle.test_ceremony_replay_index" = "integration"
 "tests.integration.extensions.authorization.lifecycle.test_direct_invocation_journal" = { category = "integration", parallel = true }
 "tests.integration.extensions.authorization.lifecycle.test_disconnect" = "integration"
 "tests.integration.extensions.authorization.lifecycle.test_http_callback" = { category = "integration", parallel = true }
@@ -100,6 +103,7 @@
 "tests.integration.extensions.authorization.phases.test_refresh_storage_lifetime" = "integration"
 "tests.integration.extensions.authorization.phases.test_selected_confidential_refresh" = "integration"
 "tests.integration.extensions.authorization.phases.test_source_writer_confirmation" = "integration"
+"tests.integration.extensions.authorization.registration.test_activation_observations" = "integration"
 "tests.integration.extensions.authorization.registration.test_client_setup" = "integration"
 "tests.integration.extensions.authorization.registration.test_current_inputs" = { category = "integration", parallel = true }
 "tests.integration.extensions.authorization.registration.test_plugin_registrations" = { category = "integration", parallel = true }
@@ -241,6 +245,7 @@
 "tests.integration.governance.channels.test_http_setup" = { category = "integration", parallel = true }
 "tests.integration.governance.channels.test_imessage_plugin" = "integration"
 "tests.integration.governance.channels.test_installed_conversation" = "integration"
+"tests.integration.governance.channels.test_migrations" = "integration"
 "tests.integration.governance.channels.test_records" = "integration"
 "tests.integration.governance.channels.test_run_start" = "integration"
 "tests.integration.governance.channels.test_runtime" = "integration"
@@ -283,6 +288,7 @@
 "tests.integration.governance.permissions.test_permission_grants_sqlite" = "integration"
 "tests.integration.governance.permissions.test_permission_promptability_inspection" = { category = "integration", parallel = true }
 "tests.integration.governance.permissions.test_permission_recovery_commands" = { category = "integration", parallel = true }
+"tests.integration.governance.permissions.test_scoped_permission_grant_service" = { category = "integration", parallel = true }
 "tests.integration.governance.permissions.test_scoped_permission_grants_sqlite" = { category = "integration", parallel = true }
 "tests.integration.governance.secrets.test_boot_credentials" = { category = "integration", parallel = true }
 "tests.integration.governance.secrets.test_boot_linux_credentials" = { category = "integration", parallel = true }
@@ -301,6 +307,7 @@
 "tests.integration.memory.active_generation.test_memory_active_generation_cross_process_fences" = "integration"
 "tests.integration.memory.active_generation.test_memory_active_generation_pin_materialization" = { category = "integration", parallel = true }
 "tests.integration.memory.active_generation.test_memory_active_generation_semantic_invocation" = { category = "integration", parallel = true }
+"tests.integration.memory.active_generation.test_memory_active_generation_writer_path_fences" = "integration"
 "tests.integration.memory.contracts.test_memory_capability_contract_packages" = { category = "integration", parallel = true }
 "tests.integration.memory.contracts.test_memory_contract_digest_vectors" = { category = "integration", parallel = true }
 "tests.integration.memory.manager.test_http_memory_manager" = { category = "integration", parallel = true }
@@ -308,6 +315,7 @@
 "tests.integration.memory.observation.test_memory_observe_invocation" = { category = "integration", parallel = true }
 "tests.integration.memory.operation_authority.test_memory_operation_authority_checks" = { category = "integration", parallel = true }
 "tests.integration.memory.operation_authority.test_memory_operation_authority_commands" = { category = "integration", parallel = true }
+"tests.integration.memory.operation_authority.test_memory_operation_plan_authority_checks" = { category = "integration", parallel = true }
 "tests.integration.memory.operation_authority.test_profile_cli" = "integration"
 "tests.integration.memory.operation_authority.test_selected_storage" = "integration"
 "tests.integration.memory.operations.database_facets.test_memory_operation_database_facets" = { category = "integration", parallel = true }
@@ -577,6 +585,7 @@
 "tests.integration.substrate.events.test_terminal_inventory" = "integration"
 "tests.integration.substrate.idempotency.test_command_idempotency_app_service" = "integration"
 "tests.integration.substrate.idempotency.test_command_idempotency_oracle" = "integration"
+"tests.integration.substrate.idempotency.test_command_idempotency_schema_migration" = { category = "integration", parallel = true }
 "tests.integration.substrate.idempotency.test_command_idempotency_sqlite" = { category = "integration", parallel = true }
 "tests.integration.substrate.idempotency.test_selected_command_receipts" = "integration"
 "tests.integration.substrate.local_access.test_cli_capability_inspection" = { category = "integration", parallel = true }
@@ -621,6 +630,7 @@
 "tests.integration.substrate.persistence.test_runtime_storage" = "integration"
 "tests.integration.substrate.persistence.test_sqlite_unit_of_work" = { category = "integration", parallel = true }
 "tests.integration.substrate.persistence.test_sqlite_write_queue" = "integration"
+"tests.integration.substrate.relations.test_canonical_relation_commands" = "integration"
 "tests.integration.substrate.relations.test_selected_relation_inspection" = "integration"
 "tests.integration.substrate.restore.contracts.test_memory_participant_facts" = "integration"
 "tests.integration.substrate.restore.contracts.test_onboarding" = "integration"

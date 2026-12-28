@@ -18,6 +18,7 @@ from branespace.app.services.agents.runs.function_tools.execution.coordinator im
 from branespace.app.services.agents.tools.execution.operations import FunctionToolInvocationJournal
 from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
 from branespace.app.services.governance.connections.execution.tools import (
+    RemoteFunctionToolExecutor,
     _InvokeContext,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
@@ -218,11 +219,82 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
             self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
             self.assertEqual(reader.tool_invocations.list_for_run(result.run_id), ())
 
+    def test_initialization_rejects_expired_tool_before_model_disclosure(self):
+        def expire(remote):
+            cutoff = remote._cutoff_ns
+            self.addCleanup(object.__setattr__, remote, "_cutoff_ns", cutoff)
+            object.__setattr__(remote, "_cutoff_ns", 0)
+
+        self._reject_initial_tool(expire)
+
     def test_initialization_rejects_revoked_tool_before_model_disclosure(self):
         def revoke(remote):
             _revoke_remote(self, remote)
 
         self._reject_initial_tool(revoke)
+
+    def test_reporting_failure_preserves_unknown_execution_and_withholds_healthy_status(self):
+        from branespace.app.server.features.operational_status import AppOperationalEndpoint
+
+        with patch(
+            "branespace.app.services.operational_failures.commands.service_for_session",
+            side_effect=RuntimeError("synthetic private reporting failure"),
+        ):
+            result, seen = self.launch_remote(
+                response=lambda body, _: reply(body, {"isError": True, "content": []})
+            )
+        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+        self.assertIsNone(result.response)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (record,) = reader.tool_invocations.list_for_run(result.run_id)
+            self.assertIsNotNone(record.dispatch)
+            self.assertIsNone(record.settlement)
+            self.assertEqual(reader.operational_failures.active_count(), 0)
+            self.assertNotIn(
+                "synthetic private reporting failure", repr(reader.events.list_events())
+            )
+        self.assertTrue((self.home / "operational-status-unavailable").is_file())
+        endpoint = AppOperationalEndpoint(
+            app_home=self.home,
+            mounted_runtime=self.mounted,
+            plugin_source_roots=(self.root,),
+            storage_provider=self.reopen(),
+        )
+        with patch.object(self.http, "_open_connection") as opened:
+            status = endpoint.status()
+        self.assertEqual(status["mode"], "incomplete")
+        self.assertFalse(status["reporting_coverage"]["acknowledged"])
+        self.assertIsNone(status["reporting_coverage"]["acknowledgement_event_id"])
+        # Startup reconstructs the missing report from the retained dispatch;
+        # it does not resolve the operation or acknowledge the historical gap.
+        self.assertEqual(status["unresolved_count"], 1)
+        self.assertEqual([failure["status"] for failure in status["failures"]], ["outcome_unknown"])
+        self.assertTrue((self.home / "operational-status-unavailable").is_file())
+        opened.assert_not_called()
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.tool_invocations.list_for_run(result.run_id), (record,))
+            (failure,) = reader.operational_failures.list_active()
+            self.assertEqual(failure.scope_id, record.reservation.payload["invocation_id"])
+            self.assertEqual(failure.outcome, "outcome_unknown")
+
+    def test_real_static_remote_run_keeps_credentials_out_of_worker_and_events(self):
+        self.run_remote(static=True)
+        self.assertNotIn(fixture.TOKEN, repr(self.source.requests()))
+
+    def test_denial_finishes_without_remote_dispatch_or_invocation(self):
+        result, seen = self.launch_remote(approve=False)
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(self.source.requests()), 2)
+        observation = self.source.requests()[-1]["tool_exchange"][-1]
+        self.assertEqual(observation["diagnostic_code"], "approval_denied")
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
+            moves = reader.runtime.list_moves_for_run(result.run_id)
+            self.assertEqual([m.move_type for m in moves], ["agent.run.model_inference.v1"] * 2)
+            self.assertEqual(reader.tool_invocations.list_for_run(result.run_id), ())
 
     def test_remote_error_keeps_unresolved_run_and_never_replays(self):
         result, seen = self.launch_remote(
@@ -285,6 +357,29 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
             self.assertFalse(response.json()["resolved"])
             opened.assert_not_called()
         self.assertEqual(len(self.source.requests()), 1)
+
+    def test_revocation_after_settlement_blocks_next_model_disclosure(self):
+        invoke = RemoteFunctionToolExecutor.invoke
+        revoked = []
+
+        def revoke_after(executor, **values):
+            result = invoke(executor, **values)
+            _revoke_remote(self, self.profile.remote_tools[0])
+            revoked.append(True)
+            return result
+
+        with patch.object(RemoteFunctionToolExecutor, "invoke", revoke_after):
+            result, seen = self.launch_remote()
+        self.assertEqual(revoked, [True])
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertIsNone(result.response)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (record,) = reader.tool_invocations.list_for_run(result.run_id)
+            self.assertEqual(record.settlement["settlement"], "succeeded")
+            self.assertIs(record.move.state, MoveState.COMPLETED)
+            self.assertEqual(len(reader.runtime.list_moves_for_run(result.run_id)), 2)
 
 
 class SQLiteRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
@@ -394,6 +489,81 @@ class SQLiteRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
 
     def test_foreign_static_vault_callback_revocation_blocks_composed_bearer_release(self):
         self._static_revocation_during_vault_read(foreign=True)
+
+    def test_pending_review_owns_complete_raw_inputs_and_keeps_both_writer_probes(self):
+        import sqlite3
+        import sys
+
+        from branespace.app.services.agents.tools.authority.operation_approval import (
+            FunctionToolOperationApprovals,
+        )
+        from branespace.data_layer.common.agent_custody.tool_invocations.pending_inputs import (
+            _PendingReviewInputs,
+        )
+        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+            SQLiteConversationSession,
+        )
+
+        owner_code = FunctionToolOperationApprovals._require_pending.__code__
+        program_code = _PendingReviewInputs.__init__.__code__
+        witness_code = SQLiteConversationSession.observe_core_writer_reads.__code__
+        read_code = SQLiteConversationSession.observe_prompt_reads.__code__
+        active, observed = [], []
+
+        def trace(frame, event, function):
+            if event == "call" and frame.f_code is owner_code:
+                active.append(
+                    {
+                        "executes": 0,
+                        "programs": 0,
+                        "writer_probes": 0,
+                        "read_probes": 0,
+                        "sites": [],
+                    }
+                )
+            elif active and event == "call":
+                active[-1]["programs"] += frame.f_code is program_code
+                active[-1]["writer_probes"] += frame.f_code is witness_code
+                active[-1]["read_probes"] += frame.f_code is read_code
+            elif (
+                active
+                and event == "c_call"
+                and getattr(function, "__name__", None) == "execute"
+                and type(getattr(function, "__self__", None)) is sqlite3.Connection
+            ):
+                active[-1]["executes"] += 1
+                sites, current = [], frame
+                while current is not None and current.f_code is not owner_code:
+                    filename = current.f_code.co_filename
+                    if "/branespace/data_layer/" in filename:
+                        sites.append(
+                            (
+                                filename.split("/branespace/data_layer/", 1)[1],
+                                current.f_code.co_name,
+                                current.f_lineno,
+                            )
+                        )
+                    current = current.f_back
+                active[-1]["sites"].append(sites)
+            elif active and event == "return" and frame.f_code is owner_code:
+                observed.append(active.pop())
+
+        self.assertIsNone(sys.getprofile())
+        sys.setprofile(trace)
+        try:
+            self.run_remote()
+        finally:
+            sys.setprofile(None)
+        self.pending_review_fact_counts = observed
+        self.assertEqual(len(observed), 3, observed)
+        self.assertTrue(all(value["programs"] == 1 for value in observed), observed)
+        self.assertEqual([value["writer_probes"] for value in observed], [2, 0, 2], observed)
+        self.assertEqual([value["read_probes"] for value in observed], [0, 2, 0], observed)
+        # Refresh is read-only; publication/decision retain both writer probes.
+        # Driver submissions include the two fresh probes in either phase. This is
+        # one fresh finite program per publication/refresh/decision, not reuse
+        # over a human callback or a claim about complete-workflow savings.
+        self.assertTrue(all(2 < value["executes"] <= 10 for value in observed), observed)
 
     def test_pending_review_preserves_self_restoring_native_reader_refusal(self):
         from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
