@@ -6,17 +6,9 @@ import unittest
 from contextlib import closing
 from unittest.mock import patch
 
-from branespace.app.services.relevance.maintenance.worker_protocol import (
-    validate_relevance_host_projection_worker_recovery,
-)
 from branespace.app.services.relevance.runtime import embedding_plans
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from tests.integration.relevance.context import test_embedding_release_reuse as workflow
-from tests.integration.relevance.context.test_embedding_release_reuse import (
-    API,
-    MESSAGES,
-)
-from tests.integration.relevance.maintenance.test_service import _unknown_effect_outcome
 from tests.support.models import embedding_provider as embedding
 
 
@@ -79,20 +71,8 @@ class IdleMaintenanceTests(unittest.TestCase):
         index = host.index()
         self.assertTrue(index["needs_reindex"], index)
         host.authorize_query()
-        denied = host.client.post(
-            "/api/v1/spatial-semantic-neighborhoods/paged-query",
-            json={"focus_session_id": host.focus, "page_size": 24},
-        )
-        self.assertNotEqual(denied.status_code, 200)
-        host.request(
-            "POST",
-            API + "/indexes/reindex",
-            json={
-                "source_plugin_id": MESSAGES,
-                "confirmation_digest": index["confirmation_digest"],
-                "confirmed": True,
-            },
-        )
+        host.assert_query_denied()
+        host.confirm_reindex(index["confirmation_digest"])
         # The pending explicit replacement has the same corpus as the promoted
         # generation: it must not be mistaken for an idle source.
         self.assertEqual(self.reconcile()[1], 1)
@@ -102,58 +82,19 @@ class IdleMaintenanceTests(unittest.TestCase):
 
     def test_revoked_grant_remains_visible_without_scheduling_or_provider_reads(self):
         host = self.host
-        route = host.route()
-        host.request(
-            "POST",
-            API + "/maintenance-authorizations/revoke",
-            json={
-                "source_plugin_id": MESSAGES,
-                "authority_scope_digest": route["authority_scope_digest"],
-                "revoke_exact_scope": True,
-            },
-        )
+        host.revoke_maintenance()
         before = self.event_count(), host.embedding_batches(), host.vectors()
         result, calls = self.reconcile()
         self.assertEqual((result.created, calls), (0, 0))
         self.assertEqual((self.event_count(), host.embedding_batches(), host.vectors()), before)
         self.assertEqual(host.index()["state"], "permission_needed")
-        denied = host.client.post(
-            "/api/v1/spatial-semantic-neighborhoods/paged-query",
-            json={"focus_session_id": host.focus, "page_size": 24},
-        )
-        self.assertNotEqual(denied.status_code, 200)
+        host.assert_query_denied()
 
     def test_unknown_replacement_for_unchanged_corpus_is_not_skipped_or_restarted(self):
         host = self.host
-        host.request(
-            "POST",
-            API + "/indexes/reindex",
-            json={
-                "source_plugin_id": MESSAGES,
-                "confirmation_digest": host.index()["confirmation_digest"],
-                "confirmed": True,
-            },
-        )
-        with patch.object(
-            host.maintenance.service._worker_invoker,
-            "invoke",
-            side_effect=RuntimeError("synthetic lost worker response"),
-        ):
-            self.assertEqual(str(host.maintenance.run_once().state), "retry")
-
-        def unknown(**values):
-            record, operation, request = (values["record"], values["operation"], values["request"])
-            self.assertEqual(request.payload["phase"], "recover_receipt")
-            return validate_relevance_host_projection_worker_recovery(
-                _unknown_effect_outcome(record=record, operation=operation, request=request),
-                request=request,
-                record=record,
-                operation=operation,
-            )
-
-        with patch.object(host.maintenance.service._worker_invoker, "invoke", side_effect=unknown):
-            frozen = host.maintenance.run_once()
-        self.assertEqual(str(frozen.state), "outcome_unknown")
+        host.confirm_reindex(host.index()["confirmation_digest"])
+        job_id = host.lose_worker_response("synthetic lost worker response")
+        frozen = host.recover_unknown(job_id)
         before = self.event_count(), host.embedding_batches(), host.vectors()
         for _ in range(2):
             result, calls = self.reconcile()

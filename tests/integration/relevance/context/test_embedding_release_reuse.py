@@ -291,6 +291,36 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
             json={"focus_session_id": self.focus, "page_size": 24},
         )
 
+    def assert_query_denied(self):
+        response = self.client.post(
+            "/api/v1/spatial-semantic-neighborhoods/paged-query",
+            json={"focus_session_id": self.focus, "page_size": 24},
+        )
+        self.assertNotEqual(response.status_code, 200, response.text)
+
+    def confirm_reindex(self, confirmation_digest):
+        self.request(
+            "POST",
+            API + "/indexes/reindex",
+            json={
+                "source_plugin_id": MESSAGES,
+                "confirmation_digest": confirmation_digest,
+                "confirmed": True,
+            },
+        )
+
+    def revoke_maintenance(self):
+        route = self.route()
+        self.request(
+            "POST",
+            API + "/maintenance-authorizations/revoke",
+            json={
+                "source_plugin_id": MESSAGES,
+                "authority_scope_digest": route["authority_scope_digest"],
+                "revoke_exact_scope": True,
+            },
+        )
+
     def drive(self):
         self.maintenance.reconcile()
         for _ in range(24):
@@ -399,21 +429,9 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         self.assertEqual(self.fixture.provider_call_count, calls)
         self.assertEqual(self.vectors(), vectors)
         self.authorize_query()
-        response = self.client.post(
-            "/api/v1/spatial-semantic-neighborhoods/paged-query",
-            json={"focus_session_id": self.focus, "page_size": 24},
-        )
-        self.assertNotEqual(response.status_code, 200, response.text)
+        self.assert_query_denied()
         self.assertEqual(self.fixture.provider_call_count, calls)
-        self.request(
-            "POST",
-            API + "/indexes/reindex",
-            json={
-                "source_plugin_id": MESSAGES,
-                "confirmation_digest": self.index()["confirmation_digest"],
-                "confirmed": True,
-            },
-        )
+        self.confirm_reindex(self.index()["confirmation_digest"])
         self.drive()
         self.assertEqual(self.index()["state"], "ready", self.index())
         self.assertEqual(self.fixture.provider_call_count, calls + 1)
@@ -652,15 +670,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         self.assertTrue(self.index()["needs_reindex"], self.index())
         self.assertEqual(self.fixture.provider_call_count, calls)
         self.assertEqual(self.vectors(), vectors)
-        self.request(
-            "POST",
-            API + "/indexes/reindex",
-            json={
-                "source_plugin_id": MESSAGES,
-                "confirmation_digest": self.index()["confirmation_digest"],
-                "confirmed": True,
-            },
-        )
+        self.confirm_reindex(self.index()["confirmation_digest"])
         self.drive()
         fresh = self.maintenance.service.read_recovery_record(self.index()["job_id"])
         self.assertEqual(self.index()["state"], "ready", self.index())
@@ -691,11 +701,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         self.assertEqual(self.route()["state"], "unavailable", self.route())
         index = self.index()
         self.assertFalse(index["needs_reindex"], index)
-        response = self.client.post(
-            "/api/v1/spatial-semantic-neighborhoods/paged-query",
-            json={"focus_session_id": self.focus, "page_size": 24},
-        )
-        self.assertNotEqual(response.status_code, 200, response.text)
+        self.assert_query_denied()
         self.drive()
         self.assertEqual(self.fixture.provider_call_count, calls)
         self.assertEqual(self.vectors(), vectors)
@@ -723,47 +729,26 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         self.authorize_maintenance()
         self.authorize_query()
         self.assertFalse(self.index()["needs_reindex"], self.index())
-        route = self.route()
-        self.request(
-            "POST",
-            API + "/maintenance-authorizations/revoke",
-            json={
-                "source_plugin_id": MESSAGES,
-                "authority_scope_digest": route["authority_scope_digest"],
-                "revoke_exact_scope": True,
-            },
-        )
+        self.revoke_maintenance()
         calls = self.fixture.provider_call_count
         vectors = self.vectors()
         self.assertEqual(self.index()["state"], "permission_needed", self.index())
-        response = self.client.post(
-            "/api/v1/spatial-semantic-neighborhoods/paged-query",
-            json={"focus_session_id": self.focus, "page_size": 24},
-        )
-        self.assertNotEqual(response.status_code, 200, response.text)
+        self.assert_query_denied()
         self.drive()
         self.assertEqual(self.fixture.provider_call_count, calls)
         self.assertEqual(self.vectors(), vectors)
         self.authorize_maintenance()
         self.assertTrue(self.query()["edges"])
 
-    def test_provider_upgrade_cannot_restart_an_unknown_partial_generation(self):
-        promoted_id = self.index()["job_id"]
-        vectors = self.vectors()
-        self.message(self.other, "Pending source increment")
-        self.maintenance.reconcile()
-        self.assertEqual(str(self.maintenance.run_once().state), "seeded")
-        calls = self.fixture.provider_call_count
+    def lose_worker_response(self, reason):
         with patch.object(
-            self.maintenance.service._worker_invoker,
-            "invoke",
-            side_effect=RuntimeError("synthetic transport loss before provider entry"),
+            self.maintenance.service._worker_invoker, "invoke", side_effect=RuntimeError(reason)
         ):
             uncertain = self.maintenance.run_once()
         self.assertEqual(str(uncertain.state), "retry")
-        self.upgrade()
-        self.authorize_maintenance()
+        return uncertain.job_id
 
+    def recover_unknown(self, job_id):
         def unknown(**values):
             record, operation, request = (values["record"], values["operation"], values["request"])
             self.assertEqual(request.payload["phase"], "recover_receipt")
@@ -779,15 +764,24 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         with patch.object(self.maintenance.service._worker_invoker, "invoke", side_effect=unknown):
             frozen = self.maintenance.run_once()
         self.assertEqual(str(frozen.state), "outcome_unknown")
-        self.assertEqual(frozen.job_id, uncertain.job_id)
+        self.assertEqual(frozen.job_id, job_id)
+        return frozen
+
+    def test_provider_upgrade_cannot_restart_an_unknown_partial_generation(self):
+        promoted_id = self.index()["job_id"]
+        vectors = self.vectors()
+        self.message(self.other, "Pending source increment")
+        self.maintenance.reconcile()
+        self.assertEqual(str(self.maintenance.run_once().state), "seeded")
+        calls = self.fixture.provider_call_count
+        job_id = self.lose_worker_response("synthetic transport loss before provider entry")
+        self.upgrade()
+        self.authorize_maintenance()
+        self.recover_unknown(job_id)
         for _ in range(2):
             self.maintenance.reconcile()
             self.assertEqual(str(self.maintenance.run_once().state), "idle")
-        response = self.client.post(
-            "/api/v1/spatial-semantic-neighborhoods/paged-query",
-            json={"focus_session_id": self.focus, "page_size": 24},
-        )
-        self.assertNotEqual(response.status_code, 200, response.text)
+        self.assert_query_denied()
         self.assertEqual(self.fixture.provider_call_count, calls)
         self.assertTrue(set(vectors).issubset(set(self.vectors())))
         promoted = self.maintenance.service.read_recovery_record(promoted_id)
