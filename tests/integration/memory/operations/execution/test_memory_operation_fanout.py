@@ -87,7 +87,29 @@ _NO_PERSISTENCE_POLICY_ID = "agent.memory_policy.no_persistence.v1"
 _BOUNDED_LIMITS_ID = "agent.memory_limits.bounded.v1"
 
 
+def _recall_pair(fixture, first, second, *, first_required=True, second_required=True):
+    return _recall_plan(
+        fixture,
+        _recall_selection(fixture, provider_number=1, ordinal=first, required=first_required),
+        _recall_selection(fixture, provider_number=2, ordinal=second, required=second_required),
+    )
+
+
+def _observe_pair(fixture, first, second, *, second_required=True):
+    return _observe_plan(
+        fixture,
+        _observe_selection(fixture, provider_number=1, ordinal=first),
+        _observe_selection(fixture, provider_number=2, ordinal=second, required=second_required),
+    )
+
+
 class MemoryOperationFanoutTests(unittest.TestCase):
+    def _assert_fanout(self, result, invoke, state, lanes, *, calls):
+        self.assertEqual(invoke.call_count, calls)
+        self.assertFalse(any(call.args for call in invoke.call_args_list))
+        self.assertEqual(result.fanout_state, state)
+        self.assertEqual(tuple(lane.lane_state for lane in result.lanes), lanes)
+
     def test_zero_plans_do_not_revalidate_outer_invoke_or_record_facts(self) -> None:
         with _fanout_fixture() as fixture:
             outer_calls = 0
@@ -125,13 +147,8 @@ class MemoryOperationFanoutTests(unittest.TestCase):
 
     def test_recall_preserves_plan_and_item_order_with_host_attribution(self) -> None:
         with _fanout_fixture() as fixture:
-            plan = _recall_plan(
-                fixture,
-                _recall_selection(fixture, provider_number=1, ordinal=7),
-                _recall_selection(fixture, provider_number=2, ordinal=2),
-            )
+            plan = _recall_pair(fixture, 7, 2)
             parent_operation_id = str(uuid4())
-            calls: list[dict[str, object]] = []
             queued = [
                 _recall_lane_result(
                     "succeeded",
@@ -140,20 +157,16 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 _recall_lane_result("succeeded", texts=("third attributed item",)),
             ]
 
-            def invoke_lane(**kwargs):
-                calls.append(kwargs)
-                return queued.pop(0)
-
-            with _patch_recall_lane(side_effect=invoke_lane):
+            with _patch_recall_lane(side_effect=queued) as invoke:
                 result = _invoke_recall(
                     fixture,
                     plan=plan,
                     parent_operation_id=parent_operation_id,
                 )
 
-            self.assertEqual(result.fanout_state, "succeeded")
+            calls = [call.kwargs for call in invoke.call_args_list]
+            self._assert_fanout(result, invoke, "succeeded", ("contributed",) * 2, calls=2)
             self.assertEqual(tuple(lane.participant_ordinal for lane in result.lanes), (7, 2))
-            self.assertEqual(tuple(lane.lane_state for lane in result.lanes), ("contributed",) * 2)
             self.assertEqual(tuple(lane.item_count for lane in result.lanes), (2, 1))
             self.assertEqual(
                 tuple(
@@ -174,7 +187,6 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                     plan.participants[1].provider.provider_id,
                 ),
             )
-            self.assertEqual(len(calls), 2)
             lane_ids = tuple(call["operation_id"] for call in calls)
             _assert_canonical_unique_ids(self, lane_ids)
             self.assertEqual(
@@ -192,36 +204,27 @@ class MemoryOperationFanoutTests(unittest.TestCase):
 
     def test_observe_lanes_reuse_one_sealed_envelope_but_have_unique_ids(self) -> None:
         with _fanout_fixture() as fixture:
-            plan = _observe_plan(
-                fixture,
-                _observe_selection(fixture, provider_number=1, ordinal=9),
-                _observe_selection(fixture, provider_number=2, ordinal=3, required=False),
-            )
+            plan = _observe_pair(fixture, 9, 3, second_required=False)
             causal_exclusion_id = str(uuid4())
             envelope = _seal_memory_observe_envelope(
                 text_inputs=(_PROMPT_SENTINEL,),
                 causal_exclusion_id=causal_exclusion_id,
             )
-            calls: list[dict[str, object]] = []
             queued = [
                 _observe_lane_result("succeeded", disposition="retained"),
                 _observe_lane_result("succeeded", disposition="declined"),
             ]
 
-            def invoke_lane(**kwargs):
-                calls.append(kwargs)
-                return queued.pop(0)
-
-            with _patch_observe_lane(side_effect=invoke_lane):
+            with _patch_observe_lane(side_effect=queued) as invoke:
                 result = _invoke_observe(
                     fixture,
                     plan=plan,
                     envelope=envelope,
                 )
 
-            self.assertEqual(result.fanout_state, "completed")
+            calls = [call.kwargs for call in invoke.call_args_list]
+            self._assert_fanout(result, invoke, "completed", ("observed",) * 2, calls=2)
             self.assertEqual(tuple(lane.participant_ordinal for lane in result.lanes), (9, 3))
-            self.assertEqual(tuple(lane.lane_state for lane in result.lanes), ("observed",) * 2)
             self.assertEqual(
                 tuple(lane.disposition for lane in result.lanes), ("retained", "declined")
             )
@@ -305,51 +308,29 @@ class MemoryOperationFanoutTests(unittest.TestCase):
     def test_required_failure_discards_prior_items_or_leaves_later_lane_unattempted(
         self,
     ) -> None:
-        for failure_position in (0, 1):
+        for failure_position, expected_states in (
+            (0, ("failed", "unattempted")),
+            (1, ("contributed", "failed")),
+        ):
             with self.subTest(failure_position=failure_position), _fanout_fixture() as fixture:
-                plan = _recall_plan(
-                    fixture,
-                    _recall_selection(fixture, provider_number=1, ordinal=8),
-                    _recall_selection(fixture, provider_number=2, ordinal=1),
-                )
-                queued = (
-                    [_recall_lane_result("provider_failed")]
-                    if failure_position == 0
-                    else [
-                        _recall_lane_result("succeeded", texts=(_RECALL_ONE_SENTINEL,)),
-                        _recall_lane_result("provider_failed"),
-                    ]
-                )
+                plan = _recall_pair(fixture, 8, 1)
+                queued = []
+                if failure_position == 1:
+                    queued.append(_recall_lane_result("succeeded", texts=(_RECALL_ONE_SENTINEL,)))
+                queued.append(_recall_lane_result("provider_failed"))
 
                 with _patch_recall_lane(side_effect=queued) as invoke_lane:
                     result = _invoke_recall(fixture, plan=plan)
 
-                self.assertEqual(result.fanout_state, "failed")
+                self._assert_fanout(
+                    result, invoke_lane, "failed", expected_states, calls=failure_position + 1
+                )
                 self.assertEqual(result.items, ())
-                self.assertEqual(invoke_lane.call_count, failure_position + 1)
-                expected_states = (
-                    ("failed", "unattempted")
-                    if failure_position == 0
-                    else ("contributed", "failed")
-                )
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in result.lanes),
-                    expected_states,
-                )
 
     def test_optional_failure_and_unknown_continue_to_required_recall(self) -> None:
         for optional_state in ("provider_failed", "outcome_unknown"):
             with self.subTest(optional_state=optional_state), _fanout_fixture() as fixture:
-                plan = _recall_plan(
-                    fixture,
-                    _recall_selection(
-                        fixture,
-                        provider_number=1,
-                        ordinal=6,
-                        required=False,
-                    ),
-                    _recall_selection(fixture, provider_number=2, ordinal=5),
-                )
+                plan = _recall_pair(fixture, 6, 5, first_required=False)
                 with _patch_recall_lane(
                     side_effect=(
                         _recall_lane_result(optional_state),
@@ -358,11 +339,8 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 ) as invoke_lane:
                     result = _invoke_recall(fixture, plan=plan)
 
-                self.assertEqual(result.fanout_state, "succeeded")
-                self.assertEqual(invoke_lane.call_count, 2)
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in result.lanes),
-                    ("optional_failed", "contributed"),
+                self._assert_fanout(
+                    result, invoke_lane, "succeeded", ("optional_failed", "contributed"), calls=2
                 )
                 self.assertEqual(tuple(item.text for item in result.items), (_RECALL_TWO_SENTINEL,))
 
@@ -370,16 +348,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
         self,
     ) -> None:
         with _fanout_fixture() as fixture:
-            plan = _recall_plan(
-                fixture,
-                _recall_selection(fixture, provider_number=1, ordinal=1),
-                _recall_selection(
-                    fixture,
-                    provider_number=2,
-                    ordinal=2,
-                    required=False,
-                ),
-            )
+            plan = _recall_pair(fixture, 1, 2, second_required=False)
             drifted_runtime = _drifted_runtime_for_participant(
                 fixture,
                 plan.participants[1],
@@ -400,13 +369,10 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             with _patch_recall_lane(side_effect=invoke_lane) as invoke:
                 result = _invoke_recall(fixture, plan=plan)
 
-            self.assertEqual(invoke.call_count, 2)
-            self.assertEqual(result.fanout_state, "unavailable")
-            self.assertEqual(result.items, ())
-            self.assertEqual(
-                tuple(lane.lane_state for lane in result.lanes),
-                ("contributed", "optional_failed"),
+            self._assert_fanout(
+                result, invoke, "unavailable", ("contributed", "optional_failed"), calls=2
             )
+            self.assertEqual(result.items, ())
 
     def test_recall_lane_exception_is_unavailable_without_retry(self) -> None:
         for first_required, expected_state, expected_lane_states, expected_calls in (
@@ -414,36 +380,16 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             (False, "succeeded", ("optional_failed", "contributed"), 2),
         ):
             with self.subTest(first_required=first_required), _fanout_fixture() as fixture:
-                plan = _recall_plan(
-                    fixture,
-                    _recall_selection(
-                        fixture,
-                        provider_number=1,
-                        ordinal=3,
-                        required=first_required,
-                    ),
-                    _recall_selection(fixture, provider_number=2, ordinal=7),
+                plan = _recall_pair(fixture, 3, 7, first_required=first_required)
+                queued = (
+                    RuntimeError("private recall lane failure"),
+                    _recall_lane_result("succeeded", texts=(_RECALL_TWO_SENTINEL,)),
                 )
-                calls = 0
-
-                def invoke_lane(**_kwargs):
-                    nonlocal calls
-                    calls += 1
-                    if calls == 1:
-                        raise RuntimeError("private recall lane failure")
-                    return _recall_lane_result(
-                        "succeeded",
-                        texts=(_RECALL_TWO_SENTINEL,),
-                    )
-
-                with _patch_recall_lane(side_effect=invoke_lane) as invoke:
+                with _patch_recall_lane(side_effect=queued) as invoke:
                     result = _invoke_recall(fixture, plan=plan)
 
-                self.assertEqual(result.fanout_state, expected_state)
-                self.assertEqual(invoke.call_count, expected_calls)
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in result.lanes),
-                    expected_lane_states,
+                self._assert_fanout(
+                    result, invoke, expected_state, expected_lane_states, calls=expected_calls
                 )
                 self.assertEqual(result.lanes[0].invocation_state, "unavailable")
                 self.assertNotIn("private recall lane failure", repr(result))
@@ -459,11 +405,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
             ("outcome_unknown", "outcome_unknown", "outcome_unknown"),
         ):
             with self.subTest(first_state=first_state), _fanout_fixture() as fixture:
-                plan = _observe_plan(
-                    fixture,
-                    _observe_selection(fixture, provider_number=1, ordinal=4),
-                    _observe_selection(fixture, provider_number=2, ordinal=8),
-                )
+                plan = _observe_pair(fixture, 4, 8)
                 with _patch_observe_lane(
                     side_effect=(
                         _observe_lane_result(first_state),
@@ -472,40 +414,29 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 ) as invoke_lane:
                     result = _invoke_observe(fixture, plan=plan)
 
-                self.assertEqual(result.fanout_state, expected_fanout_state)
-                self.assertEqual(invoke_lane.call_count, 2)
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in result.lanes),
+                self._assert_fanout(
+                    result,
+                    invoke_lane,
+                    expected_fanout_state,
                     (first_lane_state, "observed"),
+                    calls=2,
                 )
 
     def test_observe_lane_exception_or_invalid_return_is_unknown_and_continues(self) -> None:
         for failure_kind in ("exception", "invalid_return"):
             with self.subTest(failure_kind=failure_kind), _fanout_fixture() as fixture:
-                plan = _observe_plan(
-                    fixture,
-                    _observe_selection(fixture, provider_number=1, ordinal=3),
-                    _observe_selection(fixture, provider_number=2, ordinal=7),
+                plan = _observe_pair(fixture, 3, 7)
+                first = (
+                    RuntimeError("private observe lane failure")
+                    if failure_kind == "exception"
+                    else object()
                 )
-                calls = 0
-
-                def invoke_lane(*, _failure_kind=failure_kind, **_kwargs):
-                    nonlocal calls
-                    calls += 1
-                    if calls == 1:
-                        if _failure_kind == "exception":
-                            raise RuntimeError("private observe lane failure")
-                        return object()
-                    return _observe_lane_result("succeeded", disposition="retained")
-
-                with _patch_observe_lane(side_effect=invoke_lane) as invoke:
+                queued = (first, _observe_lane_result("succeeded", disposition="retained"))
+                with _patch_observe_lane(side_effect=queued) as invoke:
                     result = _invoke_observe(fixture, plan=plan)
 
-                self.assertEqual(result.fanout_state, "outcome_unknown")
-                self.assertEqual(invoke.call_count, 2)
-                self.assertEqual(
-                    tuple(lane.lane_state for lane in result.lanes),
-                    ("outcome_unknown", "observed"),
+                self._assert_fanout(
+                    result, invoke, "outcome_unknown", ("outcome_unknown", "observed"), calls=2
                 )
                 self.assertEqual(result.lanes[0].invocation_state, "outcome_unknown")
                 self.assertEqual(result.lanes[1].disposition, "retained")
@@ -513,11 +444,7 @@ class MemoryOperationFanoutTests(unittest.TestCase):
 
     def test_outer_denial_before_second_lane_stops_later_recall_without_retry(self) -> None:
         with _fanout_fixture() as fixture:
-            plan = _recall_plan(
-                fixture,
-                _recall_selection(fixture, provider_number=1, ordinal=1),
-                _recall_selection(fixture, provider_number=2, ordinal=2),
-            )
+            plan = _recall_pair(fixture, 1, 2)
             checkpoints = 0
 
             def deny_second_lane() -> str | None:
@@ -538,21 +465,14 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 )
 
             self.assertEqual(checkpoints, 2)
-            self.assertEqual(invoke_lane.call_count, 1)
-            self.assertEqual(result.fanout_state, "authority_denied")
-            self.assertEqual(result.items, ())
-            self.assertEqual(
-                tuple(lane.lane_state for lane in result.lanes),
-                ("contributed", "unattempted"),
+            self._assert_fanout(
+                result, invoke_lane, "authority_denied", ("contributed", "unattempted"), calls=1
             )
+            self.assertEqual(result.items, ())
 
     def test_coherent_plan_drift_before_second_lane_stops_later_observe(self) -> None:
         with _fanout_fixture() as fixture:
-            plan = _observe_plan(
-                fixture,
-                _observe_selection(fixture, provider_number=1, ordinal=1),
-                _observe_selection(fixture, provider_number=2, ordinal=2),
-            )
+            plan = _observe_pair(fixture, 1, 2)
             checkpoints = 0
             drifted_runtime = _drifted_runtime_for_participant(
                 fixture,
@@ -575,20 +495,13 @@ class MemoryOperationFanoutTests(unittest.TestCase):
                 )
 
             self.assertEqual(checkpoints, 2)
-            self.assertEqual(invoke_lane.call_count, 1)
-            self.assertEqual(result.fanout_state, "unavailable")
-            self.assertEqual(
-                tuple(lane.lane_state for lane in result.lanes),
-                ("observed", "unattempted"),
+            self._assert_fanout(
+                result, invoke_lane, "unavailable", ("observed", "unattempted"), calls=1
             )
 
     def test_base_exception_propagates_without_retrying_or_attempting_later_lane(self) -> None:
         with _fanout_fixture() as fixture:
-            plan = _recall_plan(
-                fixture,
-                _recall_selection(fixture, provider_number=1, ordinal=1),
-                _recall_selection(fixture, provider_number=2, ordinal=2),
-            )
+            plan = _recall_pair(fixture, 1, 2)
             fatal = _FatalProbe("fanout fatal sentinel")
 
             with (
