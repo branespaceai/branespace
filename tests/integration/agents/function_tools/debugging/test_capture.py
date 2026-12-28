@@ -108,6 +108,29 @@ class ModelCaptureIntegrationTests(unittest.TestCase):
             self.assertNotIn("instructions", captured["request"])
             self.assertEqual(captured["run_id"], harness.run_id)
 
+    def test_revocation_during_observation_prevents_sequential_entry_and_capture(self):
+        self.store = AgentModelInputCaptureStore()
+        self.enable()
+        with sequential._model_harness() as harness:
+            harness.callback._model_input_capture = self.store
+            harness.callback._capture_profile = PROFILE
+            record = self.store.record
+
+            def revoke(**values):
+                copy = record(**values)
+                harness.session.effect_state = "binding_changed"
+                return copy
+
+            with (
+                patch.object(self.store, "record", side_effect=revoke) as observed,
+                self.assertRaises(SequentialAgentModelCallbackUnavailable) as failure,
+            ):
+                harness.callback.invoke(layout=sequential._layout(), generation={})
+            observed.assert_called_once()
+            self.assertEqual(failure.exception.reason_code, "binding_changed")
+            self.assertEqual(harness.provider_call_count, 0)
+            self.assertEqual(self.store.snapshots(PROFILE["preset_id"]), [])
+
     def test_hosted_worker_derives_profile_and_turn_coordinates_without_fixture_override(self):
         harness = hosted.FunctionToolWebHttpWorkerTests()
         self.addCleanup(harness.doCleanups)

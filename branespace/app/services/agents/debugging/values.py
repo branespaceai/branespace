@@ -99,7 +99,7 @@ def capture_model_input(
             model_contract_id=model_contract_id,
             model_contract_digest=model_contract_digest,
         )
-        store.record(metadata=metadata, request=request, layout=layout)
+        return store.record(metadata=metadata, request=request, layout=layout, defer=True)
     except Exception:
         # Diagnostics must never alter execution, including a broken injected observer.
         pass

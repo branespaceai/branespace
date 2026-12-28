@@ -19,8 +19,11 @@ class CaptureTests(unittest.TestCase):
         self.now = 0
         self.store = AgentModelInputCaptureStore(_clock=lambda: self.now, _wall_clock=lambda: 1000)
 
-    def record(self, *, move="move-1", text="private text", revision=REVISION, request=None):
-        self.store.record(
+    def record(
+        self, *, move="move-1", text="private text", revision=REVISION, request=None, defer=False
+    ):
+        return self.store.record(
+            defer=defer,
             metadata={"preset_id": PROFILE, "preset_revision": revision, "move_id": move},
             request=request
             or {
@@ -94,6 +97,26 @@ class CaptureTests(unittest.TestCase):
                         clearer.join(3)
                 self.assertTrue(cleared.is_set())
                 self.assertEqual(self.store.snapshots(PROFILE), [])
+
+    def test_pending_copy_is_invisible_and_requires_the_original_lease(self):
+        for action in ("clear", "disable", "expire", "renew", "close"):
+            with self.subTest(action=action):
+                self.store.enable(PROFILE, REVISION)
+                self.now += 1  # The copy's own expiry is later than the lease deadline.
+                pending = self.record(defer=True)
+                self.assertIsNotNone(pending)
+                self.assertNotIn("private text", repr(pending))
+                self.assertIsNone(self.store.snapshot("move-1"))
+                if action == "expire":
+                    self.now += capture.TTL_SECONDS
+                elif action == "close":
+                    self.store.close()
+                elif action == "renew":
+                    self.store.enable(PROFILE, REVISION)
+                else:
+                    getattr(self.store, action)(PROFILE, REVISION)
+                capture.publish_model_input(pending)
+                self.assertIsNone(self.store.snapshot("move-1"))
 
     def test_capture_failure_and_broken_observer_are_non_fatal(self):
         self.store.enable(PROFILE, REVISION)

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from branespace.app.services.agents.debugging.capture import publish_model_input
 from branespace.app.services.agents.debugging.values import capture_model_input
 from branespace.app.services.agents.runs.core.model_child import validate_model_result
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
@@ -334,6 +335,23 @@ class SequentialModelMoveFacts:
         started = self._captured_started
         if type(started) is not Event:
             raise SequentialMoveOutcomeUnknown("sequential model start receipt is missing.")
+
+        def prepare_copy():
+            return capture_model_input(
+                self._model_input_capture,
+                profile=self._capture_profile,
+                identity=self._identity,
+                move=move,
+                request=self._request.payload,
+                layout=self._layout,
+                request_schema_id=self._event_context.request_schema_id,
+                model_contract_id=self._custody.child.provider_contract.contract_id,
+                model_contract_digest=self._custody.child.provider_contract.contract_digest,
+            )
+
+        # A plain request has its last admission here. Context prepares a
+        # different payload and checks its authority at provider entry below.
+        pending = prepare_copy() if self._custody.conversation_source is None else None
         current, session_state = self._effect_currentness(move)
         if session_state is not None:
             if session_state not in _SESSION_FAILURE_REASONS:
@@ -358,6 +376,23 @@ class SequentialModelMoveFacts:
             return self._failed_effect(
                 move=move, intent=intent, reason="unavailable", started=started
             )
+
+        def observe():
+            nonlocal pending
+            if self._context_prepared is None:
+                publish_model_input(pending)
+                pending = None
+            else:
+                pending = prepare_copy()
+
+        def require_dispatch():
+            nonlocal pending
+            admitted = self._context_prepared.require_dispatch()
+            if admitted is True:
+                publish_model_input(pending)
+            pending = None
+            return admitted
+
         try:
             raw_result = _invoke_typed_model_inference_provider(
                 _replace_runtime(self._prepared, runtime=current.runtime),
@@ -374,22 +409,10 @@ class SequentialModelMoveFacts:
                     else self._context_prepared.native_request
                 ),
                 operation_authority_guard=(
-                    None
-                    if self._context_prepared is None
-                    else self._context_prepared.require_dispatch
+                    None if self._context_prepared is None else require_dispatch
                 ),
                 connection_record_validator=self._context_connection,
-                before_provider_dispatch=lambda: capture_model_input(
-                    self._model_input_capture,
-                    profile=self._capture_profile,
-                    identity=self._identity,
-                    move=move,
-                    request=self._request.payload,
-                    layout=self._layout,
-                    request_schema_id=self._event_context.request_schema_id,
-                    model_contract_id=self._custody.child.provider_contract.contract_id,
-                    model_contract_digest=self._custody.child.provider_contract.contract_digest,
-                ),
+                before_provider_dispatch=observe,
             )
         except Exception as exc:
             raise SequentialMoveOutcomeUnknown(

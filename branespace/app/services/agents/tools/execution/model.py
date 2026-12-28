@@ -13,6 +13,7 @@ from types import FunctionType
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.services.agents.debugging.capture import publish_model_input
 from branespace.app.services.agents.debugging.values import capture_model_input
 from branespace.app.services.agents.runs.core.model_child import validate_model_result
 from branespace.app.services.agents.runs.function_tools.execution.persistence import (
@@ -804,7 +805,7 @@ class _BoundFunctionToolModel:
 
         def pre_handler():
             nonlocal fence_unknown
-            capture_model_input(
+            pending = capture_model_input(
                 self._model_input_capture,
                 profile=self._capture_profile,
                 identity=self.identity,
@@ -825,6 +826,7 @@ class _BoundFunctionToolModel:
                 # uncertainty separately so it cannot become a known denial.
                 fence_unknown = True
                 raise
+            publish_model_input(pending)
             return None
 
         def authority_guard(*, provider_entry=False):

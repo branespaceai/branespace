@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import Lock
 
@@ -40,6 +41,33 @@ _METADATA_FIELDS = frozenset(
         "model_contract_digest",
     )
 )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _PreparedCopy:
+    store: AgentModelInputCaptureStore
+    pair: tuple[str, str]
+    lease: tuple[float, str]
+    move_id: str
+    deadline: float
+    raw: bytes
+
+
+def publish_model_input(copy):
+    """Only insert an inert host copy. No observer runs after admission."""
+    if type(copy) is not _PreparedCopy:
+        return
+    try:
+        store = copy.store
+        with store._lock:
+            if (
+                store._enabled.get(copy.pair) is copy.lease
+                and copy.move_id not in store._entries
+                and store._clock() < copy.lease[0]
+            ):
+                store._insert(copy)
+    except Exception:
+        pass  # Diagnostics must not change provider dispatch.
 
 
 class AgentModelInputCaptureStore:
@@ -113,7 +141,7 @@ class AgentModelInputCaptureStore:
             entry = self._entries.get(move_id)
             return None if entry is None else json.loads(entry[2])
 
-    def record(self, *, metadata, request, layout):
+    def record(self, *, metadata, request, layout, defer=False):
         """Linearize copy with Clear/Disable; never enqueue or retain the arguments."""
         try:
             pair = _pair(metadata["preset_id"], metadata["preset_revision"])
@@ -155,16 +183,24 @@ class AgentModelInputCaptureStore:
                             "omission_reason": "snapshot_byte_limit",
                         }
                     )
-                while self._entries and (
-                    len(self._entries) >= MAX_SNAPSHOTS
-                    or self._total_bytes + len(raw) > MAX_TOTAL_BYTES
-                ):
-                    self._remove(next(iter(self._entries)))
-                self._entries[metadata["move_id"]] = (pair, now + TTL_SECONDS, raw)
-                self._total_bytes += len(raw)
+                copy = _PreparedCopy(
+                    self, pair, self._enabled[pair], metadata["move_id"], now + TTL_SECONDS, raw
+                )
+                if defer:
+                    return copy
+                self._insert(copy)
         except Exception:
             # Fixed best-effort behavior: no payload logging and no execution consequence.
             return
+
+    def _insert(self, copy):
+        while self._entries and (
+            len(self._entries) >= MAX_SNAPSHOTS
+            or self._total_bytes + len(copy.raw) > MAX_TOTAL_BYTES
+        ):
+            self._remove(next(iter(self._entries)))
+        self._entries[copy.move_id] = (copy.pair, copy.deadline, copy.raw)
+        self._total_bytes += len(copy.raw)
 
     def _describe(self, pair):
         lease = self._enabled.get(pair)
@@ -188,6 +224,10 @@ class AgentModelInputCaptureStore:
                 self._remove(move_id)
 
     def _clear(self, preset_id, preset_revision):
+        # Invalidate in-flight copies without extending an enabled lease.
+        for pair, (deadline, expires) in self._enabled.items():
+            if pair[0] == preset_id and (preset_revision is None or pair[1] == preset_revision):
+                self._enabled[pair] = (deadline, expires)
         for move_id, (pair, _, _) in tuple(self._entries.items()):
             if pair[0] == preset_id and (preset_revision is None or pair[1] == preset_revision):
                 self._remove(move_id)
