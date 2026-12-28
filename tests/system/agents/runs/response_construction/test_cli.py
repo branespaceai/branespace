@@ -1,18 +1,18 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import subprocess
 import sys
 import unittest
 from unittest.mock import patch
 
-from branespace.app.cli.main import main, parse_args
+from branespace.app.cli.main import parse_args
 from branespace.app.cli.sequential.sequential_agent_runs import (
     sequential_agent_run_prepare_request_from_args,
     sequential_agent_run_response_construction_selection_from_args,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from tests.support.substrate.cli import LocalCliTestCase
 
 _REQUEST = "PRIVATE_SEQUENTIAL_REQUEST_NEVER_ECHOED"
 _RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000501"
@@ -27,7 +27,7 @@ class _ForbiddenBinaryStdin:
         raise AssertionError("invalid selected grammar must reject before stdin")
 
 
-class SequentialResponseConstructionCliGrammarTests(unittest.TestCase):
+class SequentialResponseConstructionCliGrammarTests(LocalCliTestCase):
     def test_absent_selection_does_not_import_selected_v2_domain(self) -> None:
         script = f"""
 import contextlib
@@ -173,11 +173,8 @@ raise SystemExit(91 if module in sys.modules or runtime in sys.modules else 0)
             ],
         )
         for extra in cases:
-            with self.subTest(extra=extra):
-                code, stdout, stderr = _run_cli(
-                    [*_sequential_invoke_args(), *extra],
-                    stdin=_ForbiddenBinaryStdin(),
-                )
+            with self.subTest(extra=extra), patch("sys.stdin", _ForbiddenBinaryStdin()):
+                code, stdout, stderr = self.run_cli([*_sequential_invoke_args(), *extra])
                 self.assertEqual((code, stdout), (2, ""))
                 self.assertEqual(
                     stderr,
@@ -185,16 +182,6 @@ raise SystemExit(91 if module in sys.modules or runtime in sys.modules else 0)
                 )
                 self.assertNotIn("PRIVATE_", stderr)
                 self.assertNotIn("provider.without.enable", stderr)
-
-    def test_help_exposes_selected_v2_grammar(self) -> None:
-        code, stdout, stderr = _run_cli(
-            ["agent-runs", "sequential-invoke", "--help"],
-            stdin=_ForbiddenBinaryStdin(),
-        )
-
-        self.assertEqual((code, stderr), (0, ""))
-        self.assertIn("--response-construction", stdout)
-        self.assertIn("--response-operator-provider-id", stdout)
 
 
 def _sequential_invoke_args() -> list[str]:
@@ -223,17 +210,6 @@ def _sequential_invoke_args() -> list[str]:
         "/usr/bin/printf",
         "run_delegated",
     ]
-
-
-def _run_cli(argv: list[str], *, stdin: object) -> tuple[int, str, str]:
-    stdout = io.StringIO()
-    stderr = io.StringIO()
-    with patch("sys.stdin", stdin), patch("sys.stdout", stdout), patch("sys.stderr", stderr):
-        try:
-            code = main(argv)
-        except SystemExit as exc:
-            code = int(exc.code)
-    return code, stdout.getvalue(), stderr.getvalue()
 
 
 if __name__ == "__main__":

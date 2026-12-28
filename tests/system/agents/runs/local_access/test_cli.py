@@ -128,20 +128,14 @@ def bound_run_inspector(**behavior):
 
 class AgentRunCliTests(LocalCliTestCase):
     def test_help_exposes_only_dedicated_commands_and_read_only_inspect_inputs(self) -> None:
-        code, stdout, stderr = self.run_cli(["agent-runs", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
+        stdout = self.assert_cli_success(["agent-runs", "--help"])
         self.assertIn("invoke", stdout)
         self.assertIn("sequential-invoke", stdout)
         self.assertIn("sequential-approve", stdout)
         self.assertIn("inspect", stdout)
         self.assertIn("authority", stdout)
 
-        code, stdout, stderr = self.run_cli(["agent-runs", "inspect", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
+        stdout = self.assert_cli_success(["agent-runs", "inspect", "--help"])
         self.assertIn("job_id", stdout)
         self.assertIn("--home", stdout)
         self.assertIn("--after-sequence", stdout)
@@ -150,18 +144,18 @@ class AgentRunCliTests(LocalCliTestCase):
         self.assertNotIn("--agent-provider-id", stdout)
         self.assertNotIn("--model-provider-id", stdout)
 
-        code, stdout, stderr = self.run_cli(["agent-runs", "authority", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
+        stdout = self.assert_cli_success(["agent-runs", "authority", "--help"])
         self.assertIn("grant", stdout)
         self.assertIn("revoke", stdout)
 
     def test_sequential_help_fixes_stdin_and_controlling_terminal_transports(self) -> None:
-        code, stdout, stderr = self.run_cli(["agent-runs", "sequential-invoke", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
+        stdin = Mock(spec=["buffer"])
+        stdin.buffer.read.side_effect = AssertionError("help must not read stdin")
+        with patch("sys.stdin", stdin):
+            stdout = self.assert_cli_success(["agent-runs", "sequential-invoke", "--help"])
+        self.assertEqual(stdin.mock_calls, [])
+        self.assertIn("--response-construction", stdout)
+        self.assertIn("--response-operator-provider-id", stdout)
         self.assertIn("--memory-mode", stdout)
         self.assertIn("--exact-executable", stdout)
         self.assertIn("--advertised-shell", stdout)
@@ -172,10 +166,7 @@ class AgentRunCliTests(LocalCliTestCase):
         self.assertNotIn("--request", stdout)
         self.assertNotIn("--challenge-token", stdout)
 
-        code, stdout, stderr = self.run_cli(["agent-runs", "sequential-approve", "--help"])
-
-        self.assertEqual(code, 0)
-        self.assertEqual(stderr, "")
+        stdout = self.assert_cli_success(["agent-runs", "sequential-approve", "--help"])
         self.assertIn("/dev/tty", stdout)
         self.assertIn("--home", stdout)
         self.assertNotIn("--plugin-source-root", stdout)
