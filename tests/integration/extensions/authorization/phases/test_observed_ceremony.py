@@ -11,6 +11,7 @@ from uuid import uuid4
 from branespace.data_layer.common.authorization_journal.ceremony.acquisition import (
     current as queries,
 )
+from branespace.data_layer.common.authorization_journal.ceremony.commands import completion_write
 from branespace.data_layer.common.authorization_journal.phase.facts import CeremonyPhaseFacts
 from branespace.data_layer.common.authorization_journal.source.inputs import CurrentSourceInputs
 from branespace.data_layer.common.transactions.admission import CurrentStorageObservation
@@ -469,14 +470,16 @@ class ClosedRefreshOwnerTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
     refresh = refresh_fixture.OAuthRefreshTests.refresh
 
     def test_rejected_validation_rolls_back_the_same_transactions_written_custody(self):
-        from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-            SQLiteAuthorizationCeremonyStore,
-        )
-
         class SimulatedProcessExit(BaseException):
             pass
 
         previous, vault = self.initial()
+        append = completion_write.append_candidate
+
+        def interrupt_after_append(owner, records):
+            append(owner, records)
+            raise SimulatedProcessExit
+
         with (
             self.network(
                 (
@@ -487,11 +490,7 @@ class ClosedRefreshOwnerTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
                     ),
                 )
             ),
-            patch.object(
-                SQLiteAuthorizationCeremonyStore,
-                "validate_candidate",
-                side_effect=SimulatedProcessExit,
-            ),
+            patch.object(completion_write, "append_candidate", interrupt_after_append),
             self.assertRaises(SimulatedProcessExit),
         ):
             self.refresh(previous, vault)
@@ -508,9 +507,6 @@ class ClosedRefreshOwnerTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
             OAuthRefreshOutcomeUnknown,
             OAuthRefreshUnavailable,
         )
-        from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-            SQLiteAuthorizationCeremonyStore,
-        )
         from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
         from branespace.kernel.ports.substrate.transactions import (
             TransactionCommitOutcomeUnknownError,
@@ -518,7 +514,7 @@ class ClosedRefreshOwnerTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
 
         previous, vault = self.initial()
         armed = [False]
-        validate = SQLiteAuthorizationCeremonyStore.validate_candidate
+        validate = completion_write.validate_refresh_candidate
         transaction = SQLiteUnitOfWork.transaction
 
         def validated(store, **kwargs):
@@ -544,7 +540,7 @@ class ClosedRefreshOwnerTests(scenario.OAuthDiscoveryScenario, unittest.TestCase
                     ),
                 )
             ),
-            patch.object(SQLiteAuthorizationCeremonyStore, "validate_candidate", validated),
+            patch.object(completion_write, "validate_refresh_candidate", validated),
             patch.object(SQLiteUnitOfWork, "transaction", lost_ack),
             self.assertRaises(OAuthRefreshOutcomeUnknown),
         ):

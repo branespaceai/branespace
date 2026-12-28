@@ -15,6 +15,7 @@ from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremo
     AuthorizationCeremonyJournal,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from tests.integration.extensions.authorization.lifecycle import ceremony_fixture
 from tests.integration.extensions.authorization.lifecycle.test_http_callback import callback_client
 from tests.integration.extensions.authorization.registration_storage.fixture import storage
 from tests.integration.extensions.authorization.registration_storage.selection_fixture import (
@@ -251,6 +252,8 @@ class DisconnectContract(CallbackRecoveryFixture):
 
     def test_stale_operator_revision_never_starts_cleanup(self):
         with self.ready() as (before, vault):
+            history = self.inspect()
+            ceremony_fixture.assert_current_matches_history(self, history, before)
             secrets = dict(vault.values)
             with self.assertRaises(disconnect.OAuthDisconnectUnavailable):
                 self.disconnect(
@@ -260,7 +263,7 @@ class DisconnectContract(CallbackRecoveryFixture):
                         before.lease.generation,
                     )
                 )
-            self.assertEqual(self.inspect(), before)
+            self.assertEqual(self.inspect(), history)
             self.assertEqual(vault.values, secrets)
             self.assertEqual(self.connection_record().status.value, "active")
 

@@ -12,6 +12,9 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
 from branespace.data_layer.common.authorization_journal.ceremony.commands.metadata_effects import (
     AuthorizationMetadataEffectStore,
 )
+from branespace.data_layer.common.authorization_journal.ceremony.history.dependencies import (
+    HistoryDependencies,
+)
 from branespace.data_layer.common.authorization_journal.ceremony.projection import publications
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations import ceremony_read_memo
@@ -166,11 +169,11 @@ class OAuthPublicationParentProofTests(scenario.OAuthDiscoveryScenario, unittest
             expected = self.refresh(previous, vault)
         captured, checked, grants = {}, [], []
         original_apply = publications.CredentialPublicationReplay.apply
-        original_grant = refresh_records.require_refresh_grant
+        original_grant = HistoryDependencies._require_refresh_grant
         active = []
 
         def apply(replay, event, **kwargs):
-            active.append(event.event_type)
+            active.append((event.event_type, event.sequence))
             try:
                 captured[(kwargs["operation"].state.kind, event.event_type)] = (
                     event,
@@ -193,7 +196,8 @@ class OAuthPublicationParentProofTests(scenario.OAuthDiscoveryScenario, unittest
 
         def grant(*args, **kwargs):
             if active:
-                grants.append(active[-1])
+                kind, sequence = active[-1]
+                grants.append((kind, sequence, kwargs["before_sequence"]))
             return original_grant(*args, **kwargs)
 
         ceremony_read_memo._memo.clear()
@@ -209,7 +213,7 @@ class OAuthPublicationParentProofTests(scenario.OAuthDiscoveryScenario, unittest
                 "require_parents",
                 require(OAuthRefreshValidation.require_parents),
             ),
-            patch.object(refresh_records, "require_refresh_grant", grant),
+            patch.object(HistoryDependencies, "_require_refresh_grant", grant),
             patch("socket.getaddrinfo", side_effect=AssertionError("Replay attempted DNS")),
             patch.object(
                 OAuthCredentialVault,
@@ -219,7 +223,10 @@ class OAuthPublicationParentProofTests(scenario.OAuthDiscoveryScenario, unittest
         ):
             fixture.OAuthRefreshTests.assert_durable_current(self, expected, history=self.inspect())
         self.assertEqual(checked, [OAuthCredentialValidation, OAuthRefreshValidation])
-        self.assertEqual(grants, [publications.CANDIDATE_VALIDATED, publications.POINTER_PUBLISHED])
+        kinds = (publications.CANDIDATE_VALIDATED, publications.POINTER_PUBLISHED)
+        self.assertEqual([kind for kind, _, _ in grants], list(kinds))
+        for kind, sequence, cutoff in grants:
+            self.assertEqual(cutoff, sequence, kind)
         return captured
 
     def test_replay_reuses_exact_parents_and_rejects_changed_contents_or_heads(self):

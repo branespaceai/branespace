@@ -16,6 +16,7 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.lifecycle import refresh
+from branespace.data_layer.common.authorization_journal.ceremony.commands import completion_write
 from branespace.data_layer.common.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
@@ -420,7 +421,7 @@ class SelectedRefreshContract(CallbackRecoveryFixture):
 
     def test_lost_publication_acknowledgement_preserves_committed_settlement_without_retry(self):
         self.lose_acknowledgement(
-            AuthorizationCeremonyJournal, "publish_candidate", dispatched=True, published=True
+            completion_write, "publish_refresh_candidate", dispatched=True, published=True
         )
 
     def test_simultaneous_callers_share_one_exchange_and_reread_selected_state(self):

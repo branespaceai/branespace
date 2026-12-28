@@ -36,6 +36,7 @@ from tests.support.substrate.home import sqlite_storage_provider
 class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.TestCase):
     initial = fixture.OAuthRefreshTests.initial
     refresh = fixture.OAuthRefreshTests.refresh
+    setUp = budget.OAuthRefreshBudgetTests.setUp
     measured = budget.OAuthRefreshBudgetTests.measured
     client_ref = SecretRef("os", "disposable.oauth.client")
     client_value = "disposable-client-secret"
@@ -123,7 +124,6 @@ class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.Te
             for cycle in range(count):
                 vault.read_secret.reset_mock()
                 with (
-                    self.subTest(cycle=cycle + 1),
                     self.measured() as (counts, _),
                     self.network(
                         (
@@ -136,16 +136,17 @@ class OAuthConfidentialRefreshTests(scenario.OAuthDiscoveryScenario, unittest.Te
                     ),
                 ):
                     current = self.refresh(previous, credentials)
-                self.assertEqual(current.lifecycle.state, "ready")
-                self.assertEqual(current.binding, previous.binding)
-                self.assertEqual(
-                    current.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1
-                )
-                self.assert_durable_current(current)
-                vault.read_secret.assert_called_once_with(self.client_ref)
-                self.assert_client_authentication()
-                self.assertLessEqual(counts["SELECT"] + counts["WITH"], 25, dict(counts))
-                self.assertEqual(counts["COMMIT"], 5, dict(counts))
+                with self.subTest(cycle=cycle + 1):
+                    self.assertEqual(current.lifecycle.state, "ready")
+                    self.assertEqual(current.binding, previous.binding)
+                    self.assertEqual(
+                        current.pointer["bundle_revision"], previous.pointer["bundle_revision"] + 1
+                    )
+                    self.assert_durable_current(current)
+                    vault.read_secret.assert_called_once_with(self.client_ref)
+                    self.assert_client_authentication()
+                    self.assertLessEqual(counts["SELECT"] + counts["WITH"], 25, dict(counts))
+                    self.assertEqual(counts["COMMIT"], 5, dict(counts))
                 previous = current
         with self._refresh_provider.session(readonly=True) as session, session.read_snapshot():
             durable = json.dumps(

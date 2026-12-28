@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -62,9 +62,6 @@ from tests.contract.authorization.ceremonies.test_issuer_candidates import (
 from tests.contract.authorization.ceremonies.test_metadata_effect_records import SOURCES
 from tests.integration.extensions.authorization.discovery import (
     test_metadata_provider as provider_fixture,
-)
-from tests.integration.extensions.authorization.registration.test_registration_journal import (
-    _LostCommitConnection,
 )
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket
@@ -381,28 +378,43 @@ class MetadataEffectJournalTests(unittest.TestCase):
         )
 
     def test_lost_dispatch_and_trace_acknowledgements_never_reenter_effect(self):
+        @contextmanager
+        def lose_commit():
+            # A connection subclass cannot supply the writer's native mutation witness.
+            with closing(connect_existing_database(self.path)) as db:
+                tx = SQLiteUnitOfWork(db)
+                execute = tx._execute_owned_transaction
+                lost = []
+
+                def lose_acknowledgement(statement):
+                    result = execute(statement)
+                    if statement == "COMMIT":
+                        lost.append(statement)
+                        raise sqlite3.OperationalError("synthetic_lost_commit_acknowledgement")
+                    return result
+
+                admission = OAuthMetadataEffectAdmission(
+                    self.runtime,
+                    require_parents_current=lambda *args: tx.require_active_for_connection(
+                        args[-1], connection=db
+                    ),
+                )
+                effects = AuthorizationMetadataEffectStore(
+                    self.make_store(db, tx),
+                    require_effect_current=admission.require_current,
+                    require_result=lambda *_: None,
+                )
+                with (
+                    patch.object(tx, "_execute_owned_transaction", lose_acknowledgement),
+                    self.assertRaises(TransactionCommitOutcomeUnknownError),
+                    tx.transaction() as scope,
+                ):
+                    yield effects, scope
+                self.assertEqual(lost, ["COMMIT"])
+
         first = self.reserve()
-        with closing(
-            sqlite3.connect(self.path, isolation_level=None, factory=_LostCommitConnection)
-        ) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys = ON")
-            tx = SQLiteUnitOfWork(db)
-            store = self.make_store(db, tx)
-            admission = OAuthMetadataEffectAdmission(
-                self.runtime,
-                require_parents_current=lambda *args: tx.require_active_for_connection(
-                    args[-1], connection=db
-                ),
-            )
-            effects = AuthorizationMetadataEffectStore(
-                store,
-                require_effect_current=admission.require_current,
-                require_result=lambda *_: None,
-            )
-            db.lose_commit = True
-            with self.assertRaises(TransactionCommitOutcomeUnknownError), tx.transaction() as scope:
-                effects.dispatch(scope=scope, expected=first)
+        with lose_commit() as (effects, scope):
+            effects.dispatch(scope=scope, expected=first)
         dispatched = self.effects.get(
             authorization_id=uid(2), effect_id=first.record.payload["effect_id"]
         )
@@ -410,19 +422,8 @@ class MetadataEffectJournalTests(unittest.TestCase):
         with self.assertRaises((AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable)):
             self.dispatch(first)
         trace = trace_record(dispatched, diagnostic_code="interrupted")
-        with closing(
-            sqlite3.connect(self.path, isolation_level=None, factory=_LostCommitConnection)
-        ) as db:
-            db.row_factory = sqlite3.Row
-            db.execute("PRAGMA foreign_keys = ON")
-            tx = SQLiteUnitOfWork(db)
-            store = self.make_store(db, tx)
-            effects = AuthorizationMetadataEffectStore(
-                store, require_effect_current=lambda *_: None, require_result=lambda *_: None
-            )
-            db.lose_commit = True
-            with self.assertRaises(TransactionCommitOutcomeUnknownError), tx.transaction() as scope:
-                effects.trace(scope=scope, expected=dispatched, trace=trace)
+        with lose_commit() as (effects, scope):
+            effects.trace(scope=scope, expected=dispatched, trace=trace)
         count, calls = self.count(), list(self.effect_calls)
         with self.transactions.transaction() as scope:
             terminal = self.effects.trace(scope=scope, expected=dispatched, trace=trace)
@@ -436,13 +437,16 @@ class MetadataEffectJournalTests(unittest.TestCase):
         with self.transactions.transaction() as scope:
             with (
                 patch.object(
-                    self.store._graph, "effect", side_effect=ValueError("synthetic_graph_failure")
-                ),
+                    self.store._graph._relations,
+                    "create_relation",
+                    side_effect=ValueError("synthetic_graph_failure"),
+                ) as fail_relation,
                 self.assertRaises(
                     (AuthorizationCeremonyConflict, AuthorizationCeremonyUnavailable)
                 ),
             ):
                 self.effects.reserve(scope=scope, invocation=invocation)
+            fail_relation.assert_called_once()
             self.assertEqual(self.count(), count)
         self.assertEqual(self.store.get_authorization(uid(2)).effects, ())
 
