@@ -10,6 +10,7 @@ import type {
   SpatialRendererTurn,
 } from "../host/contracts";
 import {
+  additiveLineMaterial,
   createBillboard,
   createRadialFalloffTexture,
   glowMaterial,
@@ -77,15 +78,8 @@ export function createSpatialProvenanceThreads(scene: THREE.Scene) {
   lineGeometry.setAttribute("position", linePositions);
   lineGeometry.setAttribute("color", lineColors);
   lineGeometry.setDrawRange(0, 0);
-  const lineMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.9,
-    depthTest: false,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
+  const lineMaterial = additiveLineMaterial(0.9, false);
+  lineMaterial.vertexColors = true;
   const lines = new THREE.LineSegments(lineGeometry, lineMaterial);
   lines.name = `${SPATIAL_PROVENANCE_NAME_PREFIX}threads`;
   lines.renderOrder = 58;

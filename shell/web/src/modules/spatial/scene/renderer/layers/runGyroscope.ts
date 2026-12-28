@@ -114,30 +114,9 @@ export function createSpatialRunGyroscopes(scene: THREE.Scene) {
   const circleGeometry = createUnitCircleGeometry(96);
   const glowTexture = createRadialFalloffTexture(48, 2.2);
   const glowGeometry = new THREE.PlaneGeometry(1, 1);
-  const liveRingMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.8,
-    depthTest: false,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const queuedRingMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.4,
-    depthTest: false,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const attentionRingMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    transparent: true,
-    opacity: 0.95,
-    depthTest: false,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
+  const liveRingMaterial = additiveLineMaterial(0.8, false);
+  const queuedRingMaterial = additiveLineMaterial(0.4, false);
+  const attentionRingMaterial = additiveLineMaterial(0.95, false);
   const uncertainRingMaterial = new THREE.LineDashedMaterial({
     color: 0xffffff,
     dashSize: 0.16,

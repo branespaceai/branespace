@@ -108,14 +108,7 @@ export function createSpatialTopologyGuides(scene: THREE.Scene, routeLayer?: THR
     sourceGlobeScaffold,
   );
   sourceGlobeScaffold.dispose();
-  const sourceGlobeWireMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    depthTest: true,
-    depthWrite: false,
-    opacity: WIRE_OPACITY,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-  });
+  const sourceGlobeWireMaterial = ringMaterial(WIRE_OPACITY);
   const sourceGlobeWire = new THREE.LineSegments(
     sourceGlobeWireGeometry,
     sourceGlobeWireMaterial,

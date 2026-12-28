@@ -149,15 +149,8 @@ export function createSpatialProviderBodies(scene: THREE.Scene) {
   const orbMutedMaterial = additiveLineMaterial(0.3);
   const glowMat = glowMaterial(glowTexture, 0.45, true);
   const activeGlowMat = glowMaterial(glowTexture, 0.85, true);
-  const tetherMaterial = new THREE.LineBasicMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.55,
-    depthTest: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
+  const tetherMaterial = additiveLineMaterial(0.55);
+  tetherMaterial.vertexColors = true;
   const pulseMaterial = glowMaterial(glowTexture, 0.9, false);
   const root = new THREE.Group();
   root.name = "spatial-provider-bodies";
