@@ -1,15 +1,15 @@
 """Native connection projections; credential values remain in the host vault."""
 
-import json
-
 from branespace.data_layer.common.runtime.connections import (
     _EVENT_FIELDS,
-    _SNAPSHOT_FIELDS,
+    _record,
     _require_changed,
+    _snapshot,
     _type_key,
     checked_revision,
     indexed_default,
     joined_connection,
+    ordered_connections,
     require_default_connection,
     required_connection,
 )
@@ -26,17 +26,12 @@ from branespace.kernel.domain.substrate.connections import (
     CONNECTION_DISABLED_EVENT_TYPE,
     CONNECTION_EVENT_SOURCE,
     CONNECTION_UPDATED_EVENT_TYPE,
-    ConnectionRecord,
     ConnectionStatus,
     ConnectionValidationError,
     parse_connection_created_payload,
     parse_connection_updated_payload,
     validate_connection_id,
     validate_connection_type_id,
-)
-from branespace.kernel.domain.substrate.json_values import (
-    json_object_without_duplicate_keys,
-    to_json_compatible,
 )
 
 _UTC_NOW = "CONCAT(REPLACE(CAST(UTC_TIMESTAMP(3) AS CHAR), ' ', 'T'), 'Z')"
@@ -226,17 +221,8 @@ class MySQLConnectionStore:
         return None if record is None else _record(record)
 
     def list_records(self):
-        # This port returns the complete inventory. Sort the unbounded text
-        # fields exactly, without truncating CLOBs or using linguistic defaults.
-        return tuple(
-            sorted(
-                (_record(record) for record in rows(self._connection, "SELECT * FROM connections")),
-                key=lambda record: (
-                    record.connection_type_id,
-                    record.display_name,
-                    record.connection_id,
-                ),
-            )
+        return ordered_connections(
+            _record(record) for record in rows(self._connection, "SELECT * FROM connections")
         )
 
     def set_global_default(self, *, connection_type_id, connection_id):
@@ -282,52 +268,6 @@ class MySQLConnectionStore:
         return indexed_default(record, connection_type_id)
 
     _required = required_connection
-
-
-def _snapshot(
-    connection_id,
-    display_name,
-    connection_type_id,
-    declaring_plugin_id,
-    connection_type_digest,
-    settings,
-    secret_refs,
-):
-    record = ConnectionRecord(
-        connection_id=connection_id,
-        display_name=display_name,
-        connection_type_id=connection_type_id,
-        declaring_plugin_id=declaring_plugin_id,
-        connection_type_digest=connection_type_digest,
-        status=ConnectionStatus.ACTIVE,
-        settings=settings,
-        secret_refs=secret_refs,
-        created_at="1970-01-01T00:00:00.000Z",
-        updated_at="1970-01-01T00:00:00.000Z",
-    )
-    values = {key: getattr(record, key) for key in _SNAPSHOT_FIELDS[:5]}
-    for field in ("settings", "secret_refs"):
-        values[field + "_json"] = json.dumps(
-            to_json_compatible(getattr(record, field)),
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=False,
-            allow_nan=False,
-        )
-    return values
-
-
-def _record(record):
-    try:
-        values = dict(record)
-        for field in ("settings", "secret_refs"):
-            values[field] = json.loads(
-                values.pop(field + "_json"), object_pairs_hook=json_object_without_duplicate_keys
-            )
-        return ConnectionRecord(**values)
-    except ValueError, TypeError, KeyError, RecursionError:
-        pass
-    raise ConnectionValidationError("persisted connection row is malformed.")
 
 
 _ORIGINAL_GET = MySQLConnectionStore.get

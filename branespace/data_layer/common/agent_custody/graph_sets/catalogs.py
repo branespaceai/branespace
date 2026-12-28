@@ -102,8 +102,12 @@ def saved_binding_implementations(catalog, selection, connection, events, branes
             "_SNAPSHOT_FIELDS",
             "ConnectionValidationError",
             "ConnectionDefaultRecord",
+            "ConnectionRecord",
             "ConnectionStatus",
             "hashlib",
+            "json",
+            "json_object_without_duplicate_keys",
+            "to_json_compatible",
         )
     )
     return graph_reader_implementations(*classes), dependencies
