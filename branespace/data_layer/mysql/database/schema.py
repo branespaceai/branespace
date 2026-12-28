@@ -2,6 +2,7 @@
 
 from branespace.data_layer.mysql.database.connection import (
     _SUBSTRATE_TABLES,
+    _VECTOR_VIEWS,
     allow_migration_statements,
     open_connection,
 )
@@ -32,13 +33,16 @@ def _initialization_lock(connection, database):
 
 
 def _tables(connection):
-    return {
-        r["name"]
-        for r in rows(
-            connection,
-            "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()",
-        )
-    }
+    # MySQL lists views in TABLES. A familiar name with the wrong kind is foreign.
+    admitted = {"BASE TABLE": _SUBSTRATE_TABLES, "VIEW": _VECTOR_VIEWS}
+    objects = rows(
+        connection,
+        "SELECT TABLE_NAME AS name, TABLE_TYPE AS kind FROM information_schema.TABLES "
+        "WHERE TABLE_SCHEMA=DATABASE()",
+    )
+    if any(item["name"] not in admitted.get(item["kind"], ()) for item in objects):
+        raise CoreStorageUnavailable("MySQL initialization contains an unrecognized object.")
+    return {item["name"] for item in objects}
 
 
 def _claim(connection, identity, migrations):
@@ -71,8 +75,6 @@ def _claim(connection, identity, migrations):
     elif "core_initialization_intent" not in objects:
         raise CoreStorageUnavailable("MySQL initialization refuses a foreign database.")
     _require_initial_claim(connection, identity, migrations)
-    if objects - (_SUBSTRATE_TABLES | {"core_trigger_inventory"}):
-        raise CoreStorageUnavailable("MySQL initialization contains an unrecognized object.")
     if "core_schema_migrations" not in objects:
         if objects - {"core_initialization_intent"}:
             raise CoreStorageUnavailable("MySQL initialization metadata requires explicit repair.")

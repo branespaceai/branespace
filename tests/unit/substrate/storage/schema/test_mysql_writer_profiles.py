@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pymysql
 
-from branespace.data_layer.mysql.database import change_tracking
+from branespace.data_layer.mysql.database import change_tracking, schema
 from branespace.data_layer.mysql.database.connection import MySQLDestination
 from branespace.data_layer.mysql.transactions import connections, unit_of_work
 from branespace.data_layer.mysql.transactions.observations import NativeObservation
@@ -52,6 +52,24 @@ def dependency_record(
 
 
 class MySQLWriterDependencyTests(unittest.TestCase):
+    def test_initialization_recognizes_only_the_declared_tables_and_views(self):
+        def inventory(name, kind):
+            with patch.object(schema, "rows", return_value=[{"name": name, "kind": kind}]):
+                return schema._tables(object())
+
+        view = "relevance_vector_members"
+        self.assertEqual(inventory("events", "BASE TABLE"), {"events"})
+        self.assertEqual(inventory(view, "VIEW"), {view})
+        for name, kind in (
+            (view, "BASE TABLE"),
+            ("events", "VIEW"),
+            ("foreign_view", "VIEW"),
+            ("core_trigger_inventory", "BASE TABLE"),
+            ("core_initialization_intent", "VIEW"),
+        ):
+            with self.subTest(name=name, kind=kind), self.assertRaises(CoreStorageUnavailable):
+                inventory(name, kind)
+
     def read(self, records):
         with patch.object(change_tracking, "rows", return_value=records) as query:
             result = change_tracking.writer_profile_dependencies(object())
