@@ -402,7 +402,8 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
             if not (SIBLINGS / name / "plugin.json").is_file():
                 self.skipTest("Independent CRM and ERP source checkouts are required")
         with patch.object(fixture.FunctionToolOptionsTests, "setUp", business_setup):
-            coordinator.TypedFunctionToolCoordinatorTests.setUp(self)
+            # Match the business-consent fixture so the full schema fits the model window.
+            coordinator.TypedFunctionToolCoordinatorTests.setUp(self, context_limit=65536)
         binding = self.f.owner.profile.record.document.function_tool_bindings.bindings[0]
         self.assertEqual(binding.payload["public_name"], "crm_dml")
         self.assertEqual(binding.payload["schema_version"], 2)

@@ -707,21 +707,23 @@ class PublishedEmbeddingModelReadTests(unittest.TestCase):
         self.assertEqual(self.callbacks, ["host"])
 
     def test_confirmation_failure_prevents_both_callbacks(self):
-        factory = self.storage.preparation_reader
+        phase_session = type(self.storage).phase_session
+        confirmations = []
 
-        def failed_reader(_):
-            reader = factory()
-
-            def fail(**_):
-                raise CoreStorageUnavailable("synthetic confirmation loss")
-
-            return SimpleNamespace(observe_current=fail, close=reader.close)
+        @contextmanager
+        def unconfirmed_read(provider, **options):
+            with phase_session(provider, **options) as owner:
+                yield owner
+            receipt = owner._session._fact_cleanup_receipt
+            confirmations.append((provider is self.storage, options["readonly"], receipt.confirmed))
+            receipt.confirmed = False
 
         with (
-            patch.object(type(self.storage), "preparation_reader", failed_reader),
+            patch.object(type(self.storage), "phase_session", unconfirmed_read),
             self.assertRaises(ModelProviderOptionsError),
         ):
             self.inspect()
+        self.assertEqual(confirmations, [(True, True, True)])
         self.assertEqual(self.callbacks, [])
 
     def test_shared_read_rejects_substituted_publication_and_route(self):

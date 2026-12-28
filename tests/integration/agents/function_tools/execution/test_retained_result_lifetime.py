@@ -114,10 +114,10 @@ class RetainedRemoteResultLifetimeTests(TestCase):
         with _expired_catalog(self.source):
             with self.assertRaises(RemoteFunctionToolUnavailable):
                 self.source.require_current()
-            with self.h.transactions.transaction() as scope:
-                self.h.admission.require_current(scope, self.f.approved)
-            with self.h.transactions.transaction() as scope:
-                self.h.bound.require_current(scope)
+            with self.h.run_storage.write("fixture_admitted_run") as phase:
+                self.h.admission.require_current(phase.scope, self.f.approved, phase=phase)
+            with self.h.run_storage.read("fixture_model_release") as phase:
+                self.h.bound.require_current(phase)
             self.h.invoke()
         self.assertEqual(len(self.h.requests()), 2)
         self.assertEqual(self.h.requests()[-1]["tool_exchange"][-1]["text_content"], _RESULT)
@@ -155,10 +155,10 @@ class RetainedRemoteResultLifetimeTests(TestCase):
     def _assert_release_denied(self):
         with (
             _expired_catalog(self.source),
-            self.h.transactions.transaction() as scope,
+            self.h.run_storage.read("fixture_model_release") as phase,
             self.assertRaises(FunctionToolAdmissionError),
         ):
-            self.h.bound.require_current(scope)
+            self.h.bound.require_current(phase)
         self.assertEqual(len(self.h.requests()), 1)
 
     def test_expired_catalog_does_not_invalidate_a_pending_computer_read_approval(self):
@@ -244,8 +244,8 @@ class AuthenticatedRetainedResultLifetimeTests(TestCase):
         current = _fixture(self, authenticated=True)
         h = current.harness
         source = _settle(self, current, authenticated=True)
-        with _expired_catalog(source), h.transactions.transaction() as scope:
-            h.bound.require_current(scope)
+        with _expired_catalog(source), h.run_storage.read("fixture_model_release") as phase:
+            h.bound.require_current(phase)
         observed = current.base.catalog._observations[current.base.observation.operation_id]
         expected = observed.requirement.recipient.record
         store = SQLiteRecipientAcceptanceStore(h.connection, transactions=h.transactions)
@@ -255,10 +255,10 @@ class AuthenticatedRetainedResultLifetimeTests(TestCase):
             store.invalidate(scope=scope, expected=accepted)
         with (
             _expired_catalog(source),
-            h.transactions.transaction() as scope,
+            h.run_storage.read("fixture_model_release") as phase,
             self.assertRaises(FunctionToolAdmissionError),
         ):
-            h.bound.require_current(scope)
+            h.bound.require_current(phase)
         self.assertEqual(len(h.requests()), 1)
 
 

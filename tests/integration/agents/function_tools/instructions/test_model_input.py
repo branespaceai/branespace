@@ -250,8 +250,8 @@ class InstructionModelInputTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
         self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
 
-    def test_joined_instruction_bound_rejects_before_move(self):
-        harness = self.harness()
+    def test_joined_instructions_validate_text_before_move_without_a_fixed_byte_cap(self):
+        # The v3 contract budgets the exact model. Only the separator crosses the old 256 KiB cap.
         layout = replace(
             selected_layout(),
             instruction_references=(
@@ -260,10 +260,18 @@ class InstructionModelInputTests(unittest.TestCase):
             ),
             instruction_texts=("a" * 131072, "b" * 131072),
         )
-        with self.assertRaises(SequentialAgentModelCallbackUnavailable):
-            harness.invoke(layout=layout)
-        self.assertEqual(harness.requests(), [])
-        self.assertEqual(harness.store.list_moves_for_run(harness.run.id), ())
+        for name, texts in (("blank", (" ", "\t")), ("invalid Unicode", ("valid", "\ud800"))):
+            with self.subTest(case=name):
+                fixture.assert_refused_before_move(
+                    self,
+                    harness=self.harness(),
+                    layout=replace(layout, instruction_texts=texts),
+                )
+        harness = self.harness()
+        result = harness.invoke(layout=layout)
+        self.assertIs(result.move.state, MoveState.COMPLETED)
+        (request,) = harness.requests()
+        self.assertEqual(request["instructions"], "\n\n".join(layout.instruction_texts))
 
     def test_unknown_provider_outcome_remains_unsettled_without_retry(self):
         harness = self.harness()
