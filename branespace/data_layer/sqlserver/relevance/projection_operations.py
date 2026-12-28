@@ -1,21 +1,10 @@
 from pyodbc import Connection
 
+from branespace.data_layer.common.relevance.current import operation_bindings
 from branespace.data_layer.common.relevance.current.projection_checks import (
     _digest,
-    _positive_revision,
-    _ranking_descriptor,
-    _revision,
     _text,
-    _timestamp,
-    checkpoint_update,
-    operation_to_open,
-    provider_outcome_update,
     source_provider_values,
-)
-from branespace.data_layer.common.relevance.current.projection_records import (
-    checkpoint_values,
-    opening_values,
-    provider_outcome_values,
 )
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
 from branespace.data_layer.sqlserver.database.statements import numbered_bindings as native_bindings
@@ -34,9 +23,6 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionOperationKind,
     RelevanceHostProjectionRankingDescriptor,
     RelevanceHostProjectionValidationError,
-    validate_relevance_host_projection_coverage_state,
-    validate_relevance_host_projection_lifecycle_state,
-    validate_relevance_host_projection_operation_kind,
 )
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
@@ -237,30 +223,21 @@ def begin_operation(
     now: str,
     transactions,
 ) -> RelevanceHostProjectionCoordinationRecord:
-    exact_acquisition = _positive_revision(
-        "expected_acquisition_generation", expected_acquisition_generation
-    )
-    exact_checkpoint = _revision("expected_checkpoint_revision", expected_checkpoint_revision)
-    exact_target = _revision("expected_target_revision", expected_target_revision)
-    exact_kind = validate_relevance_host_projection_operation_kind(operation_kind)
-    exact_now = _timestamp("now", now)
-    exact_from = _revision("from_revision", from_revision)
-    exact_through = _revision("through_revision", through_revision)
-    exact_batch = None if batch_digest is None else _digest("batch_digest", batch_digest)
-    _require_live_active(connection, current)
-    operation = operation_to_open(
+    values = operation_bindings.opening(
+        connection,
         current,
-        expected_acquisition_generation=exact_acquisition,
-        expected_checkpoint_revision=exact_checkpoint,
-        expected_target_revision=exact_target,
+        _require_live_active,
+        expected_acquisition_generation=expected_acquisition_generation,
+        expected_checkpoint_revision=expected_checkpoint_revision,
+        expected_target_revision=expected_target_revision,
         operation_id=operation_id,
-        operation_kind=exact_kind,
-        from_revision=exact_from,
-        through_revision=exact_through,
-        batch_digest=exact_batch,
-        now=exact_now,
+        operation_kind=operation_kind,
+        from_revision=from_revision,
+        through_revision=through_revision,
+        batch_digest=batch_digest,
+        now=now,
     )
-    if operation is None:
+    if values is None:
         return current
     row = mutate_returning(
         connection,
@@ -282,9 +259,7 @@ def begin_operation(
             ",%(19)s) THEN 0 WHEN jobs.job_type IS NULL OR %(19)s IS NULL THEN NULL ELSE 1 "
             "END)=0 AND jobs.state IN ('queued', 'running') )"
         ),
-        opening_values(
-            current, operation, exact_now, exact_acquisition, exact_checkpoint, exact_target
-        ),
+        values,
         select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(14)s",
         select_bindings=("14",),
     )
@@ -313,36 +288,25 @@ def advance_checkpoint(
     transactions,
     _observed_job=None,
 ) -> RelevanceHostProjectionCoordinationRecord:
-    exact_acquisition = _positive_revision(
-        "expected_acquisition_generation", expected_acquisition_generation
-    )
-    exact_checkpoint = _revision("expected_checkpoint_revision", expected_checkpoint_revision)
-    exact_target = _revision("expected_target_revision", expected_target_revision)
-    exact_operation_id = _text("operation_id", operation_id)
-    exact_kind = validate_relevance_host_projection_operation_kind(operation_kind)
-    exact_batch = None if batch_digest is None else _digest("batch_digest", batch_digest)
-    exact_indexed = _revision("indexed_through_revision", indexed_through_revision)
-    exact_coverage = validate_relevance_host_projection_coverage_state(coverage)
-    exact_descriptor = _ranking_descriptor(ranking_descriptor)
-    exact_receipt = _digest("provider_receipt_digest", provider_receipt_digest)
-    exact_now = _timestamp("now", now)
-    _require_live_active(connection, current, observed_job=_observed_job)
-    update = checkpoint_update(
+    values = operation_bindings.checkpoint(
+        connection,
         current,
-        expected_acquisition_generation=exact_acquisition,
-        expected_checkpoint_revision=exact_checkpoint,
-        expected_target_revision=exact_target,
-        operation_id=exact_operation_id,
-        operation_kind=exact_kind,
-        batch_digest=exact_batch,
-        indexed_through_revision=exact_indexed,
-        coverage=exact_coverage,
-        ranking_descriptor=exact_descriptor,
-        provider_receipt_digest=exact_receipt,
+        _require_live_active,
+        expected_acquisition_generation=expected_acquisition_generation,
+        expected_checkpoint_revision=expected_checkpoint_revision,
+        expected_target_revision=expected_target_revision,
+        operation_id=operation_id,
+        operation_kind=operation_kind,
+        batch_digest=batch_digest,
+        indexed_through_revision=indexed_through_revision,
+        coverage=coverage,
+        ranking_descriptor=ranking_descriptor,
+        provider_receipt_digest=provider_receipt_digest,
+        now=now,
+        observed_job=_observed_job,
     )
-    if update is None:
+    if values is None:
         return current
-    operation, prospective, readiness = update
     row = mutate_returning(
         connection,
         transactions,
@@ -375,16 +339,7 @@ def advance_checkpoint(
             ") THEN 0 WHEN jobs.job_type IS NULL OR %(20)s IS NULL THEN NULL ELSE 1 END)=0 "
             "AND jobs.state IN ('queued', 'running') )"
         ),
-        checkpoint_values(
-            current,
-            operation,
-            prospective,
-            readiness,
-            exact_now,
-            exact_acquisition,
-            exact_checkpoint,
-            exact_target,
-        ),
+        values,
         select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(10)s",
         select_bindings=("10",),
     )
@@ -409,27 +364,19 @@ def record_terminal_provider_recovery_outcome(
     now: str,
     transactions,
 ) -> RelevanceHostProjectionCoordinationRecord:
-    exact_lifecycle = validate_relevance_host_projection_lifecycle_state(expected_lifecycle_state)
-    exact_acquisition = _revision(
-        "expected_acquisition_generation", expected_acquisition_generation
-    )
-    exact_checkpoint = _revision("expected_checkpoint_revision", expected_checkpoint_revision)
-    exact_target = _revision("expected_target_revision", expected_target_revision)
-    operation = expected_inflight_operation
-    update = provider_outcome_update(
+    values = operation_bindings.provider_outcome(
         current,
-        operation,
-        exact_lifecycle,
-        exact_acquisition,
-        exact_checkpoint,
-        exact_target,
-        terminal_provider_outcome,
-        terminal_provider_outcome_digest,
+        expected_lifecycle_state=expected_lifecycle_state,
+        expected_acquisition_generation=expected_acquisition_generation,
+        expected_checkpoint_revision=expected_checkpoint_revision,
+        expected_target_revision=expected_target_revision,
+        expected_inflight_operation=expected_inflight_operation,
+        terminal_provider_outcome=terminal_provider_outcome,
+        terminal_provider_outcome_digest=terminal_provider_outcome_digest,
+        now=now,
     )
-    if update is None:
+    if values is None:
         return current
-    target_lifecycle, outcome_digest = update
-    exact_now = _timestamp("now", now)
     row = mutate_returning(
         connection,
         transactions,
@@ -456,17 +403,7 @@ def record_terminal_provider_recovery_outcome(
             "NULL)) AND terminal_provider_outcome IS NULL AND "
             "terminal_provider_outcome_digest IS NULL"
         ),
-        provider_outcome_values(
-            current,
-            operation,
-            target_lifecycle,
-            terminal_provider_outcome,
-            outcome_digest,
-            exact_now,
-            exact_acquisition,
-            exact_checkpoint,
-            exact_target,
-        ),
+        values,
         select=f"SELECT {COLUMNS} FROM relevance_host_projection_coordination WHERE job_id=%(6)s",
         select_bindings=("6",),
     )
@@ -483,16 +420,7 @@ def _require_live_active(
     *,
     observed_job=None,
 ) -> None:
-    if current.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE:
-        raise RelevanceHostProjectionValidationError(
-            "only active relevance projection coordination can dispatch work."
-        )
-    if observed_job is not None:
-        from branespace.kernel.domain.relevance.host_projection_jobs import (
-            require_projection_job_authorization,
-        )
-
-        require_projection_job_authorization(current.authorization, observed_job)
+    if operation_bindings.verify_live_observation(current, observed_job):
         return
     row = native_row(
         connection,
