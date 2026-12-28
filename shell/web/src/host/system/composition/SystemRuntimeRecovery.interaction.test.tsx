@@ -29,29 +29,66 @@ import {
   waitFor,
 } from "./systemSurfaceFixtures";
 
+function installed(
+  version: string,
+  runtimeReconciliation: PluginLifecycleMutationResult["runtimeReconciliation"],
+): PluginLifecycleMutationResult {
+  return {
+    operation: "install",
+    pluginId: PLUGIN_ID,
+    version,
+    state: "installed",
+    activated: null,
+    alreadyApplied: false,
+    manifestDigest: null,
+    runtimeArtifactRevision: null,
+    runtimeReconciliation,
+    failureCode: null,
+    failureDetail: null,
+  };
+}
+
+function renderWithChangingAuthority(
+  operations: PluginLifecycleOperations,
+  reconcile: ManagedRuntimeReconciler,
+) {
+  const [availableOperations, setAvailableOperations] =
+    createSignal<PluginLifecycleOperations | undefined>(operations);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const disposeSolid = render(
+    () => (
+      <SystemSurface
+        pluginLifecycle={availableOperations()}
+        reconcileManagedRuntime={reconcile}
+        pluginSettings={undefined}
+      />
+    ),
+    host,
+  );
+  activeDisposers.push(() => {
+    disposeSolid();
+    host.remove();
+  });
+  return { host, setAvailableOperations };
+}
+
+function renderWithReconciler(
+  operations: PluginLifecycleOperations,
+  reconcile: ManagedRuntimeReconciler,
+) {
+  return renderSystem(undefined, operations, undefined, undefined, undefined, undefined, reconcile);
+}
+
 describe("SystemSurface Core projection boundary", () => {
   setupSystemSurfaceFixtures();
 
   test("preserves an owned lifecycle result across command-authority rollover", async () => {
-    const installResult = {
-      operation: "install" as const,
-      pluginId: PLUGIN_ID,
-      version: "1.0.0",
-      state: "installed" as const,
-      activated: null,
-      alreadyApplied: false,
-      manifestDigest: null,
-      runtimeArtifactRevision: null,
-      runtimeReconciliation: "not_required" as const,
-      failureCode: null,
-      failureDetail: null,
-    };
+    const installResult = installed("1.0.0", "not_required");
     const installPlugin = vi
       .fn<PluginLifecycleOperations["installPlugin"]>()
       .mockResolvedValue(installResult);
     const operations = lifecycleOperations({ installPlugin });
-    const [availableOperations, setAvailableOperations] =
-      createSignal<PluginLifecycleOperations | undefined>(operations);
     const reconciliationPending = deferred<
       Awaited<ReturnType<ManagedRuntimeReconciler>>
     >();
@@ -62,22 +99,7 @@ describe("SystemSurface Core projection boundary", () => {
       await installPlugin(request.options);
       return reconciliationPending.promise;
     });
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <SystemSurface
-          pluginLifecycle={availableOperations()}
-          reconcileManagedRuntime={reconcile}
-          pluginSettings={undefined}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
-    });
+    const { host, setAvailableOperations } = renderWithChangingAuthority(operations, reconcile);
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
@@ -120,16 +142,7 @@ describe("SystemSurface Core projection boundary", () => {
     );
     const installPlugin = vi
       .fn<PluginLifecycleOperations["installPlugin"]>()
-      .mockResolvedValue({
-        operation: "install",
-        pluginId: PLUGIN_ID,
-        version: "1.0.0", state: "installed",
-        activated: null,
-        alreadyApplied: false, manifestDigest: null, runtimeArtifactRevision: null,
-        runtimeReconciliation: "not_required",
-        failureCode: null,
-        failureDetail: null,
-      });
+      .mockResolvedValue(installed("1.0.0", "not_required"));
     const { host } = renderSystem(
       undefined,
       lifecycleOperations({ installPlugin }),
@@ -156,14 +169,7 @@ describe("SystemSurface Core projection boundary", () => {
 
   test.each(["activation_runtime_artifact_drift", "activation_failed"])(
     "shows release repair guidance only for typed artifact drift (%s)", async (failureCode) => {
-      fetchMock.mockImplementation(async (input) => {
-        const path = String(input);
-        const projection = readProjection(path, { restartPending: true });
-        if (path === "/api/v1/plugins") {
-          (projection as { entries: Array<{ activated: boolean }> }).entries[0]!.activated = false;
-        }
-        return jsonResponse(projection);
-      });
+      useUnactivatedInventory();
       const failureDetail = "runtime artifact identity changed without a new plugin release identity.";
       const activatePlugin = vi.fn<PluginLifecycleOperations["activatePlugin"]>().mockResolvedValue({
         operation: "activate", pluginId: PLUGIN_ID, version: "1.0.0", state: null,
@@ -204,42 +210,13 @@ describe("SystemSurface Core projection boundary", () => {
     );
     const installPlugin = vi
       .fn<PluginLifecycleOperations["installPlugin"]>()
-      .mockResolvedValue({
-        operation: "install",
-        pluginId: PLUGIN_ID,
-        version: "1.0.0",
-        state: "installed",
-        activated: null,
-        alreadyApplied: false,
-        manifestDigest: null,
-        runtimeArtifactRevision: null,
-        runtimeReconciliation: "managed_reconnect",
-        failureCode: null,
-        failureDetail: null,
-      });
+      .mockResolvedValue(installed("1.0.0", "managed_reconnect"));
     const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
       if (request.kind === "mutation") await installPlugin(request.options);
       throw new ManagedRuntimeGenerationUnchangedError();
     });
     const operations = lifecycleOperations({ installPlugin });
-    const [availableOperations, setAvailableOperations] =
-      createSignal<PluginLifecycleOperations | undefined>(operations);
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <SystemSurface
-          pluginLifecycle={availableOperations()}
-          reconcileManagedRuntime={reconcile}
-          pluginSettings={undefined}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
-    });
+    const { host, setAvailableOperations } = renderWithChangingAuthority(operations, reconcile);
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
@@ -282,24 +259,7 @@ describe("SystemSurface Core projection boundary", () => {
       throw new ManagedRuntimeHoldUnavailableError();
     });
     const operations = lifecycleOperations({ installPlugin });
-    const [availableOperations, setAvailableOperations] =
-      createSignal<PluginLifecycleOperations | undefined>(operations);
-    const host = document.createElement("div");
-    document.body.append(host);
-    const disposeSolid = render(
-      () => (
-        <SystemSurface
-          pluginLifecycle={availableOperations()}
-          reconcileManagedRuntime={reconcile}
-          pluginSettings={undefined}
-        />
-      ),
-      host,
-    );
-    activeDisposers.push(() => {
-      disposeSolid();
-      host.remove();
-    });
+    const { host, setAvailableOperations } = renderWithChangingAuthority(operations, reconcile);
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
@@ -336,19 +296,7 @@ describe("SystemSurface Core projection boundary", () => {
     );
     const installPlugin = vi
       .fn<PluginLifecycleOperations["installPlugin"]>()
-      .mockResolvedValue({
-        operation: "install",
-        pluginId: PLUGIN_ID,
-        version: "1.1.0",
-        state: "installed",
-        activated: null,
-        alreadyApplied: false,
-        manifestDigest: null,
-        runtimeArtifactRevision: null,
-        runtimeReconciliation: "managed_reconnect",
-        failureCode: null,
-        failureDetail: null,
-      });
+      .mockResolvedValue(installed("1.1.0", "managed_reconnect"));
     const acknowledge = vi.fn(async () => {});
     const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
       if (request.kind !== "mutation") {
@@ -366,15 +314,7 @@ describe("SystemSurface Core projection boundary", () => {
         },
       };
     });
-    const { host } = renderSystem(
-      undefined,
-      lifecycleOperations({ installPlugin }),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      reconcile,
-    );
+    const { host } = renderWithReconciler(lifecycleOperations({ installPlugin }), reconcile);
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
@@ -405,19 +345,7 @@ describe("SystemSurface Core projection boundary", () => {
     );
     const installPlugin = vi
       .fn<PluginLifecycleOperations["installPlugin"]>()
-      .mockResolvedValue({
-        operation: "install",
-        pluginId: PLUGIN_ID,
-        version: "1.0.0",
-        state: "installed",
-        activated: null,
-        alreadyApplied: false,
-        manifestDigest: null,
-        runtimeArtifactRevision: null,
-        runtimeReconciliation: "managed_reconnect",
-        failureCode: null,
-        failureDetail: null,
-      });
+      .mockResolvedValue(installed("1.0.0", "managed_reconnect"));
     const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
       if (request.kind === "mutation") {
         await installPlugin(request.options);
@@ -425,15 +353,7 @@ describe("SystemSurface Core projection boundary", () => {
       }
       throw new ManagedRuntimeGenerationUnchangedError();
     });
-    const { host } = renderSystem(
-      undefined,
-      lifecycleOperations({ installPlugin }),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      reconcile,
-    );
+    const { host } = renderWithReconciler(lifecycleOperations({ installPlugin }), reconcile);
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
@@ -486,19 +406,7 @@ describe("SystemSurface Core projection boundary", () => {
       );
       const installPlugin = vi
         .fn<PluginLifecycleOperations["installPlugin"]>()
-        .mockResolvedValue({
-          operation: "install",
-          pluginId: PLUGIN_ID,
-          version: "1.1.0",
-          state: "installed",
-          activated: null,
-          alreadyApplied: false,
-          manifestDigest: null,
-          runtimeArtifactRevision: null,
-          runtimeReconciliation: "managed_reconnect",
-          failureCode: null,
-          failureDetail: null,
-        });
+        .mockResolvedValue(installed("1.1.0", "managed_reconnect"));
       const reconcile = vi.fn<ManagedRuntimeReconciler>(async (request) => {
         if (request.kind === "mutation") {
           await installPlugin(request.options);
@@ -506,15 +414,7 @@ describe("SystemSurface Core projection boundary", () => {
         }
         return outcome;
       });
-      const { host } = renderSystem(
-        undefined,
-        lifecycleOperations({ installPlugin }),
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        reconcile,
-      );
+      const { host } = renderWithReconciler(lifecycleOperations({ installPlugin }), reconcile);
 
       await waitFor(() => host.textContent?.includes("Example plugin"));
       clickButton(host, "Plugins");
@@ -538,19 +438,7 @@ describe("SystemSurface Core projection boundary", () => {
     fetchMock.mockImplementation(async (input) =>
       jsonResponse(readProjection(String(input), { updatePending: true })),
     );
-    const result = {
-      operation: "install" as const,
-      pluginId: PLUGIN_ID,
-      version: "1.1.0",
-      state: "installed",
-      activated: null,
-      alreadyApplied: false,
-      manifestDigest: null,
-      runtimeArtifactRevision: null,
-      runtimeReconciliation: "managed_reconnect" as const,
-      failureCode: null,
-      failureDetail: null,
-    };
+    const result = installed("1.1.0", "managed_reconnect");
     const installPlugin = vi
       .fn<PluginLifecycleOperations["installPlugin"]>()
       .mockResolvedValue(result);
@@ -623,15 +511,7 @@ describe("SystemSurface Core projection boundary", () => {
       );
       throw new ManagedRuntimeReconciliationPendingError("not ready");
     });
-    const { host } = renderSystem(
-      undefined,
-      lifecycleOperations({ installPlugin }),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      reconcile,
-    );
+    const { host } = renderWithReconciler(lifecycleOperations({ installPlugin }), reconcile);
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
@@ -737,15 +617,7 @@ describe("SystemSurface Core projection boundary", () => {
       }
       return { result, responseLost: false, resolution: "verified" };
     });
-    const { host } = renderSystem(
-      undefined,
-      lifecycleOperations({ activatePlugin }),
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      reconcile,
-    );
+    const { host } = renderWithReconciler(lifecycleOperations({ activatePlugin }), reconcile);
 
     await waitFor(() => host.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
