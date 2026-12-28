@@ -34,6 +34,21 @@ import {
   rect,
 } from "./fixtures.test.fixture";
 
+function fieldScene(targetZ: number, width = 1000, height = 500) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 100);
+  camera.position.set(0, 0, 4);
+  camera.lookAt(0, 0, targetZ);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+  const canvas = document.createElement("canvas");
+  const viewport = rect(0, 0, width, height);
+  mockRect(canvas, viewport);
+  const coordinates = new DomAnchorProvider(camera, canvas);
+  const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+  return { scene, camera, viewport, coordinates, field };
+}
+
 describe("semanticParticleField", () => {
 
   beforeEach(() => {
@@ -61,18 +76,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("renders only relation-backed semantic sprites and supplied edges", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -5.3);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    mockRect(canvas, rect(0, 0, 1000, 500));
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, camera, field } = fieldScene(-5.3);
     field.sync(
       [
         { id: "related", type: "memory", title: "Related", summary: "A supplied neighbor" },
@@ -128,18 +133,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("clusters ranked neighbors through real depth with occluding card meshes", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -9);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    mockRect(canvas, rect(0, 0, 1000, 500));
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, camera, field } = fieldScene(-9);
     field.sync(
       [
         { id: "high", type: "turn", title: "High score", summary: "Closest relation" },
@@ -196,18 +191,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("uses lane ordinal rank for full-spatial depth and emphasis", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -9);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    mockRect(canvas, rect(0, 0, 1000, 500));
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, field } = fieldScene(-9);
     field.sync(
       [
         { id: "message-rank-two", type: "turn", title: "Message", summary: "High raw score" },
@@ -256,18 +241,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("uses supplied full-spatial positions with anchor-relative fallback and leaves reader placement unchanged", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -9);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    mockRect(canvas, rect(0, 0, 1000, 500));
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, field } = fieldScene(-9);
     field.sync(
       [
         { id: "custom", type: "turn", title: "Custom", summary: "Cluster layout" },
@@ -312,22 +287,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("keeps an explicitly positioned full-spatial brane pickable after its DOM anchor leaves view", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -9);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    mockRect(canvas, rect(0, 0, 1000, 500));
-    const field = new SemanticParticleField(
-      scene,
-      camera,
-      canvas,
-      new DomAnchorProvider(camera, canvas),
-    );
+    const { scene, field } = fieldScene(-9);
     field.sync(
       [{
         id: "related",
@@ -360,19 +321,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("morphs an identity-matched reader card while unmatched cards fade at their final targets", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -9);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    const viewport = rect(0, 0, 1000, 500);
-    mockRect(canvas, viewport);
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, camera, viewport, coordinates, field } = fieldScene(-9);
     field.setReaderProjectionEnabled(false);
     field.sync(
       [
@@ -436,18 +386,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("keeps the selected satellite's wires through hover and hides wiring at rest", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -9);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    mockRect(canvas, rect(0, 0, 1000, 500));
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, field } = fieldScene(-9);
     const anchorA = { ...messageAnchor(), id: "message-a" };
     const anchorB = {
       ...cloneAnchor(anchorA),
@@ -546,19 +486,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("packs labeled reader artifacts into free screen space without covering DOM", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 420 / 640, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -5.3);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    const viewport = rect(0, 0, 420, 640);
-    mockRect(canvas, viewport);
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, camera, viewport, coordinates, field } = fieldScene(-5.3, 420, 640);
     const message = rect(20, 180, 380, 100);
     const composer = rect(20, 460, 380, 160);
     const action = rect(340, 235, 44, 30);
@@ -626,19 +555,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("caps one reader cluster while preserving all cards in full spatial mode", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 1.2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -5.3);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    const viewport = rect(0, 0, 1200, 1000);
-    mockRect(canvas, viewport);
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, viewport, coordinates, field } = fieldScene(-5.3, 1200, 1000);
     const satellites = Array.from({ length: 8 }, (_, index) => ({
       id: `related-${index + 1}`,
       type: "Related turn",
@@ -686,19 +604,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("reorders the only safe reader slot when current semantic ranks change", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 10, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -5.3);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    const viewport = rect(0, 0, 800, 80);
-    mockRect(canvas, viewport);
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, viewport, coordinates, field } = fieldScene(-5.3, 800, 80);
     const satellites = [
       { id: "a", type: "turn", title: "A", summary: "First neighbor" },
       { id: "b", type: "turn", title: "B", summary: "Second neighbor" },
@@ -736,19 +643,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("backfills the reader cap when a higher-ranked anchor cannot place a card", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 1.2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -5.3);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    const viewport = rect(0, 0, 1200, 1000);
-    mockRect(canvas, viewport);
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, viewport, coordinates, field } = fieldScene(-5.3, 1200, 1000);
     const satellites = Array.from({ length: 7 }, (_, index) => ({
       id: `candidate-${index + 1}`,
       type: "turn",
@@ -797,18 +693,8 @@ describe("semanticParticleField", () => {
     field.dispose();
   });
 
-
   test("does not pick a semantic card hidden behind a primary depth proxy", () => {
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(48, 2, 0.1, 100);
-    camera.position.set(0, 0, 4);
-    camera.lookAt(0, 0, -9);
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-    const canvas = document.createElement("canvas");
-    mockRect(canvas, rect(0, 0, 1000, 500));
-    const coordinates = new DomAnchorProvider(camera, canvas);
-    const field = new SemanticParticleField(scene, camera, canvas, coordinates);
+    const { scene, camera, field } = fieldScene(-9);
     field.sync(
       [{ id: "related", type: "turn", title: "Related", summary: "Neighbor" }],
       [{ anchorId: "message", satelliteId: "related", similarity: 0.9 }],
