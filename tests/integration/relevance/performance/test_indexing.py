@@ -32,8 +32,9 @@ class SQLiteIndexingMeasurementTests(unittest.TestCase):
             [marker["name"] for marker in boundaries["markers"]],
             ["embedding_provider_dispatch"],
         )
+        self.assertEqual(boundaries["markers"][0]["active_context_ids"], [])
         self.assertTrue(all(row["outcome"] != "open" for row in boundaries["contexts"]))
         self.assertEqual(
             {row["kind"] for row in boundaries["contexts"]},
-            {"phase.read", "phase.write", "borrower.primary"},
+            {"phase.read", "phase.write", "phase.projection_operation", "borrower.primary"},
         )
