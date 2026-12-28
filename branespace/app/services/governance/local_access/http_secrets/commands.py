@@ -204,10 +204,11 @@ def onboard_connection_from_local_http(
         "explicit_secret_refs": explicit_secret_refs_payload,
         "set_default": set_default,
     }
-    return _run_onboarding_command(
+    return _run_secret_command(
         storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
+        command_name=CONNECTION_ONBOARD_COMMAND,
         payload=payload,
         operation=lambda history: onboard_connection(
             expected_history=history,
@@ -255,10 +256,11 @@ def configure_default_connection_credential_from_local_http(
         "connection_type_id": canonical_connection_type_id,
         "requirement_name": normalized_requirement,
     }
-    return _run_default_connection_credential_command(
+    return _run_secret_command(
         storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
+        command_name=DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND,
         payload=payload,
         operation=lambda history: configure_default_connection_credential(
             expected_history=history,
@@ -349,9 +351,16 @@ def _run_secret_command(
     idempotency_key: str,
     command_name: str,
     payload: Mapping[str, Any],
-    operation: Callable[[CoreHistoryAdmission], SecretCommandResult],
+    operation: Callable[
+        [CoreHistoryAdmission],
+        SecretCommandResult
+        | ConnectionOnboardingResult
+        | DefaultConnectionCredentialConfigureResult,
+    ],
     clock: Callable[[], datetime],
 ) -> LocalHttpSecretCommandResult:
+    configuring_default = command_name == DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND
+    onboarding_connection = command_name == CONNECTION_ONBOARD_COMMAND
     scope = _scope(command_name, authority_scope)
     history = capture_secret_history(storage_provider)
     reservation = _reserve(
@@ -363,146 +372,7 @@ def _run_secret_command(
         clock=clock,
     )
 
-    if reservation.state is not CommandIdempotencyReservationState.RESERVED:
-        return _duplicate_or_conflict_result(
-            command_name=command_name,
-            reservation=reservation,
-        )
-
-    try:
-        operation_result = operation(history)
-    except SecretCommandOutcomeUnknown:
-        return _secret_outcome_unknown_result(command_name, reservation)
-    except SecretCommandError as exc:
-        _fail_idempotency(
-            expected_history=history,
-            storage_provider=storage_provider,
-            expected_reservation=reservation.record,
-            scope=scope,
-            idempotency_key=idempotency_key,
-            failure_category=SECRET_COMMAND_FAILURE_CATEGORY,
-            clock=clock,
-        )
-        raise exc from None
-
-    try:
-        completed = _complete_idempotency(
-            expected_history=history,
-            storage_provider=storage_provider,
-            expected_reservation=reservation.record,
-            scope=scope,
-            idempotency_key=idempotency_key,
-            clock=clock,
-        )
-    except CommandIdempotencyCommandError:
-        return _secret_outcome_unknown_result(command_name, reservation)
-    return _completed_result(
-        command_name=command_name,
-        reservation=reservation,
-        record=completed,
-        secret=operation_result,
-        onboarding=None,
-        result_reason="secret command completed.",
-    )
-
-
-def _run_onboarding_command(
-    *,
-    storage_provider: ConversationStorageProvider,
-    authority_scope: str,
-    idempotency_key: str,
-    payload: Mapping[str, Any],
-    operation: Callable[[CoreHistoryAdmission], ConnectionOnboardingResult],
-    clock: Callable[[], datetime],
-) -> LocalHttpSecretCommandResult:
-    command_name = CONNECTION_ONBOARD_COMMAND
-    scope = _scope(command_name, authority_scope)
-    history = capture_secret_history(storage_provider)
-    reservation = _reserve(
-        expected_history=history,
-        storage_provider=storage_provider,
-        scope=scope,
-        idempotency_key=idempotency_key,
-        payload=payload,
-        clock=clock,
-    )
-
-    if reservation.state is not CommandIdempotencyReservationState.RESERVED:
-        return _duplicate_or_conflict_result(
-            command_name=command_name,
-            reservation=reservation,
-        )
-
-    try:
-        operation_result = operation(history)
-    except ConnectionCommandError as exc:
-        _fail_idempotency(
-            expected_history=history,
-            storage_provider=storage_provider,
-            expected_reservation=reservation.record,
-            scope=scope,
-            idempotency_key=idempotency_key,
-            failure_category=CONNECTION_ONBOARDING_FAILURE_CATEGORY,
-            clock=clock,
-        )
-        raise ConnectionCommandError(str(exc)) from None
-    except SecretCommandOutcomeUnknown:
-        return _secret_outcome_unknown_result(command_name, reservation)
-    except SecretCommandError as exc:
-        _fail_idempotency(
-            expected_history=history,
-            storage_provider=storage_provider,
-            expected_reservation=reservation.record,
-            scope=scope,
-            idempotency_key=idempotency_key,
-            failure_category=CONNECTION_ONBOARDING_FAILURE_CATEGORY,
-            clock=clock,
-        )
-        raise exc from None
-
-    try:
-        completed = _complete_idempotency(
-            expected_history=history,
-            storage_provider=storage_provider,
-            expected_reservation=reservation.record,
-            scope=scope,
-            idempotency_key=idempotency_key,
-            clock=clock,
-        )
-    except CommandIdempotencyCommandError:
-        return _secret_outcome_unknown_result(command_name, reservation)
-    return _completed_result(
-        command_name=command_name,
-        reservation=reservation,
-        record=completed,
-        secret=None,
-        onboarding=operation_result,
-        result_reason="connection onboarding completed.",
-    )
-
-
-def _run_default_connection_credential_command(
-    *,
-    storage_provider: ConversationStorageProvider,
-    authority_scope: str,
-    idempotency_key: str,
-    payload: Mapping[str, Any],
-    operation: Callable[[CoreHistoryAdmission], DefaultConnectionCredentialConfigureResult],
-    clock: Callable[[], datetime],
-) -> LocalHttpSecretCommandResult:
-    command_name = DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND
-    scope = _scope(command_name, authority_scope)
-    history = capture_secret_history(storage_provider)
-    reservation = _reserve(
-        expected_history=history,
-        storage_provider=storage_provider,
-        scope=scope,
-        idempotency_key=idempotency_key,
-        payload=payload,
-        clock=clock,
-    )
-
-    if reservation.state in {
+    if configuring_default and reservation.state in {
         CommandIdempotencyReservationState.DUPLICATE_COMPLETED,
         CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS,
     }:
@@ -513,32 +383,52 @@ def _run_default_connection_credential_command(
             reservation=reservation,
         )
 
-    try:
-        operation_result = operation(history)
-    except DefaultConnectionCredentialOutcomeUnknown:
-        return _default_connection_credential_outcome_unknown_result(reservation)
-    except DefaultConnectionCredentialUnavailable as exc:
+    def fail(category: str) -> None:
         _fail_idempotency(
             expected_history=history,
             storage_provider=storage_provider,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
-            failure_category=DEFAULT_CONNECTION_CREDENTIAL_FAILURE_CATEGORY,
+            failure_category=category,
             clock=clock,
         )
-        raise DefaultConnectionCredentialUnavailable(str(exc)) from None
-    except DefaultConnectionCredentialError as exc:
-        _fail_idempotency(
-            expected_history=history,
-            storage_provider=storage_provider,
-            expected_reservation=reservation.record,
-            scope=scope,
-            idempotency_key=idempotency_key,
-            failure_category=DEFAULT_CONNECTION_CREDENTIAL_FAILURE_CATEGORY,
-            clock=clock,
-        )
-        raise DefaultConnectionCredentialError(str(exc)) from None
+
+    # Only failures recognized by this command can settle its reservation.
+    secret = onboarding = default_credential = None
+    if configuring_default:
+        try:
+            default_credential = operation(history)
+        except DefaultConnectionCredentialOutcomeUnknown:
+            return _default_connection_credential_outcome_unknown_result(reservation)
+        except DefaultConnectionCredentialUnavailable as exc:
+            fail(DEFAULT_CONNECTION_CREDENTIAL_FAILURE_CATEGORY)
+            raise DefaultConnectionCredentialUnavailable(str(exc)) from None
+        except DefaultConnectionCredentialError as exc:
+            fail(DEFAULT_CONNECTION_CREDENTIAL_FAILURE_CATEGORY)
+            raise DefaultConnectionCredentialError(str(exc)) from None
+        reason = "default connection credential command completed."
+    elif onboarding_connection:
+        try:
+            onboarding = operation(history)
+        except ConnectionCommandError as exc:
+            fail(CONNECTION_ONBOARDING_FAILURE_CATEGORY)
+            raise ConnectionCommandError(str(exc)) from None
+        except SecretCommandOutcomeUnknown:
+            return _secret_outcome_unknown_result(command_name, reservation)
+        except SecretCommandError as exc:
+            fail(CONNECTION_ONBOARDING_FAILURE_CATEGORY)
+            raise exc from None
+        reason = "connection onboarding completed."
+    else:
+        try:
+            secret = operation(history)
+        except SecretCommandOutcomeUnknown:
+            return _secret_outcome_unknown_result(command_name, reservation)
+        except SecretCommandError as exc:
+            fail(SECRET_COMMAND_FAILURE_CATEGORY)
+            raise exc from None
+        reason = "secret command completed."
 
     try:
         completed = _complete_idempotency(
@@ -550,15 +440,22 @@ def _run_default_connection_credential_command(
             clock=clock,
         )
     except CommandIdempotencyCommandError:
-        return _default_connection_credential_outcome_unknown_result(reservation)
-    return _completed_result(
+        if configuring_default:
+            return _default_connection_credential_outcome_unknown_result(reservation)
+        return _secret_outcome_unknown_result(command_name, reservation)
+    return LocalHttpSecretCommandResult(
         command_name=command_name,
-        reservation=reservation,
-        record=completed,
-        secret=None,
-        onboarding=None,
-        default_credential=operation_result,
-        result_reason="default connection credential command completed.",
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        result_state="completed",
+        result_reason=reason,
+        idempotency_state=reservation.state.value,
+        idempotency_reason=reservation.reason,
+        idempotency_record_state=completed.state.value,
+        idempotency_failure_category=completed.failure_category,
+        idempotency_failure_reason=completed.failure_reason,
+        secret=secret,
+        onboarding=onboarding,
+        default_credential=default_credential,
     )
 
 
@@ -673,30 +570,4 @@ def _duplicate_or_conflict_result(
         idempotency_failure_reason=record.failure_reason if record is not None else None,
         secret=None,
         onboarding=None,
-    )
-
-
-def _completed_result(
-    *,
-    command_name: str,
-    reservation: CommandIdempotencyReservationResult,
-    record: CommandIdempotencyRecord,
-    secret: SecretCommandResult | None,
-    onboarding: ConnectionOnboardingResult | None,
-    result_reason: str,
-    default_credential: DefaultConnectionCredentialConfigureResult | None = None,
-) -> LocalHttpSecretCommandResult:
-    return LocalHttpSecretCommandResult(
-        command_name=command_name,
-        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-        result_state="completed",
-        result_reason=result_reason,
-        idempotency_state=reservation.state.value,
-        idempotency_reason=reservation.reason,
-        idempotency_record_state=record.state.value,
-        idempotency_failure_category=record.failure_category,
-        idempotency_failure_reason=record.failure_reason,
-        secret=secret,
-        onboarding=onboarding,
-        default_credential=default_credential,
     )
