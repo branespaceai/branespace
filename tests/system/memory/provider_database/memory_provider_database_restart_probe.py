@@ -5,6 +5,7 @@ import asyncio
 import io
 import json
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,9 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
     MEMORY_RECALL_CAPABILITY_NAME,
 )
+from tests.support.memory.providers.provider_database import selected_corpus_binding
 
+GENERATION_PIN = "restart-generation"
 PROVIDER_PLUGIN_IDS = (
     "ai.branespace.fixture.memory_restart_a",
     "ai.branespace.fixture.memory_restart_b",
@@ -173,7 +176,11 @@ def _invoke_handler(
         capability_name=capability_name,
         operation_binding_digest=OPERATION_BINDING_DIGESTS[capability_name],
     )
-    with _open_memory_provider_database(prepared) as operation:
+    binding = selected_corpus_binding(prepared)
+    if capability_name == MEMORY_RECALL_CAPABILITY_NAME:
+        # A later turn may recall the observation from the original turn.
+        binding = replace(binding, generation_pin=GENERATION_PIN, causal_exclusion_id="next-turn")
+    with _open_memory_provider_database(prepared, corpus_binding=binding) as operation:
         return handlers[0].handler(request, operation.provider_context)
 
 

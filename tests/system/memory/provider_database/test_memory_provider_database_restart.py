@@ -21,6 +21,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 )
 from tests.system.memory.provider_database.memory_provider_database_restart_probe import (
     EXPECTED_VALUES,
+    GENERATION_PIN,
     PROVIDER_IDS,
     PROVIDER_PLUGIN_IDS,
 )
@@ -141,21 +142,10 @@ class MemoryProviderDatabaseRestartTests(unittest.TestCase):
         plugin_id: str,
     ) -> None:
         plugin_dir = plugin_source_root / f"memory-{suffix}"
-        migrations_dir = plugin_dir / "migrations"
-        migrations_dir.mkdir(parents=True)
+        plugin_dir.mkdir(parents=True)
         observe_provider_id = PROVIDER_IDS[suffix][MEMORY_OBSERVE_CAPABILITY_NAME]
         recall_provider_id = PROVIDER_IDS[suffix][MEMORY_RECALL_CAPABILITY_NAME]
 
-        (migrations_dir / "001_memory.sql").write_text(
-            """
-            CREATE TABLE memory_items (
-                item_key TEXT PRIMARY KEY NOT NULL,
-                item_value TEXT NOT NULL
-            );
-            """.strip()
-            + "\n",
-            encoding="utf-8",
-        )
         (plugin_dir / "runtime.py").write_text(
             _runtime_source(
                 observe_provider_id=observe_provider_id,
@@ -214,7 +204,7 @@ def _provider_manifest(
         "event_types": [],
         "projections": [],
         "streams": [],
-        "migrations": ["migrations/001_memory.sql"],
+        "migrations": [],
         "runtime_artifacts": ["runtime.py"],
         "settings_schema": {},
     }
@@ -222,27 +212,45 @@ def _provider_manifest(
 
 def _runtime_source(*, observe_provider_id: str, recall_provider_id: str) -> str:
     return f"""\
+import struct
+
+from branespace.plugin_api.memory.corpus_v1 import (
+    MemoryCorpusGeneration,
+    MemoryRetainedItem,
+    ModelEmbeddingVectorSpace,
+)
+
+
 def observe(request, provider_context):
     value = request["input"][0]["text"]
-    provider_context.with_transaction(
-        lambda database: database.execute(
-            "INSERT INTO memory_items(item_key, item_value) VALUES (?, ?)",
-            ("shared-key", value),
-        )
+    space = ModelEmbeddingVectorSpace.from_parts(
+        provider_id="test.embedding",
+        provider_plugin_id="test.model",
+        provider_artifact_digest="sha256:" + "a" * 64,
+        model_id="synthetic-only",
+        revision_kind="immutable",
+        revision_id="1",
+        dimensions=3,
+        query_preprocessing_id="q1",
+        document_preprocessing_id="d1",
+        normalization="unit_l2",
     )
-    return {{"schema_version": 1, "disposition": "retained"}}
+    generation = MemoryCorpusGeneration({GENERATION_PIN!r}, space, "restart-settings")
+    item = MemoryRetainedItem("shared-key", 1, value, struct.pack("<fff", 1, 0, 0))
+
+    def retain(database):
+        database.reserve()
+        return database.retain(generation=generation, items=(item,))
+
+    receipt = provider_context.with_transaction(retain)
+    return {{"schema_version": 1, "disposition": receipt.disposition}}
 
 
 def recall(_request, provider_context):
-    row = provider_context.with_transaction(
-        lambda database: database.fetch_one(
-            "SELECT item_value FROM memory_items WHERE item_key = ?",
-            ("shared-key",),
-        )
-    )
-    if row is None:
+    (row,) = provider_context.with_transaction(lambda database: database.read_page())
+    if row.item.memory_id != "shared-key":
         raise RuntimeError("fixture memory missing")
-    return {{"schema_version": 1, "items": [{{"text": row[0]}}]}}
+    return {{"schema_version": 1, "items": [{{"text": row.item.proposition}}]}}
 
 
 def register(context):
