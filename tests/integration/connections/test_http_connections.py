@@ -375,61 +375,49 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("raw-secret-sentinel-not-json", response.text)
 
-    def test_post_connection_rejects_invalid_authority_before_body_parse(self) -> None:
+    def _assert_rejected_create(
+        self, status: int, headers, *, verifier=DEFAULT_VERIFIER, **body
+    ) -> None:
         command = FakeConnectionCommand()
+        client = self._route_client(command=command, verifier=verifier)
+        response = client.post("/api/v1/connections", headers=headers, **body)
+        self.assertEqual(response.status_code, status)
+        self.assertEqual(command.calls, [])
+        self.assertNotIn("raw-secret-sentinel", response.text)
+        self.assertNotIn("secret_value", response.text)
 
-        response = self._route_client(
-            command=command, verifier=FakeAuthorityVerifier(allowed=False)
-        ).post(
-            "/api/v1/connections",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
+    def test_post_connection_rejects_invalid_authority_before_body_parse(self) -> None:
+        self._assert_rejected_create(
+            401,
+            {**AUTHORIZATION, **IDEMPOTENCY},
+            verifier=FakeAuthorityVerifier(allowed=False),
             content="raw-secret-sentinel-not-json",
         )
 
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(command.calls, [])
-        self.assertNotIn("raw-secret-sentinel-not-json", response.text)
-
     def test_post_connection_rejects_duplicate_authority_headers(self) -> None:
-        command = FakeConnectionCommand()
-        response = self._route_client(command=command).post(
-            "/api/v1/connections",
-            headers=[
+        self._assert_rejected_create(
+            401,
+            [
                 ("Authorization", "Bearer local-secret"),
                 ("Authorization", "Bearer second"),
                 ("Idempotency-Key", "connection-duplicate-auth"),
             ],
             json=valid_connection_create_body(),
         )
-        self.assertEqual(response.status_code, 401)
-        self.assertEqual(command.calls, [])
 
     def test_post_connection_rejects_duplicate_idempotency_headers(self) -> None:
-        command = FakeConnectionCommand()
-        response = self._route_client(command=command).post(
-            "/api/v1/connections",
-            headers=[
+        self._assert_rejected_create(
+            422,
+            [
                 ("Authorization", "Bearer local-secret"),
                 ("Idempotency-Key", "connection-one"),
                 ("Idempotency-Key", "connection-two"),
             ],
             json=valid_connection_create_body(),
         )
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(command.calls, [])
 
     def test_post_connection_requires_idempotency_key_before_body_parse(self) -> None:
-        command = FakeConnectionCommand()
-
-        response = self._route_client(command=command).post(
-            "/api/v1/connections",
-            headers=AUTHORIZATION,
-            content="raw-secret-sentinel-not-json",
-        )
-
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(command.calls, [])
-        self.assertNotIn("raw-secret-sentinel-not-json", response.text)
+        self._assert_rejected_create(422, AUTHORIZATION, content="raw-secret-sentinel-not-json")
 
     def test_post_connection_success_returns_201_and_calls_command(self) -> None:
         command = FakeConnectionCommand()
@@ -492,102 +480,53 @@ class HttpConnectionRouteTests(LocalHttpTestCase):
         client = self._route_client(command=command)
         connection_id = "conn_0123456789abcdef0123456789abcdef"
 
-        update = client.put(
-            f"/api/v1/connections/{connection_id}",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=valid_connection_update_body(),
-        )
-        disable = client.post(
-            f"/api/v1/connections/{connection_id}/disable",
-            headers={**AUTHORIZATION, "Idempotency-Key": "request-2"},
-        )
-        delete = client.delete(
-            f"/api/v1/connections/{connection_id}",
-            headers={**AUTHORIZATION, "Idempotency-Key": "request-3"},
-        )
-        default = client.put(
-            "/api/v1/connection-defaults/global",
-            headers={**AUTHORIZATION, "Idempotency-Key": "request-4"},
-            json={
-                "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
-                "connection_id": connection_id,
-            },
-        )
+        path = f"/api/v1/connections/{connection_id}"
+        default = {"connection_type_id": OPENAI_CONNECTION_TYPE_ID, "connection_id": connection_id}
+        for method, url, key, body in (
+            ("PUT", path, "request-1", {"json": valid_connection_update_body()}),
+            ("POST", f"{path}/disable", "request-2", {}),
+            ("DELETE", path, "request-3", {}),
+            ("PUT", "/api/v1/connection-defaults/global", "request-4", {"json": default}),
+        ):
+            with self.subTest(method=method, url=url):
+                headers = {**AUTHORIZATION, "Idempotency-Key": key}
+                self.assertEqual(
+                    client.request(method, url, headers=headers, **body).status_code, 200
+                )
 
-        self.assertEqual(update.status_code, 200)
-        self.assertEqual(disable.status_code, 200)
-        self.assertEqual(delete.status_code, 200)
-        self.assertEqual(default.status_code, 200)
         self.assertEqual(
             [call[0] for call in command.calls],
             ["update", "disable", "delete", "set_global_default"],
         )
-        self.assertEqual(command.calls[0][1]["connection_id"], connection_id)
-        self.assertEqual(command.calls[1][1]["connection_id"], connection_id)
-        self.assertEqual(command.calls[2][1]["connection_id"], connection_id)
-        self.assertEqual(command.calls[3][1]["connection_id"], connection_id)
-        self.assertEqual(command.calls[0][1]["authority_scope"], "local-node:test")
-        self.assertEqual(command.calls[1][1]["authority_scope"], "local-node:test")
-        self.assertEqual(command.calls[2][1]["authority_scope"], "local-node:test")
-        self.assertEqual(command.calls[3][1]["authority_scope"], "local-node:test")
-        self.assertEqual(command.calls[0][1]["idempotency_key"], "request-1")
-        self.assertEqual(command.calls[1][1]["idempotency_key"], "request-2")
-        self.assertEqual(command.calls[2][1]["idempotency_key"], "request-3")
-        self.assertEqual(command.calls[3][1]["idempotency_key"], "request-4")
-        self.assertEqual(
-            command.calls[3][1]["connection_type_id"],
-            OPENAI_CONNECTION_TYPE_ID,
-        )
+        for index, (_, arguments) in enumerate(command.calls, start=1):
+            self.assertEqual(arguments["connection_id"], connection_id)
+            self.assertEqual(arguments["authority_scope"], "local-node:test")
+            self.assertEqual(arguments["idempotency_key"], f"request-{index}")
+        self.assertEqual(command.calls[3][1]["connection_type_id"], OPENAI_CONNECTION_TYPE_ID)
 
     def test_update_disable_delete_and_default_require_idempotency_before_command(
         self,
     ) -> None:
         command = FakeConnectionCommand()
         client = self._route_client(command=command)
-        connection_id = "conn_0123456789abcdef0123456789abcdef"
-
-        update = client.put(
-            f"/api/v1/connections/{connection_id}",
-            headers=AUTHORIZATION,
-            content="raw-secret-sentinel-not-json",
-        )
-        disable = client.post(
-            f"/api/v1/connections/{connection_id}/disable",
-            headers=AUTHORIZATION,
-        )
-        delete = client.delete(
-            f"/api/v1/connections/{connection_id}",
-            headers=AUTHORIZATION,
-        )
-        default = client.put(
-            "/api/v1/connection-defaults/global",
-            headers=AUTHORIZATION,
-            content="raw-secret-sentinel-not-json",
-        )
-
-        self.assertEqual(update.status_code, 422)
-        self.assertEqual(disable.status_code, 422)
-        self.assertEqual(delete.status_code, 422)
-        self.assertEqual(default.status_code, 422)
+        path = "/api/v1/connections/conn_0123456789abcdef0123456789abcdef"
+        malformed = {"content": "raw-secret-sentinel-not-json"}
+        for method, url, body in (
+            ("PUT", path, malformed),
+            ("POST", f"{path}/disable", {}),
+            ("DELETE", path, {}),
+            ("PUT", "/api/v1/connection-defaults/global", malformed),
+        ):
+            with self.subTest(method=method, url=url):
+                response = client.request(method, url, headers=AUTHORIZATION, **body)
+                self.assertEqual(response.status_code, 422)
+                self.assertNotIn("raw-secret-sentinel-not-json", response.text)
         self.assertEqual(command.calls, [])
-        self.assertNotIn("raw-secret-sentinel-not-json", update.text)
-        self.assertNotIn("raw-secret-sentinel-not-json", default.text)
 
     def test_connection_route_extra_fields_are_sanitized(self) -> None:
-        command = FakeConnectionCommand()
         body = valid_connection_create_body()
         body["secret_value"] = "raw-secret-sentinel"
-
-        response = self._route_client(command=command).post(
-            "/api/v1/connections",
-            headers={**AUTHORIZATION, **IDEMPOTENCY},
-            json=body,
-        )
-
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(command.calls, [])
-        self.assertNotIn("raw-secret-sentinel", response.text)
-        self.assertNotIn("secret_value", response.text)
+        self._assert_rejected_create(422, {**AUTHORIZATION, **IDEMPOTENCY}, json=body)
 
     def test_connection_command_rejection_maps_to_sanitized_422(self) -> None:
         app_home = initialized_home(self.new_root())
