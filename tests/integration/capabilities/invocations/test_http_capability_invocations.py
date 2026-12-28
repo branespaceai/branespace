@@ -57,10 +57,8 @@ from tests.support.http.local_server import LocalHttpTestCase, create_server_app
 from tests.support.models.inference_provider import (
     MODEL_CALLER_PLUGIN_ID,
     MODEL_PROVIDER_ID,
-    MODEL_PROVIDER_PLUGIN_ID,
+    install_single_model,
     model_request,
-    write_model_caller_fixture,
-    write_model_provider_fixture,
 )
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
@@ -68,7 +66,6 @@ from tests.support.models.scoped_authority import (
     grant_scoped_model_infer,
     scoped_fixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 INVOCATIONS = "/api/v1/capability-invocations"
@@ -281,121 +278,80 @@ class HttpCapabilityInvocationTests(LocalHttpTestCase):
         self.assertEqual(trace_events[0].payload["command_origin"], "local.http")
         self.assertEqual(trace_events[0].payload["selected_risk_class"], "high")
 
-    def _assert_model_denied(self, response):
+    def _assert_model_denied(self, home, source, calls, *, caller, provider, prompt):
+        response = post_invocation(
+            self._mounted_client(home, source),
+            {
+                "caller_plugin_id": caller,
+                "capability_name": MODEL_INFER_CAPABILITY_NAME,
+                "provider_id": provider,
+                "payload": model_request(prompt),
+            },
+        )
         self.assertEqual(response.status_code, 200)
         body = response.json()
         self.assertEqual(body["result_state"], "command_denied")
-        self.assertEqual(
-            body["result_reason"],
-            LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
-        )
+        self.assertEqual(body["result_reason"], LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON)
         self.assertIsNone(body["idempotency_state"])
-        return body
+        self.assertIsNone(body["invocation_state"])
+        self.assertIsNone(body["request_envelope"])
+        self.assertIsNone(body["response_envelope"])
+        self.assertNotIn("secret-token-123", response.text)
+        self.assertFalse(calls.exists())
+        self.assertEqual(command_idempotency_rows(home), ())
+        self.assertEqual(capability_invocation_trace_events(home), ())
 
-    def test_post_model_infer_denies_generic_grant_before_idempotency(
-        self,
-    ) -> None:
-        app_home, plugin_source_root, call_log_path = scoped_fixture(self.new_root())
+    def test_post_model_infer_denies_generic_grant_before_idempotency(self) -> None:
+        home, source, calls = scoped_fixture(self.new_root())
         grant_permission(
-            home=app_home,
+            home=home,
             caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
             risk_class="high",
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-
-        response = post_invocation(
-            self._mounted_client(app_home, plugin_source_root),
-            {
-                "caller_plugin_id": SCOPED_MODEL_CALLER_PLUGIN_ID,
-                "capability_name": MODEL_INFER_CAPABILITY_NAME,
-                "provider_id": SCOPED_MODEL_PROVIDER_ID,
-                "payload": model_request("blocked http"),
-            },
+        self._assert_model_denied(
+            home,
+            source,
+            calls,
+            caller=SCOPED_MODEL_CALLER_PLUGIN_ID,
+            provider=SCOPED_MODEL_PROVIDER_ID,
+            prompt="blocked http",
         )
 
-        body = self._assert_model_denied(response)
-        self.assertIsNone(body["request_envelope"])
-        self.assertIsNone(body["response_envelope"])
-        self.assertFalse(call_log_path.exists())
-        self.assertEqual(len(command_idempotency_rows(app_home)), 0)
-        self.assertEqual(len(capability_invocation_trace_events(app_home)), 0)
-
-    def test_post_model_infer_denies_before_provider_invocation_or_trace(
-        self,
-    ) -> None:
+    def test_post_model_infer_denies_before_provider_invocation_or_trace(self) -> None:
         root = self.new_root()
-        app_home = initialized_home(root)
-        plugin_source_root = root / "plugins"
-        call_log_path = root / "model-provider-calls.log"
-        write_model_provider_fixture(
-            plugin_source_root,
-            call_log_path=call_log_path,
-            invalid_response=True,
-        )
-        write_model_caller_fixture(plugin_source_root)
-        install_enable_activate_plugin(
-            app_home,
-            MODEL_PROVIDER_PLUGIN_ID,
-            plugin_source_root,
-        )
-        install_enable_activate_plugin(
-            app_home,
-            MODEL_CALLER_PLUGIN_ID,
-            plugin_source_root,
-        )
+        home = initialized_home(root)
+        source = root / "plugins"
+        calls = root / "model-provider-calls.log"
+        install_single_model(home, source, calls, invalid_response=True)
         grant_permission(
-            home=app_home,
+            home=home,
             caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
             capability_name=MODEL_INFER_CAPABILITY_NAME,
             risk_class="high",
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-
-        response = post_invocation(
-            self._mounted_client(app_home, plugin_source_root),
-            {
-                "caller_plugin_id": MODEL_CALLER_PLUGIN_ID,
-                "capability_name": MODEL_INFER_CAPABILITY_NAME,
-                "provider_id": MODEL_PROVIDER_ID,
-                "payload": model_request("invalid response"),
-            },
+        self._assert_model_denied(
+            home,
+            source,
+            calls,
+            caller=MODEL_CALLER_PLUGIN_ID,
+            provider=MODEL_PROVIDER_ID,
+            prompt="invalid response",
         )
 
-        body = self._assert_model_denied(response)
-        self.assertIsNone(body["invocation_state"])
-        self.assertIsNone(body["response_envelope"])
-        self.assertNotIn("secret-token-123", response.text)
-        self.assertFalse(call_log_path.exists())
-        self.assertEqual(command_idempotency_rows(app_home), ())
-        self.assertEqual(capability_invocation_trace_events(app_home), ())
-
-    def test_post_model_infer_denies_even_with_scoped_grant(
-        self,
-    ) -> None:
-        app_home, plugin_source_root, call_log_path = scoped_fixture(
-            self.new_root(),
-            invalid_response=True,
+    def test_post_model_infer_denies_even_with_scoped_grant(self) -> None:
+        home, source, calls = scoped_fixture(self.new_root(), invalid_response=True)
+        grant_scoped_model_infer(home, model_id="deterministic.echo")
+        self._assert_model_denied(
+            home,
+            source,
+            calls,
+            caller=SCOPED_MODEL_CALLER_PLUGIN_ID,
+            provider=SCOPED_MODEL_PROVIDER_ID,
+            prompt="invalid scoped response",
         )
-        grant_scoped_model_infer(app_home, model_id="deterministic.echo")
-
-        response = post_invocation(
-            self._mounted_client(app_home, plugin_source_root),
-            {
-                "caller_plugin_id": SCOPED_MODEL_CALLER_PLUGIN_ID,
-                "capability_name": MODEL_INFER_CAPABILITY_NAME,
-                "provider_id": SCOPED_MODEL_PROVIDER_ID,
-                "payload": model_request("invalid scoped response"),
-            },
-        )
-
-        body = self._assert_model_denied(response)
-        self.assertIsNone(body["invocation_state"])
-        self.assertIsNone(body["response_envelope"])
-        self.assertNotIn("secret-token-123", response.text)
-        self.assertFalse(call_log_path.exists())
-        self.assertEqual(command_idempotency_rows(app_home), ())
-        self.assertEqual(capability_invocation_trace_events(app_home), ())
 
     def test_post_nested_provider_response_data_serializes_as_json(self) -> None:
         root = self.new_root()
