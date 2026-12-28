@@ -7,7 +7,7 @@ import shutil
 import socket
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -88,6 +88,37 @@ FAILED_SENTINEL = "FAILED-VON-NEUMANN-SENTINEL"
 
 
 class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
+    def _activate_lexical(self, home: Path, source_roots: tuple[Path, ...]) -> None:
+        installed = install_plugin(
+            home=home,
+            plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
+            plugin_source_roots=source_roots,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        enabled = enable_plugin(
+            home=home,
+            plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        activated = activate_plugin(
+            home=home,
+            plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
+            plugin_source_roots=source_roots,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        self.assertEqual(installed.state, "installed")
+        self.assertEqual(enabled.state, "enabled")
+        self.assertTrue(activated.activated, activated.failure_detail)
+
+    def _require_loaded(self, runtime):
+        result = next(
+            result
+            for result in runtime.plugin_results
+            if result.plugin_id == LOCAL_LEXICAL_PLUGIN_ID
+        )
+        self.assertIs(result.state, PluginRuntimeLoadState.LOADED)
+        return result
+
     def test_paged_query_uses_the_selected_store_for_local_ranking(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, revision = _configured_service(Path(tmpdir))
@@ -177,12 +208,13 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
             "the dedicated local lexical plugin repository is unavailable",
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             root = Path(tmpdir)
             bundle_root = root / "verified-release-bundle"
             source_roots = _stage_spatial_release_catalogs(bundle_root)
             self.assertNotIn(EXTERNAL_PLUGIN_SOURCE_ROOT, source_roots)
             service, preset_id, preset_revision = _configured_service(root)
+            cleanup.callback(service.close)
             focus = _complete_session(
                 service,
                 preset_id=preset_id,
@@ -191,26 +223,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
                 prompt="John von Neumann",
                 output="John von Neumann computing",
             )
-            installed = install_plugin(
-                home=service.app_home,
-                plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
-                plugin_source_roots=source_roots,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            enabled = enable_plugin(
-                home=service.app_home,
-                plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            activated = activate_plugin(
-                home=service.app_home,
-                plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
-                plugin_source_roots=source_roots,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            self.assertEqual(installed.state, "installed")
-            self.assertEqual(enabled.state, "enabled")
-            self.assertTrue(activated.activated, activated.failure_detail)
+            self._activate_lexical(service.app_home, source_roots)
 
             initial_runtime = load_and_mount_plugin_runtime(
                 home=service.app_home,
@@ -218,12 +231,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
             )
             asyncio.run(initial_runtime.start())
             try:
-                plugin_result = next(
-                    result
-                    for result in initial_runtime.loading_result.plugin_results
-                    if result.plugin_id == LOCAL_LEXICAL_PLUGIN_ID
-                )
-                self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
+                plugin_result = self._require_loaded(initial_runtime.loading_result)
                 expected_provider_ids = (
                     LOCAL_LEXICAL_PROVIDER_ID,
                     "ai.branespace.spatial.local_lexical.neighborhood_v2",
@@ -244,15 +252,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
             )
             asyncio.run(restarted_runtime.start())
             try:
-                restarted_plugin_result = next(
-                    result
-                    for result in restarted_runtime.loading_result.plugin_results
-                    if result.plugin_id == LOCAL_LEXICAL_PLUGIN_ID
-                )
-                self.assertIs(
-                    restarted_plugin_result.state,
-                    PluginRuntimeLoadState.LOADED,
-                )
+                self._require_loaded(restarted_runtime.loading_result)
 
                 endpoint = AppSpatialSemanticNeighborhoodEndpoint(
                     storage_provider=_spatial_storage(
@@ -262,7 +262,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
                     plugin_source_roots=source_roots,
                     runtime_loading_result=restarted_runtime.loading_result,
                 )
-                client = TestClient(_http_app(endpoint))
+                client = cleanup.enter_context(closing(TestClient(_http_app(endpoint))))
                 request = {
                     "focus_session_id": focus.conversation_id,
                     "max_neighbors": 24,
@@ -346,8 +346,9 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
         self,
         _connect: object,
     ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as cleanup:
             service, preset_id, preset_revision = _configured_service(Path(tmpdir))
+            cleanup.callback(service.close)
             focus = _complete_session(
                 service,
                 preset_id=preset_id,
@@ -364,6 +365,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
                 app_home=service.app_home,
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
             )
+            cleanup.callback(reopened.close)
             self.assertEqual(
                 reopened.get_turn(
                     session_id=focus.conversation_id,
@@ -406,36 +408,13 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
             )
 
             source_roots = (CORE_PLUGIN_SOURCE_ROOT, EXTERNAL_PLUGIN_SOURCE_ROOT)
-            installed = install_plugin(
-                home=reopened.app_home,
-                plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
-                plugin_source_roots=source_roots,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            self._activate_lexical(reopened.app_home, source_roots)
+            runtime = cleanup.enter_context(
+                load_plugin_runtime_providers(
+                    home=reopened.app_home, plugin_source_roots=source_roots
+                )
             )
-            enabled = enable_plugin(
-                home=reopened.app_home,
-                plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            activated = activate_plugin(
-                home=reopened.app_home,
-                plugin_id=LOCAL_LEXICAL_PLUGIN_ID,
-                plugin_source_roots=source_roots,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            self.assertEqual(installed.state, "installed")
-            self.assertEqual(enabled.state, "enabled")
-            self.assertTrue(activated.activated, activated.failure_detail)
-            runtime = load_plugin_runtime_providers(
-                home=reopened.app_home,
-                plugin_source_roots=source_roots,
-            )
-            plugin_result = next(
-                result
-                for result in runtime.plugin_results
-                if result.plugin_id == LOCAL_LEXICAL_PLUGIN_ID
-            )
-            self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
+            self._require_loaded(runtime)
 
             provider = _DeterministicLocalLexicalProvider()
             spatial_service = SpatialSemanticNeighborhoodService(
@@ -455,7 +434,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
                     app_home=reopened.app_home,
                     plugin_source_roots=source_roots,
                 )
-            client = TestClient(_http_app(endpoint))
+            client = cleanup.enter_context(closing(TestClient(_http_app(endpoint))))
             request = {"focus_session_id": focus.conversation_id, "max_neighbors": 24}
 
             first = client.post(PATH, headers=AUTHORIZATION, json=request)
