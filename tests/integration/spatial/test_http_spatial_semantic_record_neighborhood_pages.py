@@ -3,7 +3,6 @@ from __future__ import annotations
 import unittest
 import uuid
 from pathlib import Path
-from unittest.mock import Mock
 
 from branespace.app.server.features.spatial_semantic_record_neighborhoods import (
     AppSpatialSemanticRecordNeighborhoodEndpoint,
@@ -30,6 +29,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_record_neighbo
     SpatialSemanticRecordNeighborhoodPageProjection,
     SpatialSemanticRecordProjection,
 )
+from tests.integration.spatial.page_assertions import PageRoute, assert_cursor_errors
 from tests.support.conversations.fixtures import ProjectionOnlyStorage
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 from tests.support.http.local_server import LocalHttpTestCase
@@ -43,162 +43,35 @@ class HttpSpatialSemanticRecordNeighborhoodPageTests(LocalHttpTestCase):
     def test_initial_and_continuation_are_authority_bound_closed_pages(self) -> None:
         endpoint = _Endpoint()
         client = self.client(_app(endpoint, authority_scope="local-node:record-a"))
-
-        initial = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": _id(1), "page_size": 24},
-        )
-        continuation = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": _id(1), "cursor": "sp2.opaque.cursor"},
-        )
-
-        for response, expected_rank in ((initial, 1), (continuation, 256)):
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.headers["cache-control"], "no-store")
-            body = response.json()
+        for body in _route.assert_pages(
+            self,
+            client,
+            endpoint,
+            turn=None,
+            caller="local-node:record-a",
+            forbidden=("semantic_text", "authority_scope", "caller_coordinate"),
+        ):
             self.assertEqual(body["schema_id"], "spatial.semantic_record_neighborhood.v2")
             self.assertEqual(body["domain_record_corpus_watermark"], CORPUS_WATERMARK)
-            self.assertFalse(body["candidate_snapshot_truncated"])
-            self.assertEqual(body["edges"][0]["rank"], expected_rank)
-            encoded = response.content.decode("utf-8")
-            for forbidden in (
-                "provider_snapshot_id",
-                "snapshot_generation",
-                "semantic_text",
-                "authority_scope",
-                "caller_coordinate",
-            ):
-                self.assertNotIn(forbidden, encoded)
-        self.assertEqual(
-            endpoint.calls,
-            [
-                {
-                    "focus_session_id": _id(1),
-                    "focus_turn_id": None,
-                    "page_size": 24,
-                    "cursor": None,
-                    "caller_coordinate": "local-node:record-a",
-                },
-                {
-                    "focus_session_id": _id(1),
-                    "focus_turn_id": None,
-                    "page_size": None,
-                    "cursor": "sp2.opaque.cursor",
-                    "caller_coordinate": "local-node:record-a",
-                },
-            ],
-        )
 
     def test_exact_forms_bounds_and_verified_scopes_are_preserved(self) -> None:
         endpoint = _Endpoint()
-        first = self.client(_app(endpoint, authority_scope="local-node:first")).post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": _id(1), "page_size": 12},
-        )
-        second = self.client(_app(endpoint, authority_scope="local-node:second")).post(
-            PATH,
-            headers=AUTHORIZATION,
-            json={"focus_session_id": _id(1), "page_size": 12},
-        )
-        self.assertEqual(first.status_code, 200, first.text)
-        self.assertEqual(second.status_code, 200, second.text)
-        self.assertEqual(
-            [call["caller_coordinate"] for call in endpoint.calls],
-            ["local-node:first", "local-node:second"],
-        )
-
+        _route.assert_scopes(self, endpoint)
         endpoint.calls.clear()
-        client = self.client(_app(endpoint))
-        for payload in (
-            {"focus_session_id": _id(1)},
-            {"focus_session_id": _id(1), "page_size": 12, "cursor": "opaque"},
-            {"focus_session_id": _id(1), "cursor": None},
-            {"focus_session_id": _id(1), "focus_turn_id": None, "page_size": 12},
-            {"focus_session_id": _id(1), "page_size": 25},
-            {
-                "focus_session_id": _id(1),
-                "page_size": 12,
-                "record_type_id": "private-sentinel",
-            },
-        ):
-            with self.subTest(payload=payload):
-                response = client.post(PATH, headers=AUTHORIZATION, json=payload)
-                self.assertEqual(response.status_code, 422, response.text)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertNotIn("private-sentinel", response.text)
-        oversized = client.post(PATH, headers=AUTHORIZATION, content="{" + " " * 2_000)
-        self.assertEqual(oversized.status_code, 413, oversized.text)
-        self.assertEqual(oversized.headers["cache-control"], "no-store")
-        duplicate = client.post(
-            PATH,
-            headers=AUTHORIZATION,
-            content=('{"focus_session_id":"' + _id(1) + '","page_size":12,"page_size":13}'),
-        )
-        self.assertEqual(duplicate.status_code, 400, duplicate.text)
-        self.assertEqual(duplicate.headers["cache-control"], "no-store")
-
-        denied = self.client(_app(endpoint, allowed=False)).post(
-            PATH,
-            headers=AUTHORIZATION,
-            content='{"private-sentinel":"raw"}',
-        )
-        self.assertEqual(denied.status_code, 401, denied.text)
-        self.assertEqual(denied.headers["cache-control"], "no-store")
-        self.assertNotIn("private-sentinel", denied.text)
-        self.assertEqual(endpoint.calls, [])
+        _route.assert_rejections(self, endpoint, forbidden_key="record_type_id")
 
     def test_endpoint_failures_are_typed_and_sanitized(self) -> None:
-        cases = (
-            (
-                SpatialSemanticRecordNeighborhoodEndpointNotFound,
-                404,
-                "Spatial focus session or completed turn was not found.",
-            ),
-            (
-                SpatialSemanticRecordNeighborhoodEndpointConflict,
-                422,
-                "Spatial semantic-record query was rejected.",
-            ),
-            (
-                SpatialSemanticRecordNeighborhoodEndpointDenied,
-                403,
-                "Spatial semantic-record authority was denied.",
-            ),
-            (
-                SpatialSemanticRecordNeighborhoodEndpointUnavailable,
-                503,
-                "Spatial semantic-record provider is unavailable.",
-            ),
-            (
-                SpatialSemanticRecordNeighborhoodEndpointCursorExpired,
-                409,
-                "Spatial semantic-record cursor has expired.",
-            ),
-            (
-                SpatialSemanticRecordNeighborhoodEndpointCursorStale,
-                409,
-                "Spatial semantic-record cursor is stale.",
-            ),
+        _route.assert_errors(
+            self,
+            _Endpoint,
+            subject="Spatial semantic-record",
+            not_found=SpatialSemanticRecordNeighborhoodEndpointNotFound,
+            conflict=SpatialSemanticRecordNeighborhoodEndpointConflict,
+            denied=SpatialSemanticRecordNeighborhoodEndpointDenied,
+            unavailable=SpatialSemanticRecordNeighborhoodEndpointUnavailable,
+            expired=SpatialSemanticRecordNeighborhoodEndpointCursorExpired,
+            stale=SpatialSemanticRecordNeighborhoodEndpointCursorStale,
         )
-        endpoint = Mock(spec_set=_Endpoint)
-        client = self.client(_app(endpoint))
-        for exception_type, status, detail in cases:
-            with self.subTest(exception_type=exception_type):
-                endpoint.paged_query.reset_mock()
-                endpoint.paged_query.side_effect = exception_type("private-sentinel")
-                response = client.post(
-                    PATH,
-                    headers=AUTHORIZATION,
-                    json={"focus_session_id": _id(1), "page_size": 12},
-                )
-                endpoint.paged_query.assert_called_once()
-                self.assertEqual(response.status_code, status, response.text)
-                self.assertEqual(response.headers["cache-control"], "no-store")
-                self.assertEqual(response.json(), {"detail": detail})
 
 
 class AppSpatialSemanticRecordNeighborhoodPageCompositionTests(unittest.TestCase):
@@ -242,26 +115,20 @@ class AppSpatialSemanticRecordNeighborhoodPageCompositionTests(unittest.TestCase
             app_home=Path("/tmp/spatial-record-v2-cursor-composition-test"),
             plugin_source_roots=(),
         )
-        for service_exception, endpoint_exception in (
+        assert_cursor_errors(
+            self,
+            endpoint,
             (
-                SpatialSemanticRecordNeighborhoodV2CursorExpired,
-                SpatialSemanticRecordNeighborhoodEndpointCursorExpired,
+                (
+                    SpatialSemanticRecordNeighborhoodV2CursorExpired,
+                    SpatialSemanticRecordNeighborhoodEndpointCursorExpired,
+                ),
+                (
+                    SpatialSemanticRecordNeighborhoodV2CursorStale,
+                    SpatialSemanticRecordNeighborhoodEndpointCursorStale,
+                ),
             ),
-            (
-                SpatialSemanticRecordNeighborhoodV2CursorStale,
-                SpatialSemanticRecordNeighborhoodEndpointCursorStale,
-            ),
-        ):
-            with self.subTest(service_exception=service_exception):
-                endpoint._v2_service = _FailingV2Service(service_exception)
-                with self.assertRaises(endpoint_exception):
-                    endpoint.paged_query(
-                        focus_session_id=_id(1),
-                        focus_turn_id=None,
-                        page_size=None,
-                        cursor="sp2.opaque.cursor",
-                        caller_coordinate="local-node:cursor-test",
-                    )
+        )
 
 
 def _app(
@@ -283,6 +150,9 @@ def _app(
             spatial_semantic_record_neighborhood_endpoint=endpoint,
         )
     )
+
+
+_route = PageRoute(PATH, AUTHORIZATION, _app)
 
 
 class _Endpoint:
@@ -342,14 +212,6 @@ class _V2Service:
             records=(_record(),),
             edges=(_edge(rank=1),),
         )
-
-
-class _FailingV2Service:
-    def __init__(self, exception_type: type[Exception]) -> None:
-        self._exception_type = exception_type
-
-    def paged_query(self, query: object) -> SpatialSemanticRecordNeighborhoodV2Result:
-        raise self._exception_type("private-sentinel")
 
 
 def _projection(
