@@ -143,110 +143,38 @@ class ConnectionSQLiteTests(unittest.TestCase):
     def test_read_rejects_sql_valid_domain_invalid_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = sqlite_schema_home(tmpdir)
-
+            row = _connection_row(secret_refs_json='{"api_key":"not-a-ref"}')
             with closing(connect_database(database_path(app_home))) as connection:
-                connection.execute(
-                    """
-                    INSERT INTO connections (
-                        connection_id,
-                        display_name,
-                        connection_type_id,
-                        declaring_plugin_id,
-                        connection_type_digest,
-                        status,
-                        settings_json,
-                        secret_refs_json,
-                        created_at,
-                        updated_at
-                    )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        CONNECTION_ID,
-                        "OpenAI",
-                        OPENAI_CONNECTION_TYPE_ID,
-                        "ai.branespace.provider.openai",
-                        DIGEST,
-                        "active",
-                        "{}",
-                        '{"api_key":"not-a-ref"}',
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                    ),
-                )
+                connection.execute(_INSERT_CONNECTION, row)
 
             with self.assertRaises(ConnectionReadError):
                 read_connection_records(database_path(app_home))
 
     def test_schema_rejects_invalid_timestamp_lifecycle_writes(self) -> None:
+        first = "2026-07-02T00:00:00.000Z"
+        second = "2026-07-02T00:00:01.000Z"
+        third = "2026-07-02T00:00:02.000Z"
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             initialize_database(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
-                invalid_rows = (
-                    (
-                        "bad created shape",
-                        "conn_11111111111111111111111111111111",
-                        "not-a-time",
-                        "2026-07-02T00:00:00.000Z",
-                        None,
-                        None,
-                    ),
-                    (
-                        "updated before created",
-                        "conn_22222222222222222222222222222222",
-                        "2026-07-02T00:00:01.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                        None,
-                        None,
-                    ),
-                    (
-                        "disabled before created",
-                        "conn_33333333333333333333333333333333",
-                        "2026-07-02T00:00:01.000Z",
-                        "2026-07-02T00:00:01.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                        None,
-                    ),
-                    (
-                        "deleted before created",
-                        "conn_44444444444444444444444444444444",
-                        "2026-07-02T00:00:01.000Z",
-                        "2026-07-02T00:00:01.000Z",
-                        None,
-                        "2026-07-02T00:00:00.000Z",
-                    ),
-                    (
-                        "disabled after updated",
-                        "conn_55555555555555555555555555555555",
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:01.000Z",
-                        "2026-07-02T00:00:02.000Z",
-                        None,
-                    ),
-                    (
-                        "deleted after updated",
-                        "conn_66666666666666666666666666666666",
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:01.000Z",
-                        None,
-                        "2026-07-02T00:00:02.000Z",
-                    ),
-                )
-                for (
-                    description,
-                    connection_id,
-                    created_at,
-                    updated_at,
-                    disabled_at,
-                    deleted_at,
-                ) in invalid_rows:
-                    status = "active"
-                    if disabled_at is not None:
-                        status = "disabled"
-                    if deleted_at is not None:
-                        status = "deleted"
+                for description, digit, status, created, updated, disabled, deleted in (
+                    ("bad created shape", "1", "active", "not-a-time", first, None, None),
+                    ("updated before created", "2", "active", second, first, None, None),
+                    ("disabled before created", "3", "disabled", second, second, first, None),
+                    ("deleted before created", "4", "deleted", second, second, None, first),
+                    ("disabled after updated", "5", "disabled", first, second, third, None),
+                    ("deleted after updated", "6", "deleted", first, second, None, third),
+                ):
+                    row = _connection_row(
+                        connection_id="conn_" + digit * 32,
+                        status=status,
+                        created_at=created,
+                        updated_at=updated,
+                        disabled_at=disabled,
+                        deleted_at=deleted,
+                    )
                     with (
                         self.subTest(description=description),
                         self.assertRaises(sqlite3.IntegrityError),
@@ -254,35 +182,16 @@ class ConnectionSQLiteTests(unittest.TestCase):
                         connection.execute(
                             """
                             INSERT INTO connections (
-                                connection_id,
-                                display_name,
-                                connection_type_id,
-                                declaring_plugin_id,
-                                connection_type_digest,
-                                status,
-                                settings_json,
-                                secret_refs_json,
-                                created_at,
-                                updated_at,
-                                disabled_at,
-                                deleted_at
+                                connection_id, display_name, connection_type_id, declaring_plugin_id,
+                                connection_type_digest, status, settings_json, secret_refs_json,
+                                created_at, updated_at, disabled_at, deleted_at
+                            ) VALUES (
+                                :connection_id, :display_name, :connection_type_id, :declaring_plugin_id,
+                                :connection_type_digest, :status, :settings_json, :secret_refs_json,
+                                :created_at, :updated_at, :disabled_at, :deleted_at
                             )
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
-                            (
-                                connection_id,
-                                "OpenAI",
-                                OPENAI_CONNECTION_TYPE_ID,
-                                "ai.branespace.provider.openai",
-                                DIGEST,
-                                status,
-                                "{}",
-                                "{}",
-                                created_at,
-                                updated_at,
-                                disabled_at,
-                                deleted_at,
-                            ),
+                            row,
                         )
 
     def test_schema_rejects_invalid_direct_writes(self) -> None:
@@ -291,110 +200,48 @@ class ConnectionSQLiteTests(unittest.TestCase):
             initialize_database(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
-                invalid_rows = (
-                    (
-                        "bad id",
-                        "bad",
-                        "OpenAI",
-                        OPENAI_CONNECTION_TYPE_ID,
-                        "ai.branespace.provider.openai",
-                        DIGEST,
-                        "active",
-                        "{}",
-                        "{}",
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                    ),
-                    (
-                        "padded display",
-                        CONNECTION_ID,
-                        " OpenAI ",
-                        OPENAI_CONNECTION_TYPE_ID,
-                        "ai.branespace.provider.openai",
-                        DIGEST,
-                        "active",
-                        "{}",
-                        "{}",
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                    ),
-                    (
-                        "bad status",
-                        CONNECTION_ID,
-                        "OpenAI",
-                        OPENAI_CONNECTION_TYPE_ID,
-                        "ai.branespace.provider.openai",
-                        DIGEST,
-                        "unknown",
-                        "{}",
-                        "{}",
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                    ),
-                    (
-                        "bad digest hex",
-                        CONNECTION_ID,
-                        "OpenAI",
-                        OPENAI_CONNECTION_TYPE_ID,
-                        "ai.branespace.provider.openai",
-                        "sha256:" + "g" * 64,
-                        "active",
-                        "{}",
-                        "{}",
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                    ),
-                    (
-                        "bad settings json",
-                        CONNECTION_ID,
-                        "OpenAI",
-                        OPENAI_CONNECTION_TYPE_ID,
-                        "ai.branespace.provider.openai",
-                        DIGEST,
-                        "active",
-                        "[]",
-                        "{}",
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                    ),
-                    (
-                        "bad refs json",
-                        CONNECTION_ID,
-                        "OpenAI",
-                        OPENAI_CONNECTION_TYPE_ID,
-                        "ai.branespace.provider.openai",
-                        DIGEST,
-                        "active",
-                        "{}",
-                        "[]",
-                        "2026-07-02T00:00:00.000Z",
-                        "2026-07-02T00:00:00.000Z",
-                    ),
-                )
-                for case in invalid_rows:
-                    description, *values = case
-                    with (
-                        self.subTest(description=description),
-                        self.assertRaises(sqlite3.IntegrityError),
-                    ):
-                        connection.execute(
-                            """
-                            INSERT INTO connections (
-                                connection_id,
-                                display_name,
-                                connection_type_id,
-                                declaring_plugin_id,
-                                connection_type_digest,
-                                status,
-                                settings_json,
-                                secret_refs_json,
-                                created_at,
-                                updated_at
-                            )
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            values,
+                for description, changes in (
+                    ("bad id", {"connection_id": "bad"}),
+                    ("padded display", {"display_name": " OpenAI "}),
+                    ("bad status", {"status": "unknown"}),
+                    ("bad digest hex", {"connection_type_digest": "sha256:" + "g" * 64}),
+                    ("bad settings json", {"settings_json": "[]"}),
+                    ("bad refs json", {"secret_refs_json": "[]"}),
+                ):
+                    with self.subTest(description=description):
+                        # A prior accepted row must not turn this into a duplicate-key failure.
+                        self.assertIsNone(
+                            connection.execute("SELECT 1 FROM connections").fetchone()
                         )
+                        with self.assertRaises(sqlite3.IntegrityError):
+                            connection.execute(_INSERT_CONNECTION, _connection_row(**changes))
+
+
+_INSERT_CONNECTION = """
+    INSERT INTO connections (
+        connection_id, display_name, connection_type_id, declaring_plugin_id,
+        connection_type_digest, status, settings_json, secret_refs_json, created_at, updated_at
+    ) VALUES (
+        :connection_id, :display_name, :connection_type_id, :declaring_plugin_id,
+        :connection_type_digest, :status, :settings_json, :secret_refs_json, :created_at, :updated_at
+    )
+"""
+
+
+def _connection_row(**changes: str | None) -> dict[str, str | None]:
+    return {
+        "connection_id": CONNECTION_ID,
+        "display_name": "OpenAI",
+        "connection_type_id": OPENAI_CONNECTION_TYPE_ID,
+        "declaring_plugin_id": "ai.branespace.provider.openai",
+        "connection_type_digest": DIGEST,
+        "status": "active",
+        "settings_json": "{}",
+        "secret_refs_json": "{}",
+        "created_at": "2026-07-02T00:00:00.000Z",
+        "updated_at": "2026-07-02T00:00:00.000Z",
+        **changes,
+    }
 
 
 class ConnectionCanonicalReadTests(unittest.TestCase):
