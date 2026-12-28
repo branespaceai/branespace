@@ -36,6 +36,7 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_TOOLS_CONTRACT_DIGEST,
 )
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN as ORIGIN
+from tests.integration.agents.function_tools.profiles.test_saved_presets import PRESET as PRESET
 from tests.integration.agents.function_tools.profiles.test_saved_presets import TIME as TIME
 from tests.integration.agents.function_tools.profiles.test_saved_presets import document as document
 from tests.integration.extensions.runtime_agents.test_function_tool_contributions import (

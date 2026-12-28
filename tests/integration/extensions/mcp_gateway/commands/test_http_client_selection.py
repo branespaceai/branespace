@@ -23,6 +23,7 @@ from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 from tests.support.substrate.home import sqlite_storage_provider
 
 AUTHORIZATION = {"Authorization": "Bearer fixture-local-authority"}
+ROUTES = "branespace.surfaces.http.features.governance.connections.remote_tool_routes"
 
 
 class RemoteClientHttpTests(fixture.ClientOptionsFixture, unittest.TestCase):
@@ -123,6 +124,60 @@ class RemoteClientHttpTests(fixture.ClientOptionsFixture, unittest.TestCase):
             json=body | {"expected_revision": 1, "idempotency_key": str(uuid4())},
         )
         self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(last_event_sequence(self.f.home), before)
+
+    def test_authority_precedes_body_and_closed_inputs_reject_before_any_command(self):
+        denied = self.http(self.profiles, allowed=False)
+        for method, path in (
+            ("GET", "/remote-client-options"),
+            ("GET", "/remote-client-binding"),
+            ("PUT", "/remote-client-binding"),
+            ("DELETE", "/remote-client-binding"),
+        ):
+            with patch(ROUTES + ".parse_bounded_json_body") as parser:
+                response = denied.request(
+                    method,
+                    self.base + path + "?unknown=fixture-private",
+                    content="{fixture-private",
+                )
+                self.assertEqual(response.status_code, 401, response.text)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn("fixture-private", response.text)
+                parser.assert_not_called()
+        body = self.save_body(self.options())
+        before = last_event_sequence(self.f.home)
+        with patch.object(
+            self.endpoint,
+            "save_client_selection",
+            side_effect=AssertionError("invalid request reached command"),
+        ):
+            for change in (
+                {"endpoint": "fixture-private"},
+                {"command_origin": "local.cli"},
+                {"risk_class": "low"},
+                {"expected_revision": True},
+                {"option_id": "fixture.client"},
+                {"idempotency_key": "x" * 5000},
+            ):
+                response = self.client.put(self.base + "/remote-client-binding", json=body | change)
+                self.assertIn(response.status_code, (413, 422), response.text)
+                self.assertNotIn("fixture-private", response.text)
+            duplicate_json = (
+                '{"connection_id":"'
+                + self.query["connection_id"]
+                + '","connection_id":"fixture-private"}'
+            )
+            response = self.client.put(
+                self.base + "/remote-client-binding",
+                content=duplicate_json,
+                headers={"Content-Type": "application/json"},
+            )
+            self.assertEqual(response.status_code, 400, response.text)
+        repeated = self.client.get(
+            self.base + "/remote-client-options",
+            params=[("connection_id", self.query["connection_id"])] * 2,
+        )
+        self.assertEqual(repeated.status_code, 422)
         self.assertEqual(last_event_sequence(self.f.home), before)
 
     def test_uncertain_command_has_a_fixed_inspection_message_without_provider_contents(self):
