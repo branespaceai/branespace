@@ -43,6 +43,37 @@ def _ready_runtime(*hooks: tuple[str, str, Callable | None]) -> PluginRuntimeLoa
     )
 
 
+def _inspection_registry(plugins, providers):
+    from branespace.kernel.services.capabilities.registry import (
+        ActiveCapabilityProviderDescriptor,
+        ActiveCapabilityRegistry,
+        ActivePluginDescriptor,
+    )
+
+    return ActiveCapabilityRegistry.from_descriptors(
+        active_plugins=tuple(
+            ActivePluginDescriptor(plugin_id=f"ai.branespace.fixture.{name}") for name in plugins
+        ),
+        providers=tuple(
+            ActiveCapabilityProviderDescriptor(
+                provider_id=provider_id,
+                provider_plugin_id=f"ai.branespace.fixture.{plugin}",
+                capability_name=capability,
+                risk_class=risk,
+            )
+            for provider_id, plugin, capability, risk in providers
+        ),
+    )
+
+
+def _inspect(loading_result):
+    from branespace.app.services.extensions.runtime import runtime_inspection_from_loading_result
+
+    return runtime_inspection_from_loading_result(
+        loading_result, source_roots=(Path("/fixture/plugins"),)
+    )
+
+
 class PluginRuntimeLoadingTests(unittest.TestCase):
     def _mount_startup(self, plugin_id, handler, *, source_roots=(), **options):
         from branespace.app.services.extensions.runtime import mount_plugin_runtime
@@ -310,68 +341,40 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             AppLifecycleHookDescriptor,
             PluginRuntimeLoadingResult,
             PluginRuntimeLoadResult,
-            PluginRuntimeLoadState,
-            runtime_inspection_from_loading_result,
         )
-        from branespace.kernel.services.capabilities.registry import (
-            ActiveCapabilityProviderDescriptor,
-            ActiveCapabilityRegistry,
-            ActivePluginDescriptor,
+        from branespace.app.services.extensions.runtime import (
+            PluginRuntimeLoadState as State,
         )
 
-        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=(
-                ActivePluginDescriptor(plugin_id="ai.branespace.fixture.models"),
-                ActivePluginDescriptor(plugin_id="ai.branespace.fixture.browser"),
-            ),
-            providers=(
-                ActiveCapabilityProviderDescriptor(
-                    provider_id="fixture.browser.default",
-                    provider_plugin_id="ai.branespace.fixture.browser",
-                    capability_name="browser.navigate",
-                    risk_class="high",
-                ),
-                ActiveCapabilityProviderDescriptor(
-                    provider_id="fixture.chat.default",
-                    provider_plugin_id="ai.branespace.fixture.models",
-                    capability_name="model.chat.infer",
-                    risk_class="medium",
-                ),
+        def result(name, state, detail, provider_ids=()):
+            return PluginRuntimeLoadResult(
+                plugin_id=f"ai.branespace.fixture.{name}",
+                state=state,
+                detail=detail,
+                provider_ids=provider_ids,
+            )
+
+        active_capabilities = _inspection_registry(
+            ("models", "browser"),
+            (
+                ("fixture.browser.default", "browser", "browser.navigate", "high"),
+                ("fixture.chat.default", "models", "model.chat.infer", "medium"),
             ),
         )
         loading_result = PluginRuntimeLoadingResult(
             plugin_results=(
-                PluginRuntimeLoadResult(
-                    plugin_id="ai.branespace.fixture.models",
-                    state=PluginRuntimeLoadState.LOADED,
-                    detail="runtime loaded",
-                    provider_ids=("fixture.chat.default",),
+                result("models", State.LOADED, "runtime loaded", ("fixture.chat.default",)),
+                result(
+                    "source_only", State.SKIPPED_NOT_ACTIVATED, "plugin is not currently activated"
                 ),
-                PluginRuntimeLoadResult(
-                    plugin_id="ai.branespace.fixture.source_only",
-                    state=PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
-                    detail="plugin is not currently activated",
+                result(
+                    "web_only",
+                    State.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+                    "activated plugin has no python runtime entrypoint",
                 ),
-                PluginRuntimeLoadResult(
-                    plugin_id="ai.branespace.fixture.web_only",
-                    state=PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
-                    detail="activated plugin has no python runtime entrypoint",
-                ),
-                PluginRuntimeLoadResult(
-                    plugin_id="ai.branespace.fixture.import_error",
-                    state=PluginRuntimeLoadState.FAILED_IMPORT,
-                    detail="import failed",
-                ),
-                PluginRuntimeLoadResult(
-                    plugin_id="ai.branespace.fixture.entrypoint_error",
-                    state=PluginRuntimeLoadState.FAILED_ENTRYPOINT,
-                    detail="entrypoint failed",
-                ),
-                PluginRuntimeLoadResult(
-                    plugin_id="ai.branespace.fixture.validation_error",
-                    state=PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-                    detail="provider invalid",
-                ),
+                result("import_error", State.FAILED_IMPORT, "import failed"),
+                result("entrypoint_error", State.FAILED_ENTRYPOINT, "entrypoint failed"),
+                result("validation_error", State.FAILED_PROVIDER_VALIDATION, "provider invalid"),
             ),
             active_capabilities=active_capabilities,
             app_lifecycle_hooks=(
@@ -387,10 +390,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             activation_error="activation unavailable",
         )
 
-        inspection = runtime_inspection_from_loading_result(
-            loading_result,
-            source_roots=(Path("/fixture/plugins"),),
-        )
+        inspection = _inspect(loading_result)
 
         self.assertEqual(inspection.source_roots, (Path("/fixture/plugins"),))
         self.assertEqual(inspection.source_error_count, 1)
@@ -407,13 +407,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(inspection.active_provider_count, 2)
         self.assertEqual(
             [
-                (
-                    provider.provider_id,
-                    provider.provider_plugin_id,
-                    provider.capability_name,
-                    provider.risk_class,
-                )
-                for provider in inspection.active_providers
+                (p.provider_id, p.provider_plugin_id, p.capability_name, p.risk_class)
+                for p in inspection.active_providers
             ],
             [
                 (
@@ -432,39 +427,19 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
         self.assertEqual(inspection.app_lifecycle_hook_count, 1)
         self.assertEqual(
-            [
-                (
-                    hook.hook_id,
-                    hook.hook_plugin_id,
-                    hook.signal_name,
-                )
-                for hook in inspection.app_lifecycle_hooks
-            ],
-            [
-                (
-                    "startup",
-                    "ai.branespace.fixture.models",
-                    "app.lifecycle.ready",
-                )
-            ],
+            [(h.hook_id, h.hook_plugin_id, h.signal_name) for h in inspection.app_lifecycle_hooks],
+            [("startup", "ai.branespace.fixture.models", "app.lifecycle.ready")],
         )
 
     def test_runtime_inspection_from_loading_result_does_not_expose_lifecycle_handlers(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import (
-            runtime_inspection_from_loading_result,
-        )
-
         async def on_ready(context) -> None:
             raise AssertionError("inspection must not deliver lifecycle hooks")
 
         loading_result = _ready_runtime(("ai.branespace.fixture.startup", "startup", on_ready))
 
-        inspection = runtime_inspection_from_loading_result(
-            loading_result,
-            source_roots=(Path("/fixture/plugins"),),
-        )
+        inspection = _inspect(loading_result)
 
         self.assertEqual(inspection.app_lifecycle_hook_count, 1)
         self.assertEqual(
@@ -479,32 +454,16 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadingResult,
             ProviderHandlerReference,
-            runtime_inspection_from_loading_result,
-        )
-        from branespace.kernel.services.capabilities.registry import (
-            ActiveCapabilityProviderDescriptor,
-            ActiveCapabilityRegistry,
-            ActivePluginDescriptor,
         )
 
         def handle(*args, **kwargs):
             raise AssertionError("inspection must not invoke provider handlers")
 
-        active_capabilities = ActiveCapabilityRegistry.from_descriptors(
-            active_plugins=(ActivePluginDescriptor(plugin_id="ai.branespace.fixture.models"),),
-            providers=(
-                ActiveCapabilityProviderDescriptor(
-                    provider_id="fixture.chat.default",
-                    provider_plugin_id="ai.branespace.fixture.models",
-                    capability_name="model.chat.infer",
-                    risk_class="medium",
-                ),
-                ActiveCapabilityProviderDescriptor(
-                    provider_id="fixture.chat.fallback",
-                    provider_plugin_id="ai.branespace.fixture.models",
-                    capability_name="model.chat.infer",
-                    risk_class="medium",
-                ),
+        active_capabilities = _inspection_registry(
+            ("models",),
+            (
+                ("fixture.chat.default", "models", "model.chat.infer", "medium"),
+                ("fixture.chat.fallback", "models", "model.chat.infer", "medium"),
             ),
         )
         loading_result = PluginRuntimeLoadingResult(
@@ -520,20 +479,13 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
         )
 
-        inspection = runtime_inspection_from_loading_result(
-            loading_result,
-            source_roots=(Path("/fixture/plugins"),),
-        )
+        inspection = _inspect(loading_result)
 
         self.assertEqual(inspection.provider_handler_count, 1)
         self.assertEqual(
             [
-                (
-                    provider.provider_id,
-                    provider.handler_registered,
-                    hasattr(provider, "handler"),
-                )
-                for provider in inspection.active_providers
+                (p.provider_id, p.handler_registered, hasattr(p, "handler"))
+                for p in inspection.active_providers
             ],
             [
                 ("fixture.chat.default", True, False),
