@@ -86,6 +86,7 @@ class CorpusRevisionServerShutdownTests(unittest.TestCase):
                 self.assertFalse(process.is_alive(), log)
                 self.assertEqual(process.exitcode, 0, log)
                 self.assertFalse(request_thread.is_alive(), log)
+                self.assertTrue(entered_path.with_suffix(".closed").exists(), log)
                 self.assertEqual(
                     outcomes,
                     [(200, "no-store", {"revision": 0, "changed": False, "feedback_only": False})],
@@ -148,6 +149,15 @@ class _CorpusRevisionEndpoint:
     def __init__(self, entered_path: Path) -> None:
         self._entered_path = entered_path
 
+    def open_corpus_revision_wait(self):
+        return self
+
+    def changed(self) -> bool:
+        return True
+
+    def close(self) -> None:
+        self._entered_path.with_suffix(".closed").touch()
+
     def corpus_revision(self) -> AgentSessionCorpusRevisionProjection:
         self._entered_path.touch()
         return AgentSessionCorpusRevisionProjection(revision=0)
@@ -176,7 +186,8 @@ def _reserve_loopback_port() -> int:
 
 
 def _wait_for_http_ready(*, port: int, process: multiprocessing.Process) -> None:
-    deadline = time.monotonic() + 3.0
+    # Allow cold imports in the spawned server before timing SIGINT separately.
+    deadline = time.monotonic() + 15.0
     while time.monotonic() < deadline:
         if not process.is_alive():
             raise AssertionError(f"server exited before readiness: {process.exitcode}")
