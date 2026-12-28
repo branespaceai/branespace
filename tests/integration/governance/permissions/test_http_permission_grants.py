@@ -112,27 +112,55 @@ class HttpPermissionGrantSurfaceTests(LocalHttpTestCase):
 
         self.assertEqual(response.status_code, 422)
 
-    def test_permission_grants_endpoint_returns_revoked_lifecycle_fields(self) -> None:
-        app_home = initialized_home(self.root)
-        grant_permission(app_home, **CHAT_WRITE)
-        revoke_chat_write(app_home)
-
-        response = self._client(app_home).get(
-            "/api/v1/permission-grants",
-            params={"caller_plugin_id": "core.chat"},
-        )
-
-        self.assertEqual(response.status_code, 200)
-        grant = response.json()["grants"][0]
-        self.assertEqual(grant["status"], "revoked")
-        self.assertEqual(grant["revoked_by"], "system")
-        self.assertIsNotNone(grant["revoked_at"])
-
-    def test_app_server_permission_grant_audit_reader_projects_query_result(self) -> None:
+    def test_permission_grant_audit_tracks_grant_revocation_and_regrant(self) -> None:
         app_home = initialized_home(self.root)
         grant = grant_permission(app_home, **CHAT_WRITE)
-        revoke_chat_write(app_home)
+        audit = "/api/v1/permission-grants/audit"
 
+        def read(path, **options):
+            before = event_ids(app_home)
+            response = self._client(app_home).get(path, **options)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(event_ids(app_home), before)
+            return response.json()
+
+        initial = read(audit)
+        ignored = read(audit, params={"plugin_source_root": "plugins"})
+        self.assertEqual(ignored["returned_count"], 1)
+        self.assertNotIn("plugin_source_root", repr(ignored))
+        self.assertEqual(ignored, initial)
+
+        revoke_chat_write(app_home)
+        revoked = read("/api/v1/permission-grants", params={"caller_plugin_id": "core.chat"})[
+            "grants"
+        ][0]
+        self.assertEqual(revoked["status"], "revoked")
+        self.assertEqual(revoked["revoked_by"], "system")
+        self.assertIsNotNone(revoked["revoked_at"])
+        self._assert_revoked_audit(app_home, grant)
+
+        grant_permission(app_home, **CHAT_WRITE)
+        body = read(audit)
+        self.assertEqual(body["app_home"], str(app_home))
+        self.assertEqual(body["database_error"], None)
+        self.assertEqual(body["after_sequence"], 0)
+        self.assertEqual(body["limit"], 50)
+        self.assertEqual(body["caller_plugin_id"], None)
+        self.assertEqual(body["capability_name"], None)
+        self.assertEqual(body["returned_count"], 3)
+        self.assertEqual(body["invalid_entry_count"], 0)
+        self.assertEqual(body["invalid_entries"], [])
+        self.assertEqual(
+            [entry["action"] for entry in body["entries"]],
+            ["granted", "revoked", "granted"],
+        )
+        self.assertEqual(
+            [entry["caller_plugin_id"] for entry in body["entries"]],
+            ["core.chat", "core.chat", "core.chat"],
+        )
+        self.assertEqual(body["entries"][0]["risk_class"], "high")
+
+    def _assert_revoked_audit(self, app_home, grant):
         result = AppPermissionGrantAuditReader(app_home=app_home).list_audit_entries(
             after_sequence=0,
             limit=50,
@@ -158,35 +186,6 @@ class HttpPermissionGrantSurfaceTests(LocalHttpTestCase):
         self.assertEqual(result.entries[0].capability_name, "filesystem.write")
         self.assertEqual(result.entries[0].risk_class, "high")
         self.assertEqual(result.entries[0].event_id, expected_grant_event_id)
-
-    def test_permission_grant_audit_endpoint_returns_typed_history_response(self) -> None:
-        app_home = initialized_home(self.root)
-        grant_permission(app_home, **CHAT_WRITE)
-        revoke_chat_write(app_home)
-        grant_permission(app_home, **CHAT_WRITE)
-
-        response = self._client(app_home).get("/api/v1/permission-grants/audit")
-        body = response.json()
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(body["app_home"], str(app_home))
-        self.assertEqual(body["database_error"], None)
-        self.assertEqual(body["after_sequence"], 0)
-        self.assertEqual(body["limit"], 50)
-        self.assertEqual(body["caller_plugin_id"], None)
-        self.assertEqual(body["capability_name"], None)
-        self.assertEqual(body["returned_count"], 3)
-        self.assertEqual(body["invalid_entry_count"], 0)
-        self.assertEqual(body["invalid_entries"], [])
-        self.assertEqual(
-            [entry["action"] for entry in body["entries"]],
-            ["granted", "revoked", "granted"],
-        )
-        self.assertEqual(
-            [entry["caller_plugin_id"] for entry in body["entries"]],
-            ["core.chat", "core.chat", "core.chat"],
-        )
-        self.assertEqual(body["entries"][0]["risk_class"], "high")
 
     def test_permission_grant_audit_endpoint_filters_and_paginates(self) -> None:
         app_home = initialized_home(self.root)
@@ -275,7 +274,20 @@ class HttpPermissionGrantSurfaceTests(LocalHttpTestCase):
     ) -> None:
         app_home = initialized_home(self.root)
         event = append_invalid_permission_grant_audit_event(app_home)
+        self._assert_invalid_entry(app_home, event.sequence, event.id, event.created_at)
 
+    def test_permission_grant_audit_endpoint_reports_malformed_row_without_raw_payload(
+        self,
+    ) -> None:
+        app_home = initialized_home(self.root)
+        with closing(connect_database(database_path(app_home))) as connection:
+            row = insert_malformed_audit_row(
+                connection, event_id="malformed-permission-grant-audit-row", actor_id="system"
+            )
+            append_audit_marker(connection)
+        self._assert_invalid_entry(app_home, row["sequence"], row["id"], row["created_at"])
+
+    def _assert_invalid_entry(self, app_home, sequence, event_id, created_at):
         response = self._client(app_home).get("/api/v1/permission-grants/audit")
         body = response.json()
 
@@ -287,75 +299,16 @@ class HttpPermissionGrantSurfaceTests(LocalHttpTestCase):
             body["invalid_entries"],
             [
                 {
-                    "sequence": event.sequence,
-                    "event_id": event.id,
-                    "created_at": event.created_at,
+                    "sequence": sequence,
+                    "event_id": event_id,
+                    "created_at": created_at,
                     "event_type": PERMISSION_GRANTED_EVENT_TYPE,
                     "error": "Permission audit event is invalid.",
                 }
             ],
         )
-        self.assertNotIn("never-print-this", repr(body))
-        self.assertNotIn("note", repr(body))
-
-    def test_permission_grant_audit_endpoint_reports_malformed_row_without_raw_payload(
-        self,
-    ) -> None:
-        app_home = initialized_home(self.root)
-        with closing(connect_database(database_path(app_home))) as connection:
-            row = insert_malformed_audit_row(
-                connection, event_id="malformed-permission-grant-audit-row", actor_id="system"
-            )
-            append_audit_marker(connection)
-
-        response = self._client(app_home).get("/api/v1/permission-grants/audit")
-        body = response.json()
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(body["returned_count"], 1)
-        self.assertEqual(body["invalid_entry_count"], 1)
-        self.assertEqual(body["entries"], [])
-        invalid_entry = body["invalid_entries"][0]
-        self.assertEqual(
-            set(invalid_entry),
-            {"sequence", "event_id", "created_at", "event_type", "error"},
-        )
-        self.assertEqual(invalid_entry["sequence"], row["sequence"])
-        self.assertEqual(invalid_entry["event_id"], row["id"])
-        self.assertEqual(invalid_entry["created_at"], row["created_at"])
-        self.assertEqual(invalid_entry["event_type"], PERMISSION_GRANTED_EVENT_TYPE)
-        self.assertEqual(invalid_entry["error"], "Permission audit event is invalid.")
-        self.assertNotIn("never-print-this", repr(body))
-        self.assertNotIn("token", repr(body))
-        self.assertNotIn("Traceback", repr(body))
-
-    def test_permission_grant_audit_endpoint_does_not_append_events(self) -> None:
-        app_home = initialized_home(self.root)
-        grant_permission(app_home, **CHAT_WRITE)
-        before_event_ids = event_ids(app_home)
-
-        response = self._client(app_home).get("/api/v1/permission-grants/audit")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(event_ids(app_home), before_event_ids)
-
-    def test_permission_grant_audit_endpoint_ignores_plugin_source_root_query_parameter(
-        self,
-    ) -> None:
-        app_home = initialized_home(self.root)
-        grant_permission(app_home, **CHAT_WRITE)
-        before_event_ids = event_ids(app_home)
-
-        response = self._client(app_home).get(
-            "/api/v1/permission-grants/audit",
-            params={"plugin_source_root": "plugins"},
-        )
-        body = response.json()
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(body["returned_count"], 1)
-        self.assertNotIn("plugin_source_root", repr(body))
-        self.assertEqual(event_ids(app_home), before_event_ids)
+        for private in ("never-print-this", "note", "token", "Traceback"):
+            self.assertNotIn(private, repr(body))
 
 
 def grant_event_id(app_home: Path, grant: PermissionGrantRecord) -> str:
