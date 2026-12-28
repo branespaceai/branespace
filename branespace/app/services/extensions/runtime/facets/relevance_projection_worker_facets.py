@@ -33,7 +33,7 @@ from .relevance_provider_facets import (
     _same_object_tuple,
     relevance_registration_context,
 )
-from .relevance_route_facets import _RelevanceRouteFacet
+from .relevance_route_facets import _RelevanceRouteFacet, _validate_projection_runtime
 
 RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID = "relevance.projection.host_local.worker.v1"
 RELEVANCE_PLUGIN_LOCAL_PROJECTION_WORKER_FACET_ID = "relevance.projection.plugin_local.worker.v1"
@@ -347,8 +347,10 @@ def materialize_relevance_projection_worker_runtime_facets(
     )
     if not required_routes and not declarations:
         return ()
-    _validate_worker_materialization_runtime(
+    _validate_projection_runtime(
         activated,
+        role="projection worker",
+        error=RelevanceProjectionWorkerFacetValidationError,
         provider_facets=provider_facets,
         runtime_artifact_snapshot=runtime_artifact_snapshot,
         runtime_import_provenance=runtime_import_provenance,
@@ -543,66 +545,6 @@ def _validate_worker_handler(handler: RelevanceProjectionWorkerHandler) -> None:
         raise TypeError(f"relevance projection worker {exc}") from exc
     if not accepts_context:
         raise TypeError("relevance projection worker handler must accept request and context.")
-
-
-def _validate_worker_materialization_runtime(
-    activated: ActivatedPluginManifest,
-    *,
-    provider_facets: tuple[RelevanceProviderRuntimeFacet, ...],
-    runtime_artifact_snapshot: PluginRuntimeArtifactSnapshot | None,
-    runtime_import_provenance: RuntimeArtifactImportProvenance | None,
-) -> None:
-    runtime_revision = activated.runtime_artifact_revision
-    if runtime_revision is None or not activated.manifest.runtime_artifacts:
-        raise RelevanceProjectionWorkerFacetValidationError(
-            "relevance projection workers require activated runtime artifacts."
-        )
-    if type(runtime_artifact_snapshot) is not PluginRuntimeArtifactSnapshot:
-        raise RelevanceProjectionWorkerFacetValidationError(
-            "relevance projection workers require an exact runtime artifact snapshot."
-        )
-    if type(runtime_import_provenance) is not RuntimeArtifactImportProvenance:
-        raise RelevanceProjectionWorkerFacetValidationError(
-            "relevance projection worker artifact provenance is unavailable."
-        )
-    try:
-        snapshot_identity = (
-            object.__getattribute__(runtime_artifact_snapshot, "plugin_id"),
-            object.__getattribute__(runtime_artifact_snapshot, "runtime_artifact_revision"),
-            tuple(
-                artifact.path
-                for artifact in object.__getattribute__(runtime_artifact_snapshot, "artifacts")
-            ),
-            tuple(path for path, _content in runtime_artifact_snapshot.contents),
-        )
-    except (AttributeError, TypeError, ValueError) as exc:
-        raise RelevanceProjectionWorkerFacetValidationError(
-            "relevance projection worker runtime artifact snapshot is malformed."
-        ) from exc
-    expected_paths = activated.manifest.runtime_artifacts
-    if snapshot_identity != (
-        activated.plugin_id,
-        runtime_revision,
-        expected_paths,
-        expected_paths,
-    ):
-        raise RelevanceProjectionWorkerFacetValidationError(
-            "relevance projection worker runtime artifact snapshot does not match activation."
-        )
-    if len({facet.provider_id for facet in provider_facets}) != len(provider_facets):
-        raise RelevanceProjectionWorkerFacetValidationError(
-            "relevance projection workers require unique provider runtime facets."
-        )
-    for facet in provider_facets:
-        if type(facet) is not RelevanceProviderRuntimeFacet or (
-            facet.provider_plugin_id != activated.plugin_id
-            or facet.provider_plugin_version != activated.version
-            or facet.activated_manifest_digest != activated.manifest_digest
-            or facet.runtime_artifact_revision != runtime_revision
-        ):
-            raise RelevanceProjectionWorkerFacetValidationError(
-                "relevance projection worker provider runtime facet does not match activation."
-            )
 
 
 def _same_worker_route_set(
