@@ -44,27 +44,31 @@ def _ready_runtime(*hooks: tuple[str, str, Callable | None]) -> PluginRuntimeLoa
 
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
+    def _mount_startup(self, plugin_id, handler, *, source_roots=(), **options):
+        from branespace.app.services.extensions.runtime import mount_plugin_runtime
+
+        mounted = mount_plugin_runtime(
+            home=Path("/fixture/.branespace"),
+            loading_result=_ready_runtime((plugin_id, "startup", handler)),
+            source_roots=source_roots,
+            **options,
+        )
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        return mounted
+
     def test_mount_plugin_runtime_exposes_descriptor_only_inspection_and_preserves_handlers(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            mount_plugin_runtime,
-        )
+        from branespace.app.services.extensions.runtime import APP_LIFECYCLE_READY_SIGNAL
 
         calls: list[tuple[str, str, str]] = []
 
         async def on_ready(context) -> None:
             calls.append((context.hook_plugin_id, context.hook_id, context.signal_name))
 
-        loading_result = _ready_runtime(("ai.branespace.fixture.startup", "startup", on_ready))
-
-        mounted = mount_plugin_runtime(
-            home=Path("/fixture/.branespace"),
-            loading_result=loading_result,
-            source_roots=(Path("/fixture/plugins"),),
+        mounted = self._mount_startup(
+            "ai.branespace.fixture.startup", on_ready, source_roots=(Path("/fixture/plugins"),)
         )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
 
         inspection = mounted.runtime_inspection
         self.assertEqual(calls, [])
@@ -90,10 +94,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_mounted_runtime_passes_observation_recorder_to_lifecycle_handlers(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import (
-            APP_LIFECYCLE_READY_SIGNAL,
-            mount_plugin_runtime,
-        )
+        from branespace.app.services.extensions.runtime import APP_LIFECYCLE_READY_SIGNAL
 
         class RecordingObservationRecorder:
             def __init__(self) -> None:
@@ -119,13 +120,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 "recorded",
             )
 
-        mounted = mount_plugin_runtime(
-            home=Path("/fixture/.branespace"),
-            loading_result=_ready_runtime(("ai.branespace.fixture.observer", "startup", on_ready)),
-            source_roots=(),
-            observation_recorder=recorder,
+        mounted = self._mount_startup(
+            "ai.branespace.fixture.observer", on_ready, observation_recorder=recorder
         )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
 
         delivery = asyncio.run(mounted.start())
 
@@ -144,19 +141,12 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         )
 
     def test_mounted_plugin_runtime_start_is_idempotent(self) -> None:
-        from branespace.app.services.extensions.runtime import mount_plugin_runtime
-
         calls: list[str] = []
 
         async def on_ready(context) -> None:
             calls.append(context.hook_id)
 
-        mounted = mount_plugin_runtime(
-            home=Path("/fixture/.branespace"),
-            loading_result=_ready_runtime(("ai.branespace.fixture.startup", "startup", on_ready)),
-            source_roots=(),
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        mounted = self._mount_startup("ai.branespace.fixture.startup", on_ready)
 
         async def start_twice():
             return await mounted.start(), await mounted.start()
@@ -169,20 +159,13 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertIs(mounted.app_lifecycle_ready_delivery, first_delivery)
 
     def test_mounted_plugin_runtime_concurrent_start_delivers_once(self) -> None:
-        from branespace.app.services.extensions.runtime import mount_plugin_runtime
-
         calls: list[str] = []
 
         async def on_ready(context) -> None:
             await asyncio.sleep(0)
             calls.append(context.hook_id)
 
-        mounted = mount_plugin_runtime(
-            home=Path("/fixture/.branespace"),
-            loading_result=_ready_runtime(("ai.branespace.fixture.startup", "startup", on_ready)),
-            source_roots=(),
-        )
-        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        mounted = self._mount_startup("ai.branespace.fixture.startup", on_ready)
 
         async def start_concurrently():
             return await asyncio.gather(mounted.start(), mounted.start(), mounted.start())
@@ -196,7 +179,9 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self,
     ) -> None:
         from branespace.app.services.extensions.runtime import (
-            AppLifecycleHookDeliveryState,
+            AppLifecycleHookDeliveryState as State,
+        )
+        from branespace.app.services.extensions.runtime import (
             deliver_app_lifecycle_ready,
         )
 
@@ -219,16 +204,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                (
-                    "ai.branespace.fixture.a",
-                    "alpha",
-                    "app.lifecycle.ready",
-                ),
-                (
-                    "ai.branespace.fixture.z",
-                    "zeta",
-                    "app.lifecycle.ready",
-                ),
+                ("ai.branespace.fixture.a", "alpha", "app.lifecycle.ready"),
+                ("ai.branespace.fixture.z", "zeta", "app.lifecycle.ready"),
             ],
         )
         self.assertEqual(delivery.delivered_count, 2)
@@ -237,99 +214,62 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
         self.assertEqual(
             [(item.hook_plugin_id, item.hook_id, item.state) for item in delivery.hook_results],
             [
-                (
-                    "ai.branespace.fixture.a",
-                    "alpha",
-                    AppLifecycleHookDeliveryState.DELIVERED,
-                ),
-                (
-                    "ai.branespace.fixture.b",
-                    "beta",
-                    AppLifecycleHookDeliveryState.SKIPPED_NO_HANDLER,
-                ),
-                (
-                    "ai.branespace.fixture.z",
-                    "zeta",
-                    AppLifecycleHookDeliveryState.DELIVERED,
-                ),
+                ("ai.branespace.fixture.a", "alpha", State.DELIVERED),
+                ("ai.branespace.fixture.b", "beta", State.SKIPPED_NO_HANDLER),
+                ("ai.branespace.fixture.z", "zeta", State.DELIVERED),
             ],
         )
 
-    def test_deliver_app_lifecycle_ready_isolates_handler_failures(self) -> None:
+    def _assert_delivery_continues(self, hook_id, handler, calls, expected_detail, **timeouts):
         from branespace.app.services.extensions.runtime import (
             AppLifecycleHookDeliveryState,
             deliver_app_lifecycle_ready,
         )
 
+        async def succeeding(context) -> None:
+            calls.append(context.hook_id)
+
+        result = _ready_runtime(
+            ("ai.branespace.fixture.a", hook_id, handler),
+            ("ai.branespace.fixture.b", "succeeds", succeeding),
+        )
+        delivery = asyncio.run(deliver_app_lifecycle_ready(result, **timeouts))
+
+        self.assertEqual(calls, [hook_id, "succeeds"])
+        self.assertEqual(delivery.delivered_count, 1)
+        self.assertEqual(delivery.failed_count, 1)
+        failed, delivered = delivery.hook_results
+        self.assertEqual(failed.state, AppLifecycleHookDeliveryState.FAILED)
+        self.assertEqual(failed.detail, expected_detail)
+        self.assertNotIn("boom", repr(delivery))
+        self.assertLessEqual(len(failed.detail), 240)
+        self.assertEqual(delivered.state, AppLifecycleHookDeliveryState.DELIVERED)
+
+    def test_deliver_app_lifecycle_ready_isolates_handler_failures(self) -> None:
         calls: list[str] = []
 
         async def failing(context) -> None:
             calls.append(context.hook_id)
             raise RuntimeError("boom " + ("x" * 500))
 
-        async def succeeding(context) -> None:
-            calls.append(context.hook_id)
-
-        result = _ready_runtime(
-            ("ai.branespace.fixture.a", "fails", failing),
-            ("ai.branespace.fixture.b", "succeeds", succeeding),
-        )
-
-        delivery = asyncio.run(deliver_app_lifecycle_ready(result))
-
-        self.assertEqual(calls, ["fails", "succeeds"])
-        self.assertEqual(delivery.delivered_count, 1)
-        self.assertEqual(delivery.failed_count, 1)
-        failed = delivery.hook_results[0]
-        self.assertEqual(failed.state, AppLifecycleHookDeliveryState.FAILED)
-        self.assertEqual(failed.detail, "app lifecycle hook failed.")
-        self.assertNotIn("boom", repr(delivery))
-        self.assertLessEqual(len(failed.detail), 240)
-        self.assertEqual(
-            delivery.hook_results[1].state,
-            AppLifecycleHookDeliveryState.DELIVERED,
-        )
+        self._assert_delivery_continues("fails", failing, calls, "app lifecycle hook failed.")
 
     def test_deliver_app_lifecycle_ready_times_out_cooperative_handler_and_continues(
         self,
     ) -> None:
-        from branespace.app.services.extensions.runtime import (
-            AppLifecycleHookDeliveryState,
-            deliver_app_lifecycle_ready,
-        )
-
         calls: list[str] = []
 
         async def blocked(context) -> None:
             calls.append(context.hook_id)
             await asyncio.Event().wait()
 
-        async def succeeding(context) -> None:
-            calls.append(context.hook_id)
-
-        result = _ready_runtime(
-            ("ai.branespace.fixture.a", "blocked", blocked),
-            ("ai.branespace.fixture.b", "succeeds", succeeding),
-        )
-
-        delivery = asyncio.run(
-            deliver_app_lifecycle_ready(
-                result,
-                per_hook_timeout_seconds=0.01,
-                total_timeout_seconds=0.1,
-            )
-        )
-
-        self.assertEqual(calls, ["blocked", "succeeds"])
-        self.assertEqual(delivery.failed_count, 1)
-        self.assertEqual(delivery.delivered_count, 1)
-        self.assertEqual(
-            delivery.hook_results[0].state,
-            AppLifecycleHookDeliveryState.FAILED,
-        )
-        self.assertEqual(
-            delivery.hook_results[0].detail,
+        self._assert_delivery_continues(
+            "blocked",
+            blocked,
+            calls,
             "app lifecycle hook timed out.",
+            per_hook_timeout_seconds=0.01,
+            total_timeout_seconds=0.1,
         )
 
     def test_deliver_app_lifecycle_ready_enforces_aggregate_budget(self) -> None:
