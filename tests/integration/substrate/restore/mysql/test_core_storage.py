@@ -780,7 +780,7 @@ class MySQLNotificationProjectionTests(MySQLRestoreFixture):
 
         previous = initialize_fixture(self, initialize=False)
         migrations = load_migrations()
-        prior = tuple(item for item in migrations if not item.version.startswith("0031."))
+        prior = tuple(item for item in migrations if int(item.version.split(".", 1)[0]) < 31)
         with (
             open_connection(previous.owner, namespace_required=False) as connection,
             schema._initialization_lock(connection, previous.owner.database) as custody,
