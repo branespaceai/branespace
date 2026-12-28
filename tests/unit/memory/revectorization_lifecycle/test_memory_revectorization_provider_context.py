@@ -343,6 +343,25 @@ class MemoryRevectorizationProviderContextTests(unittest.TestCase):
         self.assertTrue(snapshot.outcome_unknown)
         self.assertIsNone(snapshot.known_private_outcome)
 
+    def test_successful_embedding_requires_a_known_followup_private_commit(self) -> None:
+        harness = _Harness()
+        harness.context.provider_database.with_transaction(harness.confirmation_work)
+
+        success = _successful_embedding_result(1)
+
+        def invoke(**kwargs):
+            self.assertIsNone(kwargs["pre_provider_revalidation"]())
+            self.assertEqual(kwargs["text_inputs"], ("pending vector",))
+            return success
+
+        with patch.object(provider_context, "_invoke_presealed_model_embedding", invoke):
+            response = harness.context.embed_documents(text_inputs=("pending vector",))
+        self.assertEqual(response, success.response)
+        snapshot = harness.controller.freeze()
+        self.assertEqual(snapshot.failure_state, "provider_failed")
+        self.assertFalse(snapshot.outcome_unknown)
+        self.assertIsNone(snapshot.known_private_outcome)
+
     def test_async_generator_and_nested_private_callbacks_are_rejected(self) -> None:
         async_harness = _Harness()
 

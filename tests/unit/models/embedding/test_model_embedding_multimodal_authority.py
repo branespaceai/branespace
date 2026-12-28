@@ -257,6 +257,30 @@ class ModelMultimodalEmbeddingBindingTests(unittest.TestCase):
             with self.subTest(payload=variant.payload):
                 self.assertNotEqual(original.digest, variant.digest)
 
+    def test_binding_rejects_open_shapes_and_cross_contract_substitution(self) -> None:
+        valid = _mutable_payload(_binding())
+        extra = {"unknown": True}
+        wrong_space = valid["vector_space"] | {"schema_id": "model.embed.vector_space.v1"}
+        for payload in (
+            valid | extra,
+            {key: value for key, value in valid.items() if key != "recipient"},
+            valid | {"caller": valid["caller"] | extra},
+            valid | {"recipient": valid["recipient"] | extra},
+            valid | {"provider": valid["provider"] | extra},
+            valid | {"contract": valid["contract"] | extra},
+            valid | {"permitted_input": valid["permitted_input"] | extra},
+            valid | {"connection": valid["connection"] | extra},
+            valid | {"operation": valid["operation"] | extra},
+            valid | {"schema_id": "model.embed.binding.v1"},
+            valid | {"contract": valid["contract"] | {"contract_id": "model.embed.v1"}},
+            valid | {"vector_space": wrong_space},
+        ):
+            with (
+                self.subTest(payload=payload),
+                self.assertRaises(ModelMultimodalEmbeddingAuthorityValidationError),
+            ):
+                ModelMultimodalEmbeddingBinding.from_payload(payload)
+
     def test_binding_rejects_provider_space_egress_connection_and_input_drift(self) -> None:
         invalid_parts = (
             {"vector_space": _vector_space(provider_id="ai.branespace.provider.other")},

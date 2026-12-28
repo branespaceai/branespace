@@ -314,6 +314,21 @@ class ModelMultimodalEmbeddingContractTests(unittest.TestCase):
             ):
                 ModelMultimodalEmbeddingResponse.from_payload(response_payload(sealed, values))
 
+    def test_unit_l2_claim_uses_tight_overflow_safe_norm_validation(self) -> None:
+        tolerance = MODEL_EMBED_MULTIMODAL_UNIT_L2_NORM_TOLERANCE
+        unit = vector_space(target=resolved_target(dimensions=1))
+        parse = ModelMultimodalEmbeddingResponse.from_payload
+        parse(response_payload(unit, (1.0 + tolerance / 2,)))
+        for value in (1.0 + 2 * tolerance, 3.4e38):
+            with (
+                self.subTest(value=value),
+                self.assertRaises(ModelMultimodalEmbeddingContractValidationError),
+            ):
+                parse(response_payload(unit, (value,)))
+
+        raw = vector_space(target=resolved_target(normalization="none"))
+        parse(response_payload(raw, (1.0, 2.0)))
+
     def test_public_exchange_validation_requires_the_exact_sealed_space(self) -> None:
         sealed = vector_space()
         request = ModelMultimodalEmbeddingRequest.from_payload(request_payload())

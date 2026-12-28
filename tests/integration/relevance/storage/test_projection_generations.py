@@ -399,6 +399,67 @@ class ProjectionGenerationContract:
         self.save_generation(child)
         return seed, child
 
+    def test_inheritance_rollback_idempotence_and_source_erasure_keep_logical_count(self):
+        reserved, base, _, _, space, vectors = self.published_vectors()
+        seed, child = self.reserve_seed(reserved, base)
+        exact = dict(
+            job_id=seed.job_id,
+            base=base.as_promoted_base_generation(),
+            operation=seed.operation,
+            vector_space=space,
+        )
+
+        class Interrupted(Exception):
+            pass
+
+        with (
+            self.assertRaises(Interrupted),
+            self.provider.session() as session,
+            session.transaction() as scope,
+        ):
+            session.relevance_generations.inherit_base(**exact, scope=scope)
+            raise Interrupted()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.count(job_id=seed.job_id), 0)
+            row = session.relevance_generations._row
+            self.assertEqual(
+                row("SELECT COUNT(*) AS n FROM relevance_base_inheritances", ())["n"], 0
+            )
+
+        completed = self.complete(seed)
+        inherited = replace(
+            child, indexed_through_revision=2, base_inheritance_complete=True, revision=1
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            generations = session.relevance_generations
+            receipt = generations.inherit_base(**exact, scope=scope)
+            self.assertEqual(generations.inherit_base(**exact, scope=scope), receipt)
+            self.assertEqual(receipt.inherited_count, 2)
+            self.assertEqual(
+                generations._row("SELECT COUNT(*) AS n FROM relevance_vector_payloads", ())["n"], 2
+            )
+            self.assertEqual(session.message_vectors.read_page(job_id=seed.job_id), vectors)
+            session.relevance_journal.save(record=completed, previous=seed, scope=scope)
+            generations.save(record=inherited, previous=child, scope=scope)
+
+        with self.provider.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(
+                brane_id=vectors[0].message_id, scope=scope
+            )
+            for job in (base.job_id, seed.job_id):
+                self.assertEqual(session.message_vectors.read_page(job_id=job), (vectors[1],))
+            row = session.relevance_generations._row
+            self.assertEqual(
+                row("SELECT COUNT(*) AS n FROM relevance_vector_artifacts", ())["n"], 2
+            )
+            self.assertEqual(row("SELECT COUNT(*) AS n FROM relevance_vector_payloads", ())["n"], 1)
+            retained = row("SELECT inherited_count FROM relevance_base_inheritances", ())
+            self.assertEqual(retained["inherited_count"], 2)
+        self.freeze(seed.job_id)
+        self.retire(seed.job_id)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_page(job_id=base.job_id), (vectors[1],))
+
     def test_empty_published_generation_is_inherited_without_copying_payloads(self):
         reserved, building, space, _ = self.initial(with_vectors=True)
         finalized, _ = self.finalize(*self.advance(reserved, building))
