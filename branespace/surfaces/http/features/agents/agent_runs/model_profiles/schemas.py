@@ -20,6 +20,7 @@ from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contract
     MemoryAwareAgentRunCommandProjection,
     MemoryAwareAgentRunLaneProjection,
 )
+from branespace.surfaces.http.transport.response_projection import projection_fields
 
 
 class AgentRunTextBlockRequest(BaseModel):
@@ -353,31 +354,8 @@ class AgentRunCommandResponse(BaseModel):
             else None
         )
         return cls(
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            initiator_kind=projection.initiator_kind,
-            initiator_id=projection.initiator_id,
-            capability_name=projection.capability_name,
-            requested_agent_provider_id=projection.requested_agent_provider_id,
-            requested_model_provider_id=projection.requested_model_provider_id,
-            selected_model_id=projection.selected_model_id,
-            result_state=projection.result_state,
-            result_reason=projection.result_reason,
-            idempotency_state=projection.idempotency_state,
-            idempotency_reason=projection.idempotency_reason,
-            idempotency_record_state=projection.idempotency_record_state,
-            idempotency_failure_category=projection.idempotency_failure_category,
-            idempotency_failure_reason=projection.idempotency_failure_reason,
-            invocation_state=projection.invocation_state,
-            invocation_reason=projection.invocation_reason,
-            agent_run_invocation_id=projection.agent_run_invocation_id,
-            job_id=projection.job_id,
-            run_id=projection.run_id,
-            move_id=projection.move_id,
-            child_model_invocation_id=projection.child_model_invocation_id,
+            **projection_fields(projection, AgentRunCommandResponse, exclude=("response",)),
             response=response,
-            trace_event_id=projection.trace_event_id,
-            trace_event_sequence=projection.trace_event_sequence,
         )
 
 
@@ -435,19 +413,7 @@ class MemoryAwareAgentRunLaneResponse(BaseModel):
         cls,
         projection: MemoryAwareAgentRunLaneProjection,
     ) -> MemoryAwareAgentRunLaneResponse:
-        return cls(
-            role=projection.role,
-            capability_name=projection.capability_name,
-            provider_id=projection.provider_id,
-            provider_plugin_id=projection.provider_plugin_id,
-            participant_ordinal=projection.participant_ordinal,
-            participant_required=projection.participant_required,
-            memory_scope_digest=projection.memory_scope_digest,
-            binding_schema_id=projection.binding_schema_id,
-            binding_digest=projection.binding_digest,
-            authority_scope_schema_id=projection.authority_scope_schema_id,
-            authority_scope_digest=projection.authority_scope_digest,
-        )
+        return cls(**projection_fields(projection, MemoryAwareAgentRunLaneResponse))
 
 
 class MemoryAwareAgentRunCommandResponse(BaseModel):
@@ -505,41 +471,20 @@ class MemoryAwareAgentRunCommandResponse(BaseModel):
             else None
         )
         return cls(
-            command_name=projection.command_name,
-            command_origin=projection.command_origin,
-            initiator_kind=projection.initiator_kind,
-            initiator_id=projection.initiator_id,
-            capability_name=projection.capability_name,
-            requested_agent_provider_id=projection.requested_agent_provider_id,
-            requested_model_provider_id=projection.requested_model_provider_id,
-            selected_model_id=projection.selected_model_id,
-            result_state=projection.result_state,
+            **projection_fields(
+                projection,
+                MemoryAwareAgentRunCommandResponse,
+                exclude=(
+                    "result_reason",
+                    "invocation_reason",
+                    "response",
+                    "memory_recall_lanes",
+                    "memory_observe_lanes",
+                ),
+            ),
             result_reason=result_reason,
-            idempotency_state=projection.idempotency_state,
-            idempotency_reason=projection.idempotency_reason,
-            idempotency_record_state=projection.idempotency_record_state,
-            idempotency_failure_category=projection.idempotency_failure_category,
-            idempotency_failure_reason=projection.idempotency_failure_reason,
-            invocation_state=projection.invocation_state,
             invocation_reason=invocation_reason,
-            agent_run_invocation_id=projection.agent_run_invocation_id,
-            job_id=projection.job_id,
-            run_id=projection.run_id,
-            move_id=projection.move_id,
-            child_model_invocation_id=projection.child_model_invocation_id,
             response=response,
-            trace_event_id=projection.trace_event_id,
-            trace_event_sequence=projection.trace_event_sequence,
-            execution_profile=projection.execution_profile,
-            agent_provider_plugin_id=projection.agent_provider_plugin_id,
-            model_provider_plugin_id=projection.model_provider_plugin_id,
-            binding_schema_id=projection.binding_schema_id,
-            binding_digest=projection.binding_digest,
-            authority_scope_schema_id=projection.authority_scope_schema_id,
-            authority_scope_digest=projection.authority_scope_digest,
-            model_authority_scope_schema_id=(projection.model_authority_scope_schema_id),
-            model_authority_scope_digest=projection.model_authority_scope_digest,
-            runtime_requirement_digest=projection.runtime_requirement_digest,
             memory_recall_lanes=lane_responses(projection.memory_recall_lanes),
             memory_observe_lanes=lane_responses(projection.memory_observe_lanes),
         )
