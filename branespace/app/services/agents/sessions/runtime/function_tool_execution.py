@@ -27,6 +27,9 @@ from branespace.app.services.agents.runs.function_tools.preparation.launch_custo
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     FunctionToolInitialOwnerUnavailable,
 )
+from branespace.app.services.agents.sessions.context.function_tool_context import (
+    FunctionToolTurnContextUnavailable,
+)
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspaceError,
     merge_agent_session_output_drafts,
@@ -73,6 +76,7 @@ def initial_catalog_failure(error):
         if type(error) in (RemoteCatalogReadinessExpired, RemoteFunctionToolPreparationExpired):
             return "function_tool_initial_catalog_expired"
         if type(error) not in (
+            FunctionToolTurnContextUnavailable,
             FunctionToolInitialOwnerUnavailable,
             FunctionToolInitialConsentUnavailable,
             RemoteFunctionToolUnavailable,

@@ -447,6 +447,8 @@ class PreparedRemoteFunctionTool:
         else:
             try:
                 self._require_lifetime_current()
+            except RemoteFunctionToolPreparationExpired:
+                raise
             except RemoteFunctionToolUnavailable:
                 raise ValueError from None
         if (

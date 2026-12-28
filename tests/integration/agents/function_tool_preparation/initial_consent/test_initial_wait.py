@@ -92,6 +92,7 @@ class FunctionToolInitialWaitTests(unittest.TestCase):
         issued = datetime.fromisoformat(plan["issued_at"])
         expires = datetime.fromisoformat(plan["challenge_expires_at"])
         retained = prepared.profile.remote_tools[0]
+        observation = retained._binding_observation()
         deadlines = (retained._cutoff_ns, retained._expires_at_epoch_ms)
         with (
             patch("socket.getaddrinfo", side_effect=AssertionError("Idle wait performed DNS")),
@@ -134,6 +135,8 @@ class FunctionToolInitialWaitTests(unittest.TestCase):
                 ):
                     with self.assertRaises(web._FunctionToolInitialApprovalExpired):
                         hosted._await_initial(owner, current.f.sessions, current.turn)
+                    with self.assertRaises(remote.RemoteFunctionToolPreparationExpired):
+                        retained._require_binding_observation_current(observation)
                     wait.assert_not_called()
             with ThreadPoolExecutor(max_workers=1) as executor, self.assertRaises(RuntimeError):
                 executor.submit(hosted._require_initial_wait_current, owner).result(timeout=5)
@@ -179,8 +182,10 @@ class FunctionToolInitialWaitTests(unittest.TestCase):
                     current.turn,
                     unknown=False,
                     initial_approval_expired=True,
+                    catalog_deadline=True,
                 )
                 self.assertFalse(fail.call_args.kwargs["initial_approval_expired"])
+                self.assertIsNone(fail.call_args.kwargs["initial_tool_failure"])
 
         for unknown, bound_run in ((True, False), (False, True)):
             retained = (

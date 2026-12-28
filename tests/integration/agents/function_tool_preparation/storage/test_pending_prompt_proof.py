@@ -14,6 +14,7 @@ from branespace.app.services.agents.runs.sequential.preparation.session import d
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
+from branespace.app.services.agents.sessions.context import function_tool_context as context
 from branespace.app.services.agents.sessions.runtime import function_tool_web as web
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
@@ -305,7 +306,7 @@ class SQLitePendingPromptProofTests(PendingPromptProofContract, unittest.TestCas
     def setUp(self):
         self.setup_launch(test_profile.SQLiteProfileTests.setUp)
 
-    def expired_web_turn(self, checkpoint):
+    def hosted_turn(self):
         for name in ("core.conversations", "core.artifacts"):
             if not (self.root / name).exists():
                 shutil.copytree(REPOSITORY_ROOT / "plugins" / name, self.root / name)
@@ -331,6 +332,10 @@ class SQLitePendingPromptProofTests(PendingPromptProofContract, unittest.TestCas
             computer_process_gates=gates,
         )
         self.addCleanup(hosted.close)
+        return hosted
+
+    def expired_web_turn(self, checkpoint, *, module=owners):
+        hosted = self.hosted_turn()
         require = saved_observations.require_saved_readiness
 
         def expired(observation):
@@ -346,7 +351,7 @@ class SQLitePendingPromptProofTests(PendingPromptProofContract, unittest.TestCas
                 return checkpoint(*args, **kwargs)
 
         with (
-            patch.object(owners, checkpoint.__name__, side_effect=at_expiry) as checked,
+            patch.object(module, checkpoint.__name__, side_effect=at_expiry) as checked,
             patch.object(web, "execute_function_tool_web_turn") as execute,
             self.assertLogs(diagnostics.__name__, level="WARNING") as logs,
         ):
@@ -366,6 +371,46 @@ class SQLitePendingPromptProofTests(PendingPromptProofContract, unittest.TestCas
         self.assertNotIn("private readiness detail", diagnostic)
         self.assertNotIn("private readiness detail", turn.reason)
         return turn, checked.call_args, diagnostic
+
+    def test_catalog_expired_after_challenge_write_never_presents_a_stale_approval(self):
+        hosted = self.hosted_turn()
+        check = hosted._require_initial_wait_current
+
+        def late(owner):
+            tool = owner._prepared.profile.remote_tools[0]
+            with patch.object(
+                type(tool),
+                "_require_lifetime_current",
+                side_effect=web.RemoteFunctionToolPreparationExpired,
+            ):
+                check(owner)
+
+        with (
+            patch.object(
+                owners.FunctionToolInitialRunOwner,
+                "can_consume_web_without_effect_delegation",
+                return_value=False,
+            ),
+            patch.object(hosted, "_require_initial_wait_current", side_effect=late) as checked,
+            patch.object(hosted, "_publish", wraps=hosted._publish) as publish,
+            self.assertLogs(diagnostics.__name__, level="WARNING"),
+        ):
+            receipt = hosted.submit(**hosted._surface)
+            self.assertTrue(hosted._finished.wait(30))
+        checked.assert_called_once()
+        self.assertNotIn("prepared", [call.args[0] for call in publish.call_args_list])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            turn = reader.turns.get(receipt.turn.turn_id)
+        self.assertIsNone(turn.run_id)
+        self.assertEqual(turn.reason_code, "function_tool_initial_catalog_expired")
+        self.assertFalse(self.source.requests())
+
+    def test_catalog_expiry_at_context_read_exit_stops_before_challenge(self):
+        turn, _, log = self.expired_web_turn(
+            context.require_profile_readiness_after_read, module=context
+        )
+        self.assertEqual(turn.reason_code, "function_tool_initial_catalog_expired")
+        self.assertRegex(log, r"stage=context .*saved_observations:")
 
     def test_catalog_expiry_during_authority_capture_creates_no_challenge(self):
         turn, call, log = self.expired_web_turn(owners.capture_function_tool_initial_authority)

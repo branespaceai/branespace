@@ -560,6 +560,8 @@ class FunctionToolWebTurn:
                     if not implicit:
                         if roles._observations is not None:
                             roles._observations.discard_prompt_facts()
+                        # The challenge write may have outlasted the original catalog.
+                        self._require_initial_wait_current(owner)
                         self._publish("prepared", prepare_result=owner.prepare_result)
                         initialized = self._await_initial(owner, service, claimed)
                     if initialized is None:
@@ -682,6 +684,9 @@ class FunctionToolWebTurn:
                         initial_approval_expired=isinstance(
                             error, _FunctionToolInitialApprovalExpired
                         ),
+                        catalog_deadline=isinstance(
+                            error.__cause__, RemoteFunctionToolPreparationExpired
+                        ),
                         context_permission_required=isinstance(
                             error, FunctionToolTurnContextPermissionRequired
                         ),
@@ -691,7 +696,9 @@ class FunctionToolWebTurn:
                         initial_storage_busy=stage == "initial"
                         and type(error) is SequentialRunInitialChallengeStorageBusy,
                         initial_tool_failure=(
-                            initial_catalog_failure(error) if stage == "initial" else None
+                            initial_catalog_failure(error)
+                            if stage in ("context", "initial")
+                            else None
                         ),
                     )
                 except Exception:
@@ -754,23 +761,14 @@ class FunctionToolWebTurn:
         return await_initial(self, owner, service, claimed)
 
     def _require_initial_wait_current(self, owner):
+        from .function_tool_wait import require_current_deadlines
+
         # Waiting admits no action. The decision and consumption paths retain
         # their full Profile/authority joins; idle wakeups check only liveness
         # and the preparation's fixed deadlines, without renewing either clock.
         owner._require_ready()
         self._require_surface(preliminary=True, **self._surface)
-        prepared = owner._prepared
-        plan = prepared.prepare_result.plan.payload
-        now = datetime.now(UTC)
-        if now < datetime.fromisoformat(plan["issued_at"]):
-            raise FunctionToolWebTurnUnavailable()
-        if now >= datetime.fromisoformat(plan["challenge_expires_at"]):
-            raise _FunctionToolInitialApprovalExpired()
-        for tool in prepared.profile.remote_tools:
-            try:
-                tool._require_lifetime_current()
-            except RemoteFunctionToolPreparationExpired:
-                raise _FunctionToolInitialApprovalExpired() from None
+        require_current_deadlines(owner._prepared, datetime.now(UTC))
 
     def _live_control_ready(self, control):
         with self._condition:
@@ -865,6 +863,7 @@ class FunctionToolWebTurn:
         *,
         unknown,
         initial_approval_expired=False,
+        catalog_deadline=False,
         context_permission_required=False,
         shell_review_required=False,
         context_storage_busy=False,
@@ -884,11 +883,13 @@ class FunctionToolWebTurn:
                 # This owner alone can consume the initial decision. Close
                 # admission before releasing the lock for the durable failure.
                 self._publish("unavailable")
+                if catalog_deadline:
+                    initial_tool_failure = "function_tool_initial_catalog_expired"
         return fail_unpublished_function_tool_turn(
             service,
             claimed,
             unknown=unknown,
-            initial_approval_expired=unapproved_expiry,
+            initial_approval_expired=unapproved_expiry and not catalog_deadline,
             context_permission_required=context_permission_required,
             shell_review_required=shell_review_required,
             context_storage_busy=context_storage_busy,

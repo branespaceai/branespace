@@ -7,6 +7,9 @@ from datetime import UTC, datetime
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
     FunctionToolInitialWebDecisionRejected,
 )
+from branespace.app.services.governance.connections.catalog.bindings import (
+    RemoteFunctionToolPreparationExpired,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -96,6 +99,24 @@ def _wait(wake, observed, owner):
     if observations is not None:
         observations.discard_prompt_facts()
     wake.wait(observed, _deadline(owner))
+
+
+def require_current_deadlines(prepared, now):
+    from .function_tool_review import (
+        FunctionToolWebTurnUnavailable,
+        _FunctionToolInitialApprovalExpired,
+    )
+
+    plan = prepared.prepare_result.plan.payload
+    if now < datetime.fromisoformat(plan["issued_at"]):
+        raise FunctionToolWebTurnUnavailable()
+    if now >= datetime.fromisoformat(plan["challenge_expires_at"]):
+        raise _FunctionToolInitialApprovalExpired()
+    for tool in prepared.profile.remote_tools:
+        try:
+            tool._require_lifetime_current()
+        except RemoteFunctionToolPreparationExpired as expired:
+            raise _FunctionToolInitialApprovalExpired() from expired
 
 
 def _deadline(owner):
