@@ -4,6 +4,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
@@ -34,6 +35,23 @@ from tests.system.agents.runs.dynamic_callbacks.restart_rows import (
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
+def _completed_agent(*prompts: str) -> Callable[[object, DynamicAgentProofContext], object]:
+    def agent(_request: object, context: DynamicAgentProofContext) -> object:
+        for prompt in prompts:
+            context.invoke_bound_model_inference(proof_model_request(prompt))
+        return {"status": "completed"}
+
+    return agent
+
+
+def _fault_at(stage: str, message: str) -> Callable[[str, int | None], None]:
+    def fault_hook(candidate: str, _ordinal: int | None) -> None:
+        if candidate == stage:
+            raise RuntimeError(message)
+
+    return fault_hook
+
+
 class DynamicAgentCallbackDurabilityProofTests(
     DynamicAgentCallbackProofAssertions,
     unittest.TestCase,
@@ -51,27 +69,10 @@ class DynamicAgentCallbackDurabilityProofTests(
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
-                def fault_hook(
-                    candidate: str,
-                    _ordinal: int | None,
-                    stage: str = stage,
-                ) -> None:
-                    if candidate == stage:
-                        raise RuntimeError("injected transaction body fault")
-
-                def agent_handler(
-                    _request: object,
-                    context: DynamicAgentProofContext,
-                ) -> object:
-                    context.invoke_bound_model_inference(
-                        proof_model_request("transient transaction request")
-                    )
-                    return {"status": "completed"}
-
                 result = invoke_dynamic_agent_callback_proof(
                     fixture,
-                    agent_handler=agent_handler,
-                    fault_hook=fault_hook,
+                    agent_handler=_completed_agent("transient transaction request"),
+                    fault_hook=_fault_at(stage, "injected transaction body fault"),
                 )
 
                 self.assertEqual(result.invocation_state, expected_state)
@@ -90,116 +91,42 @@ class DynamicAgentCallbackDurabilityProofTests(
                 )
 
     def test_post_commit_uncertainty_is_never_closed_or_retried(self) -> None:
-        cases = (
-            ("initialize_after_commit", "running", 0, None, "completed"),
-            ("move_allocation_after_commit", "running", 1, "running", "completed"),
-            ("relation_after_commit", "running", 1, None, "completed"),
-            ("success_after_commit", "completed", 1, None, "completed"),
-            ("failure_after_commit", "failed", 0, None, "raise"),
+        self._assert_uncertain_boundaries(
+            "after_commit", "injected post-commit uncertainty", "transient uncertain request"
         )
-        for stage, parent_state, move_count, active_move_state, handler_mode in cases:
-            with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmpdir:
-                model_handler = CountingModelHandler()
-
-                fixture = build_granted_dynamic_agent_fixture(
-                    Path(tmpdir), model_handler=model_handler
-                )
-
-                def fault_hook(
-                    candidate: str,
-                    _ordinal: int | None,
-                    stage: str = stage,
-                ) -> None:
-                    if candidate == stage:
-                        raise RuntimeError("injected post-commit uncertainty")
-
-                def agent_handler(
-                    _request: object,
-                    context: DynamicAgentProofContext,
-                    handler_mode: str = handler_mode,
-                    stage: str = stage,
-                ) -> object:
-                    if handler_mode == "raise":
-                        raise RuntimeError("agent failed before failure closure")
-                    if stage != "initialize_after_commit":
-                        context.invoke_bound_model_inference(
-                            proof_model_request("transient uncertain request")
-                        )
-                    return {"status": "completed"}
-
-                result = invoke_dynamic_agent_callback_proof(
-                    fixture,
-                    agent_handler=agent_handler,
-                    fault_hook=fault_hook,
-                )
-                inspection = self.inspect_result(result)
-
-                self.assertEqual(result.invocation_state, "outcome_unknown")
-                self.assertEqual(inspection["job"]["state"], parent_state)
-                self.assertEqual(inspection["run"]["state"], parent_state)
-                self.assertEqual(inspection["move_count"], move_count)
-                self.assertEqual(inspection["active_move_state"], active_move_state)
-                self.assertEqual(
-                    model_handler.call_count,
-                    1 if stage in ("relation_after_commit", "success_after_commit") else 0,
-                )
-                if parent_state == "running":
-                    self.assertIsNone(inspection["closure"])
 
     def test_readback_uncertainty_at_every_atomic_boundary_is_not_compensated(self) -> None:
-        cases = (
-            ("initialize_readback", "running", 0, None, "completed", 0),
-            ("move_allocation_readback", "running", 1, "running", "completed", 0),
-            ("relation_readback", "running", 1, None, "completed", 1),
-            ("success_readback", "completed", 1, None, "completed", 1),
-            ("failure_readback", "failed", 0, None, "raise", 0),
+        self._assert_uncertain_boundaries(
+            "readback", "injected readback uncertainty", "transient readback request"
         )
-        for (
-            stage,
-            parent_state,
-            move_count,
-            active_move_state,
-            handler_mode,
-            expected_provider_calls,
-        ) in cases:
+
+    def _assert_uncertain_boundaries(self, phase: str, message: str, prompt: str) -> None:
+        def failed_agent(_request: object, _context: DynamicAgentProofContext) -> object:
+            raise RuntimeError("agent failed before failure closure")
+
+        infer = _completed_agent(prompt)
+        for boundary, agent, parent_state, move_count, active_move_state, provider_calls in (
+            ("initialize", _completed_agent(), "running", 0, None, 0),
+            ("move_allocation", infer, "running", 1, "running", 0),
+            ("relation", infer, "running", 1, None, 1),
+            ("success", infer, "completed", 1, None, 1),
+            ("failure", failed_agent, "failed", 0, None, 0),
+        ):
+            stage = f"{boundary}_{phase}"
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as tmpdir:
                 model_handler = CountingModelHandler()
-
                 fixture = build_granted_dynamic_agent_fixture(
                     Path(tmpdir), model_handler=model_handler
                 )
-
-                def fault_hook(
-                    candidate: str,
-                    _ordinal: int | None,
-                    stage: str = stage,
-                ) -> None:
-                    if candidate == stage:
-                        raise RuntimeError("injected readback uncertainty")
-
-                def agent_handler(
-                    _request: object,
-                    context: DynamicAgentProofContext,
-                    handler_mode: str = handler_mode,
-                    stage: str = stage,
-                ) -> object:
-                    if handler_mode == "raise":
-                        raise RuntimeError("agent failed before failure closure")
-                    if stage != "initialize_readback":
-                        context.invoke_bound_model_inference(
-                            proof_model_request("transient readback request")
-                        )
-                    return {"status": "completed"}
-
                 result = invoke_dynamic_agent_callback_proof(
                     fixture,
-                    agent_handler=agent_handler,
-                    fault_hook=fault_hook,
+                    agent_handler=agent,
+                    fault_hook=_fault_at(stage, message),
                 )
                 inspection = self.inspect_result(result)
 
                 self.assertEqual(result.invocation_state, "outcome_unknown")
-                self.assertEqual(model_handler.call_count, expected_provider_calls)
+                self.assertEqual(model_handler.call_count, provider_calls)
                 self.assertEqual(inspection["job"]["state"], parent_state)
                 self.assertEqual(inspection["run"]["state"], parent_state)
                 self.assertEqual(inspection["move_count"], move_count)
@@ -219,7 +146,7 @@ class DynamicAgentCallbackDurabilityProofTests(
             ):
                 result = invoke_dynamic_agent_callback_proof(
                     fixture,
-                    agent_handler=lambda _request, _context: {"status": "completed"},
+                    agent_handler=_completed_agent(),
                 )
 
             inspection = self.inspect_result(result)
@@ -259,15 +186,6 @@ class DynamicAgentCallbackDurabilityProofTests(
                             raise RuntimeError("simulated post-commit Move read failure")
                     return original_get_move(store, move_id)  # type: ignore[operator]
 
-                def agent_handler(
-                    _request: object,
-                    context: DynamicAgentProofContext,
-                ) -> object:
-                    context.invoke_bound_model_inference(
-                        proof_model_request("transient read failure request")
-                    )
-                    return {"status": "completed"}
-
                 with patch.object(
                     SQLiteRuntimeStore,
                     "get_move",
@@ -276,7 +194,7 @@ class DynamicAgentCallbackDurabilityProofTests(
                 ):
                     result = invoke_dynamic_agent_callback_proof(
                         fixture,
-                        agent_handler=agent_handler,
+                        agent_handler=_completed_agent("transient read failure request"),
                     )
 
                 self.assertGreaterEqual(post_commit_read_count, failure_readback)
@@ -335,20 +253,13 @@ class DynamicAgentCallbackDurabilityProofTests(
                     if mode == "running" and stage == "initialize_after_commit":
                         raise RuntimeError("uncertain initialization acknowledgement")
 
-                def agent_handler(
-                    _request: object,
-                    context: DynamicAgentProofContext,
-                    mode: str = mode,
-                ) -> object:
-                    if mode != "running":
-                        context.invoke_bound_model_inference(
-                            proof_model_request("fresh-process transient request")
-                        )
-                    return {"status": "completed"}
-
                 result = invoke_dynamic_agent_callback_proof(
                     fixture,
-                    agent_handler=agent_handler,
+                    agent_handler=(
+                        _completed_agent()
+                        if mode == "running"
+                        else _completed_agent("fresh-process transient request")
+                    ),
                     fault_hook=fault_hook,
                 )
                 output = self.run_restart_probe(result)
@@ -370,20 +281,11 @@ class DynamicAgentCallbackDurabilityProofTests(
             ):
                 fixture = build_granted_dynamic_agent_fixture(Path(tmpdir))
 
-                def successful_agent(
-                    _request: object,
-                    context: DynamicAgentProofContext,
-                    callback_count: int = callback_count,
-                ) -> object:
-                    for ordinal in range(callback_count):
-                        context.invoke_bound_model_inference(
-                            proof_model_request(f"fresh transient request {ordinal}")
-                        )
-                    return {"status": "completed"}
-
                 result = invoke_dynamic_agent_callback_proof(
                     fixture,
-                    agent_handler=successful_agent,
+                    agent_handler=_completed_agent(
+                        *(f"fresh transient request {i}" for i in range(callback_count))
+                    ),
                 )
                 output = self.run_restart_probe(result)
 
@@ -447,19 +349,9 @@ class DynamicAgentCallbackDurabilityProofTests(
                 if stage == "move_allocation_after_commit" and ordinal == 3:
                     raise RuntimeError("lost third allocation acknowledgement")
 
-            def prefix_then_running_active(
-                _request: object,
-                context: DynamicAgentProofContext,
-            ) -> object:
-                for ordinal in range(3):
-                    context.invoke_bound_model_inference(
-                        proof_model_request(f"running prefix {ordinal}")
-                    )
-                return {"status": "completed"}
-
             result = invoke_dynamic_agent_callback_proof(
                 fixture,
-                agent_handler=prefix_then_running_active,
+                agent_handler=_completed_agent(*(f"running prefix {i}" for i in range(3))),
                 fault_hook=interrupt_third_allocation,
             )
             output = self.run_restart_probe(result)
@@ -476,17 +368,9 @@ class DynamicAgentCallbackDurabilityProofTests(
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = build_granted_dynamic_agent_fixture(Path(tmpdir) / "baseline")
 
-            def two_move_agent(
-                _request: object,
-                context: DynamicAgentProofContext,
-            ) -> object:
-                context.invoke_bound_model_inference(proof_model_request("first"))
-                context.invoke_bound_model_inference(proof_model_request("second"))
-                return {"status": "completed"}
-
             result = invoke_dynamic_agent_callback_proof(
                 fixture,
-                agent_handler=two_move_agent,
+                agent_handler=_completed_agent("first", "second"),
             )
             clean_inspection = self.inspect_result(result)
             source_database = database_path(result.app_home)
@@ -558,16 +442,9 @@ class DynamicAgentCallbackDurabilityProofTests(
 
             fixture = build_granted_dynamic_agent_fixture(Path(tmpdir), model_handler=model_handler)
 
-            def agent_handler(
-                _request: object,
-                context: DynamicAgentProofContext,
-            ) -> object:
-                context.invoke_bound_model_inference(proof_model_request(request_secret))
-                return {"status": "completed"}
-
             result = invoke_dynamic_agent_callback_proof(
                 fixture,
-                agent_handler=agent_handler,
+                agent_handler=_completed_agent(request_secret),
             )
 
             self.assertEqual(result.invocation_state, "completed")
@@ -676,10 +553,7 @@ class DynamicAgentCallbackDurabilityProofTests(
             result = invoke_dynamic_agent_callback_proof(
                 fixture,
                 request={"goal": markers["goal"]},
-                agent_handler=lambda _request, context: (
-                    context.invoke_bound_model_inference(proof_model_request(markers["prompt"])),
-                    {"status": "completed"},
-                )[-1],
+                agent_handler=_completed_agent(markers["prompt"]),
             )
             documents = self.read_durable_json_documents(fixture.app_home)
             probe_output = json.dumps(self.run_restart_probe(result), sort_keys=True)
