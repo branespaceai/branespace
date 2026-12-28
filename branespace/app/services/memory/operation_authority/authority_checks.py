@@ -216,30 +216,12 @@ def _inspect_current_memory_observe_authority(
     """Inspect one exact observe grant without collapsing denial into read failure."""
 
     try:
-        if type(participant) is not _PreparedMemoryObserveParticipant:
-            raise ValueError
-        binding = participant.binding
-        scope = participant.authority_scope
-        if (
-            type(binding) is not _MemoryObserveBinding
-            or type(scope) is not _MemoryObserveAuthorityScope
-            or binding.capability_name != _MEMORY_OBSERVE_CAPABILITY_NAME
-            or participant.provider.risk_class is not _RiskClass.HIGH
-            or scope != _MemoryObserveAuthorityScope.from_binding(binding)
-        ):
-            raise ValueError
-        expected = _ScopedPermissionGrant(
-            caller_plugin_id=binding.caller_plugin_id,
-            capability_name=_MEMORY_OBSERVE_CAPABILITY_NAME,
-            risk_class=_RiskClass.HIGH,
-            authority_scope_schema_id=scope.schema_id,
-            authority_scope_digest=scope.digest,
-        )
+        expected, scope = _memory_observe_grant_expectation(participant)
         return _inspect_exact_memory_authority(
             app_home=app_home,
             runtime_snapshot=runtime_snapshot,
             expected=expected,
-            scope=scope.payload,
+            scope=scope,
         )
     except Exception:
         return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
@@ -274,30 +256,12 @@ def _inspect_current_memory_recall_authority(
     """Inspect one exact recall grant without collapsing denial into read failure."""
 
     try:
-        if type(participant) is not _PreparedMemoryRecallParticipant:
-            raise ValueError
-        binding = participant.binding
-        scope = participant.authority_scope
-        if (
-            type(binding) is not _MemoryRecallBinding
-            or type(scope) is not _MemoryRecallAuthorityScope
-            or binding.capability_name != _MEMORY_RECALL_CAPABILITY_NAME
-            or participant.provider.risk_class is not _RiskClass.HIGH
-            or scope != _MemoryRecallAuthorityScope.from_binding(binding)
-        ):
-            raise ValueError
-        expected = _ScopedPermissionGrant(
-            caller_plugin_id=binding.caller_plugin_id,
-            capability_name=_MEMORY_RECALL_CAPABILITY_NAME,
-            risk_class=_RiskClass.HIGH,
-            authority_scope_schema_id=scope.schema_id,
-            authority_scope_digest=scope.digest,
-        )
+        expected, scope = _memory_recall_grant_expectation(participant)
         return _inspect_exact_memory_authority(
             app_home=app_home,
             runtime_snapshot=runtime_snapshot,
             expected=expected,
-            scope=scope.payload,
+            scope=scope,
         )
     except Exception:
         return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
