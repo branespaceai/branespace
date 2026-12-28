@@ -35,6 +35,7 @@ from tests.support.models.inference_contract_vectors import (
     VALID_UNICODE_SCALAR_BOUNDARIES,
     DifferentialCase,
     InstanceCost,
+    _block_cases,
     _json_type_matrix,
     _measure_instance_cost,
     _provider_trace,
@@ -42,7 +43,7 @@ from tests.support.models.inference_contract_vectors import (
     _replace_path,
     _request_payload,
     _response_payload,
-    _root_json_type_matrix,
+    _root_cases,
     _text_block,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
@@ -182,44 +183,16 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
         self.assertEqual(capability_catalog.providers_for("model.infer"), ())
 
     def test_response_root_and_top_level_field_mutation_matrix(self) -> None:
-        full = _response_payload(full=True)
-        cases = [
-            *_root_json_type_matrix(name="response", accepted_object=full),
-            *_json_type_matrix(
-                full,
-                ("response.schema_version", ("schema_version",), "integer", 1),
-                ("response.output", ("output",), "array", [_text_block("done")]),
-                ("response.stop_reason", ("stop_reason",), "string", "complete"),
-                ("response.usage", ("usage",), "object", {}),
-                ("response.provider_trace", ("provider_trace",), "object", _provider_trace()),
-            ),
-            DifferentialCase("response.minimal", _response_payload(), True),
-            DifferentialCase("response.full", full, True),
-            DifferentialCase(
-                "response.missing.schema_version",
-                _remove_path(full, ("schema_version",)),
-                False,
-            ),
-            DifferentialCase("response.missing.output", _remove_path(full, ("output",)), False),
-            DifferentialCase(
-                "response.missing.stop_reason",
-                _remove_path(full, ("stop_reason",)),
-                True,
-            ),
-            DifferentialCase("response.missing.usage", _remove_path(full, ("usage",)), True),
-            DifferentialCase(
-                "response.missing.provider_trace",
-                _remove_path(full, ("provider_trace",)),
-                True,
-            ),
-            DifferentialCase("response.extra", {**full, "extra": None}, False),
-            DifferentialCase(
-                "response.schema_version.wrong_integer",
-                _replace_path(full, ("schema_version",), 2),
-                False,
-            ),
-        ]
-
+        cases = _root_cases(
+            "response",
+            _response_payload(),
+            _response_payload(full=True),
+            ("schema_version", "integer", 1, False),
+            ("output", "array", [_text_block("done")], False),
+            ("stop_reason", "string", "complete", True),
+            ("usage", "object", {}, True),
+            ("provider_trace", "object", _provider_trace(), True),
+        )
         self._assert_differential_cases(
             schema=self.package.response_schema,
             validator=validate_model_infer_response_payload,
@@ -227,67 +200,16 @@ class ModelInferenceCapabilityContractPackageTests(_ModelInferenceContractCase):
         )
 
     def test_response_block_shape_type_and_cardinality_mutation_matrix(self) -> None:
-        base = _response_payload()
-        cases = [
-            *_json_type_matrix(
-                base,
-                ("response.output.block", ("output", 0), "object", _text_block("done")),
-                ("response.output.block.type", ("output", 0, "type"), "string", "text"),
-                ("response.output.block.text", ("output", 0, "text"), "string", ""),
-            ),
-            DifferentialCase("response.output.cardinality=0", {**base, "output": []}, False),
-            DifferentialCase(
-                "response.output.cardinality=1",
-                {**base, "output": [_text_block("")]},
-                True,
-            ),
-            DifferentialCase(
-                "response.output.cardinality=2",
-                {**base, "output": [_text_block("text"), _text_block("")]},
-                True,
-            ),
-            DifferentialCase(
-                "response.output.cardinality=17",
-                {**base, "output": [_text_block(str(index)) for index in range(17)]},
-                True,
-            ),
-            DifferentialCase(
-                "response.output.block.missing.type",
-                _remove_path(base, ("output", 0, "type")),
-                False,
-            ),
-            DifferentialCase(
-                "response.output.block.missing.text",
-                _remove_path(base, ("output", 0, "text")),
-                False,
-            ),
-            DifferentialCase(
-                "response.output.block.extra",
-                _replace_path(base, ("output", 0), {**_text_block("done"), "extra": None}),
-                False,
-            ),
-            DifferentialCase(
-                "response.output.block.type.empty",
-                _replace_path(base, ("output", 0, "type"), ""),
-                False,
-            ),
-            DifferentialCase(
-                "response.output.block.type.wrong",
-                _replace_path(base, ("output", 0, "type"), "image"),
-                False,
-            ),
-            DifferentialCase(
-                "response.output.block.type.case_changed",
-                _replace_path(base, ("output", 0, "type"), "Text"),
-                False,
-            ),
-            DifferentialCase(
-                "response.output.block.text.empty",
-                _replace_path(base, ("output", 0, "text"), ""),
-                True,
-            ),
-        ]
-
+        cases = _block_cases(
+            "response",
+            _response_payload(),
+            "output",
+            block=_text_block("done"),
+            text="",
+            empty_allowed=True,
+            single="",
+            pair=("text", ""),
+        )
         self._assert_differential_cases(
             schema=self.package.response_schema,
             validator=validate_model_infer_response_payload,

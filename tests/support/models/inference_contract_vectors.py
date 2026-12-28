@@ -175,6 +175,83 @@ def _root_json_type_matrix(
     )
 
 
+def _root_cases(
+    name: str,
+    minimal: dict[str, Any],
+    full: dict[str, Any],
+    *fields: tuple[str, str, Any, bool],
+) -> list[DifferentialCase]:
+    """Each field specifies its valid type, example and whether omission is allowed."""
+    cases = list(_root_json_type_matrix(name=name, accepted_object=full))
+    for field, kind, example, _ in fields:
+        cases.extend(_json_type_matrix(full, (f"{name}.{field}", (field,), kind, example)))
+    cases.append(DifferentialCase(f"{name}.minimal", minimal, True))
+    cases.append(DifferentialCase(f"{name}.full", full, True))
+    for field, _, _, optional in fields:
+        cases.append(
+            DifferentialCase(f"{name}.missing.{field}", _remove_path(full, (field,)), optional)
+        )
+    cases.append(DifferentialCase(f"{name}.extra", {**full, "extra": None}, False))
+    cases.append(
+        DifferentialCase(
+            f"{name}.schema_version.wrong_integer",
+            _replace_path(full, ("schema_version",), 2),
+            False,
+        )
+    )
+    return cases
+
+
+def _block_cases(
+    name: str,
+    base: dict[str, Any],
+    field: str,
+    *,
+    block: dict[str, Any],
+    text: str,
+    empty_allowed: bool,
+    single: str,
+    pair: tuple[str, str],
+) -> list[DifferentialCase]:
+    label = f"{name}.{field}"
+    path = (field, 0)
+    cases = list(
+        _json_type_matrix(
+            base,
+            (f"{label}.block", path, "object", block),
+            (f"{label}.block.type", (*path, "type"), "string", "text"),
+            (f"{label}.block.text", (*path, "text"), "string", text),
+        )
+    )
+    for texts, accepted in (
+        ((), False),
+        ((single,), True),
+        (pair, True),
+        (tuple(str(index) for index in range(17)), True),
+    ):
+        payload = {**base, field: [_text_block(item) for item in texts]}
+        cases.append(DifferentialCase(f"{label}.cardinality={len(texts)}", payload, accepted))
+    for key in ("type", "text"):
+        cases.append(
+            DifferentialCase(
+                f"{label}.block.missing.{key}", _remove_path(base, (*path, key)), False
+            )
+        )
+    for suffix, target, value, accepted in (
+        ("extra", path, {**block, "extra": None}, False),
+        ("type.empty", (*path, "type"), "", False),
+        ("type.wrong", (*path, "type"), "image", False),
+        ("type.case_changed", (*path, "type"), "Text", False),
+        ("text.empty", (*path, "text"), "", empty_allowed),
+    ):
+        cases.append(
+            DifferentialCase(
+                f"{label}.block.{suffix}", _replace_path(base, target, value), accepted
+            )
+        )
+    return cases
+
+
 def _measure_instance_cost(value: Any, *, depth: int = 1) -> InstanceCost:
     string_bytes = 0
     array_items = 0
