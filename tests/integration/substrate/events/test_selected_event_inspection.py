@@ -114,26 +114,34 @@ class _EventInspectionCases:
                 payload={"value": value},
             )
 
-    def append_invalid(self, payload_json=None):
-        identity = str(uuid4())
+    def append_invalid(self, *payloads):
+        invalid = []
         with self.writer.session() as session, session.transaction():
-            session._connection.execute(
-                "INSERT INTO events (id, event_type, actor_id, source, payload_json) "
-                f"VALUES ({', '.join([self.placeholder] * 5)})",
-                (
-                    identity,
-                    "fixture.event.invalid",
-                    "local.node.operator",
-                    "test.event-inspection",
-                    payload_json
-                    if payload_json is not None
-                    else '{"token":"' + PRIVATE_MARKER + '"}',
-                ),
+            for payload in payloads:
+                identity = str(uuid4())
+                session._connection.execute(
+                    "INSERT INTO events (id, event_type, actor_id, source, payload_json) "
+                    f"VALUES ({', '.join([self.placeholder] * 5)})",
+                    (
+                        identity,
+                        "fixture.event.invalid",
+                        "local.node.operator",
+                        "test.event-inspection",
+                        payload,
+                    ),
+                )
+                row = session._connection.execute(
+                    f"SELECT sequence FROM events WHERE id = {self.placeholder}", (identity,)
+                ).fetchone()
+                invalid.append((identity, row["sequence"]))
+            # Admission validates the ledger head. Exercise malformed historical rows.
+            later = session.events.append(
+                event_type="fixture.event.inspection",
+                actor_id="local.node.operator",
+                source="test.event-inspection",
+                payload={"value": "later"},
             )
-            row = session._connection.execute(
-                f"SELECT sequence FROM events WHERE id = {self.placeholder}", (identity,)
-            ).fetchone()
-        return identity, row["sequence"]
+        return invalid, later
 
     def inspect(self, *, storage=None, **keywords):
         return list_events(
@@ -153,8 +161,9 @@ class _EventInspectionCases:
 
     def test_http_page_counts_invalid_row_without_filling_from_later_rows(self):
         first = self.append({"nested": ["first"]})
-        invalid_id, invalid_sequence = self.append_invalid()
-        later = self.append("later")
+        ((invalid_id, invalid_sequence),), later = self.append_invalid(
+            '{"token":"' + PRIVATE_MARKER + '"}'
+        )
         with event_client(self.absent_home, self.storage) as client:
             response = client.get(
                 "/api/v1/events",
@@ -185,9 +194,9 @@ class _EventInspectionCases:
 
     def test_decoder_failures_preserve_row_metadata_without_payload_values(self):
         first = self.append("before invalid payloads")
-        huge_id, _ = self.append_invalid('{"number":' + "9" * 5000 + "}")
-        duplicate_id, _ = self.append_invalid(
-            '{"value":"' + PRIVATE_MARKER + '","value":"replacement"}'
+        ((huge_id, _), (duplicate_id, _)), _ = self.append_invalid(
+            '{"number":' + "9" * 5000 + "}",
+            '{"value":"' + PRIVATE_MARKER + '","value":"replacement"}',
         )
         result = self.inspect(after_sequence=first.sequence, limit=2)
         self.assertIsNone(result.database_error)

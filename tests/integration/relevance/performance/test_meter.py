@@ -23,8 +23,17 @@ class SQLiteMeterTests(unittest.TestCase):
 
         @contextmanager
         def open_connection(_profile, _binding):
-            with closing(sqlite3.connect(":memory:")) as native:
-                native.execute("CREATE TABLE conversation_relevance_messages (eligible INTEGER)")
+            with closing(sqlite3.connect(":memory:", isolation_level=None)) as native:
+                native.row_factory = sqlite3.Row
+                native.execute(
+                    "CREATE TABLE conversation_relevance_state "
+                    "(singleton INTEGER, eligible_count INTEGER, projection_revision INTEGER)"
+                )
+                native.execute("INSERT INTO conversation_relevance_state VALUES (1, 0, 0)")
+                native.execute(
+                    "CREATE TABLE conversation_relevance_changes "
+                    "(corpus_revision INTEGER, source_event_sequence INTEGER)"
+                )
                 yield native
 
         owner = ConnectionOwner(binding=lambda: None, opener=open_connection)
@@ -46,7 +55,7 @@ class SQLiteMeterTests(unittest.TestCase):
         self.assertEqual(len(window["read_sites"]), 1)
         self.assertTrue(
             next(iter(window["read_sites"])).startswith(
-                "branespace/data_layer/sqlite/relevance/projections/message_source.py:count:"
+                "branespace/data_layer/sqlite/relevance/projections/message_source.py:_read_facts:"
             )
         )
 

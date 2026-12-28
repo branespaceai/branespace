@@ -475,8 +475,9 @@ class MaintenanceScopeContractTests(unittest.TestCase):
             "CREATE TRIGGER",
             "CREATE SEQUENCE",
             "CREATE VIEW",
+            "CREATE PROCEDURE",
         }
-        for missing in (None, *sorted(required), "DBMS_LOCK", "OWNER"):
+        for missing in (None, *sorted(required), "DBMS_LOCK", "DBMS_CRYPTO", "OWNER"):
             with (
                 self.subTest(missing=missing),
                 patch.object(
@@ -492,7 +493,11 @@ class MaintenanceScopeContractTests(unittest.TestCase):
                     return_value=[{"privilege": value} for value in required if value != missing],
                 ),
                 patch.object(
-                    privileges, "row", return_value=None if missing == "DBMS_LOCK" else {"1": 1}
+                    privileges,
+                    "row",
+                    side_effect=lambda _, sql, absent=missing: (
+                        None if f"table_name='{absent}'" in sql else {"1": 1}
+                    ),
                 ),
             ):
                 if missing is None:

@@ -17,6 +17,7 @@ from tests.integration.substrate.restore.native.fixture import PostgreSQLRestore
 class SelectedRecordFeedContract:
     arrange = records.SelectedRecordContract.arrange
     prepare = records.SelectedRecordContract.prepare
+    prepare_record_schema = records.SelectedRecordContract.prepare_record_schema
     send = records.SelectedRecordContract.send
     create = records.SelectedRecordContract.create
     edit_projection = records.SelectedRecordContract.edit_projection
@@ -87,6 +88,7 @@ class SelectedRecordFeedContract:
 
 class SQLiteSelectedRecordFeedTests(SelectedRecordFeedContract, unittest.TestCase):
     setUp = records.SQLiteSelectedRecordTests.setUp
+    prepare_record_schema = records.SQLiteSelectedRecordTests.prepare_record_schema
 
 
 class PostgreSQLSelectedRecordFeedTests(SelectedRecordFeedContract, PostgreSQLRestoreFixture):

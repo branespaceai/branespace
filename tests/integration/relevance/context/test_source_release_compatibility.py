@@ -66,6 +66,7 @@ from branespace.kernel.services.extensions.plugin_settings.service import Plugin
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance import test_coordination_sqlite as coordination
 from tests.integration.relevance.maintenance._fixtures import NOW, digest, metadata
+from tests.support.agents.runs.facts import _delete_fixture_events
 from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets import activated_fixture
 from tests.unit.app.services.relevance._route_fixtures import (
     mounted_runtime,
@@ -449,9 +450,7 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
                 ).fetchone()
                 with fixture.corrupt_canonical_evidence():
                     if defect == "missing":
-                        fixture.connection.execute(
-                            "DELETE FROM events WHERE id = ?", (event["id"],)
-                        )
+                        _delete_fixture_events(fixture.connection, (event["id"],))
                     elif defect == "duplicate":
                         from branespace.data_layer.sqlite.serialization.json_codec import (
                             decode_json,
@@ -492,9 +491,7 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
                 saved = fixture.save_settings(fixture.current)
                 with fixture.corrupt_canonical_evidence():
                     if defect == "missing_event":
-                        fixture.connection.execute(
-                            "DELETE FROM events WHERE id = ?", (saved.revision,)
-                        )
+                        _delete_fixture_events(fixture.connection, (saved.revision,))
                     elif defect == "previous_revision":
                         fixture.connection.execute(
                             "UPDATE events SET payload_json = json_set(payload_json, '$.previous_revision', 'foreign') "

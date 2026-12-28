@@ -24,7 +24,9 @@ class OracleVectorManifestTests(unittest.TestCase):
                 present=True,
                 granted=True,
                 indexed=True,
-                partitions=8,
+                partitions=None,
+                scope_digest="sha256:" + "2" * 64,
+                slot=0,
                 request_digest="sha256:" + "1" * 64,
                 scope_key=None,
                 generation_pin=None,
@@ -44,7 +46,11 @@ class OracleVectorManifestTests(unittest.TestCase):
             {"identity": "x';DROP TABLE events;--"},
             {"family": "other"},
             {"runtime_user": "BRANE_RUNTIME;"},
+            {"partitions": 8},
             {"partitions": 9},
+            {"scope_digest": "foreign"},
+            {"slot": 2},
+            {"slot": False},
             {"partitions": True},
             {"indexed": 1},
             {"present": False},
@@ -86,6 +92,11 @@ class OracleVectorManifestTests(unittest.TestCase):
         self.assertEqual(
             validate_native_manifest(value, table_names=list(_SUBSTRATE_TABLES)), value
         )
-        for change in ({"granted": True}, {"indexed": True, "partitions": 8}, {"partitions": 1}):
+        for change in (
+            {"granted": True},
+            {"indexed": True},
+            {"indexed": True, "partitions": 8},
+            {"partitions": 1},
+        ):
             with self.subTest(change=change), self.assertRaises(CoreStorageUnavailable):
                 validate_native_manifest([{**value[0], **change}])

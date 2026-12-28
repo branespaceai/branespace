@@ -387,6 +387,7 @@ class SQLiteInitialAuthorityHistoryTests(unittest.TestCase):
         home = Path(temporary.name) / "home"
         initialize_selected_core(home)
         selected = select_core_storage(home)
+        self.addCleanup(selected.close)
         self.provider = selected.conversation_storage()
         self.identity = selected.binding.identity
 
@@ -413,15 +414,17 @@ class SQLiteInitialAuthorityHistoryTests(unittest.TestCase):
             self.assertEqual(session.history.require_current(current), current)
 
     def test_sqlite_cannot_treat_recognized_restore_fact_as_initial_history(self):
-        with self.provider.session() as session, session.transactions.transaction():
-            session.events.append(
-                event_type=CORE_HISTORY_TRANSITION_EVENT,
-                source="kernel.core_storage",
-                actor_id="local.node.operator",
-                payload={},
-            )
-        with (
-            self.provider.session(readonly=True) as session,
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            session.history.current()
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        with self.provider.session() as session:
+            with session.transactions.transaction():
+                session.events.append(
+                    event_type=CORE_HISTORY_TRANSITION_EVENT,
+                    source="kernel.core_storage",
+                    actor_id="local.node.operator",
+                    payload={},
+                )
+            with self.assertRaises(CoreStorageUnavailable):
+                session.history.current()
+        with self.assertRaises(ConversationStorageError), self.provider.session(readonly=True):
+            self.fail("A fresh session admitted an unanchored transition")

@@ -175,7 +175,7 @@ class RuntimeStorageContract:
                     with (
                         self.subTest(name=name, boundary=boundary, during=replace_during),
                         self.provider.runtime_session() as owner,
-                        self.provider.runtime_session() as foreign,
+                        self.provider.runtime_session(readonly=True) as foreign,
                     ):
                         participant = getattr(foreign, name)
                         if not replace_during:
@@ -226,7 +226,31 @@ class RuntimeStorageContract:
             load_ephemeral_onboarding_runtime,
             mount_plugin_runtime,
         )
+        from branespace.app.services.extensions.runtime.mounted import onboarding_expansion
+        from branespace.app.services.onboarding import provider_catalog
 
+        # Use the independent release pins from the policy for the checked-in
+        # conformance snapshot. Leave the host release verifier intact.
+        policy = json.loads(provider_catalog._read_onboarding_provider_policy_bytes())
+        release = next(item for item in policy["providers"] if item["plugin_id"] == MODEL_PLUGIN_ID)
+        release.update(
+            version="0.1.52",
+            manifest_contract_digest=(
+                "sha256:61898951fa73ce9db872535cb87cc05d6eaf7420ec1a23797b50c2058b11b38c"
+            ),
+            runtime_artifact_revision=(
+                "sha256:42ae6c2efc99f56811eab9fb9a24ee760870235b9fac23dbe51f4a369f286b5a"
+            ),
+        )
+        self.enterContext(
+            patch.object(
+                onboarding_expansion,
+                "onboarding_provider_policy",
+                return_value=provider_catalog.parse_onboarding_provider_policy(
+                    json.dumps(policy).encode()
+                ),
+            )
+        )
         roots = PLUGIN_SOURCE_ROOTS
         initial = load_plugin_runtime_providers(
             home=self.home, plugin_source_roots=roots, storage_provider=self.provider

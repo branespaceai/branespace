@@ -178,7 +178,7 @@ class SQLiteModelLineageTests(ModelLineageContract, unittest.TestCase):
     setUp = fixture.SQLiteJournalTests.setUp
     reopen = fixture.SQLiteJournalTests.reopen
     decoder_module = "branespace.data_layer.sqlite.substrate.events.store"
-    decoder_name = "event_from_row"
+    decoder_name = "_decode_event_row"
 
     def test_actual_queries_use_the_correlation_indexes(self):
         self.arrange()
