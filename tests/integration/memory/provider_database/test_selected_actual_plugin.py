@@ -423,7 +423,10 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
 
     def test_candidate_definition_is_invocation_local_and_rejects_settings_republication(self):
         from branespace.app.services.extensions.management.settings import replace_plugin_settings
-        from branespace.app.services.memory.operation_coordination.plans import participant_read
+        from branespace.app.services.memory.operation_coordination.plans import (
+            participant_facts,
+            participant_read,
+        )
         from branespace.app.services.memory.operation_coordination.plans.models import (
             MemoryOperationPlanError,
         )
@@ -469,14 +472,27 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
             bindings,
             "_resolve_profile_scoped_model_embedding_vector_space",
             side_effect=AssertionError("Stale definition cannot be silently rebuilt"),
-        ):
+        ) as rebuild:
             for owner in owners:
+                # Supplied facts must reject repeatedly without publishing a new cursor.
+                observation = owner.embedding._route._metadata_observation
+                cursor = observation.cursor
+                for _ in range(2):
+                    with (
+                        self.assertRaises((ModelEmbeddingBindingError, MemoryOperationPlanError)),
+                        owner.acquire(),
+                    ):
+                        pass
+                    self.assertEqual(observation.cursor, cursor)
+                # A full read additionally retires the definition permanently.
                 with (
+                    patch.object(participant_facts, "_participant_request", return_value=None),
                     self.assertRaises((ModelEmbeddingBindingError, MemoryOperationPlanError)),
                     owner.acquire(),
                 ):
                     pass
-                self.assertTrue(owner.embedding._route._metadata_observation.invalid)
+                self.assertTrue(observation.invalid)
+        rebuild.assert_not_called()
         self.assertEqual(self.provider.connection_owner.state().active, 0)
 
     def test_model_free_currentness_acquires_authority_in_one_selected_phase(self):
@@ -590,14 +606,10 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
         participant = self.materialize("observe")
         self.grant(participant, "observe")
         original = _MemoryObserveContextController._revalidate_current_operation
-        original_acquire = authority_checks._MemoryAuthorityRead.acquire
+        authority = authority_checks._MemoryAuthorityRead
         original_resolve = model_options._query_selected_model_provider_options
-        boundaries, acquired, resolver_leases, joined = [], [], [], []
+        boundaries, resolver_leases, joined = [], [], []
         original_joined = _MemoryObserveContextController._acquire_embedding_inputs
-
-        def acquire(observation, session):
-            acquired.append(True)
-            return original_acquire(observation, session)
 
         def resolve(**values):
             callback = values.get("resolver_callable") or values["selected"].resolver.resolve
@@ -608,30 +620,41 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
 
             return original_resolve(**{**values, "resolver_callable": invoke})
 
-        with patch.object(
-            authority_checks,
-            "_read_scoped_permission_grant_snapshot",
-            wraps=authority_checks._read_scoped_permission_grant_snapshot,
-        ) as reads:
+        with (
+            patch.object(
+                authority_checks,
+                "_read_scoped_permission_grant_snapshot",
+                wraps=authority_checks._read_scoped_permission_grant_snapshot,
+            ) as reads,
+            patch.object(
+                authority, "acquire", autospec=True, side_effect=authority.acquire
+            ) as full,
+            patch.object(
+                authority, "acquire_facts", autospec=True, side_effect=authority.acquire_facts
+            ) as facts,
+        ):
+
+            def acquisitions():
+                return reads.call_count + full.call_count + facts.call_count
 
             def require_current(controller, *args, **kwargs):
-                before = reads.call_count + len(acquired)
+                before = acquisitions()
                 result = original(controller, *args, **kwargs)
                 if result is None:
                     boundaries.append(
                         (
                             kwargs.get("_defer_final_read", False),
-                            reads.call_count + len(acquired) - before,
+                            acquisitions() - before,
                         )
                     )
                 return result
 
             @contextmanager
             def joined_read(controller):
-                before = reads.call_count + len(acquired)
+                before = acquisitions()
                 with original_joined(controller) as value:
                     yield value
-                joined.append(reads.call_count + len(acquired) - before)
+                joined.append(acquisitions() - before)
 
             with (
                 patch.object(
@@ -642,7 +665,6 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
                     "_revalidate_current_operation",
                     require_current,
                 ),
-                patch.object(authority_checks._MemoryAuthorityRead, "acquire", acquire),
                 patch.object(model_options, "_query_selected_model_provider_options", resolve),
             ):
                 result, _ = self.invoke(participant, "observe")
@@ -707,9 +729,9 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
         self.assertEqual(current.call_count, 4)
 
     def test_database_facet_joins_configuration_and_grant_to_model_read_phases(self):
+        from branespace.app.services.governance.permissions import storage as permissions
         from branespace.app.services.memory.operation_authority import authority_checks
         from branespace.app.services.memory.operation_databases import database_facets
-        from branespace.app.services.memory.provider_databases import queries
         from branespace.app.services.models.provider_options import storage
 
         self.initialize_plugin()
@@ -726,7 +748,7 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
                 storage, "permission_read_session", wraps=storage.permission_read_session
             ) as phases,
             patch.object(
-                queries, "configuration_facts_for_home", side_effect=AssertionError
+                permissions, "permission_read_session", side_effect=AssertionError
             ) as independent_configuration,
             patch.object(
                 authority_checks,
@@ -744,7 +766,10 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
 
     def test_authority_acquired_before_failed_phase_exit_cannot_authorize_dispatch(self):
         from branespace.app.services.memory.operation_authority import authority_checks
-        from branespace.app.services.memory.operation_coordination.plans import participant_read
+        from branespace.app.services.memory.operation_coordination.plans import (
+            participant_facts,
+            participant_read,
+        )
         from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 
         self.initialize_plugin()
@@ -774,6 +799,8 @@ class SelectedActualPluginTests(InstalledMemoryContract, SQLiteVectorFixture, un
                 raise PermissionGrantReadError("Synthetic phase completion failure.")
 
         with (
+            # Only the full read lends a live session whose exit can fail after inspection.
+            patch.object(participant_facts, "_participant_request", return_value=None),
             patch.object(participant_read, "permission_read_session", read),
             patch.object(authority_checks._MemoryAuthorityRead, "acquire", acquire),
             patch.object(
