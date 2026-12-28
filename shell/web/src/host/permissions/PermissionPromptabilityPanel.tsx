@@ -34,6 +34,30 @@ export function PermissionPromptabilityPanel(
       !recoveryLoading(),
   );
 
+  const status = createMemo(() => {
+    if (!authorityAvailable()) {
+      return {
+        badge: "status-badge--warn",
+        label: "No authority",
+        summary: "Command authority unavailable",
+      };
+    }
+    const message = error();
+    if (message !== undefined) {
+      return { badge: "status-badge--fail", label: "Failed", summary: message };
+    }
+    const current = snapshot();
+    if (loading() && current === undefined) {
+      return { badge: "status-badge--warn", label: "Checking", summary: "Checking" };
+    }
+    const promptable = current?.promptability === "promptable";
+    return {
+      badge: promptable ? "status-badge--pass" : "status-badge--warn",
+      label: promptable ? "Promptable" : "Not promptable",
+      summary: current?.promptabilityReason ?? "Not loaded",
+    };
+  });
+
   createEffect(() => {
     if (!authorityAvailable()) {
       readSequence += 1;
@@ -142,20 +166,8 @@ export function PermissionPromptabilityPanel(
             Permission promptability
           </h2>
           <div class="dogfood-summary">
-            <PromptabilityBadge
-              authorityAvailable={authorityAvailable()}
-              error={error()}
-              loading={loading()}
-              snapshot={snapshot()}
-            />
-            <span>
-              {promptabilitySummary(
-                authorityAvailable(),
-                snapshot(),
-                error(),
-                loading(),
-              )}
-            </span>
+            <span class={`status-badge ${status().badge}`}>{status().label}</span>
+            <span>{status().summary}</span>
           </div>
         </div>
         <Button variant="secondary"
@@ -231,101 +243,14 @@ export function PermissionPromptabilityPanel(
               )}
             </Show>
             <Show when={recoveryResult()}>
-              {(result) => <RecoveryResult result={result()} />}
+              {(result) => (
+                <dl class="dogfood-result permission-recovery-result" aria-live="polite">
+                  <ResultRows fields={recoveryFields} current={result()} />
+                </dl>
+              )}
             </Show>
             <dl class="dogfood-result" aria-live="polite">
-              <PromptabilityResultRow
-                label="Promptability"
-                value={current().promptability}
-              />
-              <PromptabilityResultRow
-                label="Reason"
-                value={current().promptabilityReason}
-              />
-              <PromptabilityResultRow
-                label="Effective grant"
-                value={current().effectiveGrantState}
-              />
-              <PromptabilityResultRow
-                label="Preflight"
-                value={current().preflightState}
-              />
-              <PromptabilityResultRow
-                label="Preflight reason"
-                value={current().preflightReason}
-              />
-              <PromptabilityResultRow
-                label="Admission"
-                value={formatNullable(current().admissionState)}
-              />
-              <PromptabilityResultRow
-                label="Admission reason"
-                value={formatNullable(current().admissionReason)}
-              />
-              <PromptabilityResultRow
-                label="Permission allowed"
-                value={formatNullableBoolean(current().permissionAllowed)}
-              />
-              <PromptabilityResultRow
-                label="Permission reason"
-                value={formatNullable(current().permissionReason)}
-              />
-              <PromptabilityResultRow
-                label="Caller active"
-                value={formatBoolean(current().callerActive)}
-              />
-              <PromptabilityResultRow
-                label="Caller declares capability"
-                value={formatBoolean(current().callerDeclaresCapability)}
-              />
-              <PromptabilityResultRow
-                label="Handler ready"
-                value={formatNullableBoolean(current().handlerReady)}
-              />
-              <PromptabilityResultRow
-                label="Selected provider"
-                value={formatNullable(current().selectedProviderId)}
-              />
-              <PromptabilityResultRow
-                label="Selected provider plugin"
-                value={formatNullable(current().selectedProviderPluginId)}
-              />
-              <PromptabilityResultRow
-                label="Selected capability"
-                value={formatNullable(current().selectedCapabilityName)}
-              />
-              <PromptabilityResultRow
-                label="Selected risk"
-                value={formatNullable(current().selectedRiskClass)}
-              />
-              <PromptabilityResultRow
-                label="Requested provider"
-                value={formatNullable(current().requestedProviderId)}
-              />
-              <PromptabilityResultRow
-                label="Missing facts"
-                value={formatList(current().missingSubjectFacts)}
-              />
-              <PromptabilityResultRow
-                label="Database diagnostic"
-                value={formatNullable(current().databaseError)}
-              />
-              <PromptabilityResultRow
-                label="Grant diagnostic"
-                value={formatNullable(current().grantReadError)}
-              />
-              <PromptabilityResultRow
-                label="Runtime diagnostics"
-                value={runtimeDiagnosticSummary(current())}
-              />
-              <PromptabilityResultRow
-                label="Source diagnostics"
-                value={sourceDiagnosticSummary(current())}
-              />
-              <PromptabilityResultRow
-                label="Diagnostic source"
-                value={current().diagnosticSource}
-              />
+              <ResultRows fields={promptabilityFields} current={current()} />
             </dl>
           </>
         )}
@@ -334,104 +259,51 @@ export function PermissionPromptabilityPanel(
   );
 }
 
-function PromptabilityBadge(props: {
-  authorityAvailable: boolean;
-  error: string | undefined;
-  loading: boolean;
-  snapshot: PermissionPromptabilityResponse | undefined;
-}) {
-  const badgeClass = () => {
-    if (!props.authorityAvailable) {
-      return "status-badge--warn";
-    }
-    if (props.error !== undefined) {
-      return "status-badge--fail";
-    }
-    if (props.loading && props.snapshot === undefined) {
-      return "status-badge--warn";
-    }
-    return props.snapshot?.promptability === "promptable"
-      ? "status-badge--pass"
-      : "status-badge--warn";
-  };
-  const badgeLabel = () => {
-    if (!props.authorityAvailable) {
-      return "No authority";
-    }
-    if (props.error !== undefined) {
-      return "Failed";
-    }
-    if (props.loading && props.snapshot === undefined) {
-      return "Checking";
-    }
-    if (props.snapshot?.promptability === "promptable") {
-      return "Promptable";
-    }
-    return "Not promptable";
-  };
-  return <span class={`status-badge ${badgeClass()}`}>{badgeLabel()}</span>;
-}
+type Fields<T> = ReadonlyArray<readonly [label: string, value: (snapshot: T) => string]>;
 
-function PromptabilityResultRow(props: { label: string; value: string }) {
-  return (
+const promptabilityFields: Fields<PermissionPromptabilityResponse> = [
+  ["Promptability", (s) => s.promptability],
+  ["Reason", (s) => s.promptabilityReason],
+  ["Effective grant", (s) => s.effectiveGrantState],
+  ["Preflight", (s) => s.preflightState],
+  ["Preflight reason", (s) => s.preflightReason],
+  ["Admission", (s) => formatNullable(s.admissionState)],
+  ["Admission reason", (s) => formatNullable(s.admissionReason)],
+  ["Permission allowed", (s) => formatNullableBoolean(s.permissionAllowed)],
+  ["Permission reason", (s) => formatNullable(s.permissionReason)],
+  ["Caller active", (s) => formatBoolean(s.callerActive)],
+  ["Caller declares capability", (s) => formatBoolean(s.callerDeclaresCapability)],
+  ["Handler ready", (s) => formatNullableBoolean(s.handlerReady)],
+  ["Selected provider", (s) => formatNullable(s.selectedProviderId)],
+  ["Selected provider plugin", (s) => formatNullable(s.selectedProviderPluginId)],
+  ["Selected capability", (s) => formatNullable(s.selectedCapabilityName)],
+  ["Selected risk", (s) => formatNullable(s.selectedRiskClass)],
+  ["Requested provider", (s) => formatNullable(s.requestedProviderId)],
+  ["Missing facts", (s) => formatList(s.missingSubjectFacts)],
+  ["Database diagnostic", (s) => formatNullable(s.databaseError)],
+  ["Grant diagnostic", (s) => formatNullable(s.grantReadError)],
+  ["Runtime diagnostics", runtimeDiagnosticSummary],
+  ["Source diagnostics", sourceDiagnosticSummary],
+  ["Diagnostic source", (s) => s.diagnosticSource],
+];
+
+const recoveryFields: Fields<PermissionRecoveryResponse> = [
+  ["Recovery state", (s) => s.recoveryState],
+  ["Recovery reason", (s) => s.recoveryReason],
+  ["Effective grant before", (s) => s.effectiveGrantStateBefore],
+  ["Grant status", (s) => formatNullable(s.grantStatus)],
+  ["Already granted", (s) => formatBoolean(s.alreadyGranted)],
+  ["Reactivated", (s) => formatBoolean(s.reactivated)],
+  ["Promptability before", (s) => s.promptability],
+];
+
+function ResultRows<T>(props: { fields: Fields<T>; current: T }) {
+  return props.fields.map(([label, value]) => (
     <div class="dogfood-result__row">
-      <dt>{props.label}</dt>
-      <dd>{props.value}</dd>
+      <dt>{label}</dt>
+      <dd>{value(props.current)}</dd>
     </div>
-  );
-}
-
-function RecoveryResult(props: { result: PermissionRecoveryResponse }) {
-  return (
-    <dl class="dogfood-result permission-recovery-result" aria-live="polite">
-      <PromptabilityResultRow
-        label="Recovery state"
-        value={props.result.recoveryState}
-      />
-      <PromptabilityResultRow
-        label="Recovery reason"
-        value={props.result.recoveryReason}
-      />
-      <PromptabilityResultRow
-        label="Effective grant before"
-        value={props.result.effectiveGrantStateBefore}
-      />
-      <PromptabilityResultRow
-        label="Grant status"
-        value={formatNullable(props.result.grantStatus)}
-      />
-      <PromptabilityResultRow
-        label="Already granted"
-        value={formatBoolean(props.result.alreadyGranted)}
-      />
-      <PromptabilityResultRow
-        label="Reactivated"
-        value={formatBoolean(props.result.reactivated)}
-      />
-      <PromptabilityResultRow
-        label="Promptability before"
-        value={props.result.promptability}
-      />
-    </dl>
-  );
-}
-
-function promptabilitySummary(
-  authorityAvailable: boolean,
-  snapshot: PermissionPromptabilityResponse | undefined,
-  error: string | undefined,
-  loading: boolean,
-): string {
-  if (!authorityAvailable) {
-    return "Command authority unavailable";
-  }
-  if (error !== undefined) {
-    return error;
-  }
-  if (loading && snapshot === undefined) {
-    return "Checking";
-  }
-  return snapshot?.promptabilityReason ?? "Not loaded";
+  ));
 }
 
 function formatNullable(value: string | null): string {
