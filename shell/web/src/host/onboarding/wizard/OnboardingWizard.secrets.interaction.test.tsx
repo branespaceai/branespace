@@ -570,6 +570,55 @@ describe("OnboardingWizard transient secret custody", () => {
     });
   });
 
+  test("explains a saved Ollama address, failed discovery and a manually repeated chat ID before and after Review", async () => {
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const applyOnboarding = vi.fn().mockRejectedValue(new OnboardingCommandRejectedError("runtime_composition_unavailable", []));
+    const initial = { ...snapshot(true), ollamaCliAvailable: false };
+    const local = initial.providers[1]!;
+    const saved = { providerKey: "ollama", providerPluginId: local.pluginId, modelId: "qwen3:0.6b" };
+    const inspectOnboarding = vi.fn().mockResolvedValueOnce(initial).mockResolvedValue({
+      ...appliedOnboardingSnapshot(initial), readinessState: "repair_required",
+      defaultInference: { ...saved, providerId: local.modelProviderId, presetId: "chat" },
+      defaultEmbedding: { ...saved, providerId: local.embeddingProviderId, presetId: "embedding" },
+    });
+    const host = agenticHost({ listModelOptions: vi.fn().mockResolvedValue({ state: "unavailable", options: [] }) });
+    const dispose = render(() => <OnboardingWizard operations={operations({ inspectOnboarding, runtimeSetup, applyOnboarding })}
+      agenticHost={host} registryOperations={registries()} />, document.body);
+    try {
+      const active = () => document.querySelector('.onboarding__panel:not([hidden])')!;
+      const manual = (role: string) => {
+        textButton(active(), "Enter model ID manually").click();
+        setLabeledInput(active(), role + " model ID", "qwen3:0.6b");
+      };
+      await openInferenceStep(document.body);
+      active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="openai"]')!.click();
+      active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
+      await waitFor(() => !textButton(active(), "Enter model ID manually").disabled);
+      manual("Inference");
+      const guidance = active().textContent;
+      textButton(document, "Next: Embeddings").click();
+      textButton(active(), "Fetch embedding models from Ollama").click();
+      await waitFor(() => document.body.textContent?.includes("Ollama embedding model discovery is unavailable"));
+      manual("Embedding");
+      const embedding = active().textContent;
+      textButton(document, "Next: Review").click();
+      textButton(document, "Save and review permissions").click();
+      await waitFor(() => document.body.textContent?.includes("Core could not assemble"));
+      expect(guidance).toContain("Entering a model ID does not install");
+      expect(document.body.textContent).toContain("Some settings may already be saved");
+      expect(embedding).toContain("Connection saved");
+      for (const step of [embedding, active().textContent]) {
+        expect(step).toContain("Check that it supports embeddings");
+        expect(step).toContain("Set up local Ollama");
+      }
+      textButton(document, "Back").click();
+      expect(labeledControl(active(), "Embedding model ID").value).toBe("qwen3:0.6b");
+      expect(runtimeSetup.approve).not.toHaveBeenCalled();
+      expect(applyOnboarding).toHaveBeenCalledOnce();
+    } finally { dispose(); }
+  });
+
   test("offers a route from embedding-only Ollama back to setup after an unrelated Review failure", async () => {
     const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
       review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };

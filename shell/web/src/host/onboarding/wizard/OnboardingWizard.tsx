@@ -387,7 +387,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
             if (catalog.state !== "ready") {
               throw new Error(
                 provider.kind === "local"
-                  ? `${provider.label} embedding model discovery is unavailable. Ensure its local service is running.`
+                  ? `${provider.label} embedding model discovery is unavailable. Start the service at the configured address, then choose Fetch models and select a model that supports embeddings.`
                   : catalog.reason ?? "Embedding model discovery is unavailable.",
               );
             }

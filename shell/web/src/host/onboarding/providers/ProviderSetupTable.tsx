@@ -47,7 +47,7 @@ export function ProviderSetupTable(props: {
             const connectionStatus = () => {
               if (provider.supportState !== "supported") return "Runtime not shipped";
               if (!selection.providerId(provider)) return selection.role === "embedding" ? "Inference only" : "Embeddings only";
-              return provider.defaultConnectionAvailable ? "Configured" : "Setup needed";
+              return provider.defaultConnectionAvailable ? "Connection saved" : "Setup needed";
             };
             const checked = () => selection.selected(key);
             const expanded = () => checked() && selection.draft(key).expanded;
@@ -271,8 +271,8 @@ export function OllamaSetupPanel(props: {
       <Accordion.Content class="br-accordion__content">
         <p class="br-caption">
           <Show when={!props.cliAvailable && !status()?.plan}>Core couldn’t find the Ollama command. </Show>
-          Select <strong>Check and review setup</strong> to check for Ollama and both models on the computer running Core.
-          Review any downloads before approving them.
+          Entering a model ID does not install Ollama or download a model.
+          For a first install, choose <strong>Check and review setup</strong> before continuing, then review and approve the downloads.
         </p>
         <p class="br-caption">Local setup uses 127.0.0.1:11434. To keep another address, start Ollama there and choose Fetch models below.</p>
         <div class="onboarding__runtime-models">
