@@ -248,7 +248,9 @@ export function createAgenticHostOperations(
           if (!active || signal.aborted) throw new Error("Computer review is unavailable.");
           const result = await onboarding.windowsPowerShell!.reviewProfile(profile, signal);
           if (!active || signal.aborted) throw new Error("Computer review is unavailable.");
-          return !result.required ? "not_required" : result.selection?.state === "selected" ? "selected" : "review_required";
+          if (!result.required) return "not_required";
+          const state = result.selection?.state;
+          return state === "selected" || state === "disabled" ? state : "review_required";
         },
         async readChatOnlyPresetId(options = {}) {
           if (!active) throw new Error("Onboarding status is unavailable.");

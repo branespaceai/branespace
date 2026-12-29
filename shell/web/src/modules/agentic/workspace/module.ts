@@ -844,7 +844,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       : !presetSelected
         ? "Choose a run profile"
         : !routing && this.#profiles.shellReviewNeeded
-          ? "Review this profile’s computer before sending"
+          ? this.#profiles.commandsOff ? "This Agent requires PowerShell. Commands are off." : "Review this profile’s computer before sending"
         : !modelSelected
           ? "This profile’s saved model is unavailable. Choose another profile or edit it in Settings → Profiles."
           : !profileReady || this.#profiles.selectedProfile?.availability === "unavailable" || this.#profiles.authorityProfileRepairRequired

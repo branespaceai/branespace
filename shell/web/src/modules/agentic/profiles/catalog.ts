@@ -13,11 +13,11 @@ export interface SelectableSequentialProfile {
   readonly availabilityReason: string | null;
 }
 
-export function selectedChatOnlyProfile(
-  catalog: ModelOnlyCompositionPresetCatalog | null, confirmedId: string | null,
+export function availableBasicDefault(
+  catalog: ModelOnlyCompositionPresetCatalog | null,
 ): SelectableSequentialProfile | undefined {
-  if (!confirmedId || catalog?.defaultPresetId !== confirmedId) return undefined;
-  const basic = catalog.presets.find(preset => preset.presetId === confirmedId);
+  if (!catalog?.defaultPresetId) return undefined;
+  const basic = catalog.presets.find(preset => preset.presetId === catalog.defaultPresetId);
   if (basic?.availability !== "available" || !basic.compactionProviderId || !basic.compactionProviderPluginId) return undefined;
   return {
     preset: { ...basic, family: BASIC_FAMILY, executionProfile: "agent.run.single_move.model_only.v1" },
@@ -93,6 +93,17 @@ export function selectableSequentialProfiles(
   });
 }
 
+function sameModel(candidate: ModelOnlyCompositionPreset, agent: SequentialCompositionPreset): boolean {
+  return candidate.modelProviderId === agent.modelProviderId &&
+    candidate.modelProviderPluginId === agent.modelProviderPluginId && candidate.modelId === agent.modelId;
+}
+
+// A conversation authority companion can be a family fallback. Never offer that as the same model.
+export function matchesBasicDefault(profile: SelectableSequentialProfile, basic: SelectableSequentialProfile): boolean {
+  return profileSupportsSequentialRun(profile) && profile.companion === basic.companion &&
+    sameModel(profile.companion, profile.preset);
+}
+
 function resolveConversationAuthorityCompanion(
   catalog: ModelOnlyCompositionPresetCatalog,
   sequentialPreset: SequentialCompositionPreset,
@@ -102,13 +113,7 @@ function resolveConversationAuthorityCompanion(
       candidate.agentProviderPluginId ===
       sequentialPreset.agentProviderPluginId,
   );
-  const exactProviderAndModel = sameAgentPlugin.filter(
-    (candidate) =>
-      candidate.modelProviderId === sequentialPreset.modelProviderId &&
-      candidate.modelProviderPluginId ===
-      sequentialPreset.modelProviderPluginId &&
-      candidate.modelId === sequentialPreset.modelId,
-  );
+  const exactProviderAndModel = sameAgentPlugin.filter(candidate => sameModel(candidate, sequentialPreset));
   const exactDefault = exactProviderAndModel.find(
     (candidate) => candidate.presetId === catalog.defaultPresetId,
   );

@@ -7,13 +7,14 @@ import { ApiClientError } from "../../../bridge/transport/apiClient";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
-  test("a declined Windows shell keeps the selected Agent and draft and offers its exact review before Send", async () => {
+  test("an unreviewed Windows shell keeps the selected Agent and draft and offers its exact review before Send", async () => {
     const read = vi.fn<NonNullable<AgenticViewOperations["readComputerShellReview"]>>().mockResolvedValue("review_required");
     const open = vi.fn();
     const { host, operations } = await renderAgentic({ readComputerShellReview: read, onReviewWindowsShell: open });
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
     goal.value = "Keep the original draft"; goal.dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor(() => !!queryButton(host, "Review Windows PowerShell"));
+    expect(queryButton(host, "Chat without commands")).toBeUndefined();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     queryButton(host, "Review Windows PowerShell")!.click();
     expect(open).toHaveBeenCalledExactlyOnceWith(read.mock.calls[0][0]);

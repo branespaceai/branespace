@@ -643,8 +643,10 @@ export type SpatialSemanticNeighborhoodQueryOptions =
       readonly signal?: AbortSignal;
     };
 
+export type ComputerShellReview = "not_required" | "selected" | "disabled" | "review_required";
+
 export interface AgenticViewOperations {
-  readComputerShellReview?(profile: WindowsShellProfile, signal: AbortSignal): Promise<"not_required" | "selected" | "review_required">;
+  readComputerShellReview?(profile: WindowsShellProfile, signal: AbortSignal): Promise<ComputerShellReview>;
   readChatOnlyPresetId?(options?: { signal?: AbortSignal }): Promise<string | null>;
   readSavedNativeTools?(selections: readonly NativeToolSelection[], signal: AbortSignal): Promise<readonly NativeToolOption[]>;
   readonly pendingInputs?: import("./pendingInputs").PendingInputOperations;

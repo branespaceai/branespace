@@ -1,6 +1,6 @@
 import { RoutingProfileSelection, routingSelectionValue } from "../routing/profiles";
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
-import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTurn, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
+import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTurn, ComputerShellReview, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { SequentialCompositionPreset, WindowsShellProfile } from "../../../contracts/onboarding/onboarding";
@@ -10,7 +10,7 @@ import type { BoundedRequest } from "../lifecycle/requests";
 import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
 import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair, authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection, renderAuthority, renderAuthorityError, renderAuthorityPending, renderAuthorityProfileRepairRequired, renderProviderAccountCatalog, isToolExecutionProfile } from "./presentation";
 import { commandError, mutationOutcomeMayBeUnknown, queryError } from "../workspace/feedback";
-import { type SelectableSequentialProfile, profileSupportsConversationRun, selectableSequentialProfiles, selectedChatOnlyProfile, renderPresetCatalog, renderSelectedProfile } from "./catalog";
+import { type SelectableSequentialProfile, profileSupportsConversationRun, selectableSequentialProfiles, availableBasicDefault, matchesBasicDefault, renderPresetCatalog, renderSelectedProfile } from "./catalog";
 import { BASIC_FAMILY, completeBasicAuthority, type BasicComposerPreset } from "./basicAuthority";
 
 import { savedComposerProfile, saveComposerProfile } from "./preference";
@@ -20,6 +20,8 @@ const QUERY_DEADLINE_MS = 8_000;
 // Catalog reads include browser connection queuing and Core availability checks.
 const PROFILE_CATALOG_DEADLINE_MS = 20_000;
 const MODEL_CATALOG_DEADLINE_MS = 12_000;
+// Full setup also passes the inference ID to locate its Agent. Keep deliberate Basic choices distinct.
+const BASIC_PREFERENCE = "basic:";
 
 type ProfileOperations = Pick<AgenticViewOperations,
   | "listSequentialCompositionPresets" | "listModelOnlyCompositionPresets" | "readChatOnlyPresetId" | "readComputerShellReview"
@@ -75,7 +77,8 @@ export class ProfileSelectionController {
   #profileRefreshRequested = true;
   #requestedPreferredPresetId: string | undefined;
   #authorityChanging = false;
-  #shellState: "not_required" | "selected" | "review_required" | "unknown" = "not_required";
+  #shellState: ComputerShellReview | "unknown" = "not_required";
+  #basicDefault?: SelectableSequentialProfile;
   #toolReview?: { key: string; request: BoundedRequest };
 
   constructor(readonly options: ProfileSelectionOptions) {
@@ -105,7 +108,8 @@ export class ProfileSelectionController {
   get authorityProfileRepairRequired(): boolean { return this.#authorityProfileRepairRequired; }
   get loading(): boolean { return this.#profileLoading; }
   get authorityChanging(): boolean { return this.#authorityChanging; }
-  get shellReviewNeeded(): boolean { return this.#shellState === "review_required" || this.#shellState === "unknown"; }
+  get shellReviewNeeded(): boolean { return this.#shellState !== "not_required" && this.#shellState !== "selected"; }
+  get commandsOff(): boolean { return this.#shellState === "disabled"; }
   get toolProfiles(): FunctionToolProfileReadiness | undefined { return this.#functionToolProfiles; }
 
   requestRefresh(preferredPresetId?: string): void {
@@ -198,6 +202,9 @@ export class ProfileSelectionController {
     // Only an unselected view inherits the browser's last deliberate choice.
     preferredPresetId ??= this.routing.value ?? this.#selectedProfile?.preset.presetId
       ?? savedComposerProfile();
+    const restoreBasic = preferredPresetId?.startsWith(BASIC_PREFERENCE) ||
+      (this.#selectedProfile?.preset.family === BASIC_FAMILY && this.#selectedProfile.preset.presetId === preferredPresetId);
+    if (preferredPresetId?.startsWith(BASIC_PREFERENCE)) preferredPresetId = preferredPresetId.slice(BASIC_PREFERENCE.length);
     const loadingSequence = this.beginProfileLoading("Loading profiles…");
     if (operations === undefined) {
       elements.status.textContent = "Session unavailable";
@@ -250,7 +257,10 @@ export class ProfileSelectionController {
       const sequentialCatalog = sequentialRead.status === "fulfilled" ? sequentialRead.value : null;
       const toolProfiles = toolRead.status === "fulfilled" ? toolRead.value : null;
       const failures = [modelRead, sequentialRead, toolRead, routingRead, chatOnlyRead].filter(read => read.status === "rejected");
-      const basic = selectedChatOnlyProfile(catalog, chatOnlyRead.status === "fulfilled" ? chatOnlyRead.value : null);
+      const chatId = chatOnlyRead.status === "fulfilled" ? chatOnlyRead.value : null;
+      this.#basicDefault = chatOnlyRead.status === "fulfilled" && (!chatId || chatId === catalog?.defaultPresetId)
+        ? availableBasicDefault(catalog) : undefined;
+      const basic = chatId ? this.#basicDefault : undefined;
       const defaultPresetId = basic?.preset.presetId ?? sequentialCatalog?.defaultPresetId ?? null;
       this.#profileChoices = [
         ...(basic ? [basic] : []),
@@ -272,6 +282,11 @@ export class ProfileSelectionController {
       ];
       if (appOpen) this.#profileChoices = this.#profileChoices.filter(({ preset }) =>
         preset.family === FUNCTION_TOOL_FAMILY && preset.executionProfile === UNIFIED_FUNCTION_TOOLS);
+      const chat = this.#basicDefault;
+      if (restoreBasic && !basic && chat && preferredPresetId === chat.preset.presetId &&
+          this.#profileChoices.some(profile => matchesBasicDefault(profile, chat))) {
+        this.#profileChoices = [...this.#profileChoices, chat];
+      }
       const routers = appOpen ? [] : this.routing.menuOptions;
       if (this.#profileChoices.length === 0 && routers.length === 0 && failures.length > 0) throw failures[0]!.reason;
       const previousId = this.#selectedProfile?.preset.presetId;
@@ -301,7 +316,10 @@ export class ProfileSelectionController {
         preferredDefaultChoice === undefined &&
         preferredCompanionChoices.length > 1;
       let selectedId: string | null | undefined;
-      if (routingId !== undefined) {
+      if (restoreBasic) {
+        selectedId = chat && chat.preset.presetId === preferredPresetId && this.#profileChoices.includes(chat)
+          ? preferredPresetId : null;
+      } else if (routingId !== undefined) {
         selectedId = routingId;
       } else if (preferredCompanionIsAmbiguous || (basic && preferredPresetId !== undefined && !preferredChoice) ||
         (failures.length > 0 && preferredPresetId !== undefined && preferredChoice === undefined)) {
@@ -344,6 +362,9 @@ export class ProfileSelectionController {
     } catch (error) {
       if (sequence === this.#presetSequence && !this.#disposed) {
         this.#profileChoices = [];
+        this.#basicDefault = undefined;
+        this.#shellState = "not_required";
+        elements.profileLoadNotice.setShellReview();
         this.#selectedProfile = undefined;
         this.#selectedModelId = undefined;
         this.#authority = undefined;
@@ -364,7 +385,9 @@ export class ProfileSelectionController {
     if (this.#disposed || this.#elements === undefined ||
       !this.#profileChoices.some(choice => choice.preset.presetId === presetId) &&
       !this.routing.menuOptions.some(choice => choice.value === presetId)) return;
-    if (this.options.appDocument?.aborted !== false) saveComposerProfile(presetId);
+    if (this.options.appDocument?.aborted !== false) {
+      saveComposerProfile(this.#basicDefault?.preset.presetId === presetId ? BASIC_PREFERENCE + presetId : presetId);
+    }
     await this.selectProfile(presetId);
   }
 
@@ -451,15 +474,30 @@ export class ProfileSelectionController {
     if (!read || profile.preset.family === BASIC_FAMILY) return true;
     const sequence = ++this.#shellReadSequence;
     const target = { presetId: profile.preset.presetId, presetRevision: profile.preset.revision };
-    let result: "not_required" | "selected" | "review_required" | "unknown";
+    let result: ComputerShellReview | "unknown";
     try { result = await read(target, signal); }
     catch { result = "unknown"; }
     if (this.#disposed || this.#selectedProfile !== profile || sequence !== this.#shellReadSequence) return false;
     this.#shellState = signal.aborted ? "unknown" : result;
+    const chat = this.commandsOff && this.#basicDefault && matchesBasicDefault(profile, this.#basicDefault)
+      ? this.#basicDefault : undefined;
     this.#elements?.profileLoadNotice.setShellReview(this.shellReviewNeeded ? {
+      title: this.commandsOff ? "PowerShell commands are off" : "Computer review required",
       message: this.#shellState === "unknown"
         ? "The selected computer could not be checked. Refresh this profile before sending."
+        : chat ? "This Agent requires PowerShell. Switch to the same model for chat without tools. Your draft will stay here."
+        : this.commandsOff ? "This Agent requires PowerShell. Choose another profile to keep commands off."
         : "This Agent needs a reviewed Windows PowerShell selection before it can accept messages. You can also choose it in System → Settings → Onboarding Wizard.",
+      switchProfile: chat ? { label: "Chat without commands", choose: () => {
+        const elements = this.#elements;
+        if (!elements || elements.profile.trigger.disabled || !this.options.isActive() ||
+            this.#selectedProfile !== profile || sequence !== this.#shellReadSequence) return;
+        if (!this.#profileChoices.includes(chat)) {
+          this.#profileChoices = [...this.#profileChoices, chat];
+          renderPresetCatalog(elements, this.#profileChoices, chat.preset.presetId, this.routing.menuOptions);
+        }
+        void this.chooseProfile(chat.preset.presetId);
+      } } : undefined,
       open: this.options.onReviewWindowsShell ? () => this.options.onReviewWindowsShell!(target) : undefined,
     } : undefined);
     this.options.onChange();
