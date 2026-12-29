@@ -6,6 +6,11 @@ import { clearNode, element } from "../workspace/view";
 import type { WorkspaceElements } from "../workspace/view";
 import { BASIC_FAMILY, basicProfileAuthoritySelection, completeBasicAuthority, type BasicComposerPreset } from "./basicAuthority";
 
+export function summaryCallDisclosure(egress?: string): string {
+  const calls = "Summaries use separate calls to this model.";
+  return !egress || egress === "local_process" ? calls
+    : calls + " Providers with usage-based pricing may charge for these calls.";
+}
 
 export function renderProviderAccountCatalog(
   elements: WorkspaceElements,
@@ -87,7 +92,7 @@ export function renderAuthority(
   elements.authorityStatus.textContent = toolAware
     ? `Authorization required for ${preset.displayName}. Granting authorizes the complete exact set required by the selected autonomous profile: ${grantSeparation(authority)} ${historyDisclosure(authority)} Each grant persists independently until revoked. Authorizing does not start a run.`
     : basic
-      ? `Authorization required for ${preset.displayName}. ${authority.executionProfile === "agent.run.single_move.conversation_history.contextual.v1" ? historyDisclosure(authority) : "The selected model can receive the message and bounded conversation text."} The profile can retain and compact context in this workspace and use its model to generate summaries. Model calls may incur usage charges.`
+      ? `Authorization required for ${preset.displayName}. ${authority.executionProfile === "agent.run.single_move.conversation_history.contextual.v1" ? historyDisclosure(authority) : "The selected model can receive the message and bounded conversation text."} The profile can retain and compact context in this workspace. ${summaryCallDisclosure(authority.dataEgressClass)}`
     : `Authorization required for ${preset.displayName}. ${historyDisclosure(authority)} ` +
     "Eligible completed conversation files are included by default. The conversation-context grant " +
     `persists until revoked. ${grantSeparation(authority)} ` +

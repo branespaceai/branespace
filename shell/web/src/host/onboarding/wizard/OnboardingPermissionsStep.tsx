@@ -1,7 +1,7 @@
 import { Accordion, Button, Icon, type IconName } from "@brane-uikit";
 import { For, Match, Show, Switch, createMemo, createSignal, type JSX } from "solid-js";
 import type { AgentRunAuthorityGrantKind, ModelOnlyRunAuthority } from "../../../contracts/agents/agentic";
-import { authorityGrantLabel } from "../../../modules/agentic/profiles/presentation";
+import { authorityGrantLabel, summaryCallDisclosure } from "../../../modules/agentic/profiles/presentation";
 import { egressLabel } from "../../permissions/RelevancePermissionPresentation";
 import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator } from "../../ui/UiPrimitives";
 import type { OnboardingWizardViewModel } from "./OnboardingWizardView";
@@ -133,7 +133,7 @@ function ProfileDetails(props: { model: Model; authority: ModelOnlyRunAuthority 
       {grant.uses.includes("conversation_history") ? "Receives conversation history for context."
         : grant.uses.includes("leaf_model") ? "Receives your prompt to generate a reply." : ""}
       {grant.uses.includes("memory_retention") && " Selects details to remember."}
-      {grant.uses.includes("compaction_summary") && " Separate calls to summarize history may incur charges."}
+      {grant.uses.includes("compaction_summary") && ` ${summaryCallDisclosure(grant.egress)}`}
       {grant.uses.includes("memory_embedding") && " Processes memory text for recall."}
       {grant.uses.includes("web_search") && " Receives search queries when the profile uses web search."}
       {grant.uses.includes("image_generation") && " Receives image requests when the profile uses image generation."}</p>}</For>

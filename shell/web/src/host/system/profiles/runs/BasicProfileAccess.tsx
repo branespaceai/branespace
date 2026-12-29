@@ -1,4 +1,5 @@
 import { basicProfileAuthoritySelection, completeBasicAuthority } from "../../../../modules/agentic/profiles/basicAuthority";
+import { summaryCallDisclosure } from "../../../../modules/agentic/profiles/presentation";
 import { Button } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { Portal } from "solid-js/web";
@@ -133,7 +134,7 @@ export function BasicProfileAccess(props: {
     </Show>
     <Show when={files() && !props.inputScope}><p class="profile-wizard__hint">The permissions below cover messages both with and without selected files.</p></Show>
     <p class="profile-wizard__hint">The selected model receives your message and conversation context{files() ? ", including the files selected for the prompt" : ""}.</p>
-    <Show when={props.profile.compactionProviderId}><p>Compaction provider: {props.profile.compactionProviderId}. This allows private summaries and settled tool exchanges to be retained in the conversation’s database. Summarization uses this profile’s model in separate calls and may incur usage charges. Original messages remain unchanged.</p></Show>
+    <Show when={props.profile.compactionProviderId}><p>Compaction provider: {props.profile.compactionProviderId}. This allows private summaries and settled tool exchanges to be retained in the conversation’s database. {summaryCallDisclosure(review()?.[0]?.authority.dataEgressClass)} Original messages remain unchanged.</p></Show>
     <Show when={error()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
     <Show when={review()}>{value => <>
       <UiKeyValueTable label="Basic destination access" compact>

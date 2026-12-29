@@ -40,6 +40,7 @@ describe("Chat-only composer", () => {
     goal.value = "One text message"; goal.dispatchEvent(new Event("input", { bubbles: true }));
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(grant).not.toHaveBeenCalled(); expect(submit).not.toHaveBeenCalled();
+    expect(host.querySelector(".agentic-run-details")?.textContent).toContain("Summaries use separate calls to this model. Providers with usage-based pricing may charge");
     queryButton(host, "Authorize this profile")!.click();
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
     expect(grant.mock.calls[0]![0].selection).toEqual({ ...expected, expectedCompactionScopeDigest: scope });

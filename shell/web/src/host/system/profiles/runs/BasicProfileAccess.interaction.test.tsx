@@ -102,7 +102,7 @@ describe("Basic destination independent authority", () => {
     const host = { bindAgenticView: () => view } as unknown as AgenticHostOperations;
     mount(() => <BasicProfileAccess profile={selected} host={host} />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Generate context summaries"));
-    expect(document.body.textContent).toContain("may incur usage charges");
+    expect(document.body.textContent).toContain("Summaries use separate calls to this model. Providers with usage-based pricing may charge");
     button(allow).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed"));
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: expect.objectContaining({
