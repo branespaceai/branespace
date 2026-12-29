@@ -7,10 +7,14 @@ import {
   registrySource, renderPanel, setInput,
 } from "../manager/pluginManager.test.fixture";
 
-const official = { ...registrySource(), sourceId: "official", displayName: "Official registry" };
+const official = {
+  ...registrySource(), sourceId: "official", displayName: "Official registry", kind: "official" as const,
+  registryId: "ai.branespace.registry.official", baseUrl: "https://registry.branespace.ai",
+  apiBaseUrl: "https://registry.branespace.ai/api/registry/v1", allowInsecureHttp: false,
+};
 const team = { ...registrySource(), sourceId: "team", displayName: "Team registry" };
 const fresh = "ai.branespace.catalog.83";
-const root = "a".repeat(64);
+const root = "484c9c34471559f54b74294570343a7c31931a7a17bf876e91c1417b479d3eab";
 
 function setup(configured: PluginRegistrySource[], total = 84) {
   const [request, browse] = createSignal(0);
@@ -66,7 +70,7 @@ describe("the unified Plugins Manager", () => {
   beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
   afterEach(() => { disposers.splice(0).reverse().forEach(dispose => dispose()); document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
-  const verified = { ...official, kind: "official" as const, acquisitionReady: true, acquisitionAvailable: true };
+  const verified = { ...official, acquisitionReady: true, acquisitionAvailable: true };
   const bundled = { ...plugin(0, { installed: true, enabled: true }), sourceVersion: "0.9.0", lifecycleVersion: "0.9.0", bundledStarter: true };
 
   async function reviewStarter(source: PluginRegistrySource = verified, latest = source) {
@@ -175,6 +179,17 @@ describe("the unified Plugins Manager", () => {
     expect(t.probe).not.toHaveBeenCalled();
     button(details(), "Check package signing root").click();
     await vi.waitFor(() => expect(details().textContent).toContain(root));
+    const review = details().querySelector('[aria-label="Confirm registry signing root"]')!;
+    const reference = review.querySelector("a")!;
+    expect(review.textContent).toContain("Official Branespace Registry");
+    expect(review.textContent).toContain(official.baseUrl);
+    expect(review.textContent).toContain("OFFICIAL_ROOT_SHA256");
+    expect(reference.href).toBe("https://github.com/branespaceai/branespace/blob/ccd01ca01730a0224f64ddfeeb42cca58e214bd9/branespace/app/services/extensions/registry_acquisition/sources.py#L25");
+    expect(reference.rel).toBe("noopener noreferrer");
+    expect(reference.target).toBe("_blank");
+    expect(button(details(), "Install").disabled).toBe(true);
+    expect(t.trust).not.toHaveBeenCalled();
+    expect(t.acquire).not.toHaveBeenCalled();
     button(details(), "Trust this signing root").click();
     await vi.waitFor(() => expect(button(details(), "Install").disabled).toBe(false));
     expect(t.trust.mock.calls).toEqual([[{ sourceId: "official", expectedRevision: official.revision, expectedRootSha256: root }]]);
@@ -192,6 +207,46 @@ describe("the unified Plugins Manager", () => {
     expect(t.pages).toHaveBeenCalledTimes(2);
     expect(t.lifecycle).not.toHaveBeenCalled();
     expect(t.denied).not.toHaveBeenCalled();
+  });
+
+  test("closing an unverified official root leaves the bundled release unchanged", async () => {
+    const t = await reviewStarter({ ...verified, acquisitionAvailable: false });
+    const unverified = "f".repeat(64);
+    t.probe.mockResolvedValueOnce({ sourceId: team.sourceId, sourceRevision: official.revision, rootSha256: root });
+    (await vi.waitFor(() => button(document.body, "Check package signing root"))).click();
+    await vi.waitFor(() => expect(button(document.body, "Check package signing root").disabled).toBe(false));
+    expect(document.querySelector('[aria-label="Confirm registry signing root"]')).toBeNull();
+    t.probe.mockResolvedValueOnce({ sourceId: official.sourceId, sourceRevision: official.revision, rootSha256: unverified });
+    (await vi.waitFor(() => button(document.body, "Check package signing root"))).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain(unverified));
+    expect(document.body.textContent).toContain("close this dialog");
+    expect(button(document.body, "Replace release").disabled).toBe(true);
+    button(document.body, "Close").click();
+    expect(t.trust).not.toHaveBeenCalled();
+    expect(t.acquire).not.toHaveBeenCalled();
+    expect(t.lifecycle).not.toHaveBeenCalled();
+  });
+
+  test("a custom registry using the official display name has no official reference and can be declined", async () => {
+    const baseUrl = "https://registry.branespace.ai.example";
+    const t = setup([{ ...team, displayName: official.displayName, baseUrl, apiBaseUrl: baseUrl + "/api/registry/v1",
+      allowInsecureHttp: false }]);
+    t.browse(1);
+    await vi.waitFor(() => expect(t.counts()).toEqual(["95", "10", "76"]));
+    t.find("Shumbark");
+    button(t.host, "Review install").click();
+    (await vi.waitFor(() => button(document.body, "Check package signing root"))).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain(root));
+    const review = document.querySelector('[aria-label="Confirm registry signing root"]')!;
+    expect(review.textContent).toContain("Custom registry");
+    expect(review.textContent).toContain(baseUrl);
+    expect(review.textContent).toContain("separate trusted channel");
+    expect(review.textContent).toContain("close this dialog");
+    expect(review.querySelector("a")).toBeNull();
+    buttonByAriaLabel(document.body, "Close plugin details").click();
+    expect(document.querySelector(".plugin-detail-dialog")).toBeNull();
+    expect(t.trust).not.toHaveBeenCalled();
+    expect(t.acquire).not.toHaveBeenCalled();
   });
 
   test("requires a source choice, skips disabled registries and keeps details through managed reconnect", async () => {

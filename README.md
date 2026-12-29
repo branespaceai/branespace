@@ -104,6 +104,18 @@ Wizard** to choose your model provider and profile. [Web Shell setup](shell/web/
   with your operating-system account's privileges. Install trusted code and review
   permissions before enabling a tool. [Security and private reporting](.github/SECURITY.md)
 
+### Verify a plugin registry before installing
+
+Browsing a registry doesn’t authorize it to supply plugin code. When prompted,
+choose **Check package signing root**. For the official registry at
+`https://registry.branespace.ai`, compare all 64 characters of the displayed
+SHA-256 fingerprint with [`OFFICIAL_ROOT_SHA256` in Branespace’s published Core source](https://github.com/branespaceai/branespace/blob/ccd01ca01730a0224f64ddfeeb42cca58e214bd9/branespace/app/services/extensions/registry_acquisition/sources.py#L25).
+For a custom registry, get the fingerprint from its owner through a separate
+trusted channel.
+
+Choose **Trust this signing root** only if you’ve verified an exact match.
+Otherwise, close the dialog. Installing the plugin is a separate step.
+
 ### Back up and recover a personal instance
 
 <details>

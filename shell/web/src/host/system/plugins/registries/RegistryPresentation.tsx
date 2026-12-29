@@ -102,15 +102,32 @@ export function RegistryEditFields(props: { manager: RegistryManagerController }
 }
 
 export function RegistryRootReview(props: { manager: RegistryManagerController; source: PluginRegistrySource }) {
+  const official = () => props.source.kind === "official"
+    && props.source.registryId === "ai.branespace.registry.official"
+    && props.source.baseUrl === "https://registry.branespace.ai"
+    && props.source.apiBaseUrl === "https://registry.branespace.ai/api/registry/v1";
+  const currentRoot = () => {
+    const root = props.manager.packageRoot();
+    return root?.sourceId === props.source.sourceId && root.sourceRevision === props.source.revision ? root : undefined;
+  };
   return <Show when={!props.source.acquisitionAvailable}>
     <p>Confirm this registry’s signing root before installing its plugins.</p>
-    <Show when={props.manager.packageRoot()} fallback={
+    <Show when={currentRoot()} fallback={
       <Button variant="secondary" disabled={props.manager.busy()}
         onClick={() => void props.manager.checkPackageRoot(props.source)}>Check package signing root</Button>
     }>{(root) => <section aria-label="Confirm registry signing root">
-      <p>Compare this fingerprint with the one provided by the registry owner. Trusting it allows this registry to supply plugin code.</p>
+      <p><strong>{official() ? "Official Branespace Registry" : "Custom registry"}</strong> · {props.source.baseUrl}</p>
+      <p>Trusting this signing root lets this registry supply plugin code. Browsing alone doesn’t grant that trust.</p>
+      <Show when={official()} fallback={
+        <p>Ask this registry’s owner for the SHA-256 fingerprint through a separate trusted channel.</p>
+      }>
+        <p>Compare all 64 characters of this SHA-256 fingerprint with <code>OFFICIAL_ROOT_SHA256</code> in{" "}
+          <a href="https://github.com/branespaceai/branespace/blob/ccd01ca01730a0224f64ddfeeb42cca58e214bd9/branespace/app/services/extensions/registry_acquisition/sources.py#L25"
+            target="_blank" rel="noopener noreferrer">Branespace’s Core source on GitHub</a>.</p>
+      </Show>
       <code style={{ "overflow-wrap": "anywhere" }}>{root().rootSha256}</code>
-      <Button variant="primary" disabled={props.manager.busy() || props.source.revision !== root().sourceRevision}
+      <p>If you can’t verify an exact match, close this dialog without trusting the root.</p>
+      <Button variant="primary" disabled={props.manager.busy()}
         onClick={() => void props.manager.trustPackageRoot(props.source)}>Trust this signing root</Button>
     </section>}</Show>
   </Show>;
