@@ -111,11 +111,35 @@ describe("OnboardingWizard permission review", () => {
       reopen: () => setOpenRequest(value => (value ?? 0) + 1), revokeQuery: () => { queryActive = false; } };
   }
 
+  test.each([
+    ["Ollama · qwen3:0.6b · This device", {
+      modelProviderId: "ai.branespace.provider.ollama.local", modelProviderPluginId: "ai.branespace.provider.ollama",
+      modelId: "qwen3:0.6b", providerClass: "local_runtime", dataEgressClass: "local_process",
+      connectionTypeId: "ai.branespace.provider.ollama.connection.runtime",
+    }],
+    ["OpenAI · gpt-5.6 · External provider", {}],
+  ] as const)("explains summary calls without assuming billing for %s", async (label, provider) => {
+    await permissionsWizard({ inspected: async ({ selection }) => {
+      const current = authority("inspect", "missing", selection.modelId, selection.executionProfile);
+      return { ...current, ...provider, requiredGrants: [...current.requiredGrants,
+        { kind: "context_compaction", state: "missing", authorityScopeSchemaId: "context.compact.authority_scope.v1", authorityScopeDigest: "sha256:" + "c".repeat(64) },
+        { kind: "compaction_summary", state: "missing", authorityScopeSchemaId: "model.infer.authority_scope.v1", authorityScopeDigest: "sha256:" + "d".repeat(64) },
+      ] };
+    } });
+    await waitFor(() => permissionReviewAction()?.textContent?.trim() === "Allow conversation profile");
+    const recipient = document.querySelector(".permission-review__body:not([hidden]) p")!;
+    expect(recipient.querySelector("strong")?.textContent).toBe(label);
+    expect(recipient.textContent).toContain("Summaries use separate calls to this model.");
+    if (label.includes("This device")) expect(recipient.textContent).not.toMatch(/charg|cost|bill/i);
+    else expect(recipient.textContent).toContain("Providers with usage-based pricing may charge");
+  });
+
   test("guides four separate decisions, handles the model prerequisite, and verifies again at Finish", async () => {
     const fixture = await permissionsWizard();
     await waitFor(() => document.body.textContent?.includes("0 of 4 decisions complete") && !permissionReviewAction()?.disabled);
     expect(document.querySelectorAll('.permission-review__row[aria-expanded="true"]')).toHaveLength(1);
     expect(document.querySelector(".permission-review [role=tablist], .permission-review table")).toBeNull();
+    expect(document.querySelector(".permission-review")?.textContent).not.toContain("Summaries use separate calls");
     openDecision("Index Example Records");
     await action("Review embedding access");
     expect(document.querySelector('.permission-review__row[aria-expanded="true"]')?.textContent).toContain("Use Ollama");

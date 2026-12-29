@@ -15,7 +15,7 @@ describe("Agentic workspace interaction boundary", () => {
 
   test("a declined shell keeps a function-tool Agent selected and unsent while its own permissions remain reviewable", async () => {
     const tools = functionToolOperations();
-    const read = vi.fn<NonNullable<AgenticViewOperations["readComputerShellReview"]>>().mockResolvedValue("review_required");
+    const read = vi.fn<NonNullable<AgenticViewOperations["readComputerShellReview"]>>().mockResolvedValue("disabled");
     const open = vi.fn();
     const { host, operations } = await renderAgentic({ functionTools: tools, readComputerShellReview: read,
       onReviewWindowsShell: open, sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
@@ -23,6 +23,8 @@ describe("Agentic workspace interaction boundary", () => {
     const draft = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     draft.value = "Keep this draft."; draft.dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor(() => !!queryButton(host, "Review Windows PowerShell"));
+    expect(host.textContent).toContain("PowerShell commands are off");
+    expect(queryButton(host, "Chat without commands")).toBeUndefined();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     queryButton(host, "Review Windows PowerShell")!.click();
     expect(open).toHaveBeenCalledExactlyOnceWith({ presetId: CONVERSATION_TOOL_PROFILE.presetId, presetRevision: CONVERSATION_TOOL_PROFILE.revision });

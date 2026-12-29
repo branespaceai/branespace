@@ -8,6 +8,11 @@ interface ToolRecoveryNotice {
   readonly switchProfile?: { readonly label: string; readonly choose: () => void };
 }
 
+interface ShellReviewNotice extends ToolRecoveryNotice {
+  readonly title: string;
+  readonly open?: () => void;
+}
+
 export interface ProfileLoadNoticeControl {
   readonly element: HTMLDivElement;
   show(title: string, message: string): void;
@@ -15,7 +20,7 @@ export interface ProfileLoadNoticeControl {
   showProfileIssue(title: string, detail?: string | null): void;
   clearProfileIssue(): void;
   setToolRecovery(notice?: ToolRecoveryNotice): void;
-  setShellReview(notice?: { message: string; open?: () => void }): void;
+  setShellReview(notice?: ShellReviewNotice): void;
   setLoading(loading: boolean): void;
   dispose(): void;
 }
@@ -31,7 +36,7 @@ export function createProfileLoadNotice(
   const [notice, setNotice] = createSignal<{ title: string; message: string }>();
   const [profileIssue, setProfileIssue] = createSignal<{ title: string; detail?: string | null }>();
   const [toolRecovery, setToolRecovery] = createSignal<ToolRecoveryNotice>();
-  const [shellReview, setShellReview] = createSignal<{ message: string; open?: () => void }>();
+  const [shellReview, setShellReview] = createSignal<ShellReviewNotice>();
   const [loading, setLoading] = createSignal(false);
   const profilesLink = (label: string) => <a href="?settings=profiles" aria-haspopup="dialog" onClick={event => {
     if (!onOpenProfiles || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -52,8 +57,13 @@ export function createProfileLoadNotice(
     createEffect(() => { element.hidden = !notice() && !visibleIssue() && !visibleRecovery() && !shellReview(); });
     return <>
       <Show when={shellReview()} keyed>{review =>
-        <UiAlert severity="warning" role="status" title="Computer review required"
-          actions={<Show when={review.open}>{open => <Button type="button" onClick={open()}>Review Windows PowerShell</Button>}</Show>}>
+        <UiAlert severity="warning" role="status" title={review.title}
+          actions={<>
+            <Show when={review.switchProfile} keyed>{action =>
+              <Button type="button" variant="primary" disabled={loading()} onClick={action.choose}>{action.label}</Button>}
+            </Show>
+            <Show when={review.open}>{open => <Button type="button" onClick={open()}>Review Windows PowerShell</Button>}</Show>
+          </>}>
           {review.message}
         </UiAlert>
       }</Show>

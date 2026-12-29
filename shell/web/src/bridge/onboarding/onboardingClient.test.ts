@@ -14,6 +14,22 @@ import type {
 } from "../transport/trustedRouteClient";
 
 describe("onboarding trusted route client", () => {
+  test("a saved commands-off decision is distinct from missing or stale PowerShell review", async () => {
+    const client = sharedDefaultClient(fixtureProfile());
+    const host = createAgenticHostOperations(client);
+    const view = host.operations.bindAgenticView({ moduleId: "ai.branespace.shell.agentic", viewId: "conversation" });
+    const target = { presetId: "preset_" + "1".repeat(32), presetRevision: "rev_" + "2".repeat(32) };
+    const read = () => view.readComputerShellReview!(target, new AbortController().signal);
+    for (const state of ["disabled", "stale", "not_selected", "unavailable", null]) {
+      client.post.mockResolvedValueOnce({ schema_version: 1, required: true, selection: state && {
+        state, computer_selection_id: "sha256:" + "3".repeat(64), selection_revision: 1, review_token: null,
+        shell_profile_id: null, dialect_id: null, executable: null, executable_revision: null,
+      } });
+      expect(await read()).toBe(state === "disabled" ? "disabled" : "review_required");
+    }
+    host.clear();
+  });
+
   test("reads only Core’s chat-only disposition and submits one provider/model without credentials", async () => {
     const client = sharedDefaultClient(fixtureProfile());
     const operations = createOnboardingOperations(client);
