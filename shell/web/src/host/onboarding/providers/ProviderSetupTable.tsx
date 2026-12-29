@@ -14,6 +14,7 @@ export function ProviderSetupTable(props: {
   selectionLocked?: boolean;
   single?: boolean;
   runtimeSetup?: RuntimeSetupOperations;
+  ollamaEmbeddingModel?: string;
   prepareOllamaSetup?: (signal: AbortSignal) => Promise<boolean>;
   useOllamaModels?: (inferenceModel: string, embeddingModel: string) => void;
   discoveringProviderKey?: string;
@@ -73,7 +74,7 @@ export function ProviderSetupTable(props: {
                   <Show when={!props.single}><td><input type="radio" class="br-native-choice" name={`${selection.role}-default`} value={key}
                     aria-label={`Use ${provider.label} as the initial ${selection.role === "embedding" ? "embedding " : ""}default`}
                     checked={selection.defaultKey() === key} disabled={selectionLocked() || !checked()}
-                    onChange={() => selection.setDefault(key)} /></td></Show>
+                    onClick={() => selection.setDefault(key)} /></td></Show>
                   <td><Button variant="quiet" size="small" type="button"
                     aria-label={`${expanded() ? "Collapse" : "Expand"} ${provider.label}${selection.role === "embedding" ? " embedding" : ""} options`}
                     aria-expanded={expanded()} aria-controls={id} disabled={selectionLocked() || !checked()}
@@ -120,7 +121,7 @@ export function ProviderSetupTable(props: {
                       <Show when={selection.role === "inference" && key === "ollama" && props.runtimeSetup}>
                         <OllamaSetupPanel operations={props.runtimeSetup!} disabled={props.busy}
                           inferenceModel={selection.draft(key).modelId || provider.suggestedModelIds[0] || "qwen3:0.6b"}
-                          embeddingModel={provider.suggestedEmbeddingModelIds[0] || "qwen3-embedding:0.6b"}
+                          embeddingModel={props.ollamaEmbeddingModel || provider.suggestedEmbeddingModelIds[0] || "qwen3-embedding:0.6b"}
                           cliAvailable={props.snapshot.ollamaCliAvailable}
                           prepare={props.prepareOllamaSetup!} useModels={props.useOllamaModels!} />
                       </Show>
@@ -190,6 +191,13 @@ export function OllamaSetupPanel(props: {
   let requestGeneration = 0;
   const running = () => status()?.state === "running" || status()?.state === "cancelling";
   const locked = () => props.disabled || busy() || running();
+  function useModels() {
+    const plan = status()?.plan;
+    if (!plan || status()?.state !== "ready" || locked()) return;
+    setInferenceModel(plan.inference_model);
+    setEmbeddingModel(plan.embedding_model);
+    props.useModels(plan.inference_model, plan.embedding_model);
+  }
   const size = (bytes: number) => bytes < 0 ? "size unavailable" : bytes === 0 ? "already available" : `${(bytes / 1024 ** 2).toFixed(0)} MiB`;
 
   const currentRequest = (generation: number) => !disposed && generation === requestGeneration;
@@ -304,7 +312,10 @@ export function OllamaSetupPanel(props: {
         <Show when={status()?.state === "review_expired"}><p>This review expired. Check and review setup again before continuing.</p></Show>
         <Show when={status()?.state === "cancelled"}><p>This setup review was cancelled. Check and review setup again to continue.</p></Show>
         <Show when={status()?.state === "needs_attention"}><p role="alert">Ollama setup needs attention. Check the runtime and selected models, then request a fresh review.</p></Show>
-        <Show when={status()?.state === "ready"}><p role="status">Setup completed. Ollama and both models were verified.</p><Button variant="secondary" onClick={() => props.useModels(status()!.plan!.inference_model, status()!.plan!.embedding_model)}>Use these models</Button></Show>
+        <Show when={status()?.state === "ready"}>
+          <p role="status">Setup completed. Ollama and both models were verified.</p>
+          <Button variant="secondary" disabled={locked()} onClick={useModels}>Use these models</Button>
+        </Show>
       </Accordion.Content>
     </Accordion.Item>
   </Accordion>;

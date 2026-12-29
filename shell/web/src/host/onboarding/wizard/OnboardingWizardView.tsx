@@ -332,6 +332,7 @@ function InferenceStep(props: {
       <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
         selectionLocked={providerSelectionLocked(model)}
         single={model.chatOnly()} runtimeSetup={model.runtimeSetup} prepareOllamaSetup={model.prepareOllamaSetup} useOllamaModels={model.useOllamaModels}
+        ollamaEmbeddingModel={model.embedding.draft("ollama").modelId}
         discoveringProviderKey={model.activity()?.role === "inference" ? model.activity()?.providerKey : undefined}
         discoveryDisabled={(provider) => model.discoveryButtonDisabled("inference", provider)}
         discover={(key) => void model.configureAndDiscover("inference", key)} />

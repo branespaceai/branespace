@@ -917,9 +917,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     useOllamaModels: (inferenceModel: string, embeddingModel: string) => {
       inference.patch("ollama", { settings: { ...inference.settings("ollama"), base_url: "http://127.0.0.1:11434" } });
       inference.setField("ollama", "modelId", inferenceModel);
-      embedding.toggle("ollama", true);
-      embedding.setField("ollama", "modelId", embeddingModel);
-      if (!embedding.defaultKey()) embedding.setDefault("ollama");
+      embedding.useVerifiedModel("ollama", embeddingModel);
       void configureAndDiscover("inference", "ollama");
     },
     registryOperations: props.registryOperations,

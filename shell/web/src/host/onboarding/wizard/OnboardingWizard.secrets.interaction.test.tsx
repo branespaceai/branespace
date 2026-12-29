@@ -483,6 +483,83 @@ describe("OnboardingWizard transient secret custody", () => {
     } finally { dispose(); }
   });
 
+  test("uses the verified local models through provider refresh, review and save on a fresh install", async () => {
+    const base = onboardingSnapshot({ openAiDefaultConnectionAvailable: false, ollamaDefaultConnectionAvailable: false });
+    const fresh = { ...base, ollamaCliAvailable: false, suggestedEmbeddingProviderKey: "openai",
+      providers: base.providers.map(p => p.providerKey === "ollama" ? { ...p, suggestedEmbeddingModelIds: [] } : p) };
+    const connected = { ...fresh, providers: fresh.providers.map(p => p.providerKey === "ollama"
+      ? { ...p, defaultConnectionAvailable: true, runtimeLoaded: true } : p) };
+    const model = "nomic-embed-text:v1.5";
+    const status = runtimeStatus("review");
+    const review = { ...status, plan: { ...status.plan!, embedding_model: model } };
+    const ready = { ...review, state: "ready" as const };
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValueOnce(runtimeStatus("idle")).mockResolvedValue(ready),
+      review: vi.fn().mockResolvedValue(review), approve: vi.fn().mockResolvedValue(ready), cancel: vi.fn() };
+    const inspectOnboarding = vi.fn().mockResolvedValueOnce(fresh).mockResolvedValueOnce(connected);
+    const prepareProvider = vi.fn().mockResolvedValue({ restartRequired: false });
+    const applyOnboarding = vi.fn().mockResolvedValue({ inferencePresetId: "chat", embeddingPresetId: "search", restartRequired: false });
+    const ops = operations({ inspectOnboarding, prepareProvider, applyOnboarding, runtimeSetup });
+    const dispose = render(() => <OnboardingWizard operations={ops} agenticHost={undefined}
+      registryOperations={registries()} />, document.body);
+    try {
+      await openInferenceStep(document.body);
+      const choice = (name: string, value: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)!;
+      choice("inference-providers", "ollama").click();
+      choice("inference-providers", "openai").click();
+      const field = "Local embedding model to download";
+      setLabeledInput(document, field, model);
+      textButton(document, "Check and review setup").click();
+      await waitFor(() => document.body.textContent?.includes("Install or prepare Ollama and models"));
+      expect(runtimeSetup.review).toHaveBeenCalledWith(expect.objectContaining({ embeddingModel: model }));
+      textButton(document, "Install or prepare Ollama and models").click();
+      await waitFor(() => document.body.textContent?.includes("Use these models"));
+      textButton(document, "Use these models").click();
+      await waitFor(() => inspectOnboarding.mock.calls.length > 1 && !textButton(document, "Next: Embeddings").disabled);
+      expect(labeledControl(document, field).value).toBe(model);
+      textButton(document, "Next: Embeddings").click();
+      expect(choice("embedding-default", "ollama").checked).toBe(true);
+      expect(choice("embedding-providers", "openai").checked).toBe(false);
+      textButton(document, "Next: Review").click();
+      expect(document.querySelector(".onboarding__review-table")?.textContent).toContain(`Ollama (${model})`);
+      const local = connected.providers.find(p => p.providerKey === "ollama")!;
+      inspectOnboarding.mockResolvedValue({
+        ...appliedOnboardingSnapshot(connected), suggestedEmbeddingProviderKey: "ollama",
+        defaultInference: { presetId: "chat", providerKey: "ollama", providerId: local.modelProviderId,
+          providerPluginId: local.pluginId, modelId: "qwen3:0.6b" },
+        defaultEmbedding: { presetId: "search", providerKey: "ollama", providerId: local.embeddingProviderId,
+          providerPluginId: local.pluginId, modelId: model },
+      });
+      textButton(document, "Save and review permissions").click();
+      await waitFor(() => document.body.textContent?.includes("Both saved models match"));
+      expect(applyOnboarding).toHaveBeenCalledOnce();
+      expect(applyOnboarding).toHaveBeenCalledWith(expect.objectContaining({
+        inference: expect.objectContaining({ providerKey: "ollama", modelId: "qwen3:0.6b" }),
+        embedding: { providerKey: "ollama", modelId: model, settings: {}, secretValues: {} },
+      }));
+      expect(prepareProvider.mock.calls.every(([input]) => input.providerKey === "ollama")).toBe(true);
+      expect(runtimeSetup.approve).toHaveBeenCalledOnce();
+    } finally { dispose(); }
+  });
+
+  test.each(["saved", "radio", "edited", "reselected"])("keeps a %s embedding choice when using verified local models", source => {
+    const base = onboardingSnapshot(), cloud = base.providers[0]!;
+    const current = { ...base, suggestedEmbeddingProviderKey: "openai", hasDefaultEmbeddingPreset: source === "saved",
+      defaultEmbedding: source !== "saved" ? null : { presetId: "prior", providerKey: cloud.providerKey,
+        providerId: cloud.embeddingProviderId!, providerPluginId: cloud.pluginId, modelId: "saved-embedding" } };
+    createRoot(dispose => {
+      onTestFinished(dispose);
+      const selection = createProviderSelection(() => current, "embedding");
+      selection.hydrate(current);
+      if (source === "radio") selection.setDefault("openai");
+      if (source === "edited") selection.setField("openai", "modelId", "custom-embedding");
+      if (source === "reselected") { selection.toggle("openai", false); selection.toggle("openai", true); }
+      selection.useVerifiedModel("ollama", "local-model");
+      expect(selection.defaultKey()).toBe("openai");
+      expect(selection.selectedKeys()).toEqual(["openai", "ollama"]);
+      expect(selection.draft("ollama").modelId).toBe("local-model");
+    });
+  });
+
   test("Ollama setup offers explicit release repair and preserves the connection on a fresh review", async () => {
     const openRepair = vi.fn();
     const pluginId = snapshot(true).providers.find(p => p.providerKey === "ollama")!.pluginId;
@@ -720,8 +797,10 @@ describe("Ollama setup review and recovery", () => {
       operations.inspect.mockResolvedValue(runtimeStatus("ready"));
       textButton(document, "Refresh setup status").click();
       await waitFor(() => document.body.textContent?.includes("Use these models"));
+      setLabeledInput(document, "Local embedding model to download", "unreviewed");
       textButton(document, "Use these models").click();
       expect(useModels).toHaveBeenCalledWith("qwen3:0.6b", "qwen3-embedding:0.6b");
+      expect(labeledControl(document, "Local embedding model to download").value).toBe("qwen3-embedding:0.6b");
       expect(operations.approve).toHaveBeenCalledOnce();
     } finally { dispose(); }
   });
