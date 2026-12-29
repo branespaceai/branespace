@@ -309,6 +309,33 @@ function providerSelectionLocked(model: OnboardingWizardViewModel): boolean {
   return model.busy() && model.activity()?.kind !== "discovering_models";
 }
 
+function OllamaGuidance(props: { model: OnboardingWizardViewModel; inference?: boolean }) {
+  const model = props.model;
+  const provider = () => model.inference.provider("ollama");
+  const canSetUp = () => model.runtimeSetup && provider()?.supportState === "supported" && provider()?.modelProviderId;
+  const repeatedChatModel = () => {
+    const draft = model.embedding.draft("ollama");
+    return !props.inference && !model.chatOnly() && model.inference.selected("ollama") &&
+      model.embedding.selected("ollama") && draft.manualModel && draft.modelId.trim() !== "" &&
+      draft.modelId.trim() === model.inference.draft("ollama").modelId.trim();
+  };
+  return <>
+    <Show when={repeatedChatModel()}>
+      <UiAlert severity="warning">You entered the same Ollama model for chat and embeddings. Check that it supports embeddings or choose an embedding model from Fetch models.</UiAlert>
+    </Show>
+    <p class="onboarding__provider-help">
+      <Show when={canSetUp()} fallback="To use Ollama, install and start Ollama on the computer running Core. Check its server address and choose Fetch models.">
+        {props.inference
+          ? "For local AI, select Ollama and open Set up local Ollama. Deselect any providers you don’t want to configure."
+          : "A saved connection doesn’t confirm Ollama is running. Start it at the saved address or use Back to return to Inference. Select Ollama, open Set up local Ollama and choose Check and review setup."}
+        <Show when={!props.inference && !model.inference.selected("ollama")}>
+          {" "}For embeddings only, keep your current chat provider. After verification, skip Use these models, deselect Ollama in Inference and choose Fetch models in Embeddings.
+        </Show>
+      </Show>
+    </p>
+  </>;
+}
+
 function InferenceStep(props: {
   model: OnboardingWizardViewModel;
   snapshot: OnboardingSnapshot;
@@ -328,10 +355,15 @@ function InferenceStep(props: {
         title="Choose inference"
         description={model.chatOnly() ? "Choose one provider and the model that will receive your chat messages." : "Select the providers and exact models Branespace should use for Agent responses, and choose an initial default. You can add or switch providers later in Branespace Settings, and choose a different profile or model for any run."}
       />
-      <p class="onboarding__provider-help">These providers are available during setup. Don’t see yours? Start with Ollama for local AI, or another provider below. After setup, browse the Plugin Registry for additional providers.</p>
+      <Show when={selection.provider("ollama")?.supportState === "supported" && selection.provider("ollama")?.modelProviderId &&
+          (model.runtimeSetup || selection.selected("ollama"))}>
+        <OllamaGuidance model={model} inference />
+      </Show>
+      <p class="onboarding__provider-help">After setup, browse the Plugin Registry for additional providers.</p>
       <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
         selectionLocked={providerSelectionLocked(model)}
         single={model.chatOnly()} runtimeSetup={model.runtimeSetup} prepareOllamaSetup={model.prepareOllamaSetup} useOllamaModels={model.useOllamaModels}
+        ollamaEmbeddingModel={model.embedding.draft("ollama").modelId}
         discoveringProviderKey={model.activity()?.role === "inference" ? model.activity()?.providerKey : undefined}
         discoveryDisabled={(provider) => model.discoveryButtonDisabled("inference", provider)}
         discover={(key) => void model.configureAndDiscover("inference", key)} />
@@ -358,6 +390,7 @@ function EmbeddingStep(props: {
         title="Choose embeddings"
         description="Select the providers and exact models for semantic search, and choose an initial default. Reuse your inference connections or keep embeddings local. You can add or switch embedding profiles later in Branespace Settings."
       />
+      <Show when={selection.selected("ollama")}><OllamaGuidance model={model} /></Show>
       <ProviderSetupTable selection={selection} snapshot={props.snapshot} busy={model.busy()}
         selectionLocked={providerSelectionLocked(model)}
         discoveringProviderKey={model.activity()?.role === "embedding" ? model.activity()?.providerKey : undefined}
@@ -403,6 +436,9 @@ function ReviewStep(props: {
             />
           )}</Show>
       </UiKeyValueTable>
+      <Show when={!model.checkLabel() && (model.inference.selected("ollama") || (!model.chatOnly() && model.embedding.selected("ollama")))}>
+        <OllamaGuidance model={model} />
+      </Show>
       <Show when={!model.chatOnly()}><Accordion class="br-accordion onboarding__review-providers" collapsible>
         <Accordion.Item class="br-accordion__item" value="selected-providers">
           <Accordion.Header class="br-accordion__heading">

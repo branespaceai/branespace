@@ -572,40 +572,19 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(labeledValue(host, "Inference model ID")).toBe("llama3.2");
   });
 
-  test("explains an empty Ollama inference catalog instead of showing a blank field", async () => {
-    const listModelOptions = vi.fn<AgenticViewOperations["listModelOptions"]>(
-      async (providerId) => ({
-        state: "ready",
-        reason: null,
-        requestedProviderId: providerId,
-        providerId,
-        providerPluginId:
-          providerId === "ai.branespace.provider.ollama.local"
-            ? "ai.branespace.provider.ollama"
-            : "ai.branespace.provider.openai",
-        capabilityName: "model.infer",
-        providerClass:
-          providerId === "ai.branespace.provider.ollama.local"
-            ? "local_runtime"
-            : "cloud_api",
-        dataEgressClass:
-          providerId === "ai.branespace.provider.ollama.local"
-            ? "local_process"
-            : "external_provider",
-        connectionTypeId:
-          providerId === "ai.branespace.provider.ollama.local"
-            ? "ai.branespace.provider.ollama.connection.runtime"
-            : "ai.branespace.provider.openai.connection.account",
-        providerArtifactDigest: `sha256:${"e".repeat(64)}`,
-        options:
-          providerId === "ai.branespace.provider.ollama.local"
-            ? []
-            : [{ modelId: "gpt-5.6", availability: "available" }],
-      }),
-    );
+  test.each(["account", "fallback"])("explains an empty Ollama %s catalog and how to continue", async source => {
+    const id = "ai.branespace.provider.ollama.local";
+    const local = {
+      state: "ready", reason: null, requestedProviderId: id, providerId: id,
+      providerPluginId: "ai.branespace.provider.ollama", capabilityName: "model.infer", providerClass: "local_runtime",
+      dataEgressClass: "local_process", connectionTypeId: "ai.branespace.provider.ollama.connection.runtime",
+      providerArtifactDigest: `sha256:${"e".repeat(64)}`,
+    } as const;
+    const listModelOptions = vi.fn().mockResolvedValue({ ...local, options: [] });
     const host = mountWizard({
       operations: onboardingOperations(),
-      agenticHost: agenticHost({ listModelOptions }),
+      agenticHost: agenticHost({ listModelOptions, listProviderAccountModels: source === "account"
+        ? vi.fn().mockResolvedValue({ ...local, models: [] }) : undefined }),
     });
 
     await waitFor(() => host.textContent?.includes("Next: Inference"));
@@ -613,11 +592,12 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => host.querySelector(".onboarding__viewport")?.getAttribute("aria-busy") === "false");
     selectInferenceOnly(host, "ollama");
 
-    await waitFor(() =>
-      host.textContent?.includes(
-        "Ollama reported no installed models with inference capability.",
-      ),
-    );
+    await waitFor(() => host.textContent?.includes("Ollama reported no installed models with inference capability."));
+    expect(listModelOptions).toHaveBeenCalledTimes(source === "account" ? 0 : 1);
+    const step = host.querySelector('[aria-labelledby="onboarding-step-inference"]:not([hidden])')!;
+    expect(step.textContent).toContain("Fetch models");
+    expect(step.textContent).toContain("start Ollama");
+    expect(step.textContent).not.toContain("Set up local Ollama");
   });
 
   test("does not replace an existing Ollama connection with the suggestion", async () => {

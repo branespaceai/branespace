@@ -211,7 +211,7 @@ export function onboardingFailureMessage(failureCode: string, fallback?: string)
     return "A required plugin source is unavailable. Review the affected plugin and restore its source before continuing setup.";
   }
   if (failureCode === "runtime_composition_unavailable") {
-    return "Core could not assemble the default Agent profile from the currently active plugins and providers. Review setup readiness, then activate or repair the missing runtime before trying again.";
+    return "Core could not assemble the default Agent profile. Some settings may already be saved. Check that the selected providers are running and their models are available. Review any plugin warnings before saving again.";
   }
   if (failureCode === "managed_sequential_preset_unavailable") {
     return "The default Agent profile was customized or could not be updated automatically. Review or update it in Settings → Profiles.";

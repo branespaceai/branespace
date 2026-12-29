@@ -35,6 +35,7 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
   const label = role === "inference" ? "Inference" : "Embedding";
   const [selectedKeys, setSelectedKeys] = createSignal<readonly string[]>([]);
   const [defaultKey, setDefaultKey] = createSignal("");
+  let suggestedDefault: string | undefined;
   const [unresolvedSaved, setUnresolvedSaved] = createSignal<OnboardingDefaultSelection | null>(null);
   let hydrated = false;
   const [drafts, setDrafts] = createSignal<Record<string, ProviderDraft>>({});
@@ -116,6 +117,7 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
 
   function reset() {
     hydrated = false;
+    suggestedDefault = undefined;
     setDrafts({});
     setSelectedKeys([]);
     setDefaultKey("");
@@ -156,6 +158,7 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     const keys = selectedKeys().filter((key) => retained.has(key));
     const choice = !hydrated && saved === null ? firstVisitChoice(next) :
       preserveSelection ? undefined : savedProvider;
+    if (!hydrated || saved) suggestedDefault = saved ? undefined : choice?.providerKey;
     if (choice && !keys.includes(choice.providerKey)) keys.push(choice.providerKey);
     setSelectedKeys(keys);
     setDefaultKey(choice?.providerKey ?? (keys.includes(defaultKey()) ? defaultKey() : keys[0] ?? ""));
@@ -184,6 +187,24 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     for (const previous of selectedKeys()) if (previous !== key) toggle(previous, false);
     toggle(key, true);
     setDefaultKey(key);
+  }
+
+  function useVerifiedModel(key: string, modelId: string) {
+    const previous = defaultKey();
+    toggle(key, true);
+    if (!selected(key)) return;
+    patch(key, { modelId, modelEdited: true });
+    // An untouched first-visit suggestion must not create an extra profile or require a key.
+    const row = draft(previous);
+    if (previous !== key && previous === suggestedDefault && !row.explicitlySelected &&
+        !row.manualModel && !row.settingsEdited) {
+      setDefaultKey(key);
+      toggle(previous, false);
+    }
+  }
+
+  function keepProvider(key: string) {
+    if (suggestedDefault === key) suggestedDefault = undefined;
   }
 
   function fieldIssue(key: string, field: ProviderField): string | undefined {
@@ -286,10 +307,18 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     },
     selectedKeys, defaultKey, unresolvedSaved, providers, provider, selected, draft, settings, pendingSettings, secretValues,
     reset, hydrate, reconcileSnapshot: (next: OnboardingSnapshot) => hydrate(next, true), toggle, chooseOne, patch,
-    setDefault: (key: string) => { if (selected(key)) setDefaultKey(key); },
-    setField: (key: string, field: ProviderField, value: string) => field.startsWith("secret:")
-      ? patch(key, { secrets: { ...draft(key).secrets, [field.slice(7)]: value } })
-      : patch(key, { modelId: value, modelEdited: true }),
+    useVerifiedModel, keepProvider,
+    setDefault: (key: string) => {
+      if (selected(key)) {
+        suggestedDefault = undefined;
+        setDefaultKey(key);
+      }
+    },
+    setField: (key: string, field: ProviderField, value: string) => {
+      keepProvider(key);
+      if (field.startsWith("secret:")) patch(key, { secrets: { ...draft(key).secrets, [field.slice(7)]: value } });
+      else patch(key, { modelId: value, modelEdited: true });
+    },
     touch: (key: string, field: ProviderField) => patch(key, { checkedFields: [...draft(key).checkedFields, field] }),
     error: (key: string, field: ProviderField) => draft(key).checkedFields.includes(field) ? fieldIssue(key, field) : undefined,
     validate, issue, applyOptions,

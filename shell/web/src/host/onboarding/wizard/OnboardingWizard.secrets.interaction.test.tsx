@@ -483,6 +483,175 @@ describe("OnboardingWizard transient secret custody", () => {
     } finally { dispose(); }
   });
 
+  test("uses the verified local models through provider refresh, review and save on a fresh install", async () => {
+    const base = onboardingSnapshot({ openAiDefaultConnectionAvailable: false, ollamaDefaultConnectionAvailable: false });
+    const fresh = { ...base, ollamaCliAvailable: false, suggestedEmbeddingProviderKey: "openai",
+      providers: base.providers.map(p => p.providerKey === "ollama" ? { ...p, suggestedEmbeddingModelIds: [] } : p) };
+    const connected = { ...fresh, providers: fresh.providers.map(p => p.providerKey === "ollama"
+      ? { ...p, defaultConnectionAvailable: true, runtimeLoaded: true } : p) };
+    const model = "nomic-embed-text:v1.5";
+    const status = runtimeStatus("review");
+    const review = { ...status, plan: { ...status.plan!, embedding_model: model } };
+    const ready = { ...review, state: "ready" as const };
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValueOnce(runtimeStatus("idle")).mockResolvedValue(ready),
+      review: vi.fn().mockResolvedValue(review), approve: vi.fn().mockResolvedValue(ready), cancel: vi.fn() };
+    const inspectOnboarding = vi.fn().mockResolvedValueOnce(fresh).mockResolvedValueOnce(connected);
+    const prepareProvider = vi.fn().mockResolvedValue({ restartRequired: false });
+    const applyOnboarding = vi.fn().mockResolvedValue({ inferencePresetId: "chat", embeddingPresetId: "search", restartRequired: false });
+    const ops = operations({ inspectOnboarding, prepareProvider, applyOnboarding, runtimeSetup });
+    const dispose = render(() => <OnboardingWizard operations={ops} agenticHost={undefined}
+      registryOperations={registries()} />, document.body);
+    try {
+      await openInferenceStep(document.body);
+      const choice = (name: string, value: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)!;
+      const step = document.querySelector('[aria-labelledby="onboarding-step-inference"]:not([hidden])')!;
+      expect(step.textContent).toContain("Set up local Ollama");
+      choice("inference-providers", "ollama").click();
+      expect(step.textContent).toContain("couldn’t find the Ollama command");
+      expect(textButton(step, "Set up local Ollama").getAttribute("aria-expanded")).toBe("true");
+      expect(prepareProvider).not.toHaveBeenCalled();
+      expect(runtimeSetup.review).not.toHaveBeenCalled();
+      expect(runtimeSetup.approve).not.toHaveBeenCalled();
+      const field = "Local embedding model to download";
+      setLabeledInput(document, field, model);
+      textButton(document, "Check and review setup").click();
+      await waitFor(() => document.body.textContent?.includes("Install or prepare Ollama and models"));
+      expect(runtimeSetup.review).toHaveBeenCalledWith(expect.objectContaining({ embeddingModel: model }));
+      textButton(document, "Install or prepare Ollama and models").click();
+      await waitFor(() => document.body.textContent?.includes("Use these models"));
+      textButton(document, "Use these models").click();
+      await waitFor(() => inspectOnboarding.mock.calls.length > 1 && !textButton(document, "Next: Embeddings").disabled);
+      expect(labeledControl(document, field).value).toBe(model);
+      expect(choice("inference-default", "ollama").checked).toBe(true);
+      expect(choice("inference-providers", "openai").checked).toBe(false);
+      textButton(document, "Next: Embeddings").click();
+      expect(choice("embedding-default", "ollama").checked).toBe(true);
+      expect(choice("embedding-providers", "openai").checked).toBe(false);
+      textButton(document, "Next: Review").click();
+      expect(document.querySelector(".onboarding__review-table")?.textContent).toContain(`Ollama (${model})`);
+      const local = connected.providers.find(p => p.providerKey === "ollama")!;
+      inspectOnboarding.mockResolvedValue({
+        ...appliedOnboardingSnapshot(connected), suggestedEmbeddingProviderKey: "ollama",
+        defaultInference: { presetId: "chat", providerKey: "ollama", providerId: local.modelProviderId,
+          providerPluginId: local.pluginId, modelId: "qwen3:0.6b" },
+        defaultEmbedding: { presetId: "search", providerKey: "ollama", providerId: local.embeddingProviderId,
+          providerPluginId: local.pluginId, modelId: model },
+      });
+      textButton(document, "Save and review permissions").click();
+      await waitFor(() => document.body.textContent?.includes("Both saved models match"));
+      expect(applyOnboarding).toHaveBeenCalledOnce();
+      expect(applyOnboarding).toHaveBeenCalledWith(expect.objectContaining({
+        inference: expect.objectContaining({ providerKey: "ollama", modelId: "qwen3:0.6b" }),
+        embedding: { providerKey: "ollama", modelId: model, settings: {}, secretValues: {} },
+      }));
+      expect(prepareProvider.mock.calls.every(([input]) => input.providerKey === "ollama")).toBe(true);
+      expect(runtimeSetup.approve).toHaveBeenCalledOnce();
+    } finally { dispose(); }
+  });
+
+  test.each(["saved", "radio", "edited", "reselected", "credential", "fetch"])("keeps a %s embedding choice when using verified local models", source => {
+    const base = onboardingSnapshot(), cloud = base.providers[0]!;
+    const current = { ...base, suggestedEmbeddingProviderKey: "openai", hasDefaultEmbeddingPreset: source === "saved",
+      defaultEmbedding: source !== "saved" ? null : { presetId: "prior", providerKey: cloud.providerKey,
+        providerId: cloud.embeddingProviderId!, providerPluginId: cloud.pluginId, modelId: "saved-embedding" } };
+    createRoot(dispose => {
+      onTestFinished(dispose);
+      const selection = createProviderSelection(() => current, "embedding");
+      selection.hydrate(current);
+      if (source === "radio") selection.setDefault("openai");
+      if (source === "edited") selection.setField("openai", "modelId", "custom-embedding");
+      if (source === "credential") { selection.setField("openai", "secret:api_key", SECRET); selection.clearSecret("openai"); }
+      if (source === "fetch") selection.keepProvider("openai");
+      if (source === "reselected") { selection.toggle("openai", false); selection.toggle("openai", true); }
+      selection.useVerifiedModel("ollama", "local-model");
+      expect(selection.defaultKey()).toBe("openai");
+      expect(selection.selectedKeys()).toEqual(["openai", "ollama"]);
+      expect(selection.draft("ollama").modelId).toBe("local-model");
+    });
+  });
+
+  test("explains a saved Ollama address, failed discovery and a manually repeated chat ID before and after Review", async () => {
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const applyOnboarding = vi.fn().mockRejectedValue(new OnboardingCommandRejectedError("runtime_composition_unavailable", []));
+    const initial = { ...snapshot(true), ollamaCliAvailable: false };
+    const local = initial.providers[1]!;
+    const saved = { providerKey: "ollama", providerPluginId: local.pluginId, modelId: "qwen3:0.6b" };
+    const inspectOnboarding = vi.fn().mockResolvedValueOnce(initial).mockResolvedValue({
+      ...appliedOnboardingSnapshot(initial), readinessState: "repair_required",
+      defaultInference: { ...saved, providerId: local.modelProviderId, presetId: "chat" },
+      defaultEmbedding: { ...saved, providerId: local.embeddingProviderId, presetId: "embedding" },
+    });
+    const host = agenticHost({ listModelOptions: vi.fn().mockResolvedValue({ state: "unavailable", options: [] }) });
+    const dispose = render(() => <OnboardingWizard operations={operations({ inspectOnboarding, runtimeSetup, applyOnboarding })}
+      agenticHost={host} registryOperations={registries()} />, document.body);
+    try {
+      const active = () => document.querySelector('.onboarding__panel:not([hidden])')!;
+      const manual = (role: string) => {
+        textButton(active(), "Enter model ID manually").click();
+        setLabeledInput(active(), role + " model ID", "qwen3:0.6b");
+      };
+      await openInferenceStep(document.body);
+      active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="openai"]')!.click();
+      active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
+      await waitFor(() => !textButton(active(), "Enter model ID manually").disabled);
+      manual("Inference");
+      const guidance = active().textContent;
+      textButton(document, "Next: Embeddings").click();
+      textButton(active(), "Fetch embedding models from Ollama").click();
+      await waitFor(() => document.body.textContent?.includes("Ollama embedding model discovery is unavailable"));
+      manual("Embedding");
+      const embedding = active().textContent;
+      textButton(document, "Next: Review").click();
+      textButton(document, "Save and review permissions").click();
+      await waitFor(() => document.body.textContent?.includes("Core could not assemble"));
+      expect(guidance).toContain("Entering a model ID does not install");
+      expect(document.body.textContent).toContain("Some settings may already be saved");
+      expect(embedding).toContain("Connection saved");
+      for (const step of [embedding, active().textContent]) {
+        expect(step).toContain("Check that it supports embeddings");
+        expect(step).toContain("Set up local Ollama");
+      }
+      textButton(document, "Back").click();
+      expect(labeledControl(active(), "Embedding model ID").value).toBe("qwen3:0.6b");
+      expect(runtimeSetup.approve).not.toHaveBeenCalled();
+      expect(applyOnboarding).toHaveBeenCalledOnce();
+    } finally { dispose(); }
+  });
+
+  test("offers a route from embedding-only Ollama back to setup after an unrelated Review failure", async () => {
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const applyOnboarding = vi.fn().mockRejectedValue(new OnboardingCommandRejectedError("runtime_composition_unavailable", []));
+    const ops = operations({ runtimeSetup, applyOnboarding });
+    const dispose = render(() => <OnboardingWizard operations={ops} agenticHost={undefined}
+      registryOperations={registries()} />, document.body);
+    try {
+      await openInferenceStep(document.body);
+      textButton(document, "Next: Embeddings").click();
+      const active = () => document.querySelector('.onboarding__panel:not([hidden])')!;
+      expect(active().textContent).toContain("Set up local Ollama");
+      expect(active().textContent).toContain("For embeddings only");
+      textButton(document, "Next: Review").click();
+      textButton(document, "Save and review permissions").click();
+      await waitFor(() => document.body.textContent?.includes("Core could not assemble"));
+      expect(active().textContent).toContain("Set up local Ollama");
+      expect(active().textContent).not.toContain("Ollama is missing");
+      textButton(document, "Back").click();
+      textButton(document, "Back").click();
+      active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
+      textButton(active(), "Set up local Ollama").click();
+      expect(textButton(active(), "Check and review setup").disabled).toBe(false);
+      active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
+      expect(active().querySelector<HTMLInputElement>('input[name="inference-default"][value="openai"]')!.checked).toBe(true);
+      textButton(document, "Next: Embeddings").click();
+      expect(active().querySelector<HTMLInputElement>('input[name="embedding-default"][value="ollama"]')!.checked).toBe(true);
+      expect(runtimeSetup.review).not.toHaveBeenCalled();
+      expect(runtimeSetup.approve).not.toHaveBeenCalled();
+      expect(applyOnboarding).toHaveBeenCalledOnce();
+    } finally { dispose(); }
+  });
+
   test("Ollama setup offers explicit release repair and preserves the connection on a fresh review", async () => {
     const openRepair = vi.fn();
     const pluginId = snapshot(true).providers.find(p => p.providerKey === "ollama")!.pluginId;
@@ -642,6 +811,25 @@ async function waitFor(predicate: () => boolean | undefined): Promise<void> {
 describe("Ollama setup review and recovery", () => {
   afterEach(() => document.body.replaceChildren());
 
+  test("reopening restores the reviewed models without overwriting an edit made during inspection", async () => {
+    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
+    const pending = runtimeDeferred<ReturnType<typeof runtimeStatus>>();
+    const operations = { inspect: vi.fn().mockReturnValue(pending.promise), review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const useModels = vi.fn();
+    const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
+      inferenceModel="initial" embeddingModel="initial" prepare={vi.fn()} useModels={useModels} />, document.body);
+    try {
+      await waitFor(() => operations.inspect.mock.calls.length === 1);
+      setLabeledInput(document, "Local inference model to download", "custom:latest");
+      const ready = runtimeStatus("ready");
+      pending.resolve({ ...ready, plan: { ...ready.plan!, embedding_model: "nomic-embed-text:v1.5" } });
+      await waitFor(() => document.body.textContent?.includes("Use these models"));
+      expect(labeledControl(document, "Local inference model to download").value).toBe("custom:latest");
+      expect(labeledControl(document, "Local embedding model to download").value).toBe("nomic-embed-text:v1.5");
+      expect(useModels).not.toHaveBeenCalled();
+    } finally { dispose(); }
+  });
+
   test.each(["resolve", "reject"] as const)("late initial inspection cannot replace a newer review (%s)", async (settlement) => {
     const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
     const pending = runtimeDeferred<ReturnType<typeof runtimeStatus>>();
@@ -720,8 +908,10 @@ describe("Ollama setup review and recovery", () => {
       operations.inspect.mockResolvedValue(runtimeStatus("ready"));
       textButton(document, "Refresh setup status").click();
       await waitFor(() => document.body.textContent?.includes("Use these models"));
+      setLabeledInput(document, "Local embedding model to download", "unreviewed");
       textButton(document, "Use these models").click();
       expect(useModels).toHaveBeenCalledWith("qwen3:0.6b", "qwen3-embedding:0.6b");
+      expect(labeledControl(document, "Local embedding model to download").value).toBe("qwen3-embedding:0.6b");
       expect(operations.approve).toHaveBeenCalledOnce();
     } finally { dispose(); }
   });

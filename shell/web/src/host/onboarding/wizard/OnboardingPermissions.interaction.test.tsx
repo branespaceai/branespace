@@ -266,6 +266,20 @@ describe("OnboardingWizard permission review", () => {
     expect(fixture.relevance.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
   });
 
+  test("unavailable indexing offers a way back to Ollama setup without granting access", async () => {
+    const fixture = await permissionsWizard({ savedSetup: true, initiallyAuthorized: true });
+    vi.mocked(fixture.relevance.inspectRelevanceMaintenanceAuthorizations).mockResolvedValueOnce({
+      routes: [{ sourcePluginId: "ai.example.records", state: "unavailable" }],
+    });
+    await action("Finish setup");
+    await waitFor(() => permissionReviewAction()?.textContent?.trim() === "Refresh permissions");
+    expect(document.querySelector(".permission-review")?.textContent).toContain("If Ollama is unavailable");
+    expect(document.querySelector(".permission-review")?.textContent).toContain("Finish later");
+    await action("Refresh permissions");
+    await waitFor(() => permissionReviewAction()?.textContent?.trim() === "Finish setup");
+    expect(fixture.relevance.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+  });
+
   test("a different conversation needs its own Finish even if both conversations have all permissions", async () => {
     const gate = deferred<void>();
     let waitForProfile = false;
