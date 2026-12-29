@@ -505,7 +505,6 @@ describe("OnboardingWizard transient secret custody", () => {
       await openInferenceStep(document.body);
       const choice = (name: string, value: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)!;
       choice("inference-providers", "ollama").click();
-      choice("inference-providers", "openai").click();
       const field = "Local embedding model to download";
       setLabeledInput(document, field, model);
       textButton(document, "Check and review setup").click();
@@ -516,6 +515,8 @@ describe("OnboardingWizard transient secret custody", () => {
       textButton(document, "Use these models").click();
       await waitFor(() => inspectOnboarding.mock.calls.length > 1 && !textButton(document, "Next: Embeddings").disabled);
       expect(labeledControl(document, field).value).toBe(model);
+      expect(choice("inference-default", "ollama").checked).toBe(true);
+      expect(choice("inference-providers", "openai").checked).toBe(false);
       textButton(document, "Next: Embeddings").click();
       expect(choice("embedding-default", "ollama").checked).toBe(true);
       expect(choice("embedding-providers", "openai").checked).toBe(false);
@@ -541,7 +542,7 @@ describe("OnboardingWizard transient secret custody", () => {
     } finally { dispose(); }
   });
 
-  test.each(["saved", "radio", "edited", "reselected"])("keeps a %s embedding choice when using verified local models", source => {
+  test.each(["saved", "radio", "edited", "reselected", "credential", "fetch"])("keeps a %s embedding choice when using verified local models", source => {
     const base = onboardingSnapshot(), cloud = base.providers[0]!;
     const current = { ...base, suggestedEmbeddingProviderKey: "openai", hasDefaultEmbeddingPreset: source === "saved",
       defaultEmbedding: source !== "saved" ? null : { presetId: "prior", providerKey: cloud.providerKey,
@@ -552,6 +553,8 @@ describe("OnboardingWizard transient secret custody", () => {
       selection.hydrate(current);
       if (source === "radio") selection.setDefault("openai");
       if (source === "edited") selection.setField("openai", "modelId", "custom-embedding");
+      if (source === "credential") { selection.setField("openai", "secret:api_key", SECRET); selection.clearSecret("openai"); }
+      if (source === "fetch") selection.keepProvider("openai");
       if (source === "reselected") { selection.toggle("openai", false); selection.toggle("openai", true); }
       selection.useVerifiedModel("ollama", "local-model");
       expect(selection.defaultKey()).toBe("openai");

@@ -197,10 +197,14 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     // An untouched first-visit suggestion must not create an extra profile or require a key.
     const row = draft(previous);
     if (previous !== key && previous === suggestedDefault && !row.explicitlySelected &&
-        !row.modelEdited && !row.manualModel && !row.settingsEdited && !Object.keys(secretValues(previous)).length) {
+        !row.manualModel && !row.settingsEdited) {
       setDefaultKey(key);
       toggle(previous, false);
     }
+  }
+
+  function keepProvider(key: string) {
+    if (suggestedDefault === key) suggestedDefault = undefined;
   }
 
   function fieldIssue(key: string, field: ProviderField): string | undefined {
@@ -303,16 +307,18 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     },
     selectedKeys, defaultKey, unresolvedSaved, providers, provider, selected, draft, settings, pendingSettings, secretValues,
     reset, hydrate, reconcileSnapshot: (next: OnboardingSnapshot) => hydrate(next, true), toggle, chooseOne, patch,
-    useVerifiedModel,
+    useVerifiedModel, keepProvider,
     setDefault: (key: string) => {
       if (selected(key)) {
         suggestedDefault = undefined;
         setDefaultKey(key);
       }
     },
-    setField: (key: string, field: ProviderField, value: string) => field.startsWith("secret:")
-      ? patch(key, { secrets: { ...draft(key).secrets, [field.slice(7)]: value } })
-      : patch(key, { modelId: value, modelEdited: true }),
+    setField: (key: string, field: ProviderField, value: string) => {
+      keepProvider(key);
+      if (field.startsWith("secret:")) patch(key, { secrets: { ...draft(key).secrets, [field.slice(7)]: value } });
+      else patch(key, { modelId: value, modelEdited: true });
+    },
     touch: (key: string, field: ProviderField) => patch(key, { checkedFields: [...draft(key).checkedFields, field] }),
     error: (key: string, field: ProviderField) => draft(key).checkedFields.includes(field) ? fieldIssue(key, field) : undefined,
     validate, issue, applyOptions,

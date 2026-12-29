@@ -486,6 +486,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     const provider = selection.provider(selectedKey);
     const operations = props.operations;
     if (provider === undefined || operations === undefined || busy()) return;
+    selection.keepProvider(selectedKey);
     const artifactDrift = snapshot()?.readinessBlockers.some((blocker) =>
       blocker.pluginId === provider.pluginId && blocker.code === "activation_runtime_artifact_drift");
     if (artifactDrift) {
@@ -916,8 +917,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     },
     useOllamaModels: (inferenceModel: string, embeddingModel: string) => {
       inference.patch("ollama", { settings: { ...inference.settings("ollama"), base_url: "http://127.0.0.1:11434" } });
-      inference.setField("ollama", "modelId", inferenceModel);
+      inference.useVerifiedModel("ollama", inferenceModel);
       embedding.useVerifiedModel("ollama", embeddingModel);
+      delete automaticDiscoveryKeys["embedding:ollama"];
       void configureAndDiscover("inference", "ollama");
     },
     registryOperations: props.registryOperations,
