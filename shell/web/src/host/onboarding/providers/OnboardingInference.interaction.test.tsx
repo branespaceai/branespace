@@ -913,6 +913,8 @@ describe("embedding model discovery", () => {
     buttonByLabel(host, "Next: Review").click();
     expect(host.textContent).toContain("gpt-6.2-astra");
     expect(host.textContent).toContain("text-embedding-3-small");
+    const review = host.querySelector('[aria-labelledby="onboarding-step-review"]:not([hidden])')!;
+    expect(review.textContent).not.toContain("Ollama");
     buttonByLabel(host, "Save and review permissions").click();
     await waitFor(() => configured.mock.calls.length === 1);
     expect(host.textContent).not.toContain("sk-live-secret-canary");

@@ -504,7 +504,14 @@ describe("OnboardingWizard transient secret custody", () => {
     try {
       await openInferenceStep(document.body);
       const choice = (name: string, value: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)!;
+      const step = document.querySelector('[aria-labelledby="onboarding-step-inference"]:not([hidden])')!;
+      expect(step.textContent).toContain("Set up local Ollama");
       choice("inference-providers", "ollama").click();
+      expect(step.textContent).toContain("couldn’t find the Ollama command");
+      expect(textButton(step, "Set up local Ollama").getAttribute("aria-expanded")).toBe("true");
+      expect(prepareProvider).not.toHaveBeenCalled();
+      expect(runtimeSetup.review).not.toHaveBeenCalled();
+      expect(runtimeSetup.approve).not.toHaveBeenCalled();
       const field = "Local embedding model to download";
       setLabeledInput(document, field, model);
       textButton(document, "Check and review setup").click();
@@ -561,6 +568,34 @@ describe("OnboardingWizard transient secret custody", () => {
       expect(selection.selectedKeys()).toEqual(["openai", "ollama"]);
       expect(selection.draft("ollama").modelId).toBe("local-model");
     });
+  });
+
+  test("offers a route from embedding-only Ollama back to setup after an unrelated Review failure", async () => {
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const applyOnboarding = vi.fn().mockRejectedValue(new OnboardingCommandRejectedError("runtime_composition_unavailable", []));
+    const ops = operations({ runtimeSetup, applyOnboarding });
+    const dispose = render(() => <OnboardingWizard operations={ops} agenticHost={undefined}
+      registryOperations={registries()} />, document.body);
+    try {
+      await openInferenceStep(document.body);
+      textButton(document, "Next: Embeddings").click();
+      const active = () => document.querySelector('.onboarding__panel:not([hidden])')!;
+      expect(active().textContent).toContain("Set up local Ollama");
+      textButton(document, "Next: Review").click();
+      textButton(document, "Save and review permissions").click();
+      await waitFor(() => document.body.textContent?.includes("Core could not assemble"));
+      expect(active().textContent).toContain("Set up local Ollama");
+      expect(active().textContent).not.toContain("Ollama is missing");
+      textButton(document, "Back").click();
+      textButton(document, "Back").click();
+      active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
+      textButton(active(), "Set up local Ollama").click();
+      expect(textButton(active(), "Check and review setup").disabled).toBe(false);
+      expect(runtimeSetup.review).not.toHaveBeenCalled();
+      expect(runtimeSetup.approve).not.toHaveBeenCalled();
+      expect(applyOnboarding).toHaveBeenCalledOnce();
+    } finally { dispose(); }
   });
 
   test("Ollama setup offers explicit release repair and preserves the connection on a fresh review", async () => {

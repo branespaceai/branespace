@@ -417,6 +417,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     signal: AbortSignal,
   ): Promise<void> {
     if (provider.modelProviderId === null) return;
+    const emptyLocalCatalog = `${provider.label} reported no installed models with inference capability. Install a model and choose Fetch models again.`;
     let accountFailure: string | undefined;
     try {
       // Local runtimes can also expose an authenticated catalog. Credentials
@@ -433,8 +434,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               availability: option.classification,
             })),
           );
-          if (provider.kind === "cloud" && catalog.models.length === 0) {
-            setProgress(`${provider.label} returned no models for this account. Check model access with your provider, or choose “Enter model ID manually” if you know the ID.`);
+          if (catalog.models.length === 0) {
+            if (provider.kind === "local") setError(emptyLocalCatalog);
+            else setProgress(`${provider.label} returned no models for this account. Check model access with your provider, or choose “Enter model ID manually” if you know the ID.`);
           }
         }
         return;
@@ -470,11 +472,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         `${provider.label} model discovery is unavailable. Ensure its local service is running.`,
       );
     }
-    if (fallback.options.length === 0) {
-      throw new Error(
-        `${provider.label} reported no installed models with inference capability.`,
-      );
-    }
+    if (fallback.options.length === 0) throw new Error(emptyLocalCatalog);
     if (inference.selected(provider.providerKey)) {
       inference.applyOptions(provider.providerKey, fallback.options);
     }

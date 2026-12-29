@@ -85,6 +85,13 @@ export function ProviderSetupTable(props: {
                 <Show when={checked()}>
                   <tr hidden={!expanded()}><td colSpan={props.single ? 3 : 4} class="onboarding__provider-options-cell">
                     <div id={id} role="group" aria-label={`${provider.label} ${selection.role} options`} class="onboarding__provider-options">
+                      <Show when={selection.role === "inference" && key === "ollama" && props.runtimeSetup}>
+                        <OllamaSetupPanel operations={props.runtimeSetup!} disabled={props.busy}
+                          inferenceModel={selection.draft(key).modelId || provider.suggestedModelIds[0] || "qwen3:0.6b"}
+                          embeddingModel={props.ollamaEmbeddingModel || provider.suggestedEmbeddingModelIds[0] || "qwen3-embedding:0.6b"}
+                          cliAvailable={props.snapshot.ollamaCliAvailable}
+                          prepare={props.prepareOllamaSetup!} useModels={props.useOllamaModels!} />
+                      </Show>
                       <Show when={!selection.sharesConnection(key)}>
                         <For each={credentials}>{([name, requirement]) =>
                           <ProviderCredential label={credentials.length === 1 ? `${selection.label} ${requirement.displayName}` : requirement.displayName}
@@ -118,13 +125,6 @@ export function ProviderSetupTable(props: {
                             </Show>
                           </Button>} />
                       </div>
-                      <Show when={selection.role === "inference" && key === "ollama" && props.runtimeSetup}>
-                        <OllamaSetupPanel operations={props.runtimeSetup!} disabled={props.busy}
-                          inferenceModel={selection.draft(key).modelId || provider.suggestedModelIds[0] || "qwen3:0.6b"}
-                          embeddingModel={props.ollamaEmbeddingModel || provider.suggestedEmbeddingModelIds[0] || "qwen3-embedding:0.6b"}
-                          cliAvailable={props.snapshot.ollamaCliAvailable}
-                          prepare={props.prepareOllamaSetup!} useModels={props.useOllamaModels!} />
-                      </Show>
                     </div>
                   </td></tr>
                 </Show>
@@ -267,7 +267,12 @@ export function OllamaSetupPanel(props: {
     <Accordion.Item value="local-setup" class="br-accordion__item">
       <Accordion.Header class="br-accordion__heading"><Accordion.Trigger class="br-accordion__trigger">Set up local Ollama<Icon name="plus" /></Accordion.Trigger></Accordion.Header>
       <Accordion.Content class="br-accordion__content">
-        <p class="br-caption">Ollama runs on the computer hosting Branespace Core. Downloads start only after you approve them.</p>
+        <p class="br-caption">
+          <Show when={!props.cliAvailable && !status()?.plan}>Core couldn’t find the Ollama command. </Show>
+          Select <strong>Check and review setup</strong> to check for Ollama and both models on the computer running Core.
+          Review any downloads before approving them.
+        </p>
+        <p class="br-caption">Local setup uses 127.0.0.1:11434. To keep another address, start Ollama there and choose Fetch models below.</p>
         <div class="onboarding__runtime-models">
           <TextField class="br-field" value={inferenceModel()} onChange={setInferenceModel} disabled={locked()}>
             <TextField.Label class="br-label">Local inference model to download</TextField.Label><TextField.Input class="br-input" />
@@ -313,7 +318,7 @@ export function OllamaSetupPanel(props: {
         <Show when={status()?.state === "cancelled"}><p>This setup review was cancelled. Check and review setup again to continue.</p></Show>
         <Show when={status()?.state === "needs_attention"}><p role="alert">Ollama setup needs attention. Check the runtime and selected models, then request a fresh review.</p></Show>
         <Show when={status()?.state === "ready"}>
-          <p role="status">Setup completed. Ollama and both models were verified.</p>
+          <p role="status">Setup completed. Ollama and both models were verified. Use these models to replace the suggested choices. Check your defaults before saving.</p>
           <Button variant="secondary" disabled={locked()} onClick={useModels}>Use these models</Button>
         </Show>
       </Accordion.Content>
