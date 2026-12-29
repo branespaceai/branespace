@@ -176,7 +176,12 @@ function RelatedDetails(props: { model: Model; decision: RelatedDecision }) {
       </Match>
       <Match when={maintenance()?.settingsReview}>{settings => <p><strong>{name(props.model, settings().pluginId)} needs a settings review</strong>
         Open its settings, review the change from {settings().savedVersion} to {settings().currentVersion}, and save. Then refresh permissions here.</p>}</Match>
-      <Match when={route().state === "unavailable"}><p>This permission is unavailable. Check the plugin and its data location in Settings, then refresh permissions.</p></Match>
+      <Match when={route().state === "unavailable"}>
+        <p>This permission is unavailable. Check the plugin and its data location in Settings, then refresh permissions.</p>
+        <Show when={props.model.snapshot()?.defaultEmbedding?.providerKey === "ollama"}>
+          <p>If Ollama is unavailable, start it at the configured address and refresh permissions. To review local setup, choose Finish later and reopen setup from System → Settings. Go to Inference and select Ollama.</p>
+        </Show>
+      </Match>
       <Match when={query()}>{item => <p><strong>{source()} → {destination()} · {egressLabel(item().dataEgressClass)}</strong>
         {item().disclosureClass === "query_vector" ? "Sends a derived query vector" : "Sends selected conversation content"} to rank related records.
         Later conversations can use this same permission.</p>}</Match>

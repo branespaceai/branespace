@@ -317,7 +317,10 @@ function OllamaGuidance(props: { model: OnboardingWizardViewModel; inference?: b
     <Show when={canSetUp()} fallback="To use Ollama, install and start Ollama on the computer running Core. Check its server address and choose Fetch models.">
       {props.inference
         ? "For local AI, select Ollama and open Set up local Ollama. Deselect any providers you don’t want to configure."
-        : "Ollama must be running at the configured address with the selected models. For local setup, use Back to return to Inference, select Ollama and open Set up local Ollama. Then review both defaults."}
+        : "Ollama must be running at the configured address with the selected models. For local setup, use Back to return to Inference, select Ollama and open Set up local Ollama."}
+      <Show when={!props.inference && !model.inference.selected("ollama")}>
+        {" "}For embeddings only, keep your current chat provider. After verification, skip Use these models, deselect Ollama in Inference and choose Fetch models in Embeddings.
+      </Show>
     </Show>
   </p>;
 }

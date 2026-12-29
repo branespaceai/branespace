@@ -180,8 +180,10 @@ export function OllamaSetupPanel(props: {
   prepare: (signal: AbortSignal) => Promise<boolean>; useModels: (inferenceModel: string, embeddingModel: string) => void;
 }) {
   const [status, setStatus] = createSignal<RuntimeSetupStatus>();
-  const [inferenceModel, setInferenceModel] = createSignal(props.inferenceModel);
-  const [embeddingModel, setEmbeddingModel] = createSignal(props.embeddingModel);
+  const [inferenceDraft, setInferenceModel] = createSignal<string>();
+  const [embeddingDraft, setEmbeddingModel] = createSignal<string>();
+  const inferenceModel = () => inferenceDraft() ?? status()?.plan?.inference_model ?? props.inferenceModel;
+  const embeddingModel = () => embeddingDraft() ?? status()?.plan?.embedding_model ?? props.embeddingModel;
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [acknowledged, setAcknowledged] = createSignal(false);

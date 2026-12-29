@@ -582,6 +582,7 @@ describe("OnboardingWizard transient secret custody", () => {
       textButton(document, "Next: Embeddings").click();
       const active = () => document.querySelector('.onboarding__panel:not([hidden])')!;
       expect(active().textContent).toContain("Set up local Ollama");
+      expect(active().textContent).toContain("For embeddings only");
       textButton(document, "Next: Review").click();
       textButton(document, "Save and review permissions").click();
       await waitFor(() => document.body.textContent?.includes("Core could not assemble"));
@@ -592,6 +593,10 @@ describe("OnboardingWizard transient secret custody", () => {
       active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
       textButton(active(), "Set up local Ollama").click();
       expect(textButton(active(), "Check and review setup").disabled).toBe(false);
+      active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
+      expect(active().querySelector<HTMLInputElement>('input[name="inference-default"][value="openai"]')!.checked).toBe(true);
+      textButton(document, "Next: Embeddings").click();
+      expect(active().querySelector<HTMLInputElement>('input[name="embedding-default"][value="ollama"]')!.checked).toBe(true);
       expect(runtimeSetup.review).not.toHaveBeenCalled();
       expect(runtimeSetup.approve).not.toHaveBeenCalled();
       expect(applyOnboarding).toHaveBeenCalledOnce();
@@ -756,6 +761,25 @@ async function waitFor(predicate: () => boolean | undefined): Promise<void> {
 
 describe("Ollama setup review and recovery", () => {
   afterEach(() => document.body.replaceChildren());
+
+  test("reopening restores the reviewed models without overwriting an edit made during inspection", async () => {
+    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
+    const pending = runtimeDeferred<ReturnType<typeof runtimeStatus>>();
+    const operations = { inspect: vi.fn().mockReturnValue(pending.promise), review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const useModels = vi.fn();
+    const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
+      inferenceModel="initial" embeddingModel="initial" prepare={vi.fn()} useModels={useModels} />, document.body);
+    try {
+      await waitFor(() => operations.inspect.mock.calls.length === 1);
+      setLabeledInput(document, "Local inference model to download", "custom:latest");
+      const ready = runtimeStatus("ready");
+      pending.resolve({ ...ready, plan: { ...ready.plan!, embedding_model: "nomic-embed-text:v1.5" } });
+      await waitFor(() => document.body.textContent?.includes("Use these models"));
+      expect(labeledControl(document, "Local inference model to download").value).toBe("custom:latest");
+      expect(labeledControl(document, "Local embedding model to download").value).toBe("nomic-embed-text:v1.5");
+      expect(useModels).not.toHaveBeenCalled();
+    } finally { dispose(); }
+  });
 
   test.each(["resolve", "reject"] as const)("late initial inspection cannot replace a newer review (%s)", async (settlement) => {
     const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
