@@ -139,10 +139,12 @@ describe("Agentic workspace interaction boundary", () => {
         'button[aria-label="Preview file: reference.png"]',
       );
       expect(inputPreview?.isConnected).toBe(false);
+      await waitFor(() => host.getAttribute("aria-hidden") === "true");
       queryButton(dialog!, "Close file preview")?.click();
       expect(dialog?.isConnected).toBe(false);
       expect(document.activeElement).toBe(replacementPreview);
       expect(getContent).toHaveBeenCalledTimes(2);
+      await waitFor(() => !host.hasAttribute("aria-hidden"));
     } finally {
       linkClick.mockRestore();
     }
@@ -221,5 +223,10 @@ describe("Agentic workspace interaction boundary", () => {
       dialog.querySelector<HTMLElement>(".agentic-artifact-dialog__fallback")
         ?.hidden,
     ).toBe(true);
+
+    // Let Kobalte restore the background before the test releases its document.
+    await waitFor(() => host.getAttribute("aria-hidden") === "true");
+    queryButton(dialog, "Close file preview")!.click();
+    await waitFor(() => !host.hasAttribute("aria-hidden"));
   });
 });
