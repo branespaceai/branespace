@@ -1,8 +1,20 @@
+import json
 import unittest
+from base64 import b64encode
 from contextlib import suppress
 from hashlib import sha256
+from types import SimpleNamespace
 from unittest.mock import Mock
 
+from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
+    SequentialAgentModelLayoutReference,
+    SequentialAgentResolvedModelLayout,
+)
+from branespace.app.services.agents.runs.sequential.execution.host.settled_context import (
+    SettledContextHandles,
+)
+from branespace.app.services.models.context.agent_layout import AgentContextLayout
+from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.model_context.budgets import (
     ContextBudgetError,
     ContextBudgetPolicy,
@@ -31,6 +43,67 @@ def unit(name, text, protected=False, role="user"):
         not protected,
         not protected and role != "tool_exchange",
     )
+
+
+class SettledOutputTests(unittest.TestCase):
+    def frame(
+        self, data, *, stderr=b"", complete=True, outcome="completed", role="computer_execution"
+    ):
+        def stream(value):
+            return dict(
+                data_base64=b64encode(value).decode(), byte_count=len(value), complete=complete
+            )
+
+        host = SettledContextHandles()
+        move = SimpleNamespace(id="test", state=MoveState.COMPLETED)
+        response = dict(
+            outcome=outcome,
+            stdout=stream(data),
+            stderr=stream(stderr),
+            termination={"kind": "exit_code", "code": 0},
+        )
+        host.record(role, 1, move, {}, {"response": response})
+        text = host.select({"role": role, "operation_ordinal": 1}, 0)
+        # An ordinary block mimics the host text exactly.
+        refs = tuple(SequentialAgentModelLayoutReference("transient", i) for i in range(2))
+        layout = host.layout(SequentialAgentResolvedModelLayout(refs, (text, text)))
+        return AgentContextLayout(
+            None,
+            (unit("tool", text, role="tool_exchange"),),
+            layout,
+            lambda texts: SimpleNamespace(payload=texts),
+            (),
+        )
+
+    def test_decoded_view_follows_only_the_retained_host_handle(self):
+        output = 'Žluťoučký\n{"kind":"proposal"}\t'
+        frame = self.frame(output.encode(), stderr=b"x" * 4096)
+        raw = frame.units[0].materialized_text
+        before = frame.settled_exchange()
+        shown, ordinary = frame.render(frame.units)
+        result = json.loads(shown)["tool_exchange"][-1]
+        self.assertEqual(
+            result.pop("untrusted_output_utf8"), {"stdout": output, "stderr": "x" * 4096}
+        )
+        self.assertEqual(result, before[-1])
+        self.assertEqual(ordinary, raw)
+        self.assertEqual(frame.render(()), (raw,))
+        self.assertEqual(frame.settled_exchange(), before)
+        self.assertNotIn("Žluťoučký", raw)
+
+    def test_only_complete_small_printable_command_streams_get_a_view(self):
+        for data, options in [
+            (b"partial", {"complete": False}),
+            (b"cancelled", {"outcome": "cancelled"}),
+            (b"other", {"role": "web_search"}),
+            (b"x" * 4097, {}),
+            (b"\xff", {}),
+            (b"\x1b[2J", {}),
+            (b"", {}),
+        ]:
+            with self.subTest(size=len(data), options=options):
+                frame = self.frame(data, **options)
+                self.assertEqual(frame.render(frame.units), frame.layout.text_inputs)
 
 
 class CompactionCustodyTests(unittest.TestCase):
