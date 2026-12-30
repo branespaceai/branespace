@@ -258,6 +258,7 @@ describe("saved Agent model selection", () => {
     await waitFor(() => !buttonByLabel(document, "Create profile").disabled);
     clickButton(host, "Create profile");
     document.querySelector<HTMLInputElement>('input[aria-label="Agent"]')!.click();
+    setInputValue(profileControl(document, "Profile name") as HTMLInputElement, "Local Agent");
     chooseProfileOption(profileControl(document, "Agent provider"), SEQUENTIAL_AGENT_PROVIDER_ID);
     await waitFor(() => listOptions.mock.calls.length === 1 && !buttonByLabel(document, "Next").disabled);
     clickButton(document, "Next");
@@ -267,14 +268,39 @@ describe("saved Agent model selection", () => {
     await waitFor(() => listOptions.mock.calls.length === 2 && !buttonByLabel(document, "Next").disabled);
     expect(profileValue(provider)).toBe(otherProvider);
     expect(profileValue(profileControl(document, "Autonomous inference model"))).toBe("");
-    listOptions.mockResolvedValue({ ...base, modelOptions: [...base.modelOptions, {
+    const first = {
       modelProviderId: otherProvider, modelId: "local-selected-model",
-      modelProviderClass: "local_service", modelDataEgressClass: "local",
-    }] });
+      modelProviderClass: "local_runtime", modelDataEgressClass: "local_process",
+      modelAdvice: { parameterCount: 6_000_000_000, memoryFit: "estimated" },
+    };
+    listOptions.mockResolvedValue({ ...base, modelOptions: [...base.modelOptions, first] });
     clickButton(document, "Fetch models");
     await waitFor(() => listOptions.mock.calls.length === 3 && !buttonByLabel(document, "Next").disabled);
     expect(profileValue(provider)).toBe(otherProvider);
-    expect(profileValue(profileControl(document, "Autonomous inference model"))).toBe("local-selected-model");
+    const model = profileControl(document, "Autonomous inference model");
+    expect(profileValue(model)).toBe(first.modelId);
+    expect(document.body.textContent).toContain("estimated to fit in memory");
+    const next = { ...first, modelId: "larger", modelAdvice: { parameterCount: 7e9, memoryFit: "accelerated" } };
+    listOptions.mockResolvedValue({ ...base, modelOptions: [first, next] });
+    clickButton(document, "Fetch models");
+    await waitFor(() => listOptions.mock.calls.length === 4 && !buttonByLabel(document, "Next").disabled);
+    expect(profileValue(model)).toBe(next.modelId);
+    expect(document.body.textContent).toContain("hardware acceleration");
+    chooseProfileOption(profileControl(document, "Context compaction"), COMPACTION_SELECTION.compactionProviderId);
+    clickButton(document, "Next");
+    expect(document.querySelector(".profile-wizard__intro h3")?.textContent).toBe("Memory");
+    clickButton(document, "Previous");
+    listOptions.mockResolvedValue({ ...base, modelOptions: [first] });
+    clickButton(document, "Fetch models");
+    await waitFor(() => listOptions.mock.calls.length === 5 && !buttonByLabel(document, "Next").disabled);
+    expect(profileValue(model)).toBe(next.modelId);
+    expect(document.body.textContent).not.toContain("hardware acceleration");
+    chooseProfileOption(model, first.modelId);
+    listOptions.mockResolvedValue({ ...base, modelOptions: [first, next] });
+    clickButton(document, "Fetch models");
+    await waitFor(() => listOptions.mock.calls.length === 6 && !buttonByLabel(document, "Next").disabled);
+    expect(profileValue(model)).toBe(first.modelId);
+    expect(listOptions.mock.calls[5]![0].exactModel).toEqual({ modelProviderId: otherProvider, modelId: first.modelId });
   });
 
   test("opening and refreshing an existing profile never substitutes a missing model", async () => {

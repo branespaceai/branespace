@@ -344,7 +344,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     const model = providers?.modelProviders[0];
     controller.setAgentProviderId(agent?.providerId ?? "");
     controller.setModelProviderId(model?.providerId ?? "");
-    controller.setModelId("");
+    if (family === "sequential") controller.resetAgentModel();
+    else controller.setModelId("");
     controller.setCompactionProviderId("");
     if (family === "sequential" && agent !== undefined) {
       controller.invalidateSequentialOptions();

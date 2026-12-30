@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
+import { createSystemProfilesController } from "./systemProfilesController";
 import type { AgenticHostOperations } from "../../../../contracts/agents/agentic";
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 import { ApiClientError } from "../../../../bridge/transport/apiClient";
@@ -29,6 +30,107 @@ function delayed<T>(value: T, milliseconds: number, signal?: AbortSignal): Promi
 describe("Settings profile read deadlines", () => {
   setupSystemSurfaceFixtures();
   afterEach(() => vi.useRealTimers());
+
+  test("reconnecting to saved profiles keeps the user's model override", async () => {
+    const preset = sequentialCompositionPreset();
+    const ops = onboardingOperations({
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ defaultPresetId: null, presets: [] }),
+      listSequentialCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: preset.presetId, presets: [preset] }),
+    });
+    const [operations, reconnect] = createSignal<OnboardingOperations | undefined>(ops);
+    const c = createRoot(dispose => {
+      activeDisposers.push(dispose);
+      return createSystemProfilesController({
+        profiles: undefined, loading: false, error: undefined, agenticHost: undefined,
+        get operations() { return operations(); },
+      });
+    });
+    await waitFor(() => c.modelId() === preset.modelId);
+    c.setModelId("manual-override");
+    reconnect(undefined);
+    expect(c.sequentialPresets()).toBeUndefined();
+    reconnect(ops);
+    await waitFor(() => c.sequentialPresets() !== undefined);
+    expect(c.modelId()).toBe("manual-override");
+  });
+
+  test("new Agent refreshes suggestions within one local provider until the model is chosen or reviewed", async () => {
+    const local = "fixture.local";
+    const base = sequentialCompositionOptions();
+    const other = { ...base.modelOptions[0]!, modelAdvice: { parameterCount: 70e9, memoryFit: "loaded" as const } };
+    const option = (modelId: string, parameterCount: number) => ({
+      modelProviderId: local, modelProviderClass: "local_runtime", modelDataEgressClass: "local_process", modelId,
+      modelAdvice: { parameterCount, memoryFit: "estimated" as const },
+    });
+    const first = option("unknown:70b", 5e9), second = option("unlabelled", 7e9);
+    const list = vi.fn<OnboardingOperations["listSequentialCompositionOptions"]>();
+    const discover = (...rows: ReturnType<typeof option>[]) => list.mockResolvedValue({
+      ...base, modelOptions: [other, { ...first, modelProviderId: "another-local", modelAdvice: other.modelAdvice }, ...rows],
+    });
+    const ops = onboardingOperations({ listSequentialCompositionOptions: list });
+    const [operations, reconnect] = createSignal<OnboardingOperations | undefined>(ops);
+    const c = createRoot(dispose => {
+      activeDisposers.push(dispose);
+      return createSystemProfilesController({
+        profiles: undefined, loading: false, error: undefined, agenticHost: undefined,
+        get operations() { return operations(); },
+      });
+    });
+    c.setAgentProviderId(base.agentProviderId);
+    c.setModelProviderId(local);
+    discover(option("unknown:70b", 1e9));
+    await c.discoverSequentialOptions(false);
+    expect(c.modelProviderId()).toBe(local);
+    expect(c.modelId()).toBe("");
+    discover(first);
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe(first.modelId);
+    // The same operations object can return after a disconnect, before an old reply arrives.
+    const stale = c.discoverSequentialOptions(false);
+    reconnect(undefined);
+    reconnect(ops);
+    await stale;
+    expect(list.mock.lastCall?.[0].signal?.aborted).toBe(true);
+    expect(c.modelId()).toBe("");
+    expect(c.agentModelHint()).toBe("");
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe(first.modelId);
+    list.mockRejectedValueOnce(new Error("Discovery unavailable"));
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe("");
+    discover(first, second);
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe(second.modelId);
+    c.setModelId(`  ${second.modelId}  `);
+    await c.discoverSequentialOptions(false);
+    expect(list.mock.lastCall?.[0].exactModel).toEqual({ modelProviderId: local, modelId: second.modelId });
+    expect(c.modelId()).toBe(second.modelId);
+    expect(c.agentModelHint()).toContain("estimated");
+    list.mockRejectedValueOnce(new Error("Discovery unavailable"));
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe(second.modelId);
+    discover(first);
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe(second.modelId);
+    expect(c.agentModelHint()).toBe("");
+    c.resetAgentModel();
+    await c.discoverSequentialOptions(false);
+    c.keepAgentModel();
+    discover(second);
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe(first.modelId);
+    c.setModelProviderId("");
+    c.resetAgentModel();
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe("");
+    c.setModelProviderId(other.modelProviderId);
+    await c.discoverSequentialOptions(false);
+    expect(c.modelId()).toBe(other.modelId);
+    expect(c.agentModelHint()).toBe("");
+    list.mockResolvedValue(base);
+    await c.discoverSequentialOptions(false);
+    expect(list.mock.lastCall?.[0].exactModel).toEqual({ modelProviderId: other.modelProviderId, modelId: other.modelId });
+  });
 
   async function editor(accountDelay = 10_000, validationDelay = 12_000) {
     const preset = { ...sequentialCompositionPreset(), modelId: "saved-model" };

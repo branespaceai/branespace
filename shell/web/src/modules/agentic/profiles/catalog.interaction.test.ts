@@ -168,6 +168,31 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).toContain("job-1");
   });
 
+  test("uses only the saved Agent's matching local discovery and clears advice across providers", async () => {
+    const small = sequentialPresetV5({
+      presetId: QWEN_SEQUENTIAL_PRESET_ID, displayName: "Small Agent", modelId: "untagged",
+      modelProviderId: "fixture.local", modelProviderPluginId: "fixture.provider",
+    });
+    const other = sequentialPresetV5({ modelId: small.modelId });
+    const listModelOptions = vi.fn<AgenticViewOperations["listModelOptions"]>().mockResolvedValue({
+      ...defaultModelOptions(), requestedProviderId: small.modelProviderId, providerId: small.modelProviderId,
+      providerPluginId: small.modelProviderPluginId, providerClass: "local_runtime", dataEgressClass: "local_process",
+      options: [{ modelId: small.modelId, availability: "available", modelAdvice: { parameterCount: 1e9, memoryFit: "unknown" } }],
+    });
+    const { host } = await renderAgentic({
+      sequentialCatalog: { defaultPresetId: small.presetId, presets: [small, other] },
+      listModelOptions,
+    });
+    const note = host.querySelector<HTMLElement>(".agentic-provider-message")!;
+    await waitFor(() => !note.hidden);
+    expect(note.textContent).toContain("This small model");
+    expect(note.textContent).not.toContain("Memory fit is unknown");
+    expect(host.textContent).toContain("Model untagged · saved in profile");
+    expect(listModelOptions).toHaveBeenCalledOnce();
+    selectComposerProfile(host, other.presetId);
+    await waitFor(() => listModelOptions.mock.calls.length === 2 && !note.textContent && note.hidden === true);
+  });
+
   test("shows and submits a newly created local Qwen autonomous profile exactly", async () => {
     const openAiProfile = sequentialPresetV5({
       displayName: "OpenAI tools",
@@ -208,11 +233,11 @@ describe("Agentic workspace interaction boundary", () => {
               providerId: OLLAMA_MODEL_PROVIDER,
               providerPluginId: OLLAMA_MODEL_PLUGIN,
               capabilityName: "model.infer",
-              providerClass: "local_process",
-              dataEgressClass: "local_machine",
+              providerClass: "local_runtime",
+              dataEgressClass: "local_process",
               connectionTypeId: "ai.branespace.provider.ollama.local",
               providerArtifactDigest: `sha256:${"9".repeat(64)}`,
-              options: [{ modelId: QWEN_MODEL_ID, availability: "available" }],
+              options: [{ modelId: QWEN_MODEL_ID, availability: "available", modelAdvice: { parameterCount: 27e9, memoryFit: "loaded" } }],
             }
           : defaultModelOptions(),
     );
@@ -234,6 +259,7 @@ describe("Agentic workspace interaction boundary", () => {
     selectComposerProfile(host, qwenProfile.presetId);
 
     await waitFor(() => inspectModelOnlyRunAuthority.mock.calls.length === 2);
+    expect(host.querySelector(".agentic-provider-message")?.textContent).toBe("");
     expect(inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
       selection: expect.objectContaining({
         agentProviderId: qwenProfile.agentProviderId,

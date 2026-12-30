@@ -1,6 +1,6 @@
 import { RoutingProfileSelection, routingSelectionValue } from "../routing/profiles";
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
-import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTurn, ComputerShellReview, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
+import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTurn, ComputerShellReview, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ModelOptionCatalog, ProviderAccountModel } from "../../../contracts/agents/agentic";
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { SequentialCompositionPreset, WindowsShellProfile } from "../../../contracts/onboarding/onboarding";
@@ -547,6 +547,7 @@ export class ProfileSelectionController {
       ) {
         return;
       }
+      let catalog: ModelOptionCatalog | undefined;
       if (accountModels !== undefined) {
         this.#selectedModelId = renderProviderAccountCatalog(
           elements,
@@ -554,7 +555,7 @@ export class ProfileSelectionController {
           preset.modelId,
         );
       } else {
-        await operations.listModelOptions(preset.modelProviderId, {
+        catalog = await operations.listModelOptions(preset.modelProviderId, {
           signal: request.signal,
         });
         if (
@@ -566,7 +567,7 @@ export class ProfileSelectionController {
         }
         this.#selectedModelId = preset.modelId;
       }
-      renderSelectedProfile(elements, profile, this.#selectedModelId);
+      renderSelectedProfile(elements, profile, this.#selectedModelId, request.signal.aborted ? undefined : catalog);
     } catch {
       if (
         sequence === this.#modelSequence &&

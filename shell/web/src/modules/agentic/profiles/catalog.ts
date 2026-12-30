@@ -1,7 +1,8 @@
-import type { AgentRunAuthorityGrantKind, ModelOnlyCompositionPreset, ModelOnlyCompositionPresetCatalog } from "../../../contracts/agents/agentic";
+import type { AgentRunAuthorityGrantKind, ModelOnlyCompositionPreset, ModelOnlyCompositionPresetCatalog, ModelOptionCatalog } from "../../../contracts/agents/agentic";
 import type { SequentialCompositionPreset, SequentialCompositionPresetList } from "../../../contracts/onboarding/onboarding";
 import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 import { clearNode, type WorkspaceElements } from "../workspace/view";
+import { agentModelCaution } from "../../../host/ui/providerLabels";
 import { appendTechnicalFact } from "../workspace/feedback";
 import { renderAuthorityDormant } from "./presentation";
 import { BASIC_FAMILY, type BasicComposerPreset } from "./basicAuthority";
@@ -166,6 +167,7 @@ export function renderSelectedProfile(
   elements: WorkspaceElements,
   profile: SelectableSequentialProfile | undefined,
   modelId: string | undefined = undefined,
+  catalog?: ModelOptionCatalog,
 ): void {
   clearNode(elements.technicalFacts);
   elements.technicalDetails.open = false;
@@ -186,7 +188,13 @@ export function renderSelectedProfile(
   }
   const preset = profile.preset;
   const exactModelId = modelId ?? preset.modelId;
-  elements.profileMessage.textContent = "";
+  const local = profileSupportsSequentialRun(profile) && catalog?.state === "ready" &&
+    catalog.requestedProviderId === preset.modelProviderId && catalog.providerId === preset.modelProviderId &&
+    catalog.providerPluginId === preset.modelProviderPluginId && catalog.capabilityName === "model.infer" &&
+    catalog.providerClass === "local_runtime" && catalog.dataEgressClass === "local_process";
+  elements.profileMessage.textContent = local
+    ? agentModelCaution(catalog.options.find(item => item.modelId === exactModelId && item.availability === "available")?.modelAdvice)
+    : "";
   elements.profileName.textContent = preset.displayName;
   elements.modelSummary.textContent = `Model ${exactModelId} · saved in profile`;
   elements.egress.textContent =
