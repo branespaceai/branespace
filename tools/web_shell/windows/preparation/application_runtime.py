@@ -50,11 +50,14 @@ if sys.argv[2]=='win-arm64':
     assert pq.__impl__=='binary' and pq.version()>0
 import tkinter,oracledb,sqlite3,numpy
 from usearch.index import Index
-index=Index(ndim=3,metric='cos',dtype='f32')
-vector=numpy.array([1.,0.,0.],dtype=numpy.float32)
-index.add(42,vector)
-match=index.search(vector,1)[0]
-assert match.key==42 and match.distance<=0.001
+# Exercise both Local Vector registration and the ordinary search control.
+for key,values in ((0,[1.]),(42,[1.,0.,0.])):
+    index=Index(ndim=len(values),metric='cos',dtype='f32')
+    vector=numpy.array(values,dtype=numpy.float32)
+    index.add(key,vector)
+    match=index.search(vector,1)[0]
+    assert match.key==key and match.distance<=0.001
+    del index
 assert tkinter.Tcl().eval('expr {6 * 7}')=='42' and oracledb.is_thin_mode()
 with sqlite3.connect(':memory:') as db:
     assert db.execute('select 42').fetchone()==(42,)
