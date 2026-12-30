@@ -173,7 +173,10 @@ describe("Agentic Core HTTP adapter", () => {
     });
 
     expect(options.dataEgressClass).toBe("local_only");
-    expect(options.options).toEqual([
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(get.mock.calls[0]?.[1]?.headers).toEqual({ Accept: "application/json; profile=model-advice" });
+    expect(get.mock.calls[1]?.[1]?.headers).toBeUndefined();
+    expect(options.options).toStrictEqual([
       { modelId: MODEL_ID, availability: "available", contextFacts: null },
     ]);
     expect(embeddingOptions.options).toEqual([
@@ -381,6 +384,9 @@ describe("Agentic Core HTTP adapter", () => {
     };
 
     const catalog = await operations.listModelOnlyCompositionPresets();
+    const advised = { ...selection, modelAdvice: { parameterCount: 4_000_000_000, memoryFit: "tight" } };
+    await expect(operations.inspectModelOnlyRunAuthority({ selection: advised })).rejects.toThrow(TypeError);
+    expect(get).toHaveBeenCalledTimes(1);
     const inspected = await operations.inspectModelOnlyRunAuthority({ selection });
     const granted = await operations.grantModelOnlyRunAuthority({ selection });
     const revoked = await operations.revokeModelOnlyRunAuthority({ selection });

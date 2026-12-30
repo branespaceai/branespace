@@ -1,4 +1,5 @@
 import type { RuntimeSetupOperations } from "./runtimeSetup";
+import type { ModelAdvice } from "../agents/agentic";
 import type { JsonValue } from "../plugins/pluginSettings";
 
 export interface OnboardingPluginStatus {
@@ -194,6 +195,7 @@ export interface SequentialCompositionModelOption {
   readonly modelId: string;
   readonly modelProviderClass: string;
   readonly modelDataEgressClass: string;
+  readonly modelAdvice?: ModelAdvice;
 }
 
 export interface SequentialCompositionMemoryOption {

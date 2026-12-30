@@ -17,6 +17,7 @@ import type {
 import { ApiClientError } from "../transport/apiClient";
 import { createFunctionToolProfileOperations } from "../functionTools/profiles/functionToolClient";
 import { profileReasoningOperations } from "../models/profileReasoning";
+import { MODEL_ADVICE_ACCEPT } from "../models/modelAdvice";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   parseOnboarding,
@@ -513,6 +514,7 @@ export function createOnboardingOperations(
         await client.get(
           `/api/v1/agent-runs/sequential/composition-options?${query.toString()}`,
           {
+            headers: { Accept: MODEL_ADVICE_ACCEPT },
             signal: input.signal,
             maxResponseBytes: 2_097_152,
           },
