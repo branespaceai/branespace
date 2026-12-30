@@ -47,7 +47,7 @@ import {
   type PluginUpdateCheckResult,
 } from "./pluginUpdateCheck";
 import { PluginUpdateCheckPanel, pluginUpdateBadgeLabel, pluginUpdateFindings } from "./PluginUpdateCheckPanel";
-import { createPluginRegistryOffers, type PluginOffer } from "../catalog/pluginRegistryOffers";
+import { advanceSource, createPluginRegistryOffers, type PluginOffer } from "../catalog/pluginRegistryOffers";
 import { GROUP_ORDER, groupLabel, groupPlugins, visiblePluginGroups } from "../catalog/pluginGroups";
 import { RegistryOfferDetails } from "../catalog/RegistryOfferDetails";
 
@@ -889,6 +889,10 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       </Show>
       <Show when={selectedOffer()} keyed>{offer =>
         <RegistryOfferDetails offer={offer} operations={props.registryOperations} canInstall={detail => canAcquire(offer.pluginId, detail)}
+          onSourceChanged={(previous, next) => {
+            registry.updateSource(previous, next);
+            setUpdateCheck(result => result && { ...result, claims: advanceSource(result.claims, previous, next) });
+          }}
           inventory={readyInventory()}
           onInstalled={id => props.onRegistryInstalled?.(id)} onClose={() => setSelectedOffer(undefined)}
           onReady={plugin => {

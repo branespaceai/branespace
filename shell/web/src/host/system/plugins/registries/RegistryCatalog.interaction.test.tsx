@@ -1,7 +1,13 @@
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import * as systemClient from "../../../../bridge/plugins/pluginSystemClient";
+import { ApiClientError } from "../../../../bridge/transport/apiClient";
 import type { PluginRegistryCatalogPage, PluginRegistryOperations } from "../../../../contracts/plugins/pluginRegistry";
 import { buttonByLabel, deferred, registryOperations } from "../../../onboarding/wizard/onboarding.test.fixture";
+import { SystemSurface } from "../../composition/SystemSurface";
+import { activeDisposers, lifecycleOperations, setupSystemSurfaceFixtures } from "../../composition/systemSurfaceFixtures";
+import { plugin, verifiedInventory } from "../manager/pluginManager.test.fixture";
 import { RegistryManager } from "./RegistryManager";
 import { RegistryCatalogDialog } from "./RegistryPresentation";
 import { createRegistryManagerController } from "./registryManagerController";
@@ -59,6 +65,114 @@ function draft(value: string) {
   field.value = value;
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
+
+describe("Settings registry installation", () => {
+  setupSystemSurfaceFixtures();
+
+  test("installs the companion skill on first click after Studio, reconnect and visiting Skills", async ({ onTestFinished }) => {
+    const ops = registryOperations();
+    const list = await ops.listPluginRegistries();
+    let source = list.sources[0]!;
+    const version = "0.0.59";
+    const studio = "ai.branespace.shumbark";
+    const skill = "ai.branespace.skill.shumbark";
+    const root = "484c9c34471559f54b74294570343a7c31931a7a17bf876e91c1417b479d3eab";
+    const seed = catalog({ sourceId: original }).items[0]!;
+    const items = [
+      { ...seed, pluginId: studio, displayName: "Shumbark Studio 3D", currentVersion: version },
+      { ...seed, pluginId: skill, displayName: "Shumbark Studio 3D scenes", currentVersion: version },
+      { ...seed, displayName: "Another release" },
+    ];
+    const [connected, setConnected] = createSignal(true);
+    let current = verifiedInventory([]);
+    const read = vi.spyOn(systemClient, "fetchPluginInventory").mockImplementation(async () => current);
+    onTestFinished(() => read.mockRestore());
+    const browse = vi.fn<Browse>(async ({ sourceId, pageSize = 24, query }) => {
+      const shown = query === "shumbark" ? items.slice(0, 2) : items;
+      return { sourceId, registryId: source.registryId, page: 1, totalPages: 1, total: shown.length, pageSize,
+        acquisitionAvailable: source.acquisitionAvailable, items: shown };
+    });
+    const acquire = vi.fn<NonNullable<PluginRegistryOperations["acquireRegistryPlugin"]>>(async input => {
+      if (input.expectedRevision !== source.revision) throw new ApiClientError("Source changed", "http", 409);
+      source = { ...source, revision: "after-" + input.pluginId };
+      return { pluginId: input.pluginId, version: input.version, sourceRevision: source.revision, runtimeReconciliation: "managed_reconnect" };
+    });
+    const registries: PluginRegistryOperations = {
+      ...ops, listPluginRegistries: async () => ({ ...list, sources: [source] }),
+      listPluginRegistryCatalog: browse, acquireRegistryPlugin: acquire,
+      probeRegistryAcquisition: async () => ({ sourceId: original, sourceRevision: source.revision, rootSha256: root }),
+      trustRegistryAcquisition: async input => {
+        expect(input).toEqual({ sourceId: original, expectedRevision: source.revision, expectedRootSha256: root });
+        source = { ...source, revision: "trusted", acquisitionAvailable: true, acquisitionReady: true };
+        return { sourceId: original, sourceRevision: source.revision };
+      },
+    };
+    const installed = (index: number, enabled = false, activated = false) => ({
+      ...plugin(index, { installed: true, enabled, activated, runtimeLoaded: activated }),
+      runtimeReconciliationRequired: false,
+      pluginId: items[index]!.pluginId, name: items[index]!.displayName, version, lifecycleVersion: version, sourceVersion: version,
+    });
+    const change = async (operation: "enable" | "activate") => {
+      const activate = operation === "activate";
+      current = { ...verifiedInventory([installed(0, true, activate)]), runtimeGenerationId: current.runtimeGenerationId };
+      return { operation, pluginId: studio, version, state: "enabled", activated: activate || null,
+        alreadyApplied: false, manifestDigest: null, runtimeArtifactRevision: null, failureCode: null,
+        failureDetail: null, runtimeReconciliation: "not_required" as const };
+    };
+    const lifecycle = { ...lifecycleOperations({ enablePlugin: () => change("enable"), activatePlugin: () => change("activate") }),
+      skills: { list: async () => [], read: vi.fn(), save: vi.fn() } };
+    activeDisposers.push(render(() => <SystemSurface pluginSettings={undefined} pluginLifecycle={connected() ? lifecycle : undefined}
+      pluginRegistries={connected() ? registries : undefined} sectionRequest={{ id: 1, section: "registries" }} />, document.body));
+    const click = async (name: string, root: ParentNode = document.body) => {
+      await vi.waitFor(() => expect(buttonByLabel(root, name).disabled).toBe(false));
+      buttonByLabel(root, name).click();
+    };
+    const open = "Browse catalog: Official Branespace Registry";
+    async function install(index: number, expectedRevision: string) {
+      const item = items[index]!;
+      await click("Open details for " + item.displayName);
+      await click("Install", document.querySelector(".plugin-detail-dialog")!);
+      expect(acquire).toHaveBeenCalledTimes(index + 1);
+      expect(acquire).toHaveBeenLastCalledWith({ sourceId: original, expectedRevision, pluginId: item.pluginId, version });
+      await vi.waitFor(() => expect(document.body.textContent).toContain("Core is reconnecting"));
+      setConnected(false);
+      current = { ...verifiedInventory([...current.entries, installed(index)]), runtimeGenerationId: "next-" + index };
+      setConnected(true);
+      await vi.waitFor(() => expect(document.querySelector("#system-panel-plugins")?.hasAttribute("hidden")).toBe(false));
+      await vi.waitFor(() => expect(document.querySelector(".plugin-detail-dialog")?.textContent).toContain("Enable"));
+      return document.querySelector(".plugin-detail-dialog")!;
+    }
+
+    await click(open);
+    await click("Check package signing root");
+    await vi.waitFor(() => expect(document.querySelector('[aria-label="Confirm registry signing root"]')?.textContent).toContain(root));
+    await click("Trust this signing root");
+    const details = await install(0, "trusted");
+    await click("Enable", details);
+    await click("Activate", details);
+    await click("Confirm activation", details);
+    await vi.waitFor(() => expect(details.querySelector(".plugin-status-chip")?.textContent).toBe("Active"));
+    await click("Close plugin details", details);
+    await click("Skills", document.querySelector("#system-panel-plugins")!);
+    await vi.waitFor(() => expect(document.querySelector('.plugin-sections__panel:not([hidden])')?.textContent).toContain("No enabled skills yet"));
+    await click("Registries");
+    expect(document.querySelector("#system-panel-registries")?.hasAttribute("hidden")).toBe(false);
+    await click(open);
+    draft("shumbark");
+    await click("Search", document.querySelector(".registry-catalog-search")!);
+    await vi.waitFor(() => expect(browse.mock.calls.at(-1)?.[0].query).toBe("shumbark"));
+    const companion = await install(1, "after-" + studio);
+    await click("Close plugin details", companion);
+
+    await click("Registries");
+    await click(open);
+    await click("Open details for Another release");
+    source = { ...source, revision: "external-change" };
+    await click("Install", document.querySelector(".plugin-detail-dialog")!);
+    await vi.waitFor(() => expect(document.querySelector(".plugin-detail-dialog")?.textContent).toContain("command was not retried"));
+    expect(acquire).toHaveBeenCalledTimes(3);
+  });
+});
 
 test("opens an explicitly selected source with the initial search in its first request", async () => {
   const operations = registryOperations();

@@ -1,12 +1,12 @@
 import { Button, DialogWindow } from "@brane-uikit";
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import type { PluginInventory, PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
-import type { PluginRegistryOperations, PluginStarterReplacement } from "../../../../contracts/plugins/pluginRegistry";
+import type { PluginRegistryOperations, PluginRegistrySource, PluginStarterReplacement } from "../../../../contracts/plugins/pluginRegistry";
 import { RegistryRootReview } from "../registries/RegistryPresentation";
 import { createRegistryManagerController } from "../registries/registryManagerController";
 import { RegistryPluginDetailsDialog, type PluginCatalogDetail } from "../manager/PluginDetailsDialog";
 import { installedReleaseKey } from "../manager/pluginReleasePresentation";
-import type { PluginOffer } from "./pluginRegistryOffers";
+import { sameSourceRevision, type PluginOffer } from "./pluginRegistryOffers";
 
 export function RegistryOfferDetails(props: {
   offer: PluginOffer;
@@ -15,17 +15,28 @@ export function RegistryOfferDetails(props: {
   onReady(plugin: PluginLifecycleProjection): void;
   canInstall(detail: PluginCatalogDetail): boolean;
   onInstalled(id: string): void;
+  onSourceChanged(previous: PluginRegistrySource, next: PluginRegistrySource): void;
   onClose(): void;
 }) {
   const [sourceId, setSourceId] = createSignal(props.offer.releases.length === 1 ? props.offer.releases[0].source.sourceId : undefined);
   const installedStarter = () => props.inventory?.entries.find(plugin => plugin.pluginId === props.offer.pluginId && plugin.installed && plugin.bundledStarter);
   const starter = installedStarter();
+  const release = createMemo(() => props.offer.releases.find(row => row.source.sourceId === sourceId()));
+  let latest: PluginRegistrySource | undefined;
   const manager = createRegistryManagerController({
     get operations() { return props.operations; }, context: "system",
     get inventory() { return props.inventory; }, onInstalled: props.onInstalled,
+    onSourceChanged(previous, next) {
+      const reviewed = latest ?? release()?.source;
+      if (sameSourceRevision(reviewed, previous)) latest = next;
+    },
     onReady(plugin) { if (!starter || plugin.bundledStarter === false) props.onReady(plugin); },
   });
-  const release = createMemo(() => props.offer.releases.find(row => row.source.sourceId === sourceId()));
+  // Keep the open review pinned. Only the next review sees our own trust and install receipts.
+  onCleanup(() => {
+    const original = release()?.source;
+    if (original && latest) props.onSourceChanged(original, latest);
+  });
   const review = createMemo(() => {
     const row = release();
     if (!row || !manager.canInstall()) return {};

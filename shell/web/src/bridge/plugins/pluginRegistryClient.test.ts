@@ -28,13 +28,14 @@ describe("plugin registry trusted HTTP adapter", () => {
     expect(post).toHaveBeenLastCalledWith(`/api/v1/plugin-registries/${SOURCE_ID}/acquisition/trust`, {
       body: { expected_revision: REVISION, expected_root_sha256: root }, maxResponseBytes: 8192,
     });
-    const result = { source_id: SOURCE_ID, source_revision: REVISION, plugin_id: pluginId,
+    const installedRevision = "rev_00000000000000000000000000000002";
+    const result = { source_id: SOURCE_ID, source_revision: installedRevision, plugin_id: pluginId,
       version: "0.1.0", package_sha256: "d".repeat(64), state: "installed", acquired: true,
       activation_changed: false, runtime_reconciliation: "manual_development_restart" };
     const input = { sourceId: SOURCE_ID, expectedRevision: REVISION, pluginId, version: "0.1.0" };
     post.mockResolvedValueOnce(result);
     expect(await operations.acquireRegistryPlugin!(input)).toEqual({ pluginId, version: "0.1.0",
-      runtimeReconciliation: "manual_development_restart" });
+      sourceRevision: installedRevision, runtimeReconciliation: "manual_development_restart" });
     expect(post).toHaveBeenLastCalledWith(`/api/v1/plugin-registries/${SOURCE_ID}/acquisition/install`, {
       body: { expected_revision: REVISION, plugin_id: pluginId, version: "0.1.0" }, maxResponseBytes: 8192,
     });
@@ -63,7 +64,9 @@ describe("plugin registry trusted HTTP adapter", () => {
       await expect(operations.acquireRegistryPlugin!({ ...input, replaceStarter: invalid as typeof replaceStarter })).rejects.toThrow();
     }
     expect(post).not.toHaveBeenCalled();
-    for (const changed of [{ plugin_id: "ai.branespace.other" }, { version: "0.2.0" },
+    for (const changed of [{ source_id: "registry_source_00000000000000000000000000000002" },
+      { source_revision: "invalid" }, { plugin_id: "ai.branespace.other" }, { version: "0.2.0" },
+      { state: ["installed"] }, { runtime_reconciliation: ["managed_reconnect"] },
       { activation_changed: true }, { package_sha256: "invalid" }, { unexpected: true }]) {
       post.mockResolvedValueOnce({ ...result, ...changed });
       await expect(operations.acquireRegistryPlugin!(input)).rejects.toThrow();
