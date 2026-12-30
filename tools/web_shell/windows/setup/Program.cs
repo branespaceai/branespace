@@ -135,7 +135,7 @@ internal static partial class Setup {
     // Keep diagnostic output to installer-owned fields. Chocolatey's raw output can
     // include paths, package scripts, configured sources and environment details.
     const string RequestPattern = @"([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})";
-    const string UpdatePhases = "inventory|candidate|staging-and-owner-inspection|owner-inspection|preparation|" +
+    const string UpdatePhases = "inventory|cpp-runtime|candidate|staging-and-owner-inspection|owner-inspection|preparation|" +
         "stop-and-backup|publication|storage-admission|private-selection|file-completion|public-registration|restart-and-completion";
 
     static UpgradeException DirectFailure(int exit, string request, string error, bool updateWithoutOutput) {
@@ -366,6 +366,18 @@ internal static partial class Setup {
                 MinimumWindows.Build + "). Check Settings > System > About. No installation changes were made.");
     }
 
+    static string RuntimeHelp() {
+        return "Branespace needs MSVCP140.dll " + BootstrapStagingV4.MinimumCppRuntime +
+            " or later. Update Microsoft Visual C++ v14 (x64) at https://aka.ms/vc14/vc_redist.x64.exe " +
+            "and restart Windows if prompted.";
+    }
+
+    static string CompletionMessage(int build, bool runtimeReady) {
+        if (!runtimeReady) return "Build " + build + " installed. One more step before opening. " + RuntimeHelp();
+        return "Branespace @PRODUCT_VERSION@ (build " + build + ") is ready." +
+            (build == @REVISION@ ? "" : " Open Setup again to update to build @REVISION@.");
+    }
+
     static int Install(Action<string> progress, Func<int, bool> finishUpdate) {
         if (!BootstrapStagingV4.SupportedHost("x86_64")) throw new IOException("This installer is for Intel and AMD Windows PCs.");
         string[] installed = null;
@@ -396,9 +408,7 @@ internal static partial class Setup {
         bool managed = nativeCompleted || (installed != null && installed[1] == "chocolatey");
         if (recovery == null || !managed) CheckWindows();
         if (recovery == null && !BootstrapStagingV4.HasCppRuntime())
-            throw new IOException("Branespace needs MSVCP140.dll version " + BootstrapStagingV4.MinimumCppRuntime +
-                " or later. Install, update or repair the Microsoft Visual C++ v14 Redistributable (x64) " +
-                "from https://aka.ms/vc14/vc_redist.x64.exe and open Branespace Setup again.");
+            throw new IOException(RuntimeHelp() + " Then reopen Setup.");
         string expected = managed ? "@MANAGED_LABEL@" : direct.Label;
         if (recovery == null && !managed && installed != null && installed[0] == expected) return direct.Revision;
         if (recovery != null && !finishUpdate(direct.Revision)) throw new OperationCanceledException();
@@ -500,8 +510,7 @@ internal static partial class Setup {
                                 }
                                 return confirmed;
                             });
-                        code=0;message="Branespace @PRODUCT_VERSION@ (build " + ready + ") is ready.";
-                        if (ready != @REVISION@) message += " Open Setup again to update to build @REVISION@.";
+                        code=0;message=CompletionMessage(ready, BootstrapStagingV4.HasCppRuntime());
                     } catch (OperationCanceledException) {
                         message="Update paused. Open Branespace Setup when you are ready.";
                     } catch (Exception e) {

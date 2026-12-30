@@ -352,19 +352,25 @@ function ExpectBlocked($directory=$fresh) {
 $arch='x64'
 ExpectBlocked
 ExpectBlocked (Join-Path $PSScriptRoot 'installed')
-Check 'Repair' $fresh
-Check 'Uninstall' $fresh
+$warning=Check 'Repair' $fresh 3>&1
+if ("$warning" -notlike '*MSVCP140.dll*') {throw 'Repair did not explain the prerequisite.'}
+if (Check 'Uninstall' $fresh 3>&1) {throw 'Uninstall must remain independent.'}
 $dll=Join-Path $systemDirectory 'msvcp140.dll'
 [IO.File]::WriteAllBytes($dll,[byte[]]::new(0))
 ExpectBlocked
-foreach ($version in '14.9.9999.0','14.44.35227.9','14.44.35228.0','14.51.0.0') {
+foreach ($version in '14.9.9999.0','14.29.30139.0','14.44.35227.9','14.44.35228.0','14.51.0.0') {
     $name='V'+$version.Replace('.','_')
     $code='[assembly:System.Reflection.AssemblyFileVersion("'+$version+'")] public class '+$name+' {}'
     $sample=Join-Path $PSScriptRoot ($name+'.dll')
     Add-Type -TypeDefinition $code -OutputAssembly $sample
     [IO.File]::Copy($sample,$dll,$true)
-    if ([version]$version -lt [version]'14.44.35228.0') {ExpectBlocked} else {Check 'Install' $fresh}
-    $arch=$ExpectedArchitecture='arm64'
+    foreach ($ExpectedArchitecture in 'x86_64','arm64') {
+        $arch=if ($ExpectedArchitecture -eq 'arm64') {'arm64'} else {'x64'}
+        if ([version]$version -lt [version]'14.44.35228.0') {
+            ExpectBlocked
+            ExpectBlocked (Join-Path $PSScriptRoot 'installed')
+        } else {Check 'Install' $fresh}
+    }
 }
 'PREREQUISITE_CHECKED'
 """

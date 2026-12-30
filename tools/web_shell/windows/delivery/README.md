@@ -50,9 +50,16 @@ Branespace checks for version 14.44.35228 or later. If prompted, install,
 update or repair Microsoft's redistributable for
 [x64](https://aka.ms/vc14/vc_redist.x64.exe) or
 [ARM64](https://aka.ms/vc14/vc_redist.arm64.exe), then run the installer again.
-For an offline PC, transfer Microsoft's installer separately. Repairing an
-interrupted update and removing Branespace remain available. Previously
-installed updaters keep their original prerequisite checks.
+Restart Windows if prompted. For an offline PC, transfer Microsoft's installer
+separately. Repairing an interrupted update and removing Branespace remain
+available. Setup warns if the runtime still needs attention after repair.
+
+The new native installer also checks the runtime before changing application
+files, including when an older Direct updater calls it. The build 18 ARM64
+updater rejects ARM64 manifests before that step. To upgrade that Direct
+installation, use the new signed ARM64 installer from the
+[Windows download page](https://branespace.ai/get-started?platform=windows).
+Keep the existing installation and workspace.
 
 HTTPS acquisition streams bounded chunks into a fresh protected Program Files
 workspace. Redirects, incomplete or oversized inputs fail before installer

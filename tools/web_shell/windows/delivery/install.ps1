@@ -41,10 +41,12 @@ if (-not ('Branespace.BootstrapStagingV4' -as [type])) {
 if (-not [Branespace.BootstrapStagingV4]::SupportedHost($ExpectedArchitecture)) {
     throw ('This download requires 64-bit PowerShell on Windows '+$ExpectedArchitecture+'.')
 }
-if ($Action -eq 'Install' -and -not [Branespace.BootstrapStagingV4]::HasCppRuntime()) {
+if ($Action -ne 'Uninstall' -and -not [Branespace.BootstrapStagingV4]::HasCppRuntime()) {
     $arch=if ($ExpectedArchitecture -ceq 'arm64') {'arm64'} else {'x64'}
     $minimum=[Branespace.BootstrapStagingV4]::MinimumCppRuntime
-    throw "Branespace needs MSVCP140.dll $minimum or later. Install or update Microsoft Visual C++ v14 ($arch) from https://aka.ms/vc14/vc_redist.$arch.exe and rerun Setup."
+    $need="Branespace needs MSVCP140.dll $minimum+. Update Microsoft Visual C++ v14 ($arch) at https://aka.ms/vc14/vc_redist.$arch.exe and restart if prompted."
+    if ($Action -eq 'Install') {throw $need}
+    Write-Warning $need -WarningAction Continue
 }
 if ($PayloadDirectory) {$PayloadDirectory=[IO.Path]::GetFullPath($PayloadDirectory)}
 $staging=$null;$verified=$null;$process=$null;$client=$null;$handler=$null

@@ -10,6 +10,12 @@ try {
     & (Join-Path $runtime 'csc.exe') /nologo /target:library /warnaserror+ /out:diagnostics-test.dll /resource:owners.txt,owners /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Program.cs Recovery.cs protected.cs staging.cs
     if ($LASTEXITCODE -ne 0) { throw 'Test compilation failed' }
     $type = [Reflection.Assembly]::LoadFile($library).GetType('Branespace.Setup')
+    $completion = $type.GetMethod('CompletionMessage', [Reflection.BindingFlags]'Static,NonPublic')
+    $attention = $completion.Invoke($null, @(8, $false))
+    if ($attention -notlike '*MSVCP140.dll*' -or $attention -like '*is ready*' -or
+        $completion.Invoke($null, @(8, $true)) -notlike '*is ready*') {
+        throw 'File repair alone does not establish runtime readiness'
+    }
     $supports = $type.GetMethod('SupportsWindows', [Reflection.BindingFlags]'Static,NonPublic')
     foreach ($case in @(
         @('10.0.19045.6466',1,$false), @('10.0.22630.0',1,$false), @('10.0.22631.0',1,$true),
@@ -49,7 +55,7 @@ try {
     $direct = $type.GetMethod('DirectFailure', [Reflection.BindingFlags]'Static,NonPublic')
     $notice = "Setup could not confirm completion. Keep all files. Do not retry or uninstall.`r`nInstaller exit"
     $line = "Branespace installation did not complete: request=$request phase=publication."
-    foreach ($phase in @('initial-installation', 'inventory', 'launcher-check', 'candidate', 'staging-and-owner-inspection',
+    foreach ($phase in @('initial-installation', 'inventory', 'launcher-check', 'cpp-runtime', 'candidate', 'staging-and-owner-inspection',
         'owner-inspection', 'preparation', 'stop-and-backup', 'publication', 'storage-admission',
         'private-selection', 'file-completion', 'public-registration', 'restart-and-completion')) {
         $stderr = "$private`r`n" + $line.Replace('publication', $phase) + " $private`r`n"

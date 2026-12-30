@@ -42,6 +42,8 @@ On Apple silicon, download the disk image and open it in Finder. For other insta
 
 On Windows, save the package in an empty folder and run the Chocolatey command there as administrator. Press Start, type **Branespace**, open it, then click **Open Branespace** (or paste `%ProgramFiles%\Branespace\bin\Branespace.exe` into File Explorer’s address bar on older installs). Windows on Arm and PCs without Chocolatey can use the signed installer. [Windows installation options](https://branespace.ai/get-started?platform=windows)
 
+If Windows Setup reports that `MSVCP140.dll` is missing or outdated, install the latest [Microsoft Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) for your PC (x64 or ARM64, version 14.44.35228 or later). Restart Windows if prompted, then reopen Setup. Keep your existing workspace.
+
 For a direct installation, download the script to a file so you can inspect it before running it. On macOS, use your ordinary account.
 
 ```sh
