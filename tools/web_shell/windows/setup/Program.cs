@@ -172,7 +172,7 @@ internal static partial class Setup {
         return new UpgradeException("Setup could not verify the upgrade. Keep Branespace installed.\r\n" + details);
     }
 
-    static FileStream Download(BootstrapStagingV3 stage, string origin, string name, int size, string digest) {
+    static FileStream Download(BootstrapStagingV4 stage, string origin, string name, int size, string digest) {
         var request = (HttpWebRequest)WebRequest.Create(origin + "/" + name);
         request.AllowAutoRedirect = false;
         request.UseDefaultCredentials = false;
@@ -197,7 +197,7 @@ internal static partial class Setup {
         } catch {held.Dispose(); throw;}
     }
 
-    static void CheckPackageSignature(BootstrapStagingV3 stage) {
+    static void CheckPackageSignature(BootstrapStagingV4 stage) {
         const string verifier = "nuget.exe";
         const string config = "NuGet.Config";
         using (var original = File.OpenRead(Path.Combine(App, "desktop", verifier)))
@@ -226,7 +226,7 @@ internal static partial class Setup {
         }
     }
 
-    static void ManagedInstall(BootstrapStagingV3 stage, string previousVersion, Recovery recovery, bool nativeCompleted) {
+    static void ManagedInstall(BootstrapStagingV4 stage, string previousVersion, Recovery recovery, bool nativeCompleted) {
         string managerRoot = Environment.GetEnvironmentVariable("ChocolateyInstall", EnvironmentVariableTarget.Machine);
         if (String.IsNullOrEmpty(managerRoot))
             managerRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "chocolatey");
@@ -317,9 +317,7 @@ internal static partial class Setup {
         throw new IOException(Unconfirmed);
     }
 
-    static void DirectInstall(BootstrapStagingV3 stage, string[] previous, DirectRelease release, Recovery recovery) {
-        if (recovery == null && previous == null && !File.Exists(Path.Combine(SystemDir, "msvcp140.dll")))
-            throw new IOException("Install the Microsoft Visual C++ v14 Redistributable (x64), then open Branespace Setup again.");
+    static void DirectInstall(BootstrapStagingV4 stage, string[] previous, DirectRelease release, Recovery recovery) {
         string origin = Origin.Substring(0, Origin.LastIndexOf('/') + 1) + release.Revision;
         using (var manifest = Download(stage, origin, "payload.json", release.ManifestBytes, release.Manifest))
         using (var catalog = Download(stage, origin, "payload.cat", release.CatalogBytes, release.Catalog))
@@ -369,7 +367,7 @@ internal static partial class Setup {
     }
 
     static int Install(Action<string> progress, Func<int, bool> finishUpdate) {
-        if (!BootstrapStagingV3.SupportedHost("x86_64")) throw new IOException("This installer is for Intel and AMD Windows PCs.");
+        if (!BootstrapStagingV4.SupportedHost("x86_64")) throw new IOException("This installer is for Intel and AMD Windows PCs.");
         string[] installed = null;
         Recovery recovery = null;
         DirectRelease direct = DirectReleases[0];
@@ -397,12 +395,16 @@ internal static partial class Setup {
         }
         bool managed = nativeCompleted || (installed != null && installed[1] == "chocolatey");
         if (recovery == null || !managed) CheckWindows();
+        if (recovery == null && !BootstrapStagingV4.HasCppRuntime())
+            throw new IOException("Branespace needs MSVCP140.dll version " + BootstrapStagingV4.MinimumCppRuntime +
+                " or later. Install, update or repair the Microsoft Visual C++ v14 Redistributable (x64) " +
+                "from https://aka.ms/vc14/vc_redist.x64.exe and open Branespace Setup again.");
         string expected = managed ? "@MANAGED_LABEL@" : direct.Label;
         if (recovery == null && !managed && installed != null && installed[0] == expected) return direct.Revision;
         if (recovery != null && !finishUpdate(direct.Revision)) throw new OperationCanceledException();
         string scratch = null;
         try {
-            using (var stage = new BootstrapStagingV3()) {
+            using (var stage = new BootstrapStagingV4()) {
                 try {
                     progress(recovery != null ? "Finishing your Branespace update…" : managed ? "Updating Branespace through Chocolatey…" : "Installing Branespace…");
                     if (managed) ManagedInstall(stage, previous, recovery, nativeCompleted);

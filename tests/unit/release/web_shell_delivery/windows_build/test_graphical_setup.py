@@ -135,7 +135,11 @@ class GraphicalSetupTests(unittest.TestCase):
         )
         self.assertEqual((output / "install.ps1").read_bytes(), self.script)
         program = (output / "Program.cs").read_text()
-        self.assertIn('BootstrapStagingV3.SupportedHost("x86_64")', program)
+        self.assertIn('BootstrapStagingV4.SupportedHost("x86_64")', program)
+        self.assertLess(
+            program.index("if (recovery == null && !BootstrapStagingV4.HasCppRuntime())"),
+            program.index("using (var stage ="),
+        )
         self.assertIn(hashlib.sha256(self.recipe).hexdigest(), program)
         self.assertIn('new System.Version("10.0.22631.0")', program)
         self.assertIn('new System.Version("11.0.0.0")', program)

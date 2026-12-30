@@ -1,6 +1,5 @@
 #Requires -Version 5.1
-<# Generated explicit-release Windows bootstrap. The initial script/source is a
-trust input; downloading a feed cannot select a signer or a command to execute. #>
+# Only the trusted bootstrap selects signers and commands.
 [CmdletBinding()]
 # COMMAND_PARAMETERS
 Set-StrictMode -Version Latest
@@ -34,25 +33,18 @@ try {
         throw 'Run this installation from an administrator PowerShell window. Branespace instances run under their ordinary accounts.'
     }
 } finally {$identity.Dispose()}
-if (-not ('Branespace.BootstrapStagingV3' -as [type])) {
+if (-not ('Branespace.BootstrapStagingV4' -as [type])) {
     Add-Type -TypeDefinition @'
 # EMBEDDED_STAGING
 '@
 }
-if (-not [Branespace.BootstrapStagingV3]::SupportedHost($ExpectedArchitecture)) {
+if (-not [Branespace.BootstrapStagingV4]::SupportedHost($ExpectedArchitecture)) {
     throw ('This download requires 64-bit PowerShell on Windows '+$ExpectedArchitecture+'.')
 }
-if ($Action -eq 'Install' -and -not [IO.Directory]::Exists($ApplicationDirectory)) {
-    # The packaged vector index imports this system DLL. Check the host without
-    # loading code into the administrator's PowerShell process.
-    $cppRuntime=[IO.Path]::Combine([Environment]::SystemDirectory,'msvcp140.dll')
-    if (-not [IO.File]::Exists($cppRuntime)) {
-        $redistributable=if ($ExpectedArchitecture -ceq 'arm64') {'https://aka.ms/vc14/vc_redist.arm64.exe'} else {'https://aka.ms/vc14/vc_redist.x64.exe'}
-        throw ('Branespace needs the Microsoft Visual C++ v14 Redistributable for '+$ExpectedArchitecture+'. ' +
-            'Windows is missing MSVCP140.dll. Download '+$redistributable+' ' +
-            'from Microsoft, run it, and choose Install or Repair. Then rerun this Branespace installation. ' +
-            'For an offline PC, transfer the Microsoft installer from another computer.')
-    }
+if ($Action -eq 'Install' -and -not [Branespace.BootstrapStagingV4]::HasCppRuntime()) {
+    $arch=if ($ExpectedArchitecture -ceq 'arm64') {'arm64'} else {'x64'}
+    $minimum=[Branespace.BootstrapStagingV4]::MinimumCppRuntime
+    throw "Branespace needs MSVCP140.dll $minimum or later. Install or update Microsoft Visual C++ v14 ($arch) from https://aka.ms/vc14/vc_redist.$arch.exe and rerun Setup."
 }
 if ($PayloadDirectory) {$PayloadDirectory=[IO.Path]::GetFullPath($PayloadDirectory)}
 $staging=$null;$verified=$null;$process=$null;$client=$null;$handler=$null
@@ -90,7 +82,7 @@ function Copy-BranespaceInput([string]$name,[long]$maximum,[long]$exact=0) {
     }
 }
 try {
-    $staging=[Branespace.BootstrapStagingV3]::new();$workspace=$staging.Root
+    $staging=[Branespace.BootstrapStagingV4]::new();$workspace=$staging.Root
     if (-not $PayloadDirectory) {
         Add-Type -AssemblyName System.Net.Http
         $handler=[Net.Http.HttpClientHandler]::new()
