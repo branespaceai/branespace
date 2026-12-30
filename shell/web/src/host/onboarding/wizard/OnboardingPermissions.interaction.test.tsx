@@ -22,7 +22,7 @@ import {
 } from "./onboarding.test.fixture";
 import { OnboardingWizard } from "./OnboardingWizard";
 import { authority, defaultCatalog, defaultSequentialCatalog } from "../../../modules/agentic/interactionFixtures/profiles.test.fixture";
-import type { RelevanceAuthorizationOperations } from "../../../contracts/relevance/relevanceAuthorizations";
+import type { RelevanceAuthorizationDisclosureClass, RelevanceAuthorizationOperations } from "../../../contracts/relevance/relevanceAuthorizations";
 import type { AgenticViewOperations } from "../../../contracts/agents/agentic";
 
 describe("OnboardingWizard permission review", () => {
@@ -41,6 +41,7 @@ describe("OnboardingWizard permission review", () => {
 
   async function permissionsWizard(options: {
     grantFails?: boolean;
+    disclosureClass?: RelevanceAuthorizationDisclosureClass;
     inspected?: AgenticViewOperations["inspectModelOnlyRunAuthority"];
     profileUnavailable?: boolean;
     savedSetup?: boolean;
@@ -53,7 +54,7 @@ describe("OnboardingWizard permission review", () => {
     let indexingActive = options.initiallyAuthorized ?? false;
     const scope = `sha256:${"a".repeat(64)}`;
     const query = () => ({ routes: [{ sourcePluginId: "ai.example.records", state: queryActive ? "authorized" as const : "permission_needed" as const,
-      authorityScopeDigest: scope, disclosureClass: "query_content" as const, destinationId: "example.local", dataEgressClass: "local_process" }] });
+      authorityScopeDigest: scope, disclosureClass: options.disclosureClass ?? "query_content" as const, destinationId: "example.local", dataEgressClass: "local_process" }] });
     const maintenance = () => ({ routes: [{ sourcePluginId: "ai.example.records", state: indexingActive ? "authorized" as const : modelActive ? "permission_needed" as const : "unavailable" as const,
       ...(modelActive ? { authorityScopeDigest: scope, destinationId: "example.local", dataEgressClass: "local_process",
         embeddingRecipientId: "ai.branespace.provider.ollama.embedding", embeddingDataEgressClass: "local_process", embeddingBindingDigest: scope, embeddingTargetDigest: scope }
@@ -223,6 +224,8 @@ describe("OnboardingWizard permission review", () => {
     grant.mockImplementationOnce(async options => { await save(options); throw new Error("response lost"); });
     await waitFor(() => permissionReviewAction()?.textContent?.trim() === "Allow conversation profile" && !permissionReviewAction()?.disabled);
     openDecision("Find related items while chatting");
+    expect(document.body.textContent).toContain("Related-item search · This device");
+    expect(document.body.textContent).toContain("Sends selected conversation content to example.local to rank records from Example Records.");
     await action("Allow related-item search");
     await waitFor(() => document.body.textContent?.includes("change could not be confirmed"));
     expect(document.body.textContent).toContain("Refresh to check progress");
@@ -262,11 +265,12 @@ describe("OnboardingWizard permission review", () => {
   });
 
   test("late results for the previous conversation cannot advance the new review", async () => {
-    const fixture = await permissionsWizard({ savedSetup: true });
+    const fixture = await permissionsWizard({ savedSetup: true, disclosureClass: "query_vector" });
     const result = deferred<Awaited<ReturnType<RelevanceAuthorizationOperations["grantRelevanceAuthorization"]>>>();
     vi.mocked(fixture.relevance.grantRelevanceAuthorization).mockReturnValueOnce(result.promise);
     await waitFor(() => permissionReviewAction()?.textContent?.trim() === "Allow conversation profile" && !permissionReviewAction()?.disabled);
     openDecision("Find related items while chatting");
+    expect(document.body.textContent).toContain("Sends a derived query vector to example.local to rank records from Example Records.");
     await action("Allow related-item search");
     permissionReviewAction()!.click();
     const [{ signal }] = vi.mocked(fixture.relevance.grantRelevanceAuthorization).mock.calls[0]!;

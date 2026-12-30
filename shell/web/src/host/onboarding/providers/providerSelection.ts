@@ -3,8 +3,10 @@ import type { ModelOption } from "../../../contracts/agents/agentic";
 import type { OnboardingDefaultSelection, OnboardingSnapshot } from "../../../contracts/onboarding/onboarding";
 import type { JsonValue } from "../../../contracts/plugins/pluginSettings";
 import { schemaDefaults, schemaValuesIssue } from "../../ui/SchemaFields";
+import { agentModelHint, suggestAgentModel } from "../../ui/providerLabels";
 
 export type ProviderRole = "inference" | "embedding";
+export const ollamaSetupHint = "On this computer, open Set up local Ollama, enter a model ID and choose Check and review setup. For another address, start Ollama there and choose Fetch models.";
 export type ProviderField = "connection" | "modelId" | `secret:${string}`;
 export interface ProviderModelOption extends ModelOption {
   dimensions?: number | null;
@@ -43,6 +45,7 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     .filter((provider) => selectedKeys().includes(provider.providerKey)));
   const provider = (key: string) => snapshot()?.providers.find((item) => item.providerKey === key);
   const draft = (key: string): ProviderDraft => drafts()[key] ?? emptyDraft();
+  const withoutDiscovery = (key: string) => ({ options: [], modelId: modelChosen(key) ? draft(key).modelId : "" });
   const patch = (key: string, update: Partial<ProviderDraft>) =>
     setDrafts((current) => {
       const previous = current[key] ?? emptyDraft();
@@ -51,7 +54,12 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
         : update.settings !== undefined
           ? true
           : previous.settingsEdited;
-      return { ...current, [key]: { ...previous, ...update, settingsEdited } };
+      // Discovery describes the connection that produced the options only.
+      const changed = (update.settings && !sameJson(previous.settings, update.settings)) ||
+        (update.secrets && !sameJson(previous.secrets, update.secrets));
+      const reset = changed && role === "inference" && provider(key)?.kind === "local"
+        ? withoutDiscovery(key) : {};
+      return { ...current, [key]: { ...previous, ...reset, ...update, settingsEdited } };
     });
   const selected = (key: string) => selectedKeys().includes(key);
   const sharesConnection = (key: string) => sharedConnections?.selected(key) === true;
@@ -149,7 +157,7 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
       rows[key] = {
         ...row,
         modelId: savedProvider === item && (!preserveSelection || !keep || !row.modelEdited)
-          ? saved!.modelId : row.modelId || suggestions(item)[0] || "",
+          ? saved!.modelId : row.modelId || (role === "inference" && item.kind === "local" ? "" : suggestions(item)[0] || ""),
         settings: useSavedSettings ? {} : Object.keys(row.settings).length ? row.settings :
           item.defaultConnectionAvailable ? {} : schemaDefaults(item.connectionSettingsSchema),
       };
@@ -270,21 +278,44 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
       .map((field) => fieldIssue(item.providerKey, field))).find(Boolean);
   }
 
-  function applyOptions(key: string, options: readonly ProviderModelOption[]) {
+  function modelChosen(key: string) {
+    const row = draft(key);
+    const saved = role === "inference" ? snapshot()?.defaultInference : snapshot()?.defaultEmbedding;
+    const id = row.modelId.trim();
+    return id !== "" && (row.modelEdited || (saved?.providerKey === key && saved.modelId === id));
+  }
+
+  function applyOptions(key: string, options: readonly ProviderModelOption[], chatOnly = false) {
     const row = draft(key);
     const current = row.modelId.trim();
-    const saved = role === "inference" ? snapshot()?.defaultInference : snapshot()?.defaultEmbedding;
-    const isSaved = saved?.providerKey === key && saved.modelId === current;
+    const chosen = modelChosen(key);
     const matched = Boolean(current) && options.some((option) => option.modelId === current);
+    const localInference = role === "inference" && provider(key)?.kind === "local";
     const keepUnlisted = Boolean(current) && !matched &&
-      (isSaved || row.manualModel || row.modelEdited || options.length === 0);
+      (chosen || row.manualModel || (!localInference && options.length === 0));
     const next = keepUnlisted
       ? [{ modelId: current, availability: "saved_unavailable" }, ...options] : [...options];
+    // Refresh suggestions alongside a manual entry, even while the user is
+    // clearing the field. Only a deliberate selection may fill it again.
+    if (localInference && row.manualModel) {
+      patch(key, { options: next });
+      return;
+    }
     // A general account catalog can also list adapter-supported native tools.
     // Only a recommendation or a role-specific option can pick an initial model.
-    const initialChoice = next.find((option) =>
-      ["available", "recommended", "adapter_supported_unconfirmed"].includes(option.availability))?.modelId || "";
-    patch(key, { options: next, modelId: matched || keepUnlisted ? current : initialChoice });
+    const initialChoice = next.find(option =>
+      ["available", "recommended", "adapter_supported_unconfirmed"].includes(option.availability));
+    const modelId = localInference && !chatOnly && !chosen
+      ? suggestAgentModel(options.filter(o => o.availability === "available"))
+      : matched || keepUnlisted ? current : initialChoice?.modelId ?? "";
+    // Refilling a cleared field does not make the suggestion a user choice.
+    patch(key, { options: next, modelId, modelEdited: row.modelEdited && (!localInference || current === modelId) });
+  }
+
+  function modelHint(key: string) {
+    if (role !== "inference" || provider(key)?.kind !== "local") return "";
+    const { modelId, options } = draft(key);
+    return agentModelHint(options.find(o => o.availability === "available" && o.modelId === modelId.trim())?.modelAdvice);
   }
 
   function clearSecret(key: string) {
@@ -307,7 +338,15 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     },
     selectedKeys, defaultKey, unresolvedSaved, providers, provider, selected, draft, settings, pendingSettings, secretValues,
     reset, hydrate, reconcileSnapshot: (next: OnboardingSnapshot) => hydrate(next, true), toggle, chooseOne, patch,
-    useVerifiedModel, keepProvider,
+    useVerifiedModel, keepProvider, modelChosen, modelHint,
+    refreshLocalSuggestions(chatOnly: boolean) {
+      // Chat and Full setup use the same catalog with different suggestion rules.
+      for (const { kind, providerKey } of snapshot()?.providers ?? []) {
+        if (kind !== "local" || modelChosen(providerKey)) continue;
+        const { options } = draft(providerKey);
+        if (options.length) applyOptions(providerKey, options, chatOnly);
+      }
+    },
     setDefault: (key: string) => {
       if (selected(key)) {
         suggestedDefault = undefined;
@@ -322,6 +361,7 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
     touch: (key: string, field: ProviderField) => patch(key, { checkedFields: [...draft(key).checkedFields, field] }),
     error: (key: string, field: ProviderField) => draft(key).checkedFields.includes(field) ? fieldIssue(key, field) : undefined,
     validate, issue, applyOptions,
+    clearDiscovery: (key: string) => patch(key, withoutDiscovery(key)),
     clearSecret,
     clearSecrets: () => { for (const key of Object.keys(drafts())) clearSecret(key); },
     acknowledgeSettings: (key: string, submitted: Readonly<Record<string, JsonValue>>) => {

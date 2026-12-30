@@ -355,7 +355,8 @@ export function StorageSetup(props: { operations?: StorageSetupOperations }) {
             <Show when={canCreate() && !target().destination && providerFor(target())}>{choice => <StorageSetupHelp choice={choice()} />}</Show>
             <UiKeyValueTable label="Prepared storage destination">
               <tr><th>Storage</th><td>{providerFor(target())?.label ?? target().provider_id}</td></tr>
-              <tr><th>Setup state</th><td>{target().state === "planned" ? "Ready to create" : target().state.replaceAll("_", " ")}</td></tr>
+              <tr><th>Setup state</th><td>{target().state === "planned" ? "Ready to create"
+                : target().state === "published" ? "Configuration saved" : target().state.replaceAll("_", " ")}</td></tr>
               <Show when={target().destination}><For each={reviewFields(target())}>{([key, value]) =>
                 <tr><th>{fieldLabel(target(), key)}</th><td>{reviewValue(target(), key, value)}</td></tr>
               }</For></Show>

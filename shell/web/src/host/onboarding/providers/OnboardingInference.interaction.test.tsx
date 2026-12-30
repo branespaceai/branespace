@@ -4,7 +4,7 @@ import type { AgenticHostOperations, AgenticViewOperations } from "../../../cont
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
 import {
-  advanceWizard, agenticHost, buttonByLabel, deferred, labeledControl, mountWizard,
+  advanceWizard, agenticHost, buttonByLabel, chooseLocalInference, deferred, labeledControl, mountWizard,
   onboardingOperations, onboardingSnapshot, selectEmbeddingOnly, setLabeledInput,
   useOnboardingWizardTestSetup, waitFor,
 } from "../wizard/onboarding.test.fixture";
@@ -260,7 +260,7 @@ describe("inference provider table", () => {
 
   test("shows inline required and URL errors and opens collapsed invalid rows", async () => {
     const { host, operations } = await mount(state({ openAiDefaultConnectionAvailable: false, ollamaDefaultConnectionAvailable: false }));
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     setLabeledInput(row(host, "Ollama"), "Ollama base URL", "file:///tmp/models");
     buttonByLabel(document.body, "Collapse OpenAI options").click();
     buttonByLabel(document.body, "Next: Embeddings").click();
@@ -316,7 +316,7 @@ describe("inference provider table", () => {
         modelProviderPluginId: "ai.branespace.provider.ollama", modelId: "llama3.2",
       }] }),
     });
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
     buttonByLabel(document.body, "Next: Embeddings").click();
@@ -356,7 +356,7 @@ describe("inference provider table", () => {
         savedPrimary,
       ] }),
     });
-    choice(host, "ollama").click();
+    chooseLocalInference(host, "gemma4:latest");
     reviewAndSave(host);
     await waitFor(() => configured.mock.calls.length === 1);
     expect(createCompositionPreset).toHaveBeenCalledExactlyOnceWith({
@@ -380,7 +380,7 @@ describe("inference provider table", () => {
       applyOnboarding: vi.fn().mockResolvedValue(result), createCompositionPreset,
       listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: savedPrimary.presetId, presets }),
     });
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     reviewAndSave(host);
     await waitFor(() => host.textContent?.includes("Initial defaults were saved"));
     expect(host.textContent).toContain("The saved primary profile's context compaction configuration could not be confirmed.");
@@ -396,7 +396,7 @@ describe("inference provider table", () => {
         ...savedExtra, compactionProviderId: "chosen.compactor", compactionProviderPluginId: "chosen.plugin",
       }] }),
     });
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     reviewAndSave(host);
     await waitFor(() => configured.mock.calls.length === 1);
@@ -408,7 +408,7 @@ describe("inference provider table", () => {
   test("stops after an uncertain additional connection outcome without leaking or retrying secrets", async () => {
     const prepareProvider = vi.fn<OnboardingOperations["prepareProvider"]>().mockRejectedValue(new Error("reflected test-only-secret"));
     const { host, operations, configured } = await mount(state({ openAiDefaultConnectionAvailable: false }), { prepareProvider });
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
     reviewAndSave(host);
@@ -427,7 +427,7 @@ describe("inference provider table", () => {
     const { host, configured } = await mount(state(), { applyOnboarding, createCompositionPreset,
       listCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: savedPrimary.presetId, presets: [savedPrimary] }),
     });
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     reviewAndSave(host);
     await waitFor(() => document.body.textContent?.includes("Initial defaults were saved"));
     expect(document.body.textContent).toContain("outcome is unknown");
@@ -496,7 +496,7 @@ describe("inference provider table", () => {
       state: "prepared", providerKey: "openai", completedSteps: [], restartRequired: true,
     });
     const { host, operations } = await mount(state({ openAiDefaultConnectionAvailable: false }), { prepareProvider });
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     setLabeledInput(row(host, "OpenAI"), "Inference API key", "test-only-secret");
     reviewAndSave(host);
@@ -530,7 +530,7 @@ const savedEmbedding = {
 describe("embedding provider table", () => {
   test("reviews only the two defaults first and expands all selected providers with inline model names", async () => {
     const { host } = await mount();
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     document.body.querySelector<HTMLInputElement>('input[name="inference-default"][value="ollama"]')!.click();
     buttonByLabel(document.body, "Next: Embeddings").click();
     embeddingChoice(host, "openai").click();
@@ -647,7 +647,7 @@ describe("embedding provider table", () => {
 
   test("validates embedding-only credentials inline and expands the invalid row", async () => {
     const { host, operations } = await mount(state({ openAiDefaultConnectionAvailable: false }));
-    choice(host, "ollama").click(); choice(host, "openai").click();
+    chooseLocalInference(host); choice(host, "openai").click();
     buttonByLabel(document.body, "Next: Embeddings").click();
     selectEmbeddingOnly(host, "openai");
     const key = labeledControl(embeddingRow(host, "OpenAI"), "Embedding API key");
@@ -705,7 +705,7 @@ describe("embedding provider table", () => {
       prepareProvider: vi.fn().mockResolvedValue({ state: "prepared", providerKey: "openai", completedSteps: [], restartRequired: false }),
       applyOnboarding: vi.fn().mockResolvedValue(result), createEmbeddingTargetPreset: vi.fn().mockResolvedValue(savedEmbedding),
     });
-    choice(host, "ollama").click(); choice(host, "openai").click();
+    chooseLocalInference(host); choice(host, "openai").click();
     buttonByLabel(document.body, "Next: Embeddings").click(); embeddingChoice(host, "openai").click();
     setLabeledInput(embeddingRow(host, "OpenAI"), "Embedding API key", "test-only-secret");
     buttonByLabel(document.body, "Next: Review").click(); buttonByLabel(document.body, "Save and review permissions").click();
@@ -977,7 +977,7 @@ describe("embedding model discovery", () => {
   test("adopts an embedding draft secret into the shared connection when the same provider is later checked on inference", async () => {
     const applyOnboarding = vi.fn<OnboardingOperations["applyOnboarding"]>().mockResolvedValue(result);
     const { host, configured } = await mount(state({ openAiDefaultConnectionAvailable: false }), { applyOnboarding });
-    choice(host, "ollama").click();
+    chooseLocalInference(host);
     choice(host, "openai").click();
     buttonByLabel(host, "Next: Embeddings").click();
     selectEmbeddingOnly(host, "openai");

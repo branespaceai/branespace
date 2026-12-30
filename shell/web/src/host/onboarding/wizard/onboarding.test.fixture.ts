@@ -1,6 +1,6 @@
-import { createComponent, mergeProps, type ComponentProps } from "solid-js";
+import { createComponent, createRoot, mergeProps, type ComponentProps } from "solid-js";
 import { render } from "solid-js/web";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
 import { waitForDialogCleanup } from "../../../../test-support/dialogCleanup";
 
 import type { AgenticHostOperations, AgenticViewOperations } from "../../../contracts/agents/agentic";
@@ -8,6 +8,7 @@ import type {
   OnboardingOperations,
   OnboardingSnapshot,
 } from "../../../contracts/onboarding/onboarding";
+import { createProviderSelection } from "../providers/providerSelection";
 import { OnboardingWizard } from "./OnboardingWizard";
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
 
@@ -455,6 +456,13 @@ export async function waitFor(assertion: () => boolean | undefined): Promise<voi
   throw new Error("Timed out waiting for onboarding interaction state.");
 }
 
+export function chooseLocalInference(host: ParentNode, modelId = "llama3.2") {
+  host.querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
+  const local = host.querySelector('[aria-label="Ollama inference options"]')!;
+  buttonByLabel(local, "Enter model ID manually").click();
+  setLabeledInput(local, "Inference model ID", modelId);
+}
+
 export function selectInferenceOnly(root: ParentNode, value: string): void {
   const choices = Array.from(root.querySelectorAll<HTMLInputElement>('input[name="inference-providers"]'));
   for (const choice of choices) if (choice.checked && choice.value !== value) choice.click();
@@ -493,3 +501,26 @@ export function useOnboardingWizardTestSetup() {
 }
 
 export const permissionReviewAction = () => document.querySelector<HTMLButtonElement>(".permission-review__footer .ui-async-button");
+
+export function inferenceSelection(value: OnboardingSnapshot) {
+  return createRoot(dispose => {
+    onTestFinished(dispose);
+    const selection = createProviderSelection(() => value, "inference");
+    selection.hydrate(value);
+    return selection;
+  });
+}
+
+export function runtimeStatus(state: import("../../../contracts/onboarding/runtimeSetup").RuntimeSetupStatus["state"]): import("../../../contracts/onboarding/runtimeSetup").RuntimeSetupStatus {
+  return {
+    schema_version: 1, operation_id: state === "idle" ? null : "11111111-1111-4111-8111-111111111111",
+    state, plan_digest: state === "idle" ? null : `sha256:${"a".repeat(64)}`, interrupted_previous: false, progress: null,
+    plan: state === "idle" ? null : {
+      platform: "macos", architecture: "arm64", host_label: "Fixture Mac", runtime_state: "missing", runtime_version: "",
+      runtime_path: "", install_path: "/fixture/Applications/Ollama.app", asset_name: "Ollama-darwin.zip",
+      asset_url: "https://github.com/ollama/ollama/releases/download/v1.2.3/Ollama-darwin.zip", asset_sha256: `sha256:${"b".repeat(64)}`,
+      release_version: "v1.2.3", inference_model: "qwen3:0.6b", embedding_model: "qwen3-embedding:0.6b", native_approval_required: false,
+      inference_ready: false, embedding_ready: false, asset_bytes: 1024, inference_bytes: 2000, embedding_bytes: -1, free_disk_bytes: 999999999,
+    },
+  };
+}

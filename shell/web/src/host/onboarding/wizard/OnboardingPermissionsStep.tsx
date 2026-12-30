@@ -182,8 +182,8 @@ function RelatedDetails(props: { model: Model; decision: RelatedDecision }) {
           <p>If Ollama is unavailable, start it at the configured address and refresh permissions. To review local setup, choose Finish later and reopen setup from System → Settings. Go to Inference and select Ollama.</p>
         </Show>
       </Match>
-      <Match when={query()}>{item => <p><strong>{source()} → {destination()} · {egressLabel(item().dataEgressClass)}</strong>
-        {item().disclosureClass === "query_vector" ? "Sends a derived query vector" : "Sends selected conversation content"} to rank related records.
+      <Match when={query()}>{item => <p><strong>Related-item search · {egressLabel(item().dataEgressClass)}</strong>
+        Sends {item().disclosureClass === "query_vector" ? "a derived query vector" : "selected conversation content"} to {destination()} to rank records from {source()}.
         Later conversations can use this same permission.</p>}</Match>
       <Match when={maintenance()}>{item => <p><strong>Background indexing · {source()}</strong>
         Reads eligible source records and maintains the index at {destination()} ({egressLabel(item().dataEgressClass)}).

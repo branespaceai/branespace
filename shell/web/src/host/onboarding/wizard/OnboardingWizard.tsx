@@ -3,6 +3,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   Show,
   onCleanup,
   onMount,
@@ -35,7 +36,7 @@ import {
   type OnboardingWizardViewModel,
 } from "./OnboardingWizardView";
 
-import { createProviderSelection, type ProviderSelection } from "../providers/providerSelection";
+import { createProviderSelection, ollamaSetupHint, type ProviderSelection } from "../providers/providerSelection";
 import { applyProviderSetup, ProviderPreparationNeedsRestart } from "../providers/applyProviderSetup";
 import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, message, messageWithoutSecrets, type PendingDefaults, savedDefaultsMatch } from "./onboardingHelpers";
 import { createOnboardingPermissionReview } from "./onboardingPermissionReview";
@@ -82,9 +83,10 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [setupChoice, setSetupChoice] = createSignal<"standard" | "chat">();
   const [pendingCheck, setPendingCheck] = createSignal<"chat" | PendingDefaults>();
   const savedChat = () => snapshot()?.chatOnlyState === "profile_configured";
-  const chatOnly = () => savedChat()
+  const chatOnly = createMemo(() => savedChat()
     ? !(setupChoice() === "standard" && snapshot()?.windowsSetupChoice)
-    : setupChoice() === "chat" && snapshot()?.chatOnlyState === "available";
+    : setupChoice() === "chat" && snapshot()?.chatOnlyState === "available");
+  createEffect(on(chatOnly, inference.refreshLocalSuggestions));
   const needsChatChoice = () => snapshot()?.chatOnlyState === "available" && !snapshot()?.windowsSetupChoice && !chatOnly();
   function chooseStandard() {
     if (!snapshot()?.windowsSetupChoice || busy()) return;
@@ -209,6 +211,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     const selection = role === "inference" ? inference : embedding;
     const provider = selection.providers().find((item) =>
       selection.mayAutoDiscover(item.providerKey) &&
+      !(role === "inference" && item.kind === "local" && inference.requiresConnection(item.providerKey)) &&
       selection.draft(item.providerKey).expanded && item.defaultConnectionAvailable && item.runtimeLoaded &&
       !automaticDiscoveryKeys[`${role}:${item.providerKey}`]);
     const providerId =
@@ -347,6 +350,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }
     discoveryController?.abort();
     discoveryController = new AbortController();
+    const { signal } = discoveryController;
     setBusy(true);
     setError(undefined);
     setProgress(undefined);
@@ -366,12 +370,11 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         const provider = inference.provider(selectedKey);
         if (provider?.modelProviderId !== null && provider !== undefined) {
           try {
-            await loadInferenceModels(
-              view,
-              provider,
-              discoveryController.signal,
-            );
+            await loadInferenceModels(view, provider, signal);
           } catch (caught) {
+            if (signal.aborted) return;
+            // Chat and Full setup share the catalog. A failed refresh invalidates both.
+            if (provider.kind === "local") inference.clearDiscovery(selectedKey);
             failures.push(message(caught));
           }
         }
@@ -417,7 +420,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     signal: AbortSignal,
   ): Promise<void> {
     if (provider.modelProviderId === null) return;
-    const emptyLocalCatalog = `${provider.label} reported no installed models with inference capability. Install a model and choose Fetch models again.`;
+    const setupHint = provider.providerKey === "ollama" && provider.supportState === "supported" &&
+      !chatOnly() && props.operations?.runtimeSetup ? ollamaSetupHint : undefined;
+    const emptyLocalCatalog = `${provider.label} reported no installed models with inference capability. ${setupHint ?? "Install a model and choose Fetch models again."}`;
     let accountFailure: string | undefined;
     try {
       // Local runtimes can also expose an authenticated catalog. Credentials
@@ -426,6 +431,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
         provider.modelProviderId,
         { signal },
       );
+      signal.throwIfAborted();
       if (catalog.state === "ready") {
         if (inference.selected(provider.providerKey)) {
           inference.applyOptions(provider.providerKey,
@@ -433,6 +439,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
               modelId: option.modelId,
               availability: option.classification,
             })),
+            chatOnly(),
           );
           if (catalog.models.length === 0) {
             if (provider.kind === "local") setError(emptyLocalCatalog);
@@ -447,6 +454,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       accountFailure = message(caught);
     }
     const fallback = await view.listModelOptions(provider.modelProviderId, { signal });
+    signal.throwIfAborted();
     if (provider.kind === "cloud") {
       const retry = `Check your connection settings and credentials for ${provider.label}, or try fetching models again later.`;
       if (fallback.state !== "ready") throw new Error(`${accountFailure} ${retry}`);
@@ -469,13 +477,13 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     }
     if (fallback.state !== "ready") {
       throw new Error(
-        `${provider.label} model discovery is unavailable. Ensure its local service is running.`,
+        `${provider.label} model discovery is unavailable. ${setupHint ?? "Ensure its local service is running."}`,
       );
     }
-    if (fallback.options.length === 0) throw new Error(emptyLocalCatalog);
     if (inference.selected(provider.providerKey)) {
-      inference.applyOptions(provider.providerKey, fallback.options);
+      inference.applyOptions(provider.providerKey, fallback.options, chatOnly());
     }
+    if (fallback.options.length === 0) throw new Error(emptyLocalCatalog);
   }
 
   async function configureAndDiscover(role: DiscoveryRole, selectedKey: string): Promise<void> {
