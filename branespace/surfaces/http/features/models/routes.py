@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, NoReturn
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -24,6 +24,7 @@ MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON = "model provider options unavailable.
 
 @router.get("/{provider_id}", response_model=ModelProviderOptionsResponse)
 async def get_model_provider_options(
+    request: Request,
     provider_id: str,
     services: Annotated[HttpServices, Depends(get_http_services)],
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
@@ -37,18 +38,22 @@ async def get_model_provider_options(
         headers=NO_STORE_HEADERS,
     )
     exact_max_options = require_max_options(max_options)
+    advice = wants_model_advice(request)
     try:
         projection = await run_in_threadpool(
             reader.list_options,
             provider_id=exact_provider_id,
             max_options=exact_max_options,
+            **({"include_model_advice": True} if advice else {}),
         )
         require_projection(
             projection,
             requested_provider_id=exact_provider_id,
             max_options=exact_max_options,
         )
-        response = ModelProviderOptionsResponse.from_projection(projection)
+        response = ModelProviderOptionsResponse.from_projection(
+            projection, include_model_advice=advice
+        )
     except HTTPException:
         raise
     except Exception:
@@ -58,6 +63,10 @@ async def get_model_provider_options(
         content=response.model_dump(mode="json"),
         headers=NO_STORE_HEADERS,
     )
+
+
+def wants_model_advice(request: Request) -> bool:
+    return request.headers.getlist("accept") == ["application/json; profile=model-advice"]
 
 
 def require_authority(services: HttpServices, authorization: list[str] | None) -> str:

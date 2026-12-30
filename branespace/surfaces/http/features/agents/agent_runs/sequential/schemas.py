@@ -82,6 +82,7 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.schema_primi
     bounded,
     plain_object,
 )
+from branespace.surfaces.http.features.models.schemas import ModelAdviceResponse
 
 _COMPOSITION_OPTIONS_SCHEMA_ID = "agent.run.sequential.composition_options.v2"
 type ExactTwo = Annotated[int, Field(strict=True, ge=2, le=2)]
@@ -309,6 +310,16 @@ class SequentialRunModelOptionResponse(StrictSchema):
     model_id: Identifier
     model_provider_class: Identifier
     model_data_egress_class: Identifier
+    model_advice: ModelAdviceResponse | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @model_validator(mode="after")
+    def validate_advice(self) -> SequentialRunModelOptionResponse:
+        if self.model_advice is not None and (
+            self.model_provider_class != "local_runtime"
+            or self.model_data_egress_class != "local_process"
+        ):
+            raise ValueError("model advice requires a local inference provider.")
+        return self
 
 
 class SequentialRunMemoryBoundOptionResponse(StrictSchema):
@@ -367,6 +378,8 @@ class SequentialRunCompositionOptionsResponse(StrictSchema):
     def from_projection(
         cls,
         projection: SequentialRunCompositionOptionsProjection,
+        *,
+        include_model_advice: bool = False,
     ) -> SequentialRunCompositionOptionsResponse:
         if type(projection) is not SequentialRunCompositionOptionsProjection:
             raise TypeError("sequential composition options are unavailable.")
@@ -376,6 +389,7 @@ class SequentialRunCompositionOptionsResponse(StrictSchema):
                 "model_id": item.model_id,
                 "model_provider_class": item.model_provider_class,
                 "model_data_egress_class": item.model_data_egress_class,
+                "model_advice": item.model_advice if include_model_advice else None,
             }
             for item in projection.model_options
         ]

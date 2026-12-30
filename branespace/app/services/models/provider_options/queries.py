@@ -53,6 +53,7 @@ from .dtos import (
     MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
     MODEL_PROVIDER_OPTIONS_UNAVAILABLE,
     MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON,
+    ModelAdvice,
     ModelProviderConnectionReviewNeeded,
     ModelProviderOption,
     ModelProviderOptionsError,
@@ -76,7 +77,7 @@ from .storage import (
 )
 
 _MODEL_PROVIDER_OPTION_FIELDS = frozenset(("model_id", "availability", "resolved_target"))
-_INFERENCE_OPTION_INPUT_FIELDS = _MODEL_PROVIDER_OPTION_FIELDS | {"supports_image_input"}
+_OPTIONAL_INFERENCE_FIELDS = frozenset(("supports_image_input", "model_advice"))
 _MODEL_PROVIDER_OPTIONS_ENVELOPE_FIELDS = frozenset(
     ("schema_id", "provider_id", "capability_name", "options")
 )
@@ -173,6 +174,7 @@ def list_model_provider_options_from_mounted_runtime(
     mounted_runtime: MountedPluginRuntime,
     provider_id: str,
     max_options: int = MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+    include_model_advice: bool = False,
     storage_provider=None,
 ) -> ModelProviderOptionsResult:
     """Return options from one exact mounted host runtime generation."""
@@ -202,6 +204,7 @@ def list_model_provider_options_from_mounted_runtime(
             selected=selected,
             requested_model_id=None,
             max_options=normalized_max_options,
+            include_model_advice=include_model_advice,
             **model_options_inputs(
                 app_home,
                 runtime_snapshot,
@@ -230,6 +233,7 @@ def resolve_model_provider_option(
     runtime_snapshot: PluginRuntimeLoadingResult,
     provider_id: str,
     model_id: str,
+    include_model_advice: bool = False,
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
@@ -254,6 +258,7 @@ def resolve_model_provider_option(
             selected=selected,
             requested_model_id=normalized_model_id,
             max_options=1,
+            include_model_advice=include_model_advice,
             _before_current_read=_before_current_read,
             _after_current_read=_after_current_read,
             **model_options_inputs(
@@ -591,6 +596,7 @@ def _query_selected_model_provider_options(
     selected: _SelectedModelProvider,
     requested_model_id: str | None,
     max_options: int,
+    include_model_advice: bool = False,
     resolver_callable: Callable[[Any, Any], Any] | None = None,
     revalidate: Callable[[], None] | None = None,
     _source_discovery: SourcePluginDiscovery | None = None,
@@ -638,10 +644,17 @@ def _query_selected_model_provider_options(
     if revalidate is None:
         read_current_facts(None)
 
+    request_advice = (
+        include_model_advice is True
+        and provider.capability_name == MODEL_INFER_CAPABILITY_NAME
+        and authority.provider_class == "local_runtime"
+        and authority.data_egress_class == "local_process"
+    )
     query = ModelProviderOptionsQuery(
         requested_model_id=requested_model_id,
         max_options=max_options,
         include_input_support=provider.capability_name == MODEL_INFER_CAPABILITY_NAME,
+        include_model_advice=request_advice,
     )
     connection_review = None
 
@@ -690,6 +703,7 @@ def _query_selected_model_provider_options(
             requested_model_id=requested_model_id,
             max_options=max_options,
             sidecars=selected.sidecars,
+            include_model_advice=request_advice,
         )
     except _RequestedModelOptionSubstitutedError:
         raise
@@ -726,6 +740,7 @@ def _validated_options(
     requested_model_id: str | None,
     max_options: int,
     sidecars: tuple[ProviderContractSidecarResult, ...],
+    include_model_advice: bool = False,
 ) -> tuple[ModelProviderOption, ...]:
     if (
         type(raw_result) is not dict
@@ -754,8 +769,7 @@ def _validated_options(
         if (
             type(raw_option) is not dict
             or any(type(key) is not str for key in raw_option)
-            or raw_option.keys()
-            not in (_MODEL_PROVIDER_OPTION_FIELDS, _INFERENCE_OPTION_INPUT_FIELDS)
+            or raw_option.keys() - _OPTIONAL_INFERENCE_FIELDS != _MODEL_PROVIDER_OPTION_FIELDS
         ):
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         model_id = _require_identifier("model_id", raw_option["model_id"])
@@ -801,6 +815,22 @@ def _validated_options(
         elif resolved_target is not None:
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
 
+        advice = None
+        if "model_advice" in raw_option:
+            value = raw_option["model_advice"]
+            if (
+                not include_model_advice
+                or availability != MODEL_PROVIDER_OPTION_AVAILABLE
+                or context_facts is None
+                or context_facts.model_revision is None
+                or type(value) is not dict
+                or any(type(key) is not str for key in value)
+                or value.keys() - {"supports_thinking"} != {"parameter_count", "memory_fit"}
+                or ("supports_thinking" in value and value["supports_thinking"] is None)
+            ):
+                raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+            advice = ModelAdvice(**value)
+
         options.append(
             ModelProviderOption(
                 schema_id=MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
@@ -816,6 +846,7 @@ def _validated_options(
                 vector_space=vector_space,
                 context_facts=context_facts,
                 supports_image_input=raw_option.get("supports_image_input"),
+                model_advice=advice,
             )
         )
     return tuple(sorted(options, key=lambda option: option.model_id))

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 from uuid import RFC_4122, UUID
@@ -11,6 +11,7 @@ from uuid import RFC_4122, UUID
 from branespace.app.services.memory.operation_contracts.dtos import MemoryScopeProfile
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+    ModelAdvice,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_SEQUENTIAL_TRUSTED_HOST_EXECUTION_PROFILE,
@@ -73,10 +74,19 @@ class SequentialRunModelCompositionOption:
     model_provider_class: str
     model_data_egress_class: str
     supports_image_input: bool | None = None
+    model_advice: ModelAdvice | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.supports_image_input is not None and type(self.supports_image_input) is not bool:
             raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
+        if self.model_advice is not None:
+            if (
+                type(self.model_advice) is not ModelAdvice
+                or self.model_provider_class != "local_runtime"
+                or self.model_data_egress_class != "local_process"
+            ):
+                raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
+            object.__setattr__(self, "model_advice", replace(self.model_advice))
         for field_name in (
             "model_provider_id",
             "model_id",
@@ -208,6 +218,7 @@ class SequentialRunCompositionOptions:
                 model_provider_class=object.__getattribute__(option, "model_provider_class"),
                 model_data_egress_class=object.__getattribute__(option, "model_data_egress_class"),
                 supports_image_input=object.__getattribute__(option, "supports_image_input"),
+                model_advice=object.__getattribute__(option, "model_advice"),
             ),
             identity=lambda option: (option.model_provider_id, option.model_id),
         )

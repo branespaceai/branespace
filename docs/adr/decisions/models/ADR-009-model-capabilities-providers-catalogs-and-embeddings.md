@@ -134,6 +134,15 @@ model plugin IDs, static model tables, tokenizers, or wire protocols; concrete a
   reopening discards stale automatic suggestions while preserving deliberate, still-valid
   multi-provider choices within the current visit; suggestions alone never authorize external
   requests, and the current default account remains governed by §5.
+- **Local model guidance:** During secretless discovery a local adapter may supply optional,
+  bounded sizing and declared capability advice for the current model revision on request.
+  Use existing runtime metadata and local resource estimates. Keep raw machine details local. A loopback
+  endpoint alone cannot prove where inference runs. Distinguish observed allocations, estimates
+  and missing facts. Model size cannot certify tool reliability. Offer advice only within the
+  selected connection and role. A suggestion may fill a fresh draft but never changes a saved,
+  reviewed or deliberate choice. Do not benchmark, load or download a model during discovery.
+  Keep this transient information outside model context limits, binding identity, execution
+  authority and eligibility checks. Older callers retain the original option representation.
 - **Optional local setup:** The job-backed 15-minute `onboarding.ollama.{inspect,setup}` bridge and
   its status fields (`ollama_cli_available`, `ollama_download_url`) remain a separate host
   integration (`ollama.runtime.inspect.v1` at `LOW` risk; `ollama.runtime.setup.v1` at `HIGH` risk,

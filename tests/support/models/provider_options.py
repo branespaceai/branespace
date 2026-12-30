@@ -119,7 +119,11 @@ class _OptionsFixture:
         )
 
     def resolve_option(
-        self, runtime: PluginRuntimeLoadingResult, model_id: str
+        self,
+        runtime: PluginRuntimeLoadingResult,
+        model_id: str,
+        *,
+        include_model_advice: bool = False,
     ) -> ModelProviderOption:
         return resolve_model_provider_option(
             home=self.app_home,
@@ -127,6 +131,7 @@ class _OptionsFixture:
             runtime_snapshot=runtime,
             provider_id=PROVIDER_ID,
             model_id=model_id,
+            include_model_advice=include_model_advice,
         )
 
 
@@ -153,6 +158,7 @@ def _build_fixture(
     create_default: bool = True,
     create_foreign_connection: bool = False,
     import_threading: bool = False,
+    local_runtime: bool = False,
 ) -> _OptionsFixture:
     app_home = initialized_home(root)
     plugin_source_root = root / "plugins"
@@ -186,6 +192,7 @@ def _build_fixture(
             connection_type_id=authority_connection_type_id,
             provider_call_log_path=provider_call_log_path,
             resolver_source=resolver_source,
+            local_runtime=local_runtime,
         ),
         encoding="utf-8",
     )
@@ -250,6 +257,7 @@ def _provider_runtime_source(
     connection_type_id: str,
     provider_call_log_path: Path,
     resolver_source: str,
+    local_runtime: bool = False,
 ) -> str:
     contract = _contract_reference(capability_name)
     authority_method = (
@@ -309,8 +317,8 @@ def register(context):
     )
     context.{authority_method}(
         provider_id={PROVIDER_ID!r},
-        provider_class='deterministic_test',
-        data_egress_class='none',
+        provider_class={"local_runtime" if local_runtime else "deterministic_test"!r},
+        data_egress_class={"local_process" if local_runtime else "none"!r},
         connection_type_id={connection_type_id!r},
     )
     context.declare_model_provider_options(

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.features.models.contracts import (
@@ -24,6 +24,21 @@ class ModelContextFactsResponse(BaseModel):
     requires_runtime_allocation: bool
 
 
+class ModelAdviceResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    parameter_count: int | None = Field(ge=1, le=2**53 - 1)
+    memory_fit: Literal["estimated", "tight", "unknown", "loaded", "accelerated"]
+    supports_thinking: bool | None = Field(default=None, exclude_if=lambda v: v is None)
+
+    @field_validator("supports_thinking")
+    @classmethod
+    def require_boolean_when_present(cls, value: bool | None) -> bool:
+        if value is None:
+            raise ValueError("supports_thinking must be boolean when present.")
+        return value
+
+
 class ModelProviderOptionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -32,6 +47,7 @@ class ModelProviderOptionResponse(BaseModel):
     vector_space_digest: str | None
     vector_space: dict[str, Any] | None
     context_facts: ModelContextFactsResponse | None
+    model_advice: ModelAdviceResponse | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ModelProviderOptionsResponse(BaseModel):
@@ -53,7 +69,20 @@ class ModelProviderOptionsResponse(BaseModel):
     def from_projection(
         cls,
         projection: ModelProviderOptionsProjection,
+        *,
+        include_model_advice: bool = False,
     ) -> ModelProviderOptionsResponse:
+        if include_model_advice:
+            for option in projection.options:
+                if option.model_advice is not None and (
+                    projection.capability_name != "model.infer"
+                    or projection.provider_class != "local_runtime"
+                    or projection.data_egress_class != "local_process"
+                    or option.availability != "available"
+                    or option.context_facts is None
+                    or not option.context_facts.model_revision
+                ):
+                    raise ValueError("model advice requires an available local inference revision.")
         return cls(
             state=projection.state,
             reason=projection.reason,
@@ -69,6 +98,7 @@ class ModelProviderOptionsResponse(BaseModel):
                 ModelProviderOptionResponse(
                     model_id=option.model_id,
                     availability=option.availability,
+                    model_advice=option.model_advice if include_model_advice else None,
                     context_facts=(
                         None
                         if option.context_facts is None
