@@ -11,6 +11,9 @@
 #include <stdio.h>
 #include <strsafe.h>
 #include <string.h>
+#include <winver.h>
+
+#pragma comment(lib, "version.lib")
 
 struct request {
     int update, repair;
@@ -150,6 +153,29 @@ done:
     return result;
 }
 
+/* Older installed updaters dispatch this signed installer without checking
+ * USearch's prerequisite. Read only the system DLL's numeric version resource. */
+static int has_cpp_runtime(void) {
+    wchar_t path[PATH_CAPACITY];
+    UINT count = GetSystemDirectoryW(path, PATH_CAPACITY);
+    if (!count || count >= PATH_CAPACITY ||
+        FAILED(StringCchCatW(path, PATH_CAPACITY, L"\\msvcp140.dll"))) return 0;
+    DWORD unused = 0, bytes = GetFileVersionInfoSizeW(path, &unused);
+    if (!bytes) return 0;
+    void *data = HeapAlloc(GetProcessHeap(), 0, bytes);
+    if (!data) return 0;
+    VS_FIXEDFILEINFO *file = NULL;
+    UINT length = 0;
+    const DWORD minimum = (14u << 16) | 44u;
+    int ok = GetFileVersionInfoW(path, 0, bytes, data) &&
+        VerQueryValueW(data, L"\\", (void **)&file, &length) && file &&
+        length >= sizeof(*file) && file->dwSignature == VS_FFI_SIGNATURE &&
+        (file->dwFileVersionMS > minimum ||
+         (file->dwFileVersionMS == minimum && HIWORD(file->dwFileVersionLS) >= 35228));
+    HeapFree(GetProcessHeap(), 0, data);
+    return ok;
+}
+
 static int remove_application(const wchar_t *application, const wchar_t *operation) {
     char id[37];
     BwConsumerSnapshot *inventory = NULL;
@@ -201,30 +227,40 @@ int wmain(int count, wchar_t **args) {
     BwOwnerGroup *group = NULL;
     int result = 75;
     int inventory_status;
-    int launcher = BRANESPACE_GUARD_OK;
+    const char *blocked = NULL;
     const char *phase = "initial-installation";
     const char *detail = NULL;
     char transport[37];
     memcpy(transport, request.id, sizeof(transport));
     if (request.repair && (!fresh_attempt(transport) || !strcmp(transport, request.id))) goto done;
+    if (request.update) {
+        phase = "inventory";
+        inventory_status = bw_consumers_freeze(application, request.repair, &inventory);
+        if (inventory_status != BW_CONSUMERS_OK) {
+            detail = inventory_failure(inventory_status);
+            goto done;
+        }
+    }
+    if (request.update && !request.repair) {
+        int launcher = check_launcher(application);
+        if (launcher != BRANESPACE_GUARD_OK) {
+            phase = launcher == BRANESPACE_GUARD_BUSY ? "launcher-busy" : "launcher-check";
+            if (launcher == BRANESPACE_GUARD_BUSY)
+                blocked = "Close the Branespace Launcher and open Setup again.";
+            goto done;
+        }
+    }
+    if (!request.repair && !has_cpp_runtime()) {
+        phase = "cpp-runtime";
+        blocked = "Branespace needs MSVCP140.dll version 14.44.35228 or later. "
+            "Update the Microsoft Visual C++ v14 Redistributable and restart Windows if prompted.";
+        goto done;
+    }
     if (!request.update) {
         if (bw_initial_install(payload, application, request.id, BW_EXTRACT_MAX_MS) == BRANESPACE_GUARD_OK) {
             result = 0; notice("installation-complete");
         }
         goto done;
-    }
-    phase = "inventory";
-    inventory_status = bw_consumers_freeze(application, request.repair, &inventory);
-    if (inventory_status != BW_CONSUMERS_OK) {
-        detail = inventory_failure(inventory_status);
-        goto done;
-    }
-    if (!request.repair) {
-        launcher = check_launcher(application);
-        if (launcher != BRANESPACE_GUARD_OK) {
-            phase = launcher == BRANESPACE_GUARD_BUSY ? "launcher-busy" : "launcher-check";
-            goto done;
-        }
     }
     phase = "candidate";
     if (FAILED(StringCchPrintfW(worker, PATH_CAPACITY, L"%s.branespace-worker.%hs", application, transport)) ||
@@ -267,8 +303,8 @@ done:
     if (result) {
         fprintf(stderr, "Branespace installation did not complete: request=%s phase=%s.", request.id, phase);
         if (detail) fprintf(stderr, " %s", detail);
-        if (launcher == BRANESPACE_GUARD_BUSY)
-            fputs(" Close the Branespace Launcher and open Setup again. No update was reserved.\n", stderr);
+        if (blocked)
+            fprintf(stderr, " %s No update was reserved.\n", blocked);
         else
             fputs(" Retain the installer payload and application files for inspection; do not retry an uncertain operation.\n", stderr);
     }

@@ -8,6 +8,15 @@
 #include "application_files.h"
 #include <stdio.h>
 #include <string.h>
+
+/* Exercise the installer's real version reader on isolated fixture files.
+ * The signed command below is built separately and has no path override. */
+#define wmain installer_main
+#define GetSystemDirectoryW(buffer, capacity) GetCurrentDirectoryW(capacity, buffer)
+#include "BranespaceInstaller.c"
+#undef GetSystemDirectoryW
+#undef wmain
+
 static int text(const wchar_t *source, char *target, int capacity) {
     return WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, source, -1, target, capacity, NULL, NULL) > 0;
 }
@@ -95,6 +104,10 @@ done:
 }
 
 int wmain(int argc, wchar_t **argv) {
+    if (argc == 3 && !wcscmp(argv[1], L"cpp-runtime")) {
+        if (!SetCurrentDirectoryW(argv[2])) return 2;
+        return has_cpp_runtime() ? 0 : 75;
+    }
     char version[24], architecture[16], compatibility[65], archive[65], pin[65];
     ULONGLONG length = 0;
     int interrupted_update=argc==10 && !wcscmp(argv[9],L"update-interrupt");

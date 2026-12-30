@@ -113,9 +113,28 @@ try {
     $build=Join-Path $work 'build.cmd'
     [IO.File]::WriteAllText($build,(@('@echo off',('call "{0}" -no_logo -arch=amd64 -host_arch=amd64' -f $developer),'if errorlevel 1 exit /b %errorlevel%',
         ('rc /nologo /I"{0}" /fo"{1}\extract.res" "{0}\extract.rc"' -f $installation,$work),'if errorlevel 1 exit /b %errorlevel%',
-        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{1}\..\removal\start_menu.c" "{0}\application_files.c" "{0}\application_lease.c" "{0}\application_recovery.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\owner_channel.c" "{1}\owner_launch.c" "{1}\owner_inspection.c" "{1}\owner_preparation.c" "{1}\owner_group.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib shell32.lib taskschd.lib uuid.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
+        ('cl /nologo /std:c11 /W4 /WX /DUNICODE /D_UNICODE /DBRANESPACE_WINDOWS_INSTALLER /DBRANESPACE_EXTRACT_TRACE /DBRANESPACE_PAYLOAD_TRACE /DBRANESPACE_CANDIDATE_TRACE /I"{0}" /I"{1}" /I"{2}" "{1}\extract.c" "{1}\candidate.c" "{1}\payload.c" "{1}\..\removal\start_menu.c" "{1}\..\removal\files.c" "{1}\..\removal\recovery.c" "{1}\..\removal\tree.c" "{0}\application_files.c" "{0}\application_lease.c" "{0}\application_recovery.c" "{0}\consumer_registry.c" "{0}\consumer_record.c" "{0}\owner_channel.c" "{1}\owner_launch.c" "{1}\owner_inspection.c" "{1}\owner_preparation.c" "{1}\owner_group.c" "{3}" "{4}\extract.res" advapi32.lib bcrypt.lib crypt32.lib wintrust.lib ole32.lib oleaut32.lib shell32.lib taskschd.lib uuid.lib /Fe:"{5}" /Fo:"{4}\\"' -f $custody,$installation,$launchers,$source,$work,$probe),'exit /b %errorlevel%') -join "`r`n"),[Text.ASCIIEncoding]::new())
     & $env:ComSpec /d /c $build
     if ($LASTEXITCODE -ne 0) {throw 'Extraction compilation failed.'}
+    # Check missing, invalid, affected, just below, equal and newer versions.
+    # Use inert files only inside this probe's private directory, never System32.
+    $compiler=Join-Path ([Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()) 'csc.exe'
+    $fixture=Join-Path $work 'version.cs'
+    foreach ($version in 'missing','invalid','14.29.30139.0','14.44.35227.9','14.44.35228.0','14.51.0.0') {
+        $folder=Join-Path $work $version
+        $null=New-Item -ItemType Directory -Path $folder
+        $dll=Join-Path $folder 'msvcp140.dll'
+        if ($version -eq 'invalid') {[IO.File]::WriteAllBytes($dll,[byte[]]::new(0))}
+        elseif ($version -ne 'missing') {
+            [IO.File]::WriteAllText($fixture,'[assembly:System.Reflection.AssemblyFileVersion("'+$version+'")] public class Inert {}',$utf8)
+            & $compiler /nologo /target:library "/out:$dll" $fixture
+            if ($LASTEXITCODE -ne 0) {throw 'Version resource fixture compilation failed.'}
+        }
+        $expected=if ($version -in @('14.44.35228.0','14.51.0.0')) {0} else {75}
+        & $probe cpp-runtime $folder
+        if ($LASTEXITCODE -ne $expected) {throw "Unexpected installer runtime decision for $version."}
+        $checks.Add('cpp-runtime-'+$version)
+    }
     $installerBuild=Join-Path $work 'installer-build'
     $null=& ./tools/web_shell/windows/preparation/installer.ps1 -OutputDirectory $installerBuild
     Copy-Item -LiteralPath (Join-Path $installerBuild 'BranespaceInstaller.exe') -Destination (Join-Path $stage 'BranespaceInstaller.exe') -Force
