@@ -121,9 +121,11 @@ class ModelInferenceArchitectureTests(unittest.TestCase):
     def test_model_inference_projection_allowances_keep_forbidden_surfaces_visible(self) -> None:
         projection = "bridge/agents/agentRunProjections.ts"
         grants = "bridge/functionTools/authority/functionToolGrantResponses.ts"
+        messages = "modules/agentic/sessions/messages.ts"
         admitted = {
             projection: 'const MODEL_INFER_CAPABILITY = "model.infer";',
             grants: 'if (item.effectClass !== "model_inference") invalid();',
+            messages: 'if (turn.reasonCode === "model_inference_failed") return notice;',
         }
         forbidden = (
             (projection, 'fetch("/api/v1/model-infer");'),
@@ -137,6 +139,11 @@ class ModelInferenceArchitectureTests(unittest.TestCase):
             (grants, 'if (other.item.effectClass !== "model_inference") invalid();'),
             ("bridge/unadmitted.ts", admitted[projection]),
             ("bridge/unadmitted.ts", admitted[grants]),
+            ("bridge/unadmitted.ts", admitted[messages]),
+            (messages, 'if (other.turn.reasonCode === "model_inference_failed") return notice;'),
+            (messages, admitted[messages] + 'fetch("/api/v1/model_inference");'),
+            (messages, 'const route = "model_inference_failed";'),
+            (messages, "const text = " + repr(admitted[messages])),
         )
         with (
             tempfile.TemporaryDirectory() as tmpdir,

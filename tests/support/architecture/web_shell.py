@@ -59,7 +59,11 @@ def source_without_governed_model_projection_symbols(relative_path: str, source:
         "bridge/agents/agenticProfileProjections.ts",
     }
     grant_projection = "bridge/functionTools/authority/functionToolGrantResponses.ts"
-    if relative_path not in capability_projections and relative_path != grant_projection:
+    messages = "modules/agentic/sessions/messages.ts"
+    if relative_path not in capability_projections and relative_path not in (
+        grant_projection,
+        messages,
+    ):
         return source
 
     # Preserve literals (including transport paths) and comments before code tokens.
@@ -70,6 +74,7 @@ def source_without_governed_model_projection_symbols(relative_path: str, source:
         r"|//[^\n]*|/\*[\s\S]*?\*/)"
         r"|(?P<capability>(?<![\w$])MODEL_INFER_CAPABILITY(?![\w$]))"
         r"""|(?P<effect>(?<![\w$.])item\.effectClass\s*!==\s*(?P<quote>["'])model_inference(?P=quote))"""
+        r'|(?P<failure>(?<![\w$.])turn\.reasonCode\s*===\s*"model_inference_failed")'
     )
 
     def replace(match: re.Match[str]) -> str:
@@ -77,6 +82,9 @@ def source_without_governed_model_projection_symbols(relative_path: str, source:
             return "GENERIC_CAPABILITY"
         if match.group("effect") and relative_path == grant_projection:
             return match.group().replace("model_inference", "registered_effect")
+        if match.group("failure") and relative_path == messages:
+            # The transcript reads a terminal reason supplied by Core.
+            return match.group().replace("model_inference_failed", "terminal_failure")
         return match.group()
 
     return pattern.sub(replace, source)
