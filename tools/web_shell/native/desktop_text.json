@@ -51,6 +51,10 @@
     "Setup stopped",
     "Choose Set up Branespace to try again. If setup keeps stopping, leave the workspace as it is and report your system version and Branespace build."
   ],
+  "workspace_stopped": [
+    "Branespace stopped unexpectedly",
+    "Choose Open Branespace to reopen this workspace. If setup was interrupted, return to the original browser tab and choose Check saved setup before saving again. If the workspace stops again, leave it unchanged and report the time and Branespace build."
+  ],
   "generic_error": "Branespace could not complete the operation. Check its app files and saved database. Use Review storage if a database update is needed. Your data has been retained.",
   "update_handoff": {
     "stop": "\nIf a workspace is running, choose Stop after your work finishes. Once it stops, check for updates again.",

@@ -221,20 +221,68 @@ class WindowsDesktopTests(unittest.TestCase):
         for child_first in (True, False):
             with self.subTest(child_first=child_first):
                 window = self.closable_window()
+                request_epoch = window.epoch
                 child = window.foreground
                 if child_first:
                     child.poll.return_value = child.returncode = 0
                 else:
-                    window.results.put(("close", window.epoch, {"state": "stopped"}))
+                    window.results.put(("close", request_epoch, {"state": "stopped"}))
                 window.tick()
                 window.destroy.assert_not_called()
                 if child_first:
-                    window.results.put(("close", window.epoch, {"state": "stopped"}))
+                    window.results.put(("close", request_epoch, {"state": "stopped"}))
                 else:
                     child.poll.return_value = child.returncode = 0
                 window.tick()
                 window.destroy.assert_called_once()
                 child.terminate.assert_not_called()
+
+    def test_explicit_open_before_the_exit_tick_owns_the_new_foreground(self):
+        for code in (0, 1):
+            with self.subTest(code=code):
+                window = self.ticking_window()
+                window.state, window.opening, window.start_at_login = "foreground", False, False
+                window.home, window.commands = self.home, Mock()
+                window.foreground.poll.return_value = window.foreground.returncode = code
+                window.open()
+                window._request.assert_not_called()
+                window.commands.spawn.assert_called_once_with(
+                    "open",
+                    self.home,
+                    foreground=True,
+                    expected_update=None,
+                    confirm_origin_rebind=False,
+                )
+                self.assertIs(window.foreground, window.commands.spawn.return_value)
+
+    def test_failed_foreground_does_not_reopen_on_status(self):
+        window = self.ticking_window()
+        window.commands = Mock()
+        window.state, window.first_observation = "foreground", False
+        window.foreground.poll.return_value = window.foreground.returncode = 1
+        window.tick()
+        window.results.put(("status", window.epoch, {"state": "prepared"}))
+        window.tick()
+        window.dialogs.showerror.assert_called_once()
+        window.commands.spawn.assert_not_called()
+        window._request.assert_not_called()
+        self.assertIsNone(window.foreground)
+
+    def test_foreground_exit_keeps_the_outstanding_command_reply(self):
+        for action, kind in (("open", "open"), ("stop", "foreground-stop")):
+            with self.subTest(action=action):
+                window = self.ticking_window()
+                window.state = "foreground"
+                window.opening = action == "open"
+                window.perform(action)
+                epoch = window.epoch
+                window.foreground.poll.return_value = window.foreground.returncode = 0
+                window.tick()
+                self.assertTrue(window.busy)
+                window.results.put((kind, epoch, {"state": "stopped"}))
+                window.tick()
+                self.assertFalse(window.busy)
+                window._request.assert_called_once_with(action, kind)
 
     def test_windows_stop_waits_for_its_foreground_child_after_native_acknowledgement(self):
         window = self.ticking_window()

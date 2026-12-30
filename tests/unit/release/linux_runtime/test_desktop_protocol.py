@@ -103,6 +103,11 @@ class DesktopProtocolTests(unittest.TestCase):
             window.launch(action)
             fail_child(state)
             window.dialogs.showerror.assert_called_once()
+            if state == "prepared":
+                title, message = window.dialogs.showerror.call_args.args
+                self.assertIn("stopped", title)
+                self.assertIn("Check saved setup", message)
+                self.assertNotIn("database", message)
             window.dialogs.showerror.reset_mock()
 
     def test_interrupted_update_offers_reviewed_repair_on_linux_and_windows(self):
