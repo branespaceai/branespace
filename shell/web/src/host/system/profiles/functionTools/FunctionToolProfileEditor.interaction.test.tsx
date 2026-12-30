@@ -1,13 +1,7 @@
 import { profileStep } from "../configuration/profileTestControls";
 import { onMount } from "solid-js";
 import { render } from "solid-js/web";
-import {
-  afterEach,
-  describe,
-  expect,
-  test,
-  vi,
-} from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import {
   CHOICES,
