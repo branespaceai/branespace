@@ -1,4 +1,5 @@
 import { profileStep } from "../configuration/profileTestControls";
+import { onMount } from "solid-js";
 import { render } from "solid-js/web";
 import {
   afterEach,
@@ -184,13 +185,14 @@ describe("function-tool Profile editor", () => {
       controller.setModelId(DRAFT.modelId);
       controller.setCompactionProviderId(COMPACTION_SELECTION.compactionProviderId);
       controller.setComputerSelectionId(CHOICES.computerOptions[0]!.computerSelectionId);
-      controller.setSequentialOptions({
+      // Discovery supplies compatible choices after the initial access reset.
+      onMount(() => controller.setSequentialOptions({
         hostGenerationId: CHOICES.hostGenerationId, agentProviderId: DRAFT.agentProviderId,
         modelOptions: [{ modelProviderId: DRAFT.modelProviderId, modelId: DRAFT.modelId,
           modelProviderClass: "cloud_api", modelDataEgressClass: "external" }],
         memoryDisabledAvailable: true, memoryBoundOptions: [],
         computerOptions: CHOICES.computerOptions.map((item) => ({ ...item, descriptor: {} })),
-      });
+      }));
       return <SystemRunProfileEditor family="sequential" createMode={false} makeDefault={false}
         operationsAvailable agenticHostAvailable controller={controller} functionTools={context.services}
         onFamilyChange={vi.fn()} onMakeDefaultChange={vi.fn()} onCancel={vi.fn()} onSubmit={submit} />;
@@ -209,9 +211,11 @@ describe("function-tool Profile editor", () => {
     expect(submit).not.toHaveBeenCalled();
 
     await vi.advanceTimersByTimeAsync(61_000);
+    const expiredLoad = load;
     expect(button(host, "Finish").disabled).toBe(false);
     button(host, "Finish").click();
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(load).toBeGreaterThan(expiredLoad);
     expect(submit).toHaveBeenCalledWith({
       executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS, snapshotId: UUID(String(load)),
       bindingIds: [0, 1, 2].map((index) => UUID(String(load * 3 + index))),
