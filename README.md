@@ -51,7 +51,13 @@ curl -fsSLo install.sh https://branespace.ai/install.sh
 bash install.sh --version 0.1.0
 ```
 
-On Linux, the installer configures the system package manager and requires administrator privileges.
+On Linux, both the download and the installer require `curl`. If it’s missing on Ubuntu, install it first.
+
+```sh
+sudo apt update && sudo apt install curl
+```
+
+The installer needs administrator privileges to configure your system package manager. Run the commands directly in a terminal. On Ubuntu, piping the installer through `tee` can leave APT suspended. Wait for the Branespace installation confirmation and the shell prompt.
 
 ```sh
 curl -fsSLo install.sh https://branespace.ai/install.sh
