@@ -373,9 +373,10 @@ internal static partial class Setup {
     }
 
     static string CompletionMessage(int build, bool runtimeReady) {
-        if (!runtimeReady) return "Build " + build + " installed. One more step before opening. " + RuntimeHelp();
-        return "Branespace @PRODUCT_VERSION@ (build " + build + ") is ready." +
-            (build == @REVISION@ ? "" : " Open Setup again to update to build @REVISION@.");
+        string message = runtimeReady
+            ? "Branespace @PRODUCT_VERSION@ (build " + build + ") is ready."
+            : "Build " + build + " installed. " + RuntimeHelp();
+        return build == @REVISION@ ? message : message + " Open Setup again to update to build @REVISION@.";
     }
 
     static int Install(Action<string> progress, Func<int, bool> finishUpdate) {

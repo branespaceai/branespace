@@ -13,6 +13,8 @@ try {
     $completion = $type.GetMethod('CompletionMessage', [Reflection.BindingFlags]'Static,NonPublic')
     $attention = $completion.Invoke($null, @(8, $false))
     if ($attention -notlike '*MSVCP140.dll*' -or $attention -like '*is ready*' -or
+        $attention -notlike '*Open Setup again to update to build 9*' -or
+        $completion.Invoke($null, @(9, $false)) -like '*Open Setup again*' -or
         $completion.Invoke($null, @(8, $true)) -notlike '*is ready*') {
         throw 'File repair alone does not establish runtime readiness'
     }

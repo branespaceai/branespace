@@ -106,7 +106,9 @@ class DesktopProtocolTests(unittest.TestCase):
             if state == "prepared":
                 title, message = window.dialogs.showerror.call_args.args
                 self.assertIn("stopped", title)
-                self.assertIn("Check saved setup", message)
+                self.assertIn("original browser tab", message)
+                self.assertIn("before saving again", message)
+                self.assertNotIn("Check saved setup", message)
                 self.assertNotIn("database", message)
             window.dialogs.showerror.reset_mock()
 
