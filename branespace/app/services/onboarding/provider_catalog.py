@@ -172,20 +172,23 @@ class OnboardingProviderPolicy:
     def verified_release(self, manifest, release):
         """Apply setup policy to an already custody-checked, compatible release."""
         base = self.by_plugin_id[manifest.id]
-        if (
-            not base.definition.supports(manifest)
-            or not _VERSION_PATTERN.fullmatch(manifest.version)
-            or tuple(map(int, manifest.version.split(".")))
-            <= tuple(map(int, base.version.split(".")))
-        ):
+        if not _VERSION_PATTERN.fullmatch(manifest.version) or tuple(
+            map(int, manifest.version.split("."))
+        ) <= tuple(map(int, base.version.split("."))):
             return base
+        return self.approved_package(manifest, release) or base
+
+    def approved_package(self, manifest, release):
+        """Read setup approval independently of the installed or bundled version."""
         from branespace.app.runtime.registry_acquisition.profile import PROFILE, digest, encode
 
+        base = self.by_plugin_id[manifest.id]
+        if not base.definition.supports(manifest) or manifest.type != "provider":
+            return None
         contract = manifest_contract_digest(manifest)
         files = {f["path"]: f for f in release["files"]}
         if (
-            manifest.type != "provider"
-            or release["profile"] != PROFILE
+            release["profile"] != PROFILE
             or release["pluginId"] != manifest.id
             or release["version"] != manifest.version
             or files.get("SOURCE.json", {}).get("sha256")
@@ -197,7 +200,7 @@ class OnboardingProviderPolicy:
                 for name in (*manifest.runtime_artifacts, *manifest.migrations)
             )
         ):
-            return base
+            return None
         # Registry archives materialize regular, non-executable files.
         revision = derive_runtime_artifact_revision(
             plugin_id=manifest.id,
