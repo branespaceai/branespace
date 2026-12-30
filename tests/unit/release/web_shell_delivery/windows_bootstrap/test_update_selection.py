@@ -2,15 +2,21 @@
 
 import base64
 import copy
+import hashlib
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from branespace.app.runtime.desktop import inputs_windows, windows
+from branespace.app.runtime.desktop import inputs, inputs_windows, windows
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.inspection import application_updates
+from tools.web_shell.windows.delivery.render import render_updater
 
 
 class WindowsUpdateSelectionTests(unittest.TestCase):
@@ -111,6 +117,68 @@ class WindowsUpdateSelectionTests(unittest.TestCase):
         )
         with self.assertRaises(DesktopServiceError):
             self.selection()
+
+    def test_rendered_direct_updater_requires_its_own_manifest_architecture(self):
+        powershell = (
+            os.environ.get("BRANESPACE_TEST_POWERSHELL")
+            or shutil.which("powershell.exe")
+            or shutil.which("pwsh")
+        )
+        if not powershell:
+            self.skipTest("PowerShell required to exercise the installed update selection")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        probe = root / "probe.ps1"
+        command = [powershell, "-NoProfile", "-NonInteractive", "-File", str(probe)]
+        self.distribution.installation_owner = "direct"
+        self.distribution.version = "0.1.0rc1"
+        self.distribution.revision = 1
+        self.distribution.origin = "https://downloads.example.test"
+        self.distribution.signer_sha256 = ["e" * 64]
+        self.candidate["package_version"] = None
+        self.enterContext(patch.object(inputs, "read_json", return_value={}))
+        for arch in ("x86_64", "arm64"):
+            self.distribution.architecture = arch
+            script = render_updater(self.application)
+            # Run only the installed selection and local manifest checks, with no acquisition.
+            start = script.index("$InstalledConfigurationSha256=")
+            end = script.index("\nAssert-UpdateConfiguration\n")
+            manifest = script.index("$manifestBytes=Get-UpdateBytes")
+            verified = script.index("Copy-BranespaceInput 'payload.cat'", manifest)
+            probe.write_text(
+                "param([string]$Selection)\n$ErrorActionPreference='Stop'\n"
+                + script[start:end]
+                + "\n$workspace=$PSScriptRoot\ntry {\n"
+                + script[manifest:verified]
+                + "\n$ExpectedArchiveSha256\n} catch { $_.Exception.Message }\n"
+            )
+            for payload_arch in ("x86_64", "arm64"):
+                with self.subTest(installed=arch, payload=payload_arch):
+                    payload = {
+                        "schema": "branespace.windows_download.v1",
+                        "version": self.candidate["version"],
+                        "architecture": payload_arch,
+                        "compatibility_sha256": "a" * 64,
+                        "archive_sha256": "b" * 64,
+                        "archive_bytes": 100,
+                        "installer_sha256": "c" * 64,
+                        "installer_bytes": 200,
+                    }
+                    raw = (json.dumps(payload, separators=(",", ":")) + "\n").encode()
+                    (root / "payload.json").write_bytes(raw)
+                    self.candidate["delivery"] = {
+                        "path": f"/downloads/windows/staging/0.1.0rc2/{arch}/2/payload.json",
+                        "sha256": "sha256:" + hashlib.sha256(raw).hexdigest(),
+                        "bytes": len(raw),
+                    }
+                    selection = windows._application_update_selection(self.application, "d" * 64)
+                    result = subprocess.run(
+                        [*command, selection], capture_output=True, text=True, timeout=30
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(
+                        result.stdout.strip(),
+                        "b" * 64 if arch == payload_arch else "The update manifest is invalid.",
+                    )
 
     def test_changed_recipe_identity_location_or_size_is_refused(self):
         original = copy.deepcopy(self.candidate)
