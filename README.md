@@ -57,7 +57,7 @@ Coding agents can already write business apps, so companies will build more of t
 
 Branespace is built for that part. An app is a plugin: once it's installed and activated, you can give an agent access to it, with the same permission system and history as your other Branespace apps, on infrastructure you control. A company can adopt AI one process at a time, next to the systems it already runs.
 
-Version 0.1 does this for one person on one computer. A small team can try sharing Simple CRM or Simple ERP records in a Supabase database. Team deployments cover private conversations so far. [What works for teams](#for-teams-and-companies)
+In version 0.1, each person runs Branespace on their own computer, and plugins can connect a whole team to the same data. [What works for teams](#for-teams-and-companies)
 
 ## What you can ask for
 
@@ -221,19 +221,21 @@ To use it in the browser, follow the [Web Shell setup](shell/web/README.md#local
 
 Start with one person and one task:
 
-1. **Connect one system you already run**, if its MCP server has a public HTTPS address and supports MCP version 2026-07-28. MCP is a standard way for agents to use a service. For now this needs Branespace [from source](#run-from-source), and a system inside your network needs its own plugin.
-2. **Put an agent to work on it.** You choose its model and tools, and approve actions when it asks. In the [full demo](https://branespace.ai/media/branespace-demo.mp4), an agent reads a Cloudflare account and builds on what it finds.
+1. **Connect one system you already run** through MCP, a standard way for agents to use a service. Its MCP server needs a public HTTPS address and support for MCP version 2026-07-28. A system inside your network needs its own plugin.
+2. **Put an agent to work on it.** You choose its model and tools, and approve actions when it asks. In the [full demo](https://branespace.ai/media/branespace-demo.mp4), an agent looks up the domains in a Cloudflare account.
 3. **Build the app you're missing.** Start from Simple CRM or Simple ERP. They're small open examples, not finished products.
 
-You can do all of this in a personal workspace today. For a team, two things are ready to try:
+You can do all of this in a personal workspace today, although steps 1 and 3 need Branespace [from source](#run-from-source) for now. For a team, two more things are possible:
 
-**Shared CRM and ERP records.** Simple CRM and Simple ERP can keep their records in your own account at Supabase, an online database service. Several people and their agents then work on the same data, and if two edit a record at the same time, the second save is refused. We've tested this with a local database, not with a live Supabase project yet, so start with sample data.
+**Any plugin can be ready for a team if it uses Branespace's [connections API](https://docs.branespace.ai/frontend-extensions#record-authority)** to keep its records in a system everyone can reach, such as a shared database or an online service. Each person connects their own Branespace to it and switches the plugin to remote records under **System → Settings → Data Authority**. Everyone then works with the same records, and so can their agents. The shared system decides who can see and change what, and it needs its own backup.
 
-This suits a small team that trusts each other: everyone can change or delete every record, and the records don't show who did it. Someone who knows databases first sets up a Supabase project for each app: [CRM setup](https://github.com/branespaceai/branespace_plugins/blob/main/crm.simple/README.md#provisioning-supabase), [ERP setup](https://github.com/branespaceai/branespace_plugins/blob/main/erp.simple/README.md#provisioning-supabase). Use these projects for nothing else, because their secret keys open everything in them. Back up the records there too, because Branespace's own backups leave them out. Then everyone connects with a secret key of their own and switches to remote records under **System → Settings → Data Authority**. Records you already have aren't copied. Agents need their CRM or ERP tools chosen again, and they answer without charts.
+For example, Simple CRM and Simple ERP can do this with Supabase, an online database service: [CRM setup](https://github.com/branespaceai/branespace_plugins/blob/main/crm.simple/README.md#provisioning-supabase), [ERP setup](https://github.com/branespaceai/branespace_plugins/blob/main/erp.simple/README.md#provisioning-supabase). Everyone with a key can see and change everything in the Supabase project, so give each app its own. The records don't show who did what. Start with sample data, because we've only tested this with a local database so far.
 
-**Conversations on your own server.** A team deployment needs a Linux or macOS server, a database (PostgreSQL 17, MySQL 8.4, Oracle 23 or SQL Server 2025) and a sign-in service: your own [braneID](https://github.com/branespaceai/branespace_web/blob/main/apps/id/docs/README.md), or one that can issue the same tokens. Members chat with a model and can attach files. Apps, connected services, skills, tools, memory, channels and schedules aren't included yet and stay in each person's own workspace.
+Only records are shared, not files or conversations. If you write such a plugin yourself, everyone who uses it needs Branespace [from source](#run-from-source) for now.
 
-The server stores everyone's team conversations, so whoever runs it or its database could read them. Each member sees only their own and can't share them yet. Joining doesn't upload personal conversations. Each member also installs Branespace, and their own copy calls the model and keeps the API key. [What team deployments include](https://docs.branespace.ai/managed-hosts#scope)
+**A team's conversations can be kept on your own server**, in a database your company controls. Members chat with a model and can attach files. Each member sees only their own conversations and can't share them yet, but whoever runs the server or its database could read them all.
+
+This needs a Linux or macOS server, a database (PostgreSQL 17, MySQL 8.4, Oracle 23 or SQL Server 2025) and a sign-in service. We've only tested [braneID](https://github.com/branespaceai/branespace_web/blob/main/apps/id/docs/README.md), which you run yourself. Each member also installs Branespace, and their own copy calls the model and keeps the API key. [What team deployments include](https://docs.branespace.ai/managed-hosts#scope)
 
 Planning a pilot? [Enterprise services](https://branespace.ai/enterprise) cover deployment, custom plugins and support.
 
