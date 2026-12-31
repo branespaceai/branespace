@@ -161,7 +161,6 @@ Before you choose:
 
 - Most plugins that connect to a service are new and haven't been used with a live account yet. Their READMEs say what was checked.
 - Integrations don't work in the installed app yet, because it leaves out one part they need. To use one, [run Branespace from source](#run-from-source).
-- Some apps can't share a workspace yet if you want to back it up: Cutroom Studio with Simple CRM or Simple ERP, or Simple CRM, Simple ERP and Home Assistant together. With a database other than SQLite, Cutroom Studio and Home Assistant can't either. Uninstalling an app doesn't help, because its data stays.
 - To use apps, connected services or channels, an agent needs a model with tool support. The Anthropic, Gemini, Azure OpenAI, AWS Bedrock, Vertex AI, Workers AI and vLLM plugins don't have it yet.
 - Nearly all skills work by running command-line tools on your computer, with your approval, so they need macOS or Linux. 11 of the 37 run only on macOS.
 
@@ -242,14 +241,7 @@ Planning a pilot? [Enterprise services](https://branespace.ai/enterprise) cover 
 ## Where it stands
 
 - **Version 0.1.** Expect changes between releases.
-- **Your data.** A personal workspace lives on your computer by default. A cloud model's provider receives your messages and whatever the agent adds to answer them, such as earlier messages, memories and records from your apps. A cloud embedding model also receives text from your conversations, even if your chat model is local. Connected services and search providers receive what the agent sends them. [Privacy](https://docs.branespace.ai/privacy)
-- <a name="back-up-and-recover-a-personal-instance"></a>**Backups aren't reliable yet.** You can't back up a workspace, or restore an older backup of it, after any of these:
-  - A plugin fails to start, or a call to a model or another plugin fails.
-  - You activate [some apps together](#plugins).
-  - It holds more than 10,000 saved items, such as messages, tool results, files and record changes.
-  - On a Mac, an agent opens a file from your computer.
-
-  [Back up and recover](https://docs.branespace.ai/storage#recovery) · [Backup commands](docs/release/runbooks/0.1.0-backup-restore-rollback.md), plus `--admission-directory <new folder>` for the first one
+- <a name="back-up-and-recover-a-personal-instance"></a>**Your data.** A personal workspace lives on your computer by default. A cloud model's provider receives your messages and whatever the agent adds to answer them, such as earlier messages, memories and records from your apps. A cloud embedding model also receives text from your conversations, even if your chat model is local. Connected services and search providers receive what the agent sends them. [Privacy](https://docs.branespace.ai/privacy) · [Back up and recover](https://docs.branespace.ai/storage#recovery)
 - **Plugins are trusted code.** A plugin's Python code runs with your account's privileges, not in a sandbox. Install only what you trust. [Security](.github/SECURITY.md)
 - **License.** [AGPL-3.0-only](LICENSE). There's no general exception for closed-source plugins, so read [how the license applies to plugins](LICENSING.md#plugins) before you build one for your company. For commercial licensing, write to `licensing@branespace.ai`.
 
