@@ -1,190 +1,222 @@
-# [branespace.ai](https://branespace.ai/)
+<p align="center">
+  <a href="https://branespace.ai/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/readme/logo-dark.svg">
+      <source media="(prefers-color-scheme: light)" srcset=".github/readme/logo-light.svg">
+      <img src=".github/readme/logo-any.svg" alt="branespace.ai" width="260">
+    </picture>
+  </a>
+</p>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="shell/web/public/branespace-unified-gradient-on-dark.svg">
-  <img src="shell/web/public/branespace-unified-gradient-on-light.svg" alt="branespace.ai" width="280">
-</picture>
+<h1 align="center">Modular intelligence. Unified&nbsp;experience.</h1>
 
-[![Core and Web Shell CI](https://github.com/branespaceai/branespace/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/branespaceai/branespace/actions/workflows/ci.yml)
-[![Python 3.14](https://img.shields.io/badge/Python-3.14-3776ab)](pyproject.toml)
-[![License: AGPL-3.0-only](https://img.shields.io/badge/license-AGPL--3.0--only-346147)](LICENSE)
+<p align="center">
+  An open-source workspace where business apps and AI agents work&nbsp;together.<br>
+  It runs on your computer and opens in your&nbsp;browser.
+</p>
 
-**Fully modular intelligence and an agentic AI system for personal and enterprise use.**
+<p align="center">
+  <strong>Modular down to the agent harness.</strong> The agent's engine, memory, context compaction, task router, models and tools are all plugins. Replace any of them, even with your own, and keep your conversations and&nbsp;files.
+</p>
 
-Today’s software is fragmented. On one side, you have non-AI software, SaaS, business apps, and databases scattered across orgs and users. On the other side, you have the modern AI paradigm and assistants like OpenClaw, Claude, Codex, Hermes, n8n, etc. Attempts to adopt and unify these two worlds are often messy or painfully slow.
+<p align="center">
+  Apps are plugins too. They can share context with the agent, and you can still open each one and work&nbsp;in&nbsp;it&nbsp;directly.
+</p>
 
-That’s what Branespace wants to solve. A single, unified experience. Think of it as a universal, highly customizable AI-native assistant that gives you the modern agentic stack and can replace or work alongside the legacy software you use.
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="https://docs.branespace.ai/">Docs</a> ·
+  <a href="https://github.com/branespaceai/branespace_plugins#readme">Plugins</a> ·
+  <a href="https://branespace.ai/showcases">Showcases</a> ·
+  <a href="#for-teams-and-companies">For&nbsp;companies</a>
+</p>
 
-Codex, Claude Code and other coding agents can write almost any software. But coding an app and running it in a team or a production enterprise are two completely different things. Branespace lets any part of the software be delivered as a module. Once installed, it becomes part of the larger system, fully connected to the AI stack, in personal, enterprise and organizational environments.
+<p align="center">
+  <a href="#install"><img src="https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-2f6fc4?labelColor=1c2340" alt="Runs on macOS, Windows and Linux"></a>
+  <a href="https://registry.branespace.ai/plugins"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fregistry.branespace.ai%2Fapi%2Fregistry%2Fv1%2Fplugins&query=%24.total&label=plugins&labelColor=1c2340&color=6c57eb" alt="Plugins in the Registry"></a>
+  <a href="https://github.com/branespaceai/branespace/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/branespaceai/branespace/ci.yml?branch=main&label=CI&labelColor=1c2340&color=4a5578" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-4a5578?labelColor=1c2340" alt="License: AGPL-3.0-only"></a>
+</p>
 
-Branespace is an open-source, personal AI operating space built around modular intelligence.
+<p align="center">
+  <a href="https://branespace.ai/media/branespace-erp-3d-showcase.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce) and (max-width: 900px)" srcset=".github/readme/hero-phone-still.webp">
+      <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/hero-still.webp">
+      <source media="(max-width: 900px)" srcset=".github/readme/hero-phone.webp">
+      <img src=".github/readme/hero.webp" alt="Watch the video: someone asks whether part 121EG01Y02 is in stock. The agent answers from Simple ERP and shows the part as a 3D model. The stock record opens in the ERP itself. Then the 3D model is moved next to the ERP results in the workspace and turned around." width="838">
+    </picture>
+  </a>
+  <br>
+  <sub>Demo data in Simple ERP, an example app. The waits are cut, approvals aren't shown, and the messages are edited. The part is an illustration made from its ERP description. <a href="https://branespace.ai/media/branespace-erp-3d-showcase.mp4">Watch&nbsp;the&nbsp;video</a></sub>
+</p>
 
-“Modular” means truly modular, literally, down to the last component. With scoped permissions, explicit approvals and an auditable history of actions, Branespace works as both a personal AI assistant and a managed system for an enterprise.
+## AI will change enterprise software
 
-From agents and harnesses to memory architectures, open or closed model providers, compute resources, tools, MCPs, channels, third-party integrations, real-time mini-apps, AI model routers, and full-blown applications, the pieces connect through plugins. A plugin can support agentic collaboration or something as simple as a Gmail connector. Branespace itself supplies the abstract kernel behind them.
+Coding agents can already write business apps, so companies will build more of the software they use. People will ask an agent for things they look up by hand today. The harder part is running all of this in a company, with the right context, data and permissions.
 
-[Official website](https://branespace.ai/)
+Branespace is built for that part. An app is a plugin: once it's installed and activated, you can give an agent access to it, with the same permission system and history as your other Branespace apps, on infrastructure you control. A company can adopt AI one process at a time, next to the systems it already runs.
 
-[Official documentation](https://docs.branespace.ai/)
+Version 0.1 does this for one person on one computer. Team deployments cover private conversations so far. [What works for teams](#for-teams-and-companies)
 
-[Official plugins registry](https://registry.branespace.ai/)
+## What you can ask for
+
+One request can use several plugins. In the second example, the agent counts the domains in a Cloudflare account, then makes a 3D scene with that many spheres.
+
+<p align="center">
+  <a href="https://github.com/branespaceai/branespace_plugins/blob/main/crm.simple/README.md"><picture><source media="(prefers-reduced-motion: reduce) and (min-width: 1012px)" srcset=".github/readme/card-crm-still.webp" width="49%"><source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/card-crm-still.webp"><source media="(min-width: 1012px)" srcset=".github/readme/card-crm.webp" width="49%"><img src=".github/readme/card-crm.webp" width="410" alt="Prompt: How many contacts do we have in CRM? And how many opportunities? The agent looks both up in Simple CRM, and each answer comes back as a chart."></picture></a>
+  <a href="https://branespace.ai/showcases#showcase-cross-plugin"><picture><source media="(prefers-reduced-motion: reduce) and (min-width: 1012px)" srcset=".github/readme/card-spheres-still.webp" width="49%"><source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/card-spheres-still.webp"><source media="(min-width: 1012px)" srcset=".github/readme/card-spheres.webp" width="49%"><img src=".github/readme/card-spheres.webp" width="410" alt="Prompt: Create a scene with as many spheres as there are domains in my Cloudflare account. The agent calls its tools, then a 3D scene with eight spheres appears and is turned around."></picture></a>
+  <a href="https://github.com/branespaceai/branespace_plugins/blob/main/shumbark/README.md"><picture><source media="(prefers-reduced-motion: reduce) and (min-width: 1012px)" srcset=".github/readme/card-review-still.webp" width="49%"><source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/card-review-still.webp"><source media="(min-width: 1012px)" srcset=".github/readme/card-review.webp" width="49%"><img src=".github/readme/card-review.webp" width="410" alt="Prompt: Create a cockpit windshield wiper blade for an Airbus A350. The model waits in the 3D studio with Apply and Discard buttons. After Apply, it is turned around."></picture></a>
+  <a href="https://github.com/branespaceai/branespace_plugins/blob/main/cutroom/README.md"><picture><source media="(prefers-reduced-motion: reduce) and (min-width: 1012px)" srcset=".github/readme/card-cutroom-still.webp" width="49%"><source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/card-cutroom-still.webp"><source media="(min-width: 1012px)" srcset=".github/readme/card-cutroom.webp" width="49%"><img src=".github/readme/card-cutroom.webp" width="410" alt="Prompt: Split the first video track into 2-second intervals. The video editor shows one long clip, then the split clips, which are then moved by hand."></picture></a>
+  <br>
+  <sub>Cut from the <a href="https://branespace.ai/media/branespace-demo.mp4">full demo</a> and the <a href="https://branespace.ai/media/branespace-erp-3d-showcase.mp4">ERP demo</a>, without the waits. Tool approvals aren't shown, prompts are lightly edited, and the first card joins two messages. The Cloudflare example needs Branespace <a href="#run-from-source">from source</a> for&nbsp;now.</sub>
+</p>
 
 ## Install
 
-On Apple silicon, download the disk image and open it in Finder. For other installation options, choose your package manager below. On a fresh Linux system, run the Linux bootstrap once to configure the signed APT or DNF repository and install Branespace. [Get Branespace](https://branespace.ai/get-started) · [Installation guide](https://docs.branespace.ai/source-installation)
-
-| Platform | Package manager | Install |
-| --- | --- | --- |
-| macOS | Homebrew 7.0.10 or later | `brew install --cask branespaceai/tap/branespace` |
-| Windows 11 x64 (23H2 or later) | Chocolatey | [Download the signed package](https://branespace.ai/get-started?platform=windows), then run `choco install branespace --source .` |
-| Ubuntu | APT | `sudo apt install branespace` |
-| Red Hat Enterprise Linux or CentOS Stream | DNF | `sudo dnf install branespace` |
-
-On Windows, save the package in an empty folder and run the Chocolatey command there as administrator. Press Start, type **Branespace**, open it, then click **Open Branespace** (or paste `%ProgramFiles%\Branespace\bin\Branespace.exe` into File Explorer’s address bar on older installs). Windows on Arm and PCs without Chocolatey can use the signed installer. [Windows installation options](https://branespace.ai/get-started?platform=windows)
-
-If Windows Setup reports that `MSVCP140.dll` is missing or outdated, install the latest [Microsoft Visual C++ v14 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) for your PC (x64 or ARM64, version 14.44.35228 or later). Restart Windows if prompted, then reopen Setup. Keep your existing workspace.
-
-For a direct installation, download the script to a file so you can inspect it before running it. On macOS, use your ordinary account.
+**macOS 27** (27.0.1 or later) on Apple silicon, with Homebrew 7.0.10 or later:
 
 ```sh
-curl -fsSLo install.sh https://branespace.ai/install.sh
-bash install.sh --version 0.1.0
+brew install --cask branespaceai/tap/branespace
 ```
 
-On Ubuntu, install the download and signature verification tools first if they’re missing.
-
-```sh
-sudo apt update && sudo apt install ca-certificates curl gpg gpgv
-```
-
-The installer needs administrator privileges to configure your system package manager. Run the commands directly in a terminal. On Ubuntu, piping the installer through `tee` can leave APT suspended. Wait for the Branespace installation confirmation and the shell prompt.
+**Linux**: Ubuntu 24.04 or 26.04 with kernel 7.0.x, or CentOS Stream 10 or Red Hat Enterprise Linux 10.3 with kernel 6.12.x. RHEL needs an Intel or AMD processor. Check your kernel first with `uname -r`. On Ubuntu, also run `sudo apt update && sudo apt install ca-certificates curl gpg gpgv` if any of these are missing.
 
 ```sh
 curl -fsSLo install.sh https://branespace.ai/install.sh
 sudo bash install.sh --version 0.1.0
 ```
 
-## Install from source
+**Windows 11** 23H2 or later on an Intel or AMD PC: [download the signed installer](https://branespace.ai/get-started?platform=windows). Windows on Arm needs version 25H2 or 26H2 and a [separate installer](https://docs.branespace.ai/windows-installation#windows-arm64).
 
-Start from a checkout of this repository with **CPython 3.14**. These commands create a personal SQLite instance in a dedicated directory under your user account and run its health checks.
+Open Branespace and choose **Set up Branespace**. Setup opens in your browser, where you pick a chat model and an embedding model (for search and memory), then send your first message. With local models you can chat offline; a cloud model needs your own API key from its provider. You don't need a Branespace account.
 
-**macOS or Linux**
+OpenAI, Gemini, Ollama and vLLM offer both kinds of model. To let an agent use apps, choose OpenAI, or Ollama with a model that supports tools. With the other providers in setup, an agent can still run commands you approve and use skills. Web search and image generation need a provider that offers them, such as OpenAI.
+
+The apps in the pictures are separate plugins. [Add them](https://github.com/branespaceai/branespace_plugins#install-a-plugin) in **System → Settings → Plugins Manager**.
+
+[Other ways to install](https://docs.branespace.ai/source-installation), including the disk image and Chocolatey.
+
+<a name="run-from-source"></a>
+<details>
+<summary><strong>Run it from source</strong></summary>
+<br>
+
+You need CPython 3.14 and a checkout of this repository. These commands create a personal workspace in its own folder and check it. On macOS or Linux:
 
 ```sh
 python3.14 -m venv .venv
 . .venv/bin/activate
 python -m pip install -e ".[server]"
 
-export BRANESPACE_DEMO_HOME="$HOME/.branespace-source"
+export BRANESPACE_DEMO_HOME="$HOME/.branespace-dev"
 branespace init --home "$BRANESPACE_DEMO_HOME"
 branespace doctor --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins
 ```
 
-**Windows PowerShell**
+In Windows PowerShell:
 
 ```powershell
 py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[server]"
 
-$env:BRANESPACE_DEMO_HOME = Join-Path $HOME ".branespace-source"
+$env:BRANESPACE_DEMO_HOME = Join-Path $HOME ".branespace-dev"
 .\.venv\Scripts\branespace.exe init --home $env:BRANESPACE_DEMO_HOME
 .\.venv\Scripts\branespace.exe doctor --home $env:BRANESPACE_DEMO_HOME --plugin-source-root plugins
 ```
 
-**To start chatting**, follow the Web Shell's local startup instructions. You'll need
-Node.js and compatible checkouts of the first-party plugins and Web workspace.
-Open the one-time launch URL printed by Core, then use **System → Settings → Onboarding
-Wizard** to choose your model provider and profile. [Web Shell setup](shell/web/README.md#local-startup) · [First-party plugins](https://github.com/branespaceai/branespace_plugins) · [Web workspace](https://github.com/branespaceai/branespace_web)
-
-## Storage, updates and privacy
-
-- **Storage.** SQLite comes bundled. When creating an instance, you can also choose
-  PostgreSQL, Oracle, MySQL or SQL Server. Each needs its driver, a dedicated database
-  or schema, and separate runtime and maintenance credentials. [Database setup](docs/design/platforms/managed-core-storage-rd.md)
-- **Source updates.** Stop Core, its Shell supervisor and any other processes using the
-  home. Run `branespace storage-maintain --home "$BRANESPACE_DEMO_HOME"` against the
-  same personal home, then run `doctor` and restart. If maintenance is interrupted,
-  keep the exact Core version and rerun maintenance. [Update guide](https://docs.branespace.ai/source-installation#source-updates-and-selected-storage)
-- **Access.** Personal Core listens on loopback. For shared access the managed service
-  has a separate setup with TLS, sign-in and a narrower feature set. [Managed hosts](https://docs.branespace.ai/managed-hosts)
-- **Trust.** Model and embedding connections are separate choices. A cloud provider
-  receives the data sent for its operation. Backend plugins and computer tools can act
-  with your operating-system account's privileges. Install trusted code and review
-  permissions before enabling a tool. [Security and private reporting](.github/SECURITY.md)
-
-### Verify a plugin registry before installing
-
-Browsing a registry doesn’t authorize it to supply plugin code. When prompted,
-choose **Check package signing root**. For the official registry at
-`https://registry.branespace.ai`, compare all 64 characters of the displayed
-SHA-256 fingerprint with [`OFFICIAL_ROOT_SHA256` in Branespace’s published Core source](https://github.com/branespaceai/branespace/blob/ccd01ca01730a0224f64ddfeeb42cca58e214bd9/branespace/app/services/extensions/registry_acquisition/sources.py#L25).
-For a custom registry, get the fingerprint from its owner through a separate
-trusted channel.
-
-Choose **Trust this signing root** only if you’ve verified an exact match.
-Otherwise, close the dialog. Installing the plugin is a separate step.
-
-### Back up and recover a personal instance
-
-<details>
-<summary>Back up a development home and inspect a same-instance restore</summary>
-
-Stop the unregistered development instance. For its first backup, choose new private
-locations outside the home for the snapshot and for recovery credentials. Keep the
-recovery directory separately. Future backups use a new destination and the existing
-recovery credentials.
-
-```sh
-branespace backup create --home "$BRANESPACE_DEMO_HOME" \
-  --destination "$HOME/branespace-snapshot" --admission-directory "$HOME/branespace-recovery"
-branespace backup verify --home "$BRANESPACE_DEMO_HOME" --snapshot "$HOME/branespace-snapshot"
-```
-
-A backup captures the selected Core database and the physical files Core references.
-Keep separate backups of secret vaults and any external services you depend on.
-Restore targets the same stopped instance and selected database. Prepare a safety
-snapshot and inspect every page of the review before applying the replacement.
-
-```sh
-branespace backup restore prepare --home "$BRANESPACE_DEMO_HOME" \
-  --snapshot "$HOME/branespace-snapshot" --safety-directory "$HOME/branespace-before-restore"
-branespace backup restore inspect --home "$BRANESPACE_DEMO_HOME" --intent '<restore-id>'
-branespace backup restore apply --home "$BRANESPACE_DEMO_HOME" \
-  --intent '<restore-id>' --review-digest '<review-digest>'
-```
-
-If replacement started and the result is uncertain, use `branespace backup restore
-reconcile` with the same `--home` and `--intent` to check its outcome. Managed hosts
-have a separate [operator restore procedure](docs/design/platforms/managed-core-restore-rd.md).
+To use it in the browser, follow the [Web Shell setup](shell/web/README.md#local-startup), which uses the same workspace. Its commands are written for macOS and Linux. In each new terminal, run `. .venv/bin/activate` in this folder before any `python` command. You also need Node.js 24 (24.16 or later) and checkouts of [branespace_plugins](https://github.com/branespaceai/branespace_plugins) and [branespace_web](https://github.com/branespaceai/branespace_web) next to this one.
 
 </details>
 
-## Build a plugin
+## How it works
 
-A plugin can add a model provider, tool, skill, or a whole workspace app with interactive
-cards. Start with a `plugin.json` manifest declaring what it offers. For Python providers,
-use the documented, versioned contracts in `branespace.plugin_api`. Workspace apps get
-their browser API from the host. [Plugin SDK guide](https://docs.branespace.ai/sdk-today) · [Example manifest](https://docs.branespace.ai/plugin-anatomy) · [Python plugin API](branespace/plugin_api) · [Workspace app types](shell/web/public/plugin-app-api.d.ts)
+<p align="center">
+  <picture>
+    <source media="(max-width: 1099px)" srcset=".github/readme/space-phone.svg" width="480">
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/space-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset=".github/readme/space-light.svg">
+    <img src=".github/readme/space-phone.svg" width="100%" alt="Your apps and data on one side and your AI stack on the other both connect to one kernel, which handles permissions, approvals, identity and history. The AI side lists the agent engine, context compaction, memory, models, tools and channels.">
+  </picture>
+</p>
 
-## Notes
+Branespace itself is a small kernel with a browser interface. It has no agent loop of its own: an engine plugin plans the work. Other plugins provide the memory, models, tools and context compaction, which keeps long conversations within the model's limit. You save a combination as a profile and can pick a different one for each message, or let the task router pick for you. The engine, memory, compaction and router have one plugin each so far, and you can write your own.
 
-Even Branespace’s database backend is replaceable. Start privately with SQLite, or use an existing PostgreSQL, Oracle, MySQL or Microsoft SQL Server installation to keep storage under your control. Managed deployments add sign-in, scoped permissions and auditing. You can use public and private plugin registries together.
+- **Shared context.** Conversations, the files in them, records and agent runs are all *branes*: objects with their own identity, history and connections. You, your agent and your apps work on the same ones.
+- **Permissions and approvals.** Every tool an agent uses goes through the kernel. Apps, connected services and commands on your computer ask first. An approval can last for one call, one request or, with some tools, one conversation or all conversations with that agent profile. Web search and image generation don't ask each time. You allow them when you set up a profile, and other profiles that use the same search or image provider and model share that permission. You can revoke saved approvals and permissions later.
+- **A history you can check.** Each turn records the tools it used and how they ended. If Branespace can't tell whether an action went through, it says so and never repeats it on its own.
+- **Your database.** SQLite by default, or PostgreSQL 17, MySQL 8.4, Oracle 23 or SQL Server 2025. You choose it during setup, and you can't move the workspace to another one yet. [Database setup](https://docs.branespace.ai/storage#engines)
 
-Think of it as composing software like LEGO. A module can offer its capabilities to an agent, a human-facing interface, or both. Saved profiles let you switch models, tools and memory together with one selection. Your conversations and artifacts stay in your workspace when you switch profiles.
+[Architecture decisions](docs/adr/README.md) · [Vision](docs/vision/VISION.md)
 
-“Operating space” means your conversations, data, applications and artifacts stay connected through shared objects called *branes*. A relevance provider can use a latent space to find connections beyond those explicitly recorded. A full application can work on its own and contribute capabilities or interactive mini-apps to other workflows. You can ask an agent to compose dashboard components in natural language.
+## Plugins
 
-Spatial 3D mode offers another way to explore your operating space, with future AR and VR interaction in mind.
+| | In the Registry today |
+| :-- | :-- |
+| **Apps** with their own interface | Simple CRM, Simple ERP, Shumbark Studio 3D, Cutroom Studio video editor |
+| **Agent stack** | Agentic Engine, context compaction, memory, task router, scheduler, web search, commands on your computer |
+| **Models** on your computer | Ollama, llama.cpp, LM Studio, vLLM |
+| **Models** in the cloud | OpenAI, Anthropic, Gemini, Mistral AI, OpenRouter and 12 more |
+| **Integrations** through MCP | Cloudflare, HubSpot, Jira and Confluence, Linear, Stripe and 6 more, or another MCP server that has a public HTTPS address and supports MCP version 2026-07-28 |
+| **Channels** to reach your agent | Slack, Microsoft Teams, Email, WhatsApp, Telegram, Discord and 6 more |
+| **Skills** for one tool or service | GitHub, Notion, Figma, Google Drive, Shopify, QuickBooks and 31 more |
 
-You can run local models and services on a private LAN, connect remote providers, or combine both in the same workspace. I’m looking forward to seeing how the brane ecosystem develops.
+[See all plugins](https://github.com/branespaceai/branespace_plugins#readme) or [browse the Registry](https://registry.branespace.ai/plugins).
 
-## Project and license
+Before you choose:
 
-Read the [project vision](docs/vision/VISION.md) for the ideas behind the workspace
-and the [architecture decisions](docs/adr/README.md) for its contracts. Issues and
-design discussions are welcome. Please read the [contribution and licensing policy](LICENSING.md)
-before proposing non-trivial code.
+- Most plugins that connect to a service are new and haven't been used with a live account yet. Their READMEs say what was checked.
+- Integrations don't work in the installed app yet, because it leaves out one part they need. To use one, [run Branespace from source](#run-from-source).
+- To use apps, connected services or channels, an agent needs a model with tool support. The Anthropic, Gemini, Azure OpenAI, AWS Bedrock, Vertex AI, Workers AI and vLLM plugins don't have it yet.
+- Nearly all skills work by running command-line tools on your computer, with your approval, so they need macOS or Linux. 11 of the 37 run only on macOS.
 
-Core and the Web Shell are licensed under the [GNU AGPL, version 3 only](LICENSE),
-unless a file carries a separate notice. For commercial licensing, contact
-`licensing@branespace.ai`.
+## Build your own
+
+The smallest plugin is a skill: a few lines of Markdown, no code. Open **System → Settings → Plugins Manager → Skills** and choose **New skill**. Replace the sample text with this, then choose **Create skill plugin**.
+
+```markdown
+---
+name: reorder-check
+description: Find stock positions at or below their reorder point.
+---
+
+Read the stock positions in Simple ERP. List every item at or below its
+reorder point, with its warehouse and quantity. Don't change any record.
+```
+
+Then choose **System → Restart**. In a conversation whose agent [can use Simple ERP](https://github.com/branespaceai/branespace_plugins#install-a-plugin), ask it to run the reorder-check skill.
+
+When you need more, write a tool, a model provider or your own agent engine in Python, or a full app with its own interface. For now, use Branespace [from source](#run-from-source) for your own plugins with code.
+
+[Plugin anatomy](https://docs.branespace.ai/plugin-anatomy) · [Plugin SDK](https://docs.branespace.ai/sdk-today) · [Plugins to learn from](https://github.com/branespaceai/branespace_plugins#build-your-own)
+
+## For teams and companies
+
+Start with one person and one task:
+
+1. **Connect one system you already run**, if its MCP server has a public HTTPS address and supports MCP version 2026-07-28. MCP is a standard way for agents to use a service. For now this needs Branespace [from source](#run-from-source), and a system inside your network needs its own plugin.
+2. **Put an agent to work on it.** You choose its model and tools, and approve actions when it asks. In the [full demo](https://branespace.ai/media/branespace-demo.mp4), an agent reads a Cloudflare account and builds on what it finds.
+3. **Build the app you're missing.** Start from Simple CRM or Simple ERP. They're small open examples, not finished products.
+
+You can do all of this in a personal workspace today. Team deployments run on your own server, which needs PostgreSQL, MySQL, Oracle or SQL Server and a sign-in service, such as your own [braneID](https://github.com/branespaceai/branespace_web/blob/main/apps/id/docs/README.md). They do less so far:
+
+| | Personal | Team |
+| :-- | :-- | :-- |
+| Private conversations, file attachments and prompt queues | Yes | Yes |
+| Apps such as the CRM and the ERP | Yes | Not yet |
+| Connected services, skills, tools and commands on your computer | Yes | Not yet |
+| Memory, channels and schedules | Yes | Not yet |
+
+The team server stores everyone's team conversations, so whoever runs it or its database could read them. Each member sees only their own and can't share them yet. Joining doesn't upload personal conversations. Each member also installs Branespace, and their own copy calls the model and keeps the API key. [What team deployments include](https://docs.branespace.ai/managed-hosts#scope)
+
+Planning a pilot? [Enterprise services](https://branespace.ai/enterprise) cover deployment, custom plugins and support.
+
+## Where it stands
+
+- **Version 0.1.** Expect changes between releases.
+- **Your data.** A personal workspace lives on your computer by default. A cloud model's provider receives your messages and whatever the agent adds to answer them, such as earlier messages, memories and records from your apps. A cloud embedding model also receives text from your conversations, even if your chat model is local. Connected services and search providers receive what the agent sends them. [Privacy](https://docs.branespace.ai/privacy)
+- <a name="back-up-and-recover-a-personal-instance"></a>**Backups.** For now, you can't back up a workspace in which a call to a model or another plugin has ever failed. On a Mac, the same happens after an agent attaches a file from your computer to a chat. [Back up and recover](https://docs.branespace.ai/storage#recovery) · [Backup commands](docs/release/runbooks/0.1.0-backup-restore-rollback.md)
+- **Plugins are trusted code.** A plugin's Python code runs with your account's privileges, not in a sandbox. Install only what you trust. [Security](.github/SECURITY.md)
+- **License.** [AGPL-3.0-only](LICENSE). There's no general exception for closed-source plugins, so read [how the license applies to plugins](LICENSING.md#plugins) before you build one for your company. For commercial licensing, write to `licensing@branespace.ai`.
+
+Questions, ideas and bug reports are welcome. Please [open an issue](https://github.com/branespaceai/branespace/issues) before you write a larger change, because it can't be merged until the contributor agreement is ready. Report security problems [privately](.github/SECURITY.md#reporting-a-vulnerability), not in an issue.
