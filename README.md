@@ -74,60 +74,53 @@ One request can use several plugins. In the second example, the agent counts the
 
 ## Install
 
-**macOS 27** (27.0.1 or later) on Apple silicon, with Homebrew 7.0.10 or later:
+**[Get Branespace](https://branespace.ai/get-started)** for macOS, Windows or Linux, or follow the steps for your system.
+
+### macOS
+
+You need macOS 27.0.1 or later on Apple silicon.
 
 ```sh
 brew install --cask branespaceai/tap/branespace
 ```
 
-**Linux**: Ubuntu 24.04 or 26.04 with kernel 7.0.x, or CentOS Stream 10 or Red Hat Enterprise Linux 10.3 with kernel 6.12.x. RHEL needs an Intel or AMD processor. Check your kernel first with `uname -r`. On Ubuntu, also run `sudo apt update && sudo apt install ca-certificates curl gpg gpgv` if any of these are missing.
+[Install without Homebrew](https://branespace.ai/get-started?platform=macos) · [macOS guide](https://docs.branespace.ai/source-installation#macos)
+
+### Windows
+
+You need Windows 11 23H2 or later on an Intel or AMD PC.
+
+[Download the installer](https://branespace.ai/get-started?platform=windows), open it and approve the Windows prompt.
+
+[Windows guide](https://docs.branespace.ai/windows-installation) · [Windows on Arm](https://docs.branespace.ai/windows-installation#windows-arm64)
+
+### Linux
+
+You need one of these:
+
+- Ubuntu 24.04 or 26.04, with kernel 7.0
+- CentOS Stream 10 or Red Hat Enterprise Linux 10.3, with kernel 6.12
+
+On Ubuntu, first install the tools the installer needs:
+
+```sh
+sudo apt update && sudo apt install ca-certificates curl gpg gpgv
+```
+
+Then install Branespace:
 
 ```sh
 curl -fsSLo install.sh https://branespace.ai/install.sh
 sudo bash install.sh --version 0.1.0
 ```
 
-**Windows 11** 23H2 or later on an Intel or AMD PC: [download the signed installer](https://branespace.ai/get-started?platform=windows). Windows on Arm needs version 25H2 or 26H2 and a [separate installer](https://docs.branespace.ai/windows-installation#windows-arm64).
+[Linux guide](https://docs.branespace.ai/source-installation#linux)
 
-Open Branespace and choose **Set up Branespace**. Setup opens in your browser, where you pick a chat model and an embedding model (for search and memory), then send your first message. With local models you can chat offline; a cloud model needs your own API key from its provider. You don't need a Branespace account.
+### First start
 
-OpenAI, Gemini, Ollama and vLLM offer both kinds of model. To let an agent use apps, choose OpenAI, or Ollama with a model that supports tools. With the other providers in setup, an agent can still run commands you approve and use skills. Web search and image generation need a provider that offers them, such as OpenAI.
+Open Branespace and choose **Set up Branespace**. Your browser opens and guides you through the rest. You'll need a model: a local one through Ollama, or a cloud provider such as OpenAI with your own API key. You don't need a Branespace account.
 
-The apps in the pictures are separate plugins. [Add them](https://github.com/branespaceai/branespace_plugins#install-a-plugin) in **System → Settings → Plugins Manager**.
-
-[Other ways to install](https://docs.branespace.ai/source-installation), including the disk image and Chocolatey.
-
-<a name="run-from-source"></a>
-<details>
-<summary><strong>Run it from source</strong></summary>
-<br>
-
-You need CPython 3.14 and a checkout of this repository. These commands create a personal workspace in its own folder and check it. On macOS or Linux:
-
-```sh
-python3.14 -m venv .venv
-. .venv/bin/activate
-python -m pip install -e ".[server]"
-
-export BRANESPACE_DEMO_HOME="$HOME/.branespace-dev"
-branespace init --home "$BRANESPACE_DEMO_HOME"
-branespace doctor --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins
-```
-
-In Windows PowerShell:
-
-```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[server]"
-
-$env:BRANESPACE_DEMO_HOME = Join-Path $HOME ".branespace-dev"
-.\.venv\Scripts\branespace.exe init --home $env:BRANESPACE_DEMO_HOME
-.\.venv\Scripts\branespace.exe doctor --home $env:BRANESPACE_DEMO_HOME --plugin-source-root plugins
-```
-
-To use it in the browser, follow the [Web Shell setup](shell/web/README.md#local-startup), which uses the same workspace. Its commands are written for macOS and Linux. In each new terminal, run `. .venv/bin/activate` in this folder before any `python` command. You also need Node.js 24 (24.16 or later) and checkouts of [branespace_plugins](https://github.com/branespaceai/branespace_plugins) and [branespace_web](https://github.com/branespaceai/branespace_web) next to this one.
-
-</details>
+[First start, step by step](https://docs.branespace.ai/source-installation#first-launch) · [Add Simple ERP and other plugins](https://github.com/branespaceai/branespace_plugins#install-a-plugin) · [Run from source](#run-from-source)
 
 ## How it works
 
@@ -190,6 +183,38 @@ Then choose **System → Restart**. In a conversation whose agent [can use Simpl
 When you need more, write a tool, a model provider or your own agent engine in Python, or a full app with its own interface. For now, use Branespace [from source](#run-from-source) for your own plugins with code.
 
 [Plugin anatomy](https://docs.branespace.ai/plugin-anatomy) · [Plugin SDK](https://docs.branespace.ai/sdk-today) · [Plugins to learn from](https://github.com/branespaceai/branespace_plugins#build-your-own)
+
+<a name="run-from-source"></a>
+<details>
+<summary><strong>Run Branespace from source</strong></summary>
+<br>
+
+You need CPython 3.14 and a checkout of this repository. These commands create a personal workspace in its own folder and check it. On macOS or Linux:
+
+```sh
+python3.14 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[server]"
+
+export BRANESPACE_DEMO_HOME="$HOME/.branespace-dev"
+branespace init --home "$BRANESPACE_DEMO_HOME"
+branespace doctor --home "$BRANESPACE_DEMO_HOME" --plugin-source-root plugins
+```
+
+In Windows PowerShell:
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[server]"
+
+$env:BRANESPACE_DEMO_HOME = Join-Path $HOME ".branespace-dev"
+.\.venv\Scripts\branespace.exe init --home $env:BRANESPACE_DEMO_HOME
+.\.venv\Scripts\branespace.exe doctor --home $env:BRANESPACE_DEMO_HOME --plugin-source-root plugins
+```
+
+To use it in the browser, follow the [Web Shell setup](shell/web/README.md#local-startup), which uses the same workspace. Its commands are written for macOS and Linux. In each new terminal, run `. .venv/bin/activate` in this folder before any `python` command. You also need Node.js 24 (24.16 or later) and checkouts of [branespace_plugins](https://github.com/branespaceai/branespace_plugins) and [branespace_web](https://github.com/branespaceai/branespace_web) next to this one.
+
+</details>
 
 ## For teams and companies
 
