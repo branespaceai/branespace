@@ -57,7 +57,7 @@ Coding agents can already write business apps, so companies will build more of t
 
 Branespace is built for that part. An app is a plugin: once it's installed and activated, you can give an agent access to it, with the same permission system and history as your other Branespace apps, on infrastructure you control. A company can adopt AI one process at a time, next to the systems it already runs.
 
-Version 0.1 does this for one person on one computer. Team deployments cover private conversations so far. [What works for teams](#for-teams-and-companies)
+Version 0.1 does this for one person on one computer. A small team can try sharing Simple CRM and Simple ERP records in a Supabase database. Team deployments cover private conversations so far. [What works for teams](#for-teams-and-companies)
 
 ## What you can ask for
 
@@ -225,16 +225,15 @@ Start with one person and one task:
 2. **Put an agent to work on it.** You choose its model and tools, and approve actions when it asks. In the [full demo](https://branespace.ai/media/branespace-demo.mp4), an agent reads a Cloudflare account and builds on what it finds.
 3. **Build the app you're missing.** Start from Simple CRM or Simple ERP. They're small open examples, not finished products.
 
-You can do all of this in a personal workspace today. Team deployments run on your own server, which needs PostgreSQL, MySQL, Oracle or SQL Server and a sign-in service, such as your own [braneID](https://github.com/branespaceai/branespace_web/blob/main/apps/id/docs/README.md). They do less so far:
+You can do all of this in a personal workspace today. For a team, two things are ready to try:
 
-| | Personal | Team |
-| :-- | :-- | :-- |
-| Private conversations, file attachments and prompt queues | Yes | Yes |
-| Apps such as the CRM and the ERP | Yes | Not yet |
-| Connected services, skills, tools and commands on your computer | Yes | Not yet |
-| Memory, channels and schedules | Yes | Not yet |
+**Shared CRM and ERP records.** Simple CRM and Simple ERP can keep their records in your own project on Supabase, an online database service. Several people and their agents then work on the same data, and if two edit a record at the same time, the second save is refused. We've tested this with a local database, not with a live Supabase project yet, so start with sample data.
 
-The team server stores everyone's team conversations, so whoever runs it or its database could read them. Each member sees only their own and can't share them yet. Joining doesn't upload personal conversations. Each member also installs Branespace, and their own copy calls the model and keeps the API key. [What team deployments include](https://docs.branespace.ai/managed-hosts#scope)
+This suits a small team that trusts each other: everyone can change every record, and nothing shows who changed what. Someone who knows databases sets it up first: [CRM setup](https://github.com/branespaceai/branespace_plugins/blob/main/crm.simple/README.md#provisioning-supabase), [ERP setup](https://github.com/branespaceai/branespace_plugins/blob/main/erp.simple/README.md#provisioning-supabase). Use a Supabase project that holds nothing else, because its secret keys open everything in it, and back it up there. Then everyone connects with their own key and switches to remote records under **System → Settings → Data Authority**. Records you already have aren't copied. Agents need their CRM or ERP tools chosen again, and they answer without charts.
+
+**Conversations on your own server.** A team deployment needs PostgreSQL, MySQL, Oracle or SQL Server and a sign-in service, such as your own [braneID](https://github.com/branespaceai/branespace_web/blob/main/apps/id/docs/README.md). Members chat with a model and can attach files. Apps, connected services, skills, tools, memory, channels and schedules aren't included yet and stay in each person's own workspace.
+
+The server stores everyone's team conversations, so whoever runs it or its database could read them. Each member sees only their own and can't share them yet. Joining doesn't upload personal conversations. Each member also installs Branespace, and their own copy calls the model and keeps the API key. [What team deployments include](https://docs.branespace.ai/managed-hosts#scope)
 
 Planning a pilot? [Enterprise services](https://branespace.ai/enterprise) cover deployment, custom plugins and support.
 
