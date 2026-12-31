@@ -44,7 +44,7 @@
       <source media="(prefers-reduced-motion: reduce) and (max-width: 900px)" srcset=".github/readme/hero-phone-still.webp">
       <source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/hero-still.webp">
       <source media="(max-width: 900px)" srcset=".github/readme/hero-phone.webp">
-      <img src=".github/readme/hero.webp" alt="Watch the video: someone asks whether part 121EG01Y02 is in stock. The agent answers from Simple ERP and shows the part as a 3D model. The stock record opens in the ERP itself. Then the 3D model is moved next to the ERP results in the workspace and turned around." width="838">
+      <img src=".github/readme/hero.webp" alt="Watch the video: someone asks whether part 121EG01Y02 is in stock. The agent answers from Simple ERP and shows the part as a 3D model. The stock record opens in the ERP itself. Then the workspace shows the 3D model next to the ERP results, and the model is turned around." width="838">
     </picture>
   </a>
   <br>
@@ -69,7 +69,7 @@ One request can use several plugins. In the second example, the agent counts the
   <a href="https://github.com/branespaceai/branespace_plugins/blob/main/shumbark/README.md"><picture><source media="(prefers-reduced-motion: reduce) and (min-width: 1012px)" srcset=".github/readme/card-review-still.webp" width="49%"><source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/card-review-still.webp"><source media="(min-width: 1012px)" srcset=".github/readme/card-review.webp" width="49%"><img src=".github/readme/card-review.webp" width="410" alt="Prompt: Create a cockpit windshield wiper blade for an Airbus A350. The model waits in the 3D studio with Apply and Discard buttons. After Apply, it is turned around."></picture></a>
   <a href="https://github.com/branespaceai/branespace_plugins/blob/main/cutroom/README.md"><picture><source media="(prefers-reduced-motion: reduce) and (min-width: 1012px)" srcset=".github/readme/card-cutroom-still.webp" width="49%"><source media="(prefers-reduced-motion: reduce)" srcset=".github/readme/card-cutroom-still.webp"><source media="(min-width: 1012px)" srcset=".github/readme/card-cutroom.webp" width="49%"><img src=".github/readme/card-cutroom.webp" width="410" alt="Prompt: Split the first video track into 2-second intervals. The video editor shows one long clip, then the split clips, which are then moved by hand."></picture></a>
   <br>
-  <sub>Cut from the <a href="https://branespace.ai/media/branespace-demo.mp4">full demo</a> and the <a href="https://branespace.ai/media/branespace-erp-3d-showcase.mp4">ERP demo</a>, without the waits. Tool approvals aren't shown, prompts are lightly edited, and the first card joins two messages. The Cloudflare example needs Branespace <a href="#run-from-source">from source</a> for&nbsp;now.</sub>
+  <sub>Cut from the <a href="https://branespace.ai/media/branespace-demo.mp4">full demo</a> and the <a href="https://branespace.ai/media/branespace-erp-3d-showcase.mp4">ERP demo</a>, without the waits. Most approval steps aren't shown, prompts are lightly edited, and the first card joins two messages. The Cloudflare example needs Branespace <a href="#run-from-source">from source</a> for&nbsp;now.</sub>
 </p>
 
 ## Install
@@ -215,7 +215,7 @@ Planning a pilot? [Enterprise services](https://branespace.ai/enterprise) cover 
 
 - **Version 0.1.** Expect changes between releases.
 - **Your data.** A personal workspace lives on your computer by default. A cloud model's provider receives your messages and whatever the agent adds to answer them, such as earlier messages, memories and records from your apps. A cloud embedding model also receives text from your conversations, even if your chat model is local. Connected services and search providers receive what the agent sends them. [Privacy](https://docs.branespace.ai/privacy)
-- <a name="back-up-and-recover-a-personal-instance"></a>**Backups.** For now, you can't back up a workspace in which a call to a model or another plugin has ever failed. On a Mac, the same happens after an agent attaches a file from your computer to a chat. [Back up and recover](https://docs.branespace.ai/storage#recovery) · [Backup commands](docs/release/runbooks/0.1.0-backup-restore-rollback.md)
+- <a name="back-up-and-recover-a-personal-instance"></a>**Backups.** For now, you can't back up a workspace in which a plugin has ever failed to start, or a call to a model or another plugin has ever failed. On a Mac, the same can happen after an agent reads or attaches a file from your computer. Backups also stop working above 10,000 saved items, such as messages, tool results, files and record changes. [Back up and recover](https://docs.branespace.ai/storage#recovery) · [Backup commands](docs/release/runbooks/0.1.0-backup-restore-rollback.md)
 - **Plugins are trusted code.** A plugin's Python code runs with your account's privileges, not in a sandbox. Install only what you trust. [Security](.github/SECURITY.md)
 - **License.** [AGPL-3.0-only](LICENSE). There's no general exception for closed-source plugins, so read [how the license applies to plugins](LICENSING.md#plugins) before you build one for your company. For commercial licensing, write to `licensing@branespace.ai`.
 
