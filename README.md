@@ -134,12 +134,12 @@ Open Branespace and choose **Set up Branespace**. Your browser opens and guides 
   </picture>
 </p>
 
-Branespace itself is a small kernel with a browser interface. It has no agent loop of its own: an engine plugin plans the work. Other plugins provide the memory, models, tools and context compaction, which keeps long conversations within the model's limit. You save a combination as a profile and can pick a different one for each message, or let the task router pick for you. The engine, memory, compaction and router have one plugin each so far, and you can write your own.
+Branespace itself is a small kernel with a browser interface. It has no agent loop of its own: an engine plugin plans the work. Other plugins provide the memory, models, tools and context compaction, which keeps long conversations within the model's limit. You save a combination as a profile and can pick a different one for each message, or let the task router pick for you. You can also write your own engine, memory, compaction or router.
 
 - **Shared context.** Conversations, the files in them, records and agent runs are all *branes*: objects with their own identity, history and connections. You, your agent and your apps work on the same ones.
 - **Permissions and approvals.** Every tool an agent uses goes through the kernel. Apps, connected services and commands on your computer ask first. An approval can last for one call, one request or, with some tools, one conversation or all conversations with that agent profile. Web search and image generation don't ask each time. You allow them when you set up a profile, and other profiles that use the same search or image provider and model share that permission. You can revoke saved approvals and permissions later.
 - **A history you can check.** Each turn records the tools it used and how they ended. If Branespace can't tell whether an action went through, it says so and never repeats it on its own.
-- **Your database.** SQLite by default, or PostgreSQL 17, MySQL 8.4, Oracle 23 or SQL Server 2025. You choose it during setup, and you can't move the workspace to another one yet. [Database setup](https://docs.branespace.ai/storage#engines)
+- **Your database.** SQLite by default, or PostgreSQL 17, MySQL 8.4, Oracle 23 or SQL Server 2025. You choose it once, during setup, and the workspace stays on it. [Database setup](https://docs.branespace.ai/storage#engines)
 
 [Architecture decisions](docs/adr/README.md) · [Vision](docs/vision/VISION.md)
 
@@ -159,9 +159,9 @@ Branespace itself is a small kernel with a browser interface. It has no agent lo
 
 Before you choose:
 
-- Most plugins that connect to a service are new and haven't been used with a live account yet. Their READMEs say what was checked.
-- Integrations don't work in the installed app yet, because it leaves out one part they need. To use one, [run Branespace from source](#run-from-source).
-- To use apps, connected services or channels, an agent needs a model with tool support. The Anthropic, Gemini, Azure OpenAI, AWS Bedrock, Vertex AI, Workers AI and vLLM plugins don't have it yet.
+- Read a plugin's README before you connect it to a service. It says what you need and what was checked.
+- To use an integration, [run Branespace from source](#run-from-source) for now.
+- To use apps, connected services or channels, an agent needs a model with tool support, such as Ollama or OpenAI. The [plugin list](https://github.com/branespaceai/branespace_plugins#all-plugins) shows the others.
 - Nearly all skills work by running command-line tools on your computer, with your approval, so they need macOS or Linux. 11 of the 37 run only on macOS.
 
 ## Build your own
