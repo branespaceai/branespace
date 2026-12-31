@@ -99,7 +99,8 @@ You need Windows 11 23H2 or later on an Intel or AMD PC, and administrator right
 You need one of these, with a graphical desktop:
 
 - Ubuntu 24.04 or 26.04, with kernel 7.0 (the HWE kernel on 24.04)
-- CentOS Stream 10 or Red Hat Enterprise Linux 10.3, with kernel 6.12
+- CentOS Stream 10, with kernel 6.12
+- Red Hat Enterprise Linux 10.3 on an Intel or AMD processor, with kernel 6.12
 
 On Ubuntu, first install the tools the installer needs:
 
