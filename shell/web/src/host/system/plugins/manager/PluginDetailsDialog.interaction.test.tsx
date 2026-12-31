@@ -1,6 +1,7 @@
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
+import { readCssSource } from "../../../../styles/foundation/cssSource.test.fixture";
 import type { SkillDescriptor, SkillOperations } from "../../../../contracts/agents/skills";
 import type {
   ActivatedSettingsCatalog,
@@ -133,6 +134,16 @@ describe("plugin details page", () => {
 
     expect(chip(details)).toEqual(["Active", "success"]);
     expect(steps(details)).toEqual(["Installed done", "Enabled done", "Activated done", "Running done"]);
+    // jsdom applies these rules outside their cascade layer.
+    const style = document.createElement("style");
+    style.textContent = readCssSource("system/system-plugins.css")
+      .replace("@layer br.layout {", "").replace(/}\s*$/, "");
+    document.body.append(style);
+    const track = details.querySelector(".plugin-lifecycle-track")!;
+    expect(getComputedStyle(track).flexWrap).toBe("wrap");
+    for (const label of track.querySelectorAll(".plugin-lifecycle-track__label")) {
+      expect(getComputedStyle(label).overflowWrap).toBe("normal");
+    }
     // Screen readers hear each step's state; sighted readers see it in the chip's style.
     expect([...details.querySelectorAll(".plugin-lifecycle-track .br-sr-only")].map((item) => item.textContent))
       .toEqual(["(done)", "(done)", "(done)", "(done)"]);

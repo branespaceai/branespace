@@ -6,29 +6,26 @@ import type { OnboardingOperations, OnboardingSnapshot } from "../../../contract
 import type { PluginRegistryOperations } from "../../../contracts/plugins/pluginRegistry";
 import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
 import { OnboardingWizard } from "./OnboardingWizard";
-import { ProviderSetupTable } from "../providers/ProviderSetupTable";
+import { OllamaSetupPanel, ProviderSetupTable } from "../providers/ProviderSetupTable";
 import { createProviderSelection } from "../providers/providerSelection";
 import {
   agenticHost,
   appliedOnboardingSnapshot,
+  buttonByLabel as textButton,
+  chooseLocalInference,
+  deferred,
+  inferenceSelection,
   labeledControl,
+  runtimeStatus,
   onboardingOperations,
   onboardingPlugin,
   onboardingSnapshot,
   registryOperations,
   setLabeledInput,
+  waitFor,
 } from "./onboarding.test.fixture";
 
 const SECRET = "qualification-secret-canary";
-
-function inferenceSelection(value: OnboardingSnapshot) {
-  return createRoot(dispose => {
-    onTestFinished(dispose);
-    const selection = createProviderSelection(() => value, "inference");
-    selection.hydrate(value);
-    return selection;
-  });
-}
 
 describe("OnboardingWizard transient secret custody", () => {
   beforeEach(() => {
@@ -274,7 +271,7 @@ describe("OnboardingWizard transient secret custody", () => {
     const fields = (role: string) => document.querySelector(`[aria-label="OpenAI ${role} options"]`)!;
     try {
       await openInferenceStep(document.body);
-      toggle("inference", "ollama");
+      chooseLocalInference(document, "local-inference");
       toggle("inference", "openai");
       textButton(document, "Next: Embeddings").click();
       toggle("embedding", "openai");
@@ -461,16 +458,14 @@ describe("OnboardingWizard transient secret custody", () => {
         settings: { base_url: "http://127.0.0.1:8000", authentication_required: Boolean(apiKey) }, secretValues: apiKey ? { api_key: apiKey } : {},
       });
       expect(accountModels).toHaveBeenCalledWith("ai.branespace.provider.vllm.local", { signal: expect.any(AbortSignal) });
-      if (catalogAvailable) {
-        await waitFor(() => !textButton(document, "Fetch inference models from vLLM").disabled);
-        expect(document.querySelector<HTMLInputElement>(".onboarding__model-combobox input")?.value).toBe("");
-        textButton(document, "Show inference models").click();
-        const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
-          .find((item) => item.textContent?.includes("served-chat"))!;
-        expect(option.textContent).toContain("compatibility unconfirmed");
-        option.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-        option.click();
-      }
+      await waitFor(() => !textButton(document, "Fetch inference models from vLLM").disabled);
+      expect(document.querySelector<HTMLInputElement>(".onboarding__model-combobox input")?.value).toBe("");
+      textButton(document, "Show inference models").click();
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent?.includes("served-chat"))!;
+      if (catalogAvailable) expect(option.textContent).toContain("compatibility unconfirmed");
+      option.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      option.click();
       await waitFor(() => document.querySelector<HTMLInputElement>(".onboarding__model-combobox input")?.value === "served-chat");
       if (catalogAvailable) expect(modelOptions).not.toHaveBeenCalled();
       else expect(modelOptions).toHaveBeenCalledWith("ai.branespace.provider.vllm.local", { signal: expect.any(AbortSignal) });
@@ -491,7 +486,9 @@ describe("OnboardingWizard transient secret custody", () => {
       ? { ...p, defaultConnectionAvailable: true, runtimeLoaded: true } : p) };
     const model = "nomic-embed-text:v1.5";
     const status = runtimeStatus("review");
-    const review = { ...status, plan: { ...status.plan!, embedding_model: model } };
+    const review = { ...status, plan: { ...status.plan!, inference_model: "qwen3:4b-instruct", embedding_model: model,
+      runtime_state: "installed" as const, runtime_path: "/Applications/Ollama.app/Contents/Resources/ollama",
+      release_version: "", asset_name: "", asset_url: "", asset_sha256: "", asset_bytes: 0 } };
     const ready = { ...review, state: "ready" as const };
     const runtimeSetup = { inspect: vi.fn().mockResolvedValueOnce(runtimeStatus("idle")).mockResolvedValue(ready),
       review: vi.fn().mockResolvedValue(review), approve: vi.fn().mockResolvedValue(ready), cancel: vi.fn() };
@@ -505,23 +502,43 @@ describe("OnboardingWizard transient secret custody", () => {
       await openInferenceStep(document.body);
       const choice = (name: string, value: string) => document.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)!;
       const step = document.querySelector('[aria-labelledby="onboarding-step-inference"]:not([hidden])')!;
-      expect(step.textContent).toContain("Set up local Ollama");
+      expect(step.textContent).toMatch(/Set up local Ollama.*Check and review setup.*no cloud API key.*Deselect/i);
       choice("inference-providers", "ollama").click();
-      expect(step.textContent).toContain("couldn’t find the Ollama command");
+      expect(step.textContent).not.toContain("couldn’t find the Ollama command");
       expect(textButton(step, "Set up local Ollama").getAttribute("aria-expanded")).toBe("true");
+      textButton(document, "Next: Embeddings").click();
+      expect(step.querySelector('[aria-label="Ollama inference options"] .onboarding__provider-model .br-error')?.textContent)
+        .toContain("Check and review setup");
       expect(prepareProvider).not.toHaveBeenCalled();
       expect(runtimeSetup.review).not.toHaveBeenCalled();
       expect(runtimeSetup.approve).not.toHaveBeenCalled();
       const field = "Local embedding model to download";
+      const inference = "Local inference model to download";
+      expect(labeledControl(document, inference).value).toBe("");
+      const panel = step.querySelector(".onboarding__runtime-setup")!;
+      const library = panel.querySelector('a[href="https://ollama.com/library"][rel~="noreferrer"]');
+      expect(library?.textContent).toContain("Browse Ollama");
+      expect(panel.textContent).toContain("Enter both model IDs to check setup, even if Ollama is stopped");
+      expect([...panel.querySelectorAll("button")].some(button => button.textContent === "Check and review setup")).toBe(false);
+      expect(labeledControl(document, field).value).toBe("qwen3-embedding:0.6b");
+      setLabeledInput(document, inference, "qwen3:0.6b");
+      expect(step.textContent).not.toContain("This small model");
+      setLabeledInput(document, inference, "qwen3:4b-instruct");
+      expect(step.textContent).not.toContain("This small model");
       setLabeledInput(document, field, model);
       textButton(document, "Check and review setup").click();
       await waitFor(() => document.body.textContent?.includes("Install or prepare Ollama and models"));
-      expect(runtimeSetup.review).toHaveBeenCalledWith(expect.objectContaining({ embeddingModel: model }));
+      expect(runtimeSetup.review).toHaveBeenCalledWith(expect.objectContaining({ inferenceModel: "qwen3:4b-instruct", embeddingModel: model }));
+      expect(step.textContent).toContain("Ollama is installed");
+      expect(step.textContent).toContain("may be stopped");
+      expect(runtimeSetup.approve).not.toHaveBeenCalled();
       textButton(document, "Install or prepare Ollama and models").click();
       await waitFor(() => document.body.textContent?.includes("Use these models"));
+      expect(step.textContent).not.toContain("may be stopped");
       textButton(document, "Use these models").click();
       await waitFor(() => inspectOnboarding.mock.calls.length > 1 && !textButton(document, "Next: Embeddings").disabled);
       expect(labeledControl(document, field).value).toBe(model);
+      expect(step.textContent).not.toContain("This small model");
       expect(choice("inference-default", "ollama").checked).toBe(true);
       expect(choice("inference-providers", "openai").checked).toBe(false);
       textButton(document, "Next: Embeddings").click();
@@ -533,7 +550,7 @@ describe("OnboardingWizard transient secret custody", () => {
       inspectOnboarding.mockResolvedValue({
         ...appliedOnboardingSnapshot(connected), suggestedEmbeddingProviderKey: "ollama",
         defaultInference: { presetId: "chat", providerKey: "ollama", providerId: local.modelProviderId,
-          providerPluginId: local.pluginId, modelId: "qwen3:0.6b" },
+          providerPluginId: local.pluginId, modelId: "qwen3:4b-instruct" },
         defaultEmbedding: { presetId: "search", providerKey: "ollama", providerId: local.embeddingProviderId,
           providerPluginId: local.pluginId, modelId: model },
       });
@@ -541,7 +558,7 @@ describe("OnboardingWizard transient secret custody", () => {
       await waitFor(() => document.body.textContent?.includes("Both saved models match"));
       expect(applyOnboarding).toHaveBeenCalledOnce();
       expect(applyOnboarding).toHaveBeenCalledWith(expect.objectContaining({
-        inference: expect.objectContaining({ providerKey: "ollama", modelId: "qwen3:0.6b" }),
+        inference: expect.objectContaining({ providerKey: "ollama", modelId: "qwen3:4b-instruct" }),
         embedding: { providerKey: "ollama", modelId: model, settings: {}, secretValues: {} },
       }));
       expect(prepareProvider.mock.calls.every(([input]) => input.providerKey === "ollama")).toBe(true);
@@ -595,6 +612,9 @@ describe("OnboardingWizard transient secret custody", () => {
       active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="openai"]')!.click();
       active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
       await waitFor(() => !textButton(active(), "Enter model ID manually").disabled);
+      textButton(active(), "Fetch inference models from Ollama").click();
+      await waitFor(() => document.body.textContent?.includes("Ollama model discovery is unavailable"));
+      expect(document.body.textContent).toMatch(/Ollama model discovery is unavailable\.[^.]*Check and review setup/);
       manual("Inference");
       const guidance = active().textContent;
       textButton(document, "Next: Embeddings").click();
@@ -606,6 +626,8 @@ describe("OnboardingWizard transient secret custody", () => {
       textButton(document, "Save and review permissions").click();
       await waitFor(() => document.body.textContent?.includes("Core could not assemble"));
       expect(guidance).toContain("Entering a model ID does not install");
+      expect(guidance).not.toContain("This small model");
+      expect(embedding).not.toContain("This small model");
       expect(document.body.textContent).toContain("Some settings may already be saved");
       expect(embedding).toContain("Connection saved");
       for (const step of [embedding, active().textContent]) {
@@ -641,6 +663,7 @@ describe("OnboardingWizard transient secret custody", () => {
       textButton(document, "Back").click();
       active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
       textButton(active(), "Set up local Ollama").click();
+      expect(labeledControl(active(), "Local inference model to download").value).toBe("local-inference");
       expect(textButton(active(), "Check and review setup").disabled).toBe(false);
       active().querySelector<HTMLInputElement>('input[name="inference-providers"][value="ollama"]')!.click();
       expect(active().querySelector<HTMLInputElement>('input[name="inference-default"][value="openai"]')!.checked).toBe(true);
@@ -719,23 +742,12 @@ function registries(): PluginRegistryOperations {
 }
 
 function snapshot(defaultConnectionAvailable: boolean): OnboardingSnapshot {
-  const [openai, ollama] = onboardingSnapshot({
+  const { providers: [openai, ollama], suggestedInferenceProviderKey: _inference,
+    suggestedEmbeddingProviderKey: _embedding, ...base } = onboardingSnapshot({
     openAiDefaultConnectionAvailable: defaultConnectionAvailable,
-  }).providers;
+  });
   return {
-    state: "needs_setup",
-    chatOnlyState: "unavailable",
-    hasDefaultPreset: false,
-    hasDefaultEmbeddingPreset: false,
-    defaultInference: null,
-    defaultEmbedding: null,
-    readinessState: "indeterminate",
-    readinessBlockers: [],
-    restartRequired: false,
-    agentPluginId: "ai.branespace.core.agentic_engine",
-    agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
-    ollamaCliAvailable: true,
-    ollamaDownloadUrl: "https://ollama.com/download",
+    ...base,
     foundations: [
       onboardingPlugin("ai.branespace.core.models", "Models", "source"),
       onboardingPlugin("ai.branespace.core.agent_runtime", "Agent runtime", "source"),
@@ -782,15 +794,6 @@ function dialog(): HTMLDivElement | null {
   return found;
 }
 
-function textButton(root: ParentNode, label: string): HTMLButtonElement {
-  const found = Array.from(root.querySelectorAll<HTMLButtonElement>("button")).find(
-    (candidate) => candidate.textContent?.replace(/\s+/gu, " ").trim() === label
-      || candidate.getAttribute("aria-label") === label,
-  );
-  if (found === undefined) throw new Error(`missing button: ${label}`);
-  return found;
-}
-
 function setInput(input: HTMLInputElement, value: string): void {
   const setter = Object.getOwnPropertyDescriptor(
     HTMLInputElement.prototype,
@@ -800,20 +803,11 @@ function setInput(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new InputEvent("input", { bubbles: true, data: value }));
 }
 
-async function waitFor(predicate: () => boolean | undefined): Promise<void> {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (predicate()) return;
-    await new Promise((resolve) => window.setTimeout(resolve, 0));
-  }
-  throw new Error("condition was not met");
-}
-
 describe("Ollama setup review and recovery", () => {
   afterEach(() => document.body.replaceChildren());
 
   test("reopening restores the reviewed models without overwriting an edit made during inspection", async () => {
-    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
-    const pending = runtimeDeferred<ReturnType<typeof runtimeStatus>>();
+    const pending = deferred<ReturnType<typeof runtimeStatus>>();
     const operations = { inspect: vi.fn().mockReturnValue(pending.promise), review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
     const useModels = vi.fn();
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
@@ -823,7 +817,8 @@ describe("Ollama setup review and recovery", () => {
       setLabeledInput(document, "Local inference model to download", "custom:latest");
       const ready = runtimeStatus("ready");
       pending.resolve({ ...ready, plan: { ...ready.plan!, embedding_model: "nomic-embed-text:v1.5" } });
-      await waitFor(() => document.body.textContent?.includes("Use these models"));
+      await waitFor(() => document.body.textContent?.includes("The model choices changed"));
+      expect(document.body.textContent).not.toContain("Use these models");
       expect(labeledControl(document, "Local inference model to download").value).toBe("custom:latest");
       expect(labeledControl(document, "Local embedding model to download").value).toBe("nomic-embed-text:v1.5");
       expect(useModels).not.toHaveBeenCalled();
@@ -831,8 +826,7 @@ describe("Ollama setup review and recovery", () => {
   });
 
   test.each(["resolve", "reject"] as const)("late initial inspection cannot replace a newer review (%s)", async (settlement) => {
-    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
-    const pending = runtimeDeferred<ReturnType<typeof runtimeStatus>>();
+    const pending = deferred<ReturnType<typeof runtimeStatus>>();
     const operations = { inspect: vi.fn().mockReturnValue(pending.promise),
       review: vi.fn().mockResolvedValue(runtimeStatus("review")), approve: vi.fn(), cancel: vi.fn() };
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
@@ -851,14 +845,14 @@ describe("Ollama setup review and recovery", () => {
   });
 
   test("an older status response cannot overwrite cancellation", async () => {
-    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
-    const pending = runtimeDeferred<ReturnType<typeof runtimeStatus>>();
+    const pending = deferred<ReturnType<typeof runtimeStatus>>();
     const operations = { inspect: vi.fn().mockResolvedValueOnce(runtimeStatus("running")).mockReturnValue(pending.promise),
       review: vi.fn(), approve: vi.fn(), cancel: vi.fn().mockResolvedValue(runtimeStatus("cancelling")) };
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
       inferenceModel="qwen3:0.6b" embeddingModel="qwen3-embedding:0.6b" prepare={vi.fn()} useModels={vi.fn()} />, document.body);
     try {
       await waitFor(() => document.body.textContent?.includes("Cancel setup"));
+      expect(document.querySelector('[role="progressbar"]')?.hasAttribute("data-indeterminate")).toBe(true);
       textButton(document, "Refresh setup status").click();
       await waitFor(() => operations.inspect.mock.calls.length === 2);
       textButton(document, "Cancel setup").click();
@@ -871,8 +865,7 @@ describe("Ollama setup review and recovery", () => {
   });
 
   test("closing during provider preparation does not start a setup review", async () => {
-    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
-    const pending = runtimeDeferred<boolean>();
+    const pending = deferred<boolean>();
     const prepare = vi.fn().mockReturnValue(pending.promise);
     const operations = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
       review: vi.fn().mockResolvedValue(runtimeStatus("review")), approve: vi.fn(), cancel: vi.fn() };
@@ -888,7 +881,6 @@ describe("Ollama setup review and recovery", () => {
   });
 
   test("mount only inspects; review and exact approval start setup once", async () => {
-    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
     const review = runtimeStatus("review");
     const running = { ...runtimeStatus("running"), progress: { stage: "pulling", model: "qwen3:0.6b", completed_bytes: 10, total_bytes: 100 } };
     const operations = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")), review: vi.fn().mockResolvedValue(review), approve: vi.fn().mockResolvedValue(running), cancel: vi.fn() };
@@ -902,13 +894,34 @@ describe("Ollama setup review and recovery", () => {
       await waitFor(() => operations.review.mock.calls.length === 1 && document.body.textContent?.includes("Computer: Fixture Mac"));
       expect(prepare).toHaveBeenCalledOnce(); expect(operations.approve).not.toHaveBeenCalled();
       expect(document.body.textContent).toContain("https://github.com/ollama/ollama/releases/download/v1.2.3/Ollama-darwin.zip");
+      expect(document.body.textContent).not.toContain("may be stopped");
       textButton(document, "Install or prepare Ollama and models").click();
       await waitFor(() => document.body.textContent?.includes("Downloading model"));
+      const bar = () => document.querySelector('[role="progressbar"]');
+      expect(bar()?.textContent).toContain("10% · 10 B of 100 B");
+      operations.inspect.mockRejectedValueOnce(new Error("offline"));
+      textButton(document, "Refresh setup status").click();
+      await waitFor(() => document.body.textContent?.includes("Setup status is unavailable"));
+      expect(bar()).toBeNull();
+      expect(textButton(document, "Check and review setup").disabled).toBe(true);
+      for (const [completed_bytes, total_bytes, label] of [
+        [20, 100, "Current download · 20% · 20 B of 100 B"],
+        [10, 0, null], [0, 1048576, "Current download · 0% · 0 B of 1.0 MiB"], [101, 100, null],
+      ] as const) {
+        operations.inspect.mockResolvedValue({ ...running, progress: { ...running.progress, completed_bytes, total_bytes } });
+        textButton(document, "Refresh setup status").click();
+        await waitFor(() => bar()?.getAttribute("aria-valuetext") === label && !document.body.textContent?.includes("Setup status is unavailable"));
+        if (label) expect(bar()?.textContent).toContain(label);
+        else expect(bar()?.textContent).not.toContain("%");
+      }
       expect(operations.approve).toHaveBeenCalledWith(expect.objectContaining({ operationId: review.operation_id, planDigest: review.plan_digest, acknowledgeInterrupted: false }));
       operations.inspect.mockResolvedValue(runtimeStatus("ready"));
       textButton(document, "Refresh setup status").click();
       await waitFor(() => document.body.textContent?.includes("Use these models"));
       setLabeledInput(document, "Local embedding model to download", "unreviewed");
+      expect(document.body.textContent).not.toContain("Use these models");
+      expect(useModels).not.toHaveBeenCalled();
+      setLabeledInput(document, "Local embedding model to download", "qwen3-embedding:0.6b");
       textButton(document, "Use these models").click();
       expect(useModels).toHaveBeenCalledWith("qwen3:0.6b", "qwen3-embedding:0.6b");
       expect(labeledControl(document, "Local embedding model to download").value).toBe("qwen3-embedding:0.6b");
@@ -917,7 +930,6 @@ describe("Ollama setup review and recovery", () => {
   });
 
   test("lost response never retries; interrupted recovery needs acknowledgement", async () => {
-    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
     const operations = { inspect: vi.fn().mockResolvedValue(runtimeStatus("review")),
       review: vi.fn().mockResolvedValue({ ...runtimeStatus("review"), interrupted_previous: true }),
       approve: vi.fn().mockRejectedValue(new Error("network lost")), cancel: vi.fn() };
@@ -938,7 +950,6 @@ describe("Ollama setup review and recovery", () => {
   });
 
   test("reopened operation can be cancelled without repeating setup", async () => {
-    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
     const operations = { inspect: vi.fn().mockResolvedValue(runtimeStatus("running")), review: vi.fn(), approve: vi.fn(), cancel: vi.fn().mockResolvedValue(runtimeStatus("cancelling")) };
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
       inferenceModel="qwen3:0.6b" embeddingModel="qwen3-embedding:0.6b" prepare={vi.fn()} useModels={vi.fn()} />, document.body);
@@ -951,19 +962,33 @@ describe("Ollama setup review and recovery", () => {
     } finally { dispose(); }
   });
 
-  test("normalizes bare Ollama library model names to :latest before requesting review", async () => {
-    const { OllamaSetupPanel } = await import("../providers/ProviderSetupTable");
+  test("a damaged installation offers repair guidance instead of reuse or approval", async () => {
+    const status = runtimeStatus("review");
+    const inspect = vi.fn().mockResolvedValue({ ...status, plan: { ...status.plan!, runtime_state: "needs_attention",
+      release_version: "", asset_name: "", asset_url: "", asset_sha256: "", asset_bytes: 0 } });
+    const dispose = render(() => <OllamaSetupPanel operations={{ inspect, review: vi.fn(), approve: vi.fn(), cancel: vi.fn() }}
+      disabled={false} cliAvailable={false} inferenceModel="qwen3:0.6b" embeddingModel="qwen3-embedding:0.6b"
+      prepare={vi.fn()} useModels={vi.fn()} />, document.body);
+    try {
+      await waitFor(() => document.body.textContent?.includes("Install or repair Ollama"));
+      expect(document.body.textContent).not.toMatch(/Use existing Ollama|may be stopped|Install or prepare Ollama/);
+    } finally { dispose(); }
+  });
+
+  test("reviews the model shown at click time and normalizes bare names to :latest", async () => {
     const operations = {
       inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
       review: vi.fn().mockResolvedValue(runtimeStatus("review")),
       approve: vi.fn(),
       cancel: vi.fn(),
     };
+    const [suggestion, setSuggestion] = createSignal(" gemma4:e2b ");
     const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
-      inferenceModel=" gemma4:e2b " embeddingModel=" embeddinggemma " prepare={vi.fn().mockResolvedValue(true)} useModels={vi.fn()} />, document.body);
+      inferenceModel={suggestion()} embeddingModel=" embeddinggemma " prepare={vi.fn().mockResolvedValue(true)} useModels={vi.fn()} />, document.body);
     try {
       await waitFor(() => operations.inspect.mock.calls.length === 1);
       textButton(document, "Check and review setup").click();
+      setSuggestion("late-change");
       await waitFor(() => operations.review.mock.calls.length === 1);
       expect(operations.review).toHaveBeenCalledWith({
         inferenceModel: "gemma4:e2b",
@@ -973,24 +998,3 @@ describe("Ollama setup review and recovery", () => {
     } finally { dispose(); }
   });
 });
-
-function runtimeDeferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((accept, fail) => { resolve = accept; reject = fail; });
-  return { promise, resolve, reject };
-}
-
-function runtimeStatus(state: import("../../../contracts/onboarding/runtimeSetup").RuntimeSetupStatus["state"]): import("../../../contracts/onboarding/runtimeSetup").RuntimeSetupStatus {
-  return {
-    schema_version: 1, operation_id: state === "idle" ? null : "11111111-1111-4111-8111-111111111111",
-    state, plan_digest: state === "idle" ? null : `sha256:${"a".repeat(64)}`, interrupted_previous: false, progress: null,
-    plan: state === "idle" ? null : {
-      platform: "macos", architecture: "arm64", host_label: "Fixture Mac", runtime_state: "missing", runtime_version: "",
-      runtime_path: "", install_path: "/fixture/Applications/Ollama.app", asset_name: "Ollama-darwin.zip",
-      asset_url: "https://github.com/ollama/ollama/releases/download/v1.2.3/Ollama-darwin.zip", asset_sha256: `sha256:${"b".repeat(64)}`,
-      release_version: "v1.2.3", inference_model: "qwen3:0.6b", embedding_model: "qwen3-embedding:0.6b", native_approval_required: false,
-      inference_ready: false, embedding_ready: false, asset_bytes: 1024, inference_bytes: 2000, embedding_bytes: -1, free_disk_bytes: 999999999,
-    },
-  };
-}

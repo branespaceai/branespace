@@ -180,6 +180,14 @@ def is_starter_candidate(installed):
 def bundled_starter(home, installed):
     """Require the running verified desktop and fresh policy evidence for this exact release."""
     from branespace.app.runtime.desktop.catalog import verified_starter_catalog
+
+    base = is_starter_candidate(installed)
+    if base is None or verified_starter_catalog(home) != Path(installed.source_root):
+        return None
+    return _verified_starter_at(Path(installed.manifest_path), base, installed.name)
+
+
+def _verified_starter_at(path, base, name):
     from branespace.app.runtime.plugins.artifacts import (
         PluginRuntimeArtifactError,
         plugin_runtime_source_revision,
@@ -189,24 +197,20 @@ def bundled_starter(home, installed):
         verify_approved_onboarding_manifest,
     )
 
-    base = is_starter_candidate(installed)
-    if base is None or verified_starter_catalog(home) != Path(installed.source_root):
-        return None
-    path = Path(installed.manifest_path)
     try:
         manifest = load_plugin_manifest(path)
         verify_approved_onboarding_manifest(
             manifest,
             approved=base,
             runtime_artifact_revision=plugin_runtime_source_revision(
-                plugin_id=installed.plugin_id,
+                plugin_id=base.definition.plugin_id,
                 source_root=path.parent,
                 artifact_paths=manifest.runtime_artifacts,
             ),
         )
     except OSError, ValueError, PluginRuntimeArtifactError:
         return None
-    return base if manifest.name == installed.name else None
+    return base if manifest.name == name else None
 
 
 def official_history(source, state, history):
@@ -245,7 +249,8 @@ def desktop_starter_update(home, plugin_id):
     return base is not None and base.tier == "starter"
 
 
-def is_starter_successor(discovery, release):
+def is_starter_successor(discovery, release, *, retained=None):
+    from branespace.app.runtime.desktop.catalog import packaged_catalog_path
     from branespace.app.services.onboarding.provider_catalog import onboarding_provider_policy
 
     if discovery.errors or discovery.conflicts or len(discovery.records) != 1:
@@ -253,10 +258,19 @@ def is_starter_successor(discovery, release):
     manifest = discovery.records[0].manifest
     policy = onboarding_provider_policy()
     base = policy.by_plugin_id.get(manifest.id)
+    if base is None or base.tier != "starter":
+        return False
+    if manifest.version != base.version:
+        return policy.verified_release(manifest, release).version != base.version
+    # A desktop update can catch up with the already installed Registry source.
+    # This never permits a new acquisition or changes the installed path.
+    if retained is None or retained.manifest_path != discovery.records[0].manifest_path:
+        return False
+    bundled = packaged_catalog_path() / "runtimes" / manifest.id / "plugin.json"
     return (
-        base is not None
-        and base.tier == "starter"
-        and policy.verified_release(manifest, release).version != base.version
+        policy.approved_package(manifest, release) == base
+        and _verified_starter_at(Path(retained.manifest_path), base, retained.name) is not None
+        and _verified_starter_at(bundled, base, retained.name) is not None
     )
 
 
@@ -326,7 +340,7 @@ def acquired_source_roots(home: Path, roots, *, storage_provider):
             owner == source and official_history(owner, state, history) for owner, state in states
         ):
             require_compatible(release, source)
-            if is_starter_successor(discover_source_plugins((package,)), release):
+            if is_starter_successor(discover_source_plugins((package,)), release, retained=record):
                 displaced.add(baseline)
     if displaced:
         roots = (*(root for root in roots if root != bundle), *sorted(directories - displaced))

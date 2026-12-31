@@ -1,9 +1,10 @@
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { ApiClientError } from "../../../../bridge/transport/apiClient";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PluginRegistryOperations, PluginRegistrySource } from "../../../../contracts/plugins/pluginRegistry";
+import { advanceSource, createPluginRegistryOffers } from "./pluginRegistryOffers";
 import {
-  button, buttonByAriaLabel, catalogPage, deferred, disposers, filterInput, inventory, plugin, registryOperations,
+  button, buttonByAriaLabel, catalogPage, choosePluginOption, deferred, disposers, filterInput, inventory, plugin, registryOperations,
   registrySource, renderPanel, setInput,
 } from "../manager/pluginManager.test.fixture";
 
@@ -45,8 +46,9 @@ function setup(configured: PluginRegistrySource[], total = 84) {
     sources = sources.map(s => s.sourceId === input.sourceId ? { ...s, revision: "confirmed", acquisitionAvailable: true } : s);
     return { sourceId: input.sourceId, sourceRevision: "confirmed" };
   });
-  const pending = deferred<{ pluginId: string; version: string; runtimeReconciliation: string }>();
-  const acquire = vi.fn<NonNullable<PluginRegistryOperations["acquireRegistryPlugin"]>>().mockReturnValue(pending.promise);
+  type Acquire = NonNullable<PluginRegistryOperations["acquireRegistryPlugin"]>;
+  const pending = deferred<Awaited<ReturnType<Acquire>>>();
+  const acquire = vi.fn<Acquire>().mockReturnValue(pending.promise);
   const operations = { ...registryOperations({ listPluginRegistries: list, listPluginRegistryCatalog: pages,
     probePluginRegistry: denied, addPluginRegistry: denied, updatePluginRegistry: denied, deletePluginRegistry: denied }),
     probeRegistryAcquisition: probe, trustRegistryAcquisition: trust, acquireRegistryPlugin: acquire };
@@ -73,11 +75,50 @@ describe("the unified Plugins Manager", () => {
   const verified = { ...official, acquisitionReady: true, acquisitionAvailable: true };
   const bundled = { ...plugin(0, { installed: true, enabled: true }), sourceVersion: "0.9.0", lifecycleVersion: "0.9.0", bundledStarter: true };
 
-  async function reviewStarter(source: PluginRegistrySource = verified, latest = source) {
+  test("advances only matching source snapshots and preserves each listing's identity", () => {
+    const identityDigest = "sha256:" + "a".repeat(64);
+    const rows = [official, { ...official, sourceId: "another" }, { ...official, identityDigest },
+      { ...official, revision: "later" }].map(source => ({ source }));
+    const next = { ...verified, revision: "confirmed" };
+    expect(advanceSource(rows, { ...official }, { ...next, displayName: "unrelated" }))
+      .toEqual([{ source: next }, ...rows.slice(1)]);
+    expect(advanceSource(rows, official, { ...next, sourceId: "another" })).toEqual(rows);
+    expect(advanceSource(rows, official, { ...next, identityDigest })).toEqual(rows);
+  });
+
+  test("keeps a confirmed revision while a second registry is still loading", async () => {
+    const pending = deferred<ReturnType<typeof catalogPage>>();
+    const operations = registryOperations({
+      listPluginRegistries: async () => ({
+        sources: [official, team], recommended: official, acquisitionAvailable: false, acquisitionUnavailableReason: "",
+      }),
+      listPluginRegistryCatalog: async ({ sourceId }) => sourceId === team.sourceId
+        ? pending.promise : catalogPage(official, fresh, ""),
+    });
+    const catalog = createRoot(dispose => {
+      disposers.push(dispose);
+      return createPluginRegistryOffers(() => operations);
+    });
+    const reading = catalog.load();
+    await vi.waitFor(() => expect(catalog.sources()).toHaveLength(1));
+    const confirmed = { ...verified, revision: "confirmed" };
+    catalog.updateSource(official, confirmed);
+    pending.resolve(catalogPage(team, fresh, ""));
+    await reading;
+    expect(catalog.offers().get(fresh)?.releases.map(row => row.source)).toEqual([confirmed, team]);
+  });
+
+  async function reviewStarter(source: PluginRegistrySource = verified, latest = source, via = "catalog") {
     const t = setup([source]);
     t.setLocal(inventory([bundled]));
-    t.browse(1);
-    await vi.waitFor(() => expect(t.pages).toHaveBeenCalledTimes(2));
+    if (via === "Check for updates") {
+      choosePluginOption(document.body, via);
+      await vi.waitFor(() => expect(t.host.textContent).toContain("Update check complete"));
+      expect(t.pages.mock.calls[0][0].query).toBe(bundled.pluginId);
+    } else {
+      t.browse(1);
+      await vi.waitFor(() => expect(t.pages).toHaveBeenCalledTimes(2));
+    }
     buttonByAriaLabel(t.host, "Open details for Plugin 0").click();
     const review = button(document.body, "Review registry release");
     if (latest !== source) t.list.mockImplementation(async () => ({ sources: [latest], recommended: official, acquisitionAvailable: true, acquisitionUnavailableReason: "" }));
@@ -114,7 +155,7 @@ describe("the unified Plugins Manager", () => {
     expect(t.acquire).not.toHaveBeenCalled();
     button(document.body, "Replace release").click();
     expect(t.acquire.mock.calls[0]?.[0].expectedRevision).toBe("confirmed");
-    t.pending.resolve({ pluginId: bundled.pluginId, version: "1.0.0", runtimeReconciliation: "managed_reconnect" });
+    t.pending.resolve({ pluginId: bundled.pluginId, version: "1.0.0", sourceRevision: "installed", runtimeReconciliation: "managed_reconnect" });
     await vi.waitFor(() => expect(document.body.textContent).toContain("Core is reconnecting"));
     const next = { ...inventory([{ ...bundled, sourceVersion: "1.0.0", lifecycleVersion: "1.0.0" }]), runtimeGenerationId: "new-generation" };
     t.setLocal(next);
@@ -123,6 +164,59 @@ describe("the unified Plugins Manager", () => {
     await vi.waitFor(() => expect(document.body.textContent).not.toContain("Core is reconnecting"));
     expect(t.acquire).toHaveBeenCalledOnce();
     expect(t.lifecycle).not.toHaveBeenCalled();
+  });
+
+  test("can review a bundled replacement after another plugin installs and reconnects", async () => {
+    const t = setup([official]);
+    t.setLocal(inventory([bundled]));
+    t.browse(1);
+    t.find("Shumbark");
+    (await vi.waitFor(() => button(t.host, "Review install"))).click();
+    (await vi.waitFor(() => button(document.body, "Check package signing root"))).click();
+    (await vi.waitFor(() => button(document.body, "Trust this signing root"))).click();
+    await vi.waitFor(() => expect(button(document.body, "Install").disabled).toBe(false));
+    button(document.body, "Install").click();
+    expect(t.acquire).toHaveBeenCalledOnce();
+    expect(t.acquire.mock.calls[0]?.[0].expectedRevision).toBe("confirmed");
+    t.pending.resolve({ pluginId: fresh, version: "1.0.0", sourceRevision: "installed", runtimeReconciliation: "managed_reconnect" });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Core is reconnecting"));
+    t.connect(false);
+    t.list.mockResolvedValue({ sources: [{ ...verified, revision: "installed" }], recommended: official,
+      acquisitionAvailable: true, acquisitionUnavailableReason: "" });
+    const installed = { ...plugin(83, { installed: true }), pluginId: fresh, name: "Shumbark Studio" };
+    t.setLocal({ ...inventory([bundled, installed]), runtimeGenerationId: "new-generation" });
+    t.connect(true);
+    await vi.waitFor(() => expect(button(document.body, "Enable").disabled).toBe(false));
+    buttonByAriaLabel(document.body, "Close plugin details").click();
+    t.find("Plugin 0");
+    buttonByAriaLabel(t.host, "Open details for Plugin 0").click();
+    button(document.body, "Review registry release").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Replace bundled v0.9.0 with v1.0.0"));
+    expect(button(document.body, "Replace release").disabled).toBe(false);
+    expect(t.acquire).toHaveBeenCalledOnce();
+    expect(t.pages).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["catalog", "Check for updates"])("%s keeps a confirmed signing root for the next review but refuses a later source change", async via => {
+    const source = { ...verified, acquisitionAvailable: false };
+    const t = await reviewStarter(source, source, via);
+    (await vi.waitFor(() => button(document.body, "Check package signing root"))).click();
+    (await vi.waitFor(() => button(document.body, "Trust this signing root"))).click();
+    await vi.waitFor(() => expect(button(document.body, "Replace release").disabled).toBe(false));
+    const reopen = () => {
+      button(button(document.body, "Replace release").closest(".plugin-detail-dialog")!, "Close").click();
+      button(document.body, "Review registry release").click();
+    };
+    reopen();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Replace bundled v0.9.0 with v1.0.0"));
+    expect(button(document.body, "Replace release").disabled).toBe(false);
+    t.list.mockResolvedValue({ sources: [{ ...verified, revision: "elsewhere" }], recommended: official,
+      acquisitionAvailable: true, acquisitionUnavailableReason: "" });
+    reopen();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Refresh Plugins and review the release again."));
+    expect(() => button(document.body, "Replace release")).toThrow();
+    expect(t.trust).toHaveBeenCalledOnce();
+    expect(t.acquire).not.toHaveBeenCalled();
   });
 
   test("a new published version invalidates the open review until the user reviews it again", async () => {
@@ -196,7 +290,7 @@ describe("the unified Plugins Manager", () => {
     const install = button(details(), "Install");
     install.click(); install.click();
     expect(t.acquire.mock.calls).toEqual([[{ sourceId: "official", expectedRevision: "confirmed", pluginId: fresh, version: "1.0.0" }]]);
-    t.pending.resolve({ pluginId: fresh, version: "1.0.0", runtimeReconciliation: "not_required" });
+    t.pending.resolve({ pluginId: fresh, version: "1.0.0", sourceRevision: "installed", runtimeReconciliation: "not_required" });
     await vi.waitFor(() => expect(details().textContent).toContain("Shumbark Studio is installed."));
     await vi.waitFor(() => expect(button(details(), "Enable").disabled).toBe(false));
     buttonByAriaLabel(details(), "Close plugin details").click();
@@ -209,7 +303,7 @@ describe("the unified Plugins Manager", () => {
     expect(t.denied).not.toHaveBeenCalled();
   });
 
-  test("closing an unverified official root leaves the bundled release unchanged", async () => {
+  test("closing an unverified official root requires an explicit new check on reopening", async () => {
     const t = await reviewStarter({ ...verified, acquisitionAvailable: false });
     const unverified = "f".repeat(64);
     t.probe.mockResolvedValueOnce({ sourceId: team.sourceId, sourceRevision: official.revision, rootSha256: root });
@@ -220,8 +314,19 @@ describe("the unified Plugins Manager", () => {
     (await vi.waitFor(() => button(document.body, "Check package signing root"))).click();
     await vi.waitFor(() => expect(document.body.textContent).toContain(unverified));
     expect(document.body.textContent).toContain("close this dialog");
+    const replace = button(document.body, "Replace release");
+    expect(replace.disabled).toBe(true);
+    button(replace.closest(".plugin-detail-dialog")!, "Close").click();
+    expect(document.querySelector('[aria-label="Confirm registry signing root"]')).toBeNull();
+    button(document.body, "Review registry release").click();
+    const check = await vi.waitFor(() => button(document.body, "Check package signing root"));
+    expect(document.body.textContent).not.toContain(unverified);
     expect(button(document.body, "Replace release").disabled).toBe(true);
-    button(document.body, "Close").click();
+    expect(t.probe).toHaveBeenCalledTimes(2);
+    expect(t.pages).toHaveBeenCalledTimes(2);
+    check.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain(root));
+    expect(t.probe).toHaveBeenCalledTimes(3);
     expect(t.trust).not.toHaveBeenCalled();
     expect(t.acquire).not.toHaveBeenCalled();
     expect(t.lifecycle).not.toHaveBeenCalled();
@@ -266,7 +371,7 @@ describe("the unified Plugins Manager", () => {
     expect(t.acquire.mock.calls).toEqual([[{ sourceId: "team", expectedRevision: "team-3", pluginId: fresh, version: "1.0.0" }]]);
     expect(t.pages.mock.calls.map(([r]) => r.sourceId)).toEqual(["official", "official", "team", "team"]);
     expect(t.trust).not.toHaveBeenCalled();
-    t.pending.resolve({ pluginId: fresh, version: "1.0.0", runtimeReconciliation: "managed_reconnect" });
+    t.pending.resolve({ pluginId: fresh, version: "1.0.0", sourceRevision: "installed", runtimeReconciliation: "managed_reconnect" });
     await vi.waitFor(() => expect(details().textContent).toContain("Core is reconnecting"));
     expect(() => button(details(), "Enable")).toThrow("Button not found: Enable");
     t.connect(false);

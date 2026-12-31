@@ -2,9 +2,11 @@ import type { RuntimeSetupOperations, RuntimeSetupStatus } from "../../../contra
 import { Accordion, Button, Checkbox, Icon, Progress, TextField } from "@brane-uikit";
 import { For, Show, createUniqueId, createSignal, onMount, onCleanup } from "solid-js";
 import type { OnboardingProviderStatus, OnboardingSnapshot } from "../../../contracts/onboarding/onboarding";
-import type { ProviderSelection } from "./providerSelection";
+import { ollamaSetupHint, type ProviderModelOption, type ProviderSelection } from "./providerSelection";
 import { SchemaFields } from "../../ui/SchemaFields";
 import { UiAlert } from "../../ui/UiPrimitives";
+import { agentModelHint } from "../../ui/providerLabels";
+import { AgentModelGuidance } from "../../ui/AgentModelGuidance";
 import { ProviderModelCombobox } from "./ProviderModelCombobox";
 
 export function ProviderSetupTable(props: {
@@ -51,6 +53,18 @@ export function ProviderSetupTable(props: {
             };
             const checked = () => selection.selected(key);
             const expanded = () => checked() && selection.draft(key).expanded;
+            const localSetup = () => selection.role === "inference" && key === "ollama" && supported() && props.runtimeSetup;
+            const modelHint = () => props.single ? "" : selection.modelHint(key);
+            const otherAddress = () => {
+              const address = selection.settings(key).base_url;
+              if (!address) return provider.defaultConnectionAvailable;
+              try { return typeof address !== "string" || new URL(address).href !== "http://127.0.0.1:11434/"; }
+              catch { return true; }
+            };
+            const modelError = () => {
+              const issue = selection.error(key, "modelId");
+              return issue && localSetup() && !selection.draft(key).modelId.trim() ? `${issue} ${ollamaSetupHint}` : issue;
+            };
             return (
               <tbody classList={{ "is-selected": checked() }}>
                 <tr>
@@ -85,11 +99,13 @@ export function ProviderSetupTable(props: {
                 <Show when={checked()}>
                   <tr hidden={!expanded()}><td colSpan={props.single ? 3 : 4} class="onboarding__provider-options-cell">
                     <div id={id} role="group" aria-label={`${provider.label} ${selection.role} options`} class="onboarding__provider-options">
-                      <Show when={selection.role === "inference" && key === "ollama" && props.runtimeSetup}>
+                      <Show when={localSetup()}>
                         <OllamaSetupPanel operations={props.runtimeSetup!} disabled={props.busy}
-                          inferenceModel={selection.draft(key).modelId || provider.suggestedModelIds[0] || "qwen3:0.6b"}
+                          inferenceModel={(!otherAddress() && selection.draft(key).modelId) || provider.suggestedModelIds[0] || ""}
+                          agentModels={props.single || otherAddress() ? undefined : selection.draft(key).options}
+                          visibleModelHint={modelHint()}
                           embeddingModel={props.ollamaEmbeddingModel || provider.suggestedEmbeddingModelIds[0] || "qwen3-embedding:0.6b"}
-                          cliAvailable={props.snapshot.ollamaCliAvailable}
+                          cliAvailable={props.snapshot.ollamaCliAvailable} canFetch={!props.discoveryDisabled(provider)}
                           prepare={props.prepareOllamaSetup!} useModels={props.useOllamaModels!} />
                       </Show>
                       <Show when={!selection.sharesConnection(key)}>
@@ -111,7 +127,7 @@ export function ProviderSetupTable(props: {
                       <div class="onboarding__provider-model">
                         <ProviderModelCombobox role={selection.role} allowManual manual={selection.draft(key).manualModel} onManualChange={(manualModel) => selection.patch(key, { manualModel })} value={selection.draft(key).modelId} options={selection.draft(key).options}
                           suggestions={selection.suggestions(provider)} disabled={props.busy}
-                          error={selection.error(key, "modelId")}
+                          error={modelError()}
                           help={selection.role === "embedding" ? embeddingHelp(provider, selection) : undefined}
                           helpLabel={`About embedding models for ${provider.label}`}
                           onChange={(value) => selection.setField(key, "modelId", value)} onBlur={() => selection.touch(key, "modelId")}
@@ -124,6 +140,11 @@ export function ProviderSetupTable(props: {
                               <span class="ui-async-button__spinner" aria-hidden="true" />
                             </Show>
                           </Button>} />
+                        <Show when={!props.single && selection.role === "inference" && provider.kind === "local"}>
+                          <AgentModelGuidance models={selection.draft(key).options.filter(o => o.availability === "available")}
+                            value={selection.draft(key).modelId} disabled={props.busy}
+                            onChoose={id => selection.setField(key, "modelId", id)} />
+                        </Show>
                       </div>
                     </div>
                   </td></tr>
@@ -174,16 +195,46 @@ function embeddingHelp(provider: OnboardingProviderStatus, selection: ProviderSe
   ].filter(Boolean).join(" ");
 }
 
+function downloadSize(bytes: number): string {
+  if (bytes < 0) return "size unavailable";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+}
+
 export function OllamaSetupPanel(props: {
-  operations: RuntimeSetupOperations; disabled: boolean; cliAvailable: boolean;
+  operations: RuntimeSetupOperations; disabled: boolean; cliAvailable: boolean; canFetch?: boolean;
   inferenceModel: string; embeddingModel: string;
+  agentModels?: readonly ProviderModelOption[];
+  visibleModelHint?: string;
   prepare: (signal: AbortSignal) => Promise<boolean>; useModels: (inferenceModel: string, embeddingModel: string) => void;
 }) {
   const [status, setStatus] = createSignal<RuntimeSetupStatus>();
   const [inferenceDraft, setInferenceModel] = createSignal<string>();
   const [embeddingDraft, setEmbeddingModel] = createSignal<string>();
-  const inferenceModel = () => inferenceDraft() ?? status()?.plan?.inference_model ?? props.inferenceModel;
+  const plannedInference = () => {
+    const current = status();
+    return current && ["review", "running", "cancelling", "ready", "outcome_unknown"].includes(current.state)
+      ? current.plan?.inference_model : undefined;
+  };
+  const inferenceModel = () => inferenceDraft() ?? plannedInference() ?? props.inferenceModel;
+  const setupHint = () => {
+    const id = inferenceModel().trim();
+    const hint = agentModelHint(props.agentModels?.find(o => o.availability === "available" && o.modelId === id)?.modelAdvice);
+    return hint === props.visibleModelHint ? "" : hint;
+  };
   const embeddingModel = () => embeddingDraft() ?? status()?.plan?.embedding_model ?? props.embeddingModel;
+  const normalize = (value: string) => {
+    const trimmed = value.trim();
+    return trimmed && !trimmed.includes(":") ? `${trimmed}:latest` : trimmed;
+  };
+  const visiblePlan = () => {
+    const current = status();
+    if (!current?.plan || (current.state !== "review" && current.state !== "ready")) return current?.plan;
+    const plan = current.plan;
+    return normalize(inferenceModel()) === plan.inference_model && normalize(embeddingModel()) === plan.embedding_model
+      ? plan : undefined;
+  };
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [acknowledged, setAcknowledged] = createSignal(false);
@@ -192,15 +243,19 @@ export function OllamaSetupPanel(props: {
   let disposed = false;
   let requestGeneration = 0;
   const running = () => status()?.state === "running" || status()?.state === "cancelling";
+  const measured = () => {
+    const progress = status()?.progress;
+    return progress && progress.total_bytes > 0 && progress.completed_bytes <= progress.total_bytes ? progress : undefined;
+  };
   const locked = () => props.disabled || busy() || running();
   function useModels() {
-    const plan = status()?.plan;
-    if (!plan || status()?.state !== "ready" || locked()) return;
+    const plan = visiblePlan();
+    if (!plan || status()?.state !== "ready" || locked() || error()) return;
     setInferenceModel(plan.inference_model);
     setEmbeddingModel(plan.embedding_model);
     props.useModels(plan.inference_model, plan.embedding_model);
   }
-  const size = (bytes: number) => bytes < 0 ? "size unavailable" : bytes === 0 ? "already available" : `${(bytes / 1024 ** 2).toFixed(0)} MiB`;
+  const size = (bytes: number) => bytes === 0 ? "already available" : downloadSize(bytes);
 
   const currentRequest = (generation: number) => !disposed && generation === requestGeneration;
   function beginRequest() {
@@ -222,29 +277,24 @@ export function OllamaSetupPanel(props: {
   onMount(() => void refresh());
   onCleanup(() => { disposed = true; controller.abort(); window.clearTimeout(timer); });
 
+  const canReview = () => !!inferenceModel().trim() && !!embeddingModel().trim();
   async function review() {
+    if (!canReview()) return;
     const generation = beginRequest();
     setBusy(true); setError(undefined); setAcknowledged(false);
     try {
-      const prepared = await props.prepare(controller.signal);
-      if (!currentRequest(generation)) return;
-      if (!prepared) {
-        if (status()?.state === "review") setStatus(undefined);
-        return;
-      }
-      const normalize = (value: string) => {
-        const trimmed = value.trim();
-        return trimmed && !trimmed.includes(":") ? `${trimmed}:latest` : trimmed;
-      };
       const inference = normalize(inferenceModel()), embedding = normalize(embeddingModel());
       setInferenceModel(inference); setEmbeddingModel(embedding);
+      if (status()?.state === "review" || status()?.state === "ready") setStatus(undefined);
+      const prepared = await props.prepare(controller.signal);
+      if (!currentRequest(generation) || !prepared) return;
       accept(await props.operations.review({ inferenceModel: inference, embeddingModel: embedding, signal: controller.signal }), generation);
     } catch { if (currentRequest(generation)) setError("Ollama could not be checked. Check your connection and the Ollama provider in System → Modules, then refresh."); }
     finally { if (currentRequest(generation)) setBusy(false); }
   }
   async function approve() {
     const current = status();
-    if (!current?.operation_id || !current.plan_digest) return;
+    if (current?.state !== "review" || !current.operation_id || !current.plan_digest || !visiblePlan() || locked() || error()) return;
     const generation = beginRequest();
     setBusy(true); setError(undefined);
     try {
@@ -270,11 +320,15 @@ export function OllamaSetupPanel(props: {
       <Accordion.Header class="br-accordion__heading"><Accordion.Trigger class="br-accordion__trigger">Set up local Ollama<Icon name="plus" /></Accordion.Trigger></Accordion.Header>
       <Accordion.Content class="br-accordion__content">
         <p class="br-caption">
-          <Show when={!props.cliAvailable && !status()?.plan}>Core couldn’t find the Ollama command. </Show>
-          Entering a model ID does not install Ollama or download a model.
-          For a first install, choose <strong>Check and review setup</strong> before continuing, then review and approve the downloads.
+          Local setup uses 127.0.0.1:11434.
+          <Show when={props.canFetch}> To use existing models, start Ollama at the configured address and choose <strong>Fetch models</strong> below.</Show>
         </p>
-        <p class="br-caption">Local setup uses 127.0.0.1:11434. To keep another address, start Ollama there and choose Fetch models below.</p>
+        <p class="br-caption">
+          <Show when={canReview()} fallback="Enter both model IDs to check setup, even if Ollama is stopped. Copy any missing ID from the Ollama model library.">
+            Choose <strong>Check and review setup</strong> to look for Ollama even if it’s stopped and see which downloads need your approval.
+          </Show>{" "}
+          Entering a model ID does not install Ollama or download a model.
+        </p>
         <div class="onboarding__runtime-models">
           <TextField class="br-field" value={inferenceModel()} onChange={setInferenceModel} disabled={locked()}>
             <TextField.Label class="br-label">Local inference model to download</TextField.Label><TextField.Input class="br-input" />
@@ -282,22 +336,38 @@ export function OllamaSetupPanel(props: {
           <TextField class="br-field" value={embeddingModel()} onChange={setEmbeddingModel} disabled={locked()}>
             <TextField.Label class="br-label">Local embedding model to download</TextField.Label><TextField.Input class="br-input" />
           </TextField>
-          <Button variant="secondary" disabled={locked()} onClick={() => void review()}>Check and review setup</Button>
+          <Show when={canReview()} fallback={
+            <a class="br-button" data-variant="secondary" href="https://ollama.com/library" target="_blank" rel="noopener noreferrer">Browse Ollama model library</a>
+          }>
+            <Button variant="secondary" disabled={locked()} onClick={() => void review()}>Check and review setup</Button>
+          </Show>
           <Button variant="quiet" disabled={busy()} onClick={() => void refresh()}>Refresh setup status</Button>
         </div>
+        <Show when={setupHint()}>
+          {hint => <p role="status" class="br-caption">{hint()}</p>}
+        </Show>
         <Show when={error()}>{message => <p role="alert" class="br-error">{message()}</p>}</Show>
-        <Show when={status()?.plan}>{plan => <>
+        <Show when={canReview() && status()?.plan && !visiblePlan()}>
+          <p role="status" class="br-caption">The model choices changed. Choose Check and review setup to verify them together.</p>
+        </Show>
+        <Show when={visiblePlan()}>{plan => <>
           <p>Computer: {plan().host_label} ({plan().platform}, {plan().architecture})</p>
-          <p>{plan().runtime_state === "missing" ? `Install Ollama ${plan().release_version} (${size(plan().asset_bytes)})` : `Use existing Ollama ${plan().runtime_version}`}</p>
+          <Show when={plan().platform !== "unsupported" && plan().runtime_state === "missing"}>
+            <p>Install Ollama {plan().release_version} ({size(plan().asset_bytes)})</p>
+          </Show>
+          <Show when={plan().runtime_state === "ready"}><p>Use existing Ollama {plan().runtime_version}</p></Show>
           <p class="br-caption">Location: <code>{plan().runtime_path || plan().install_path}</code></p>
           <Show when={plan().asset_url}><p class="br-caption">Official release: <code>{plan().asset_url}</code></p><p class="br-caption">SHA-256: <code>{plan().asset_sha256}</code></p></Show>
           <p>Inference: {plan().inference_model} · {size(plan().inference_bytes)}</p>
           <p>Embeddings: {plan().embedding_model} · {size(plan().embedding_bytes)}</p>
-          <p class="br-caption">Free space in the home directory: {(plan().free_disk_bytes / 1024 ** 2).toFixed(0)} MiB. Downloads need additional temporary space. Models use the local Ollama model directory. The runtime may keep running after Branespace closes.</p>
+          <p class="br-caption">Free space in the home directory: {downloadSize(plan().free_disk_bytes)}. Downloads need additional temporary space. Models use the local Ollama model directory. The runtime may keep running after Branespace closes.</p>
           <Show when={plan().native_approval_required}><p>The official Windows installer will open. It may add Ollama to your user PATH and start its app. Complete its prompts before continuing.</p></Show>
           <Show when={plan().platform === "unsupported" || plan().runtime_state === "needs_attention"}><p role="alert">This installation needs attention. Install or repair Ollama using its official installer, then check again.</p></Show>
         </>}</Show>
-        <Show when={status()?.state === "review" && status()?.plan?.platform !== "unsupported" && status()?.plan?.runtime_state !== "needs_attention"}>
+        <Show when={status()?.state === "review" && visiblePlan() && !error() && status()?.plan?.platform !== "unsupported" && status()?.plan?.runtime_state !== "needs_attention"}>
+          <Show when={status()?.plan?.runtime_state === "installed" && !busy() && !error()}>
+            <p>Ollama is installed, but Branespace couldn’t verify the local service. It may be stopped. Approving setup lets Branespace start it and download any missing models.</p>
+          </Show>
           <Show when={status()?.interrupted_previous}>
             <p role="alert">The previous setup was interrupted. Check whether its installer is still running before approving this new review. Existing downloads may remain.</p>
             <Checkbox class="br-checkbox" checked={acknowledged()} onChange={setAcknowledged}>
@@ -307,11 +377,16 @@ export function OllamaSetupPanel(props: {
           </Show>
           <Button variant="secondary" disabled={locked() || status()?.interrupted_previous === true && !acknowledged()} onClick={() => void approve()}>Install or prepare Ollama and models</Button>
         </Show>
-        <Show when={running()}>
-          <Progress class="br-progress" value={status()?.progress?.completed_bytes ?? 0} maxValue={Math.max(status()?.progress?.total_bytes ?? 0, 1)} indeterminate={!status()?.progress?.total_bytes}>
+        <Show when={running() && !busy() && !error()}>
+          <Progress class="br-progress" value={measured()?.completed_bytes ?? 0} maxValue={measured()?.total_bytes ?? 1}
+            indeterminate={!measured()}
+            getValueLabel={({ value, max }) => `Current download · ${Math.floor(100 * value / max)}% · ${downloadSize(value)} of ${downloadSize(max)}`}>
             <Progress.Label>{stageLabel()} {status()?.progress?.model}</Progress.Label>
+            <Progress.ValueLabel class="br-caption" />
             <Progress.Track class="br-progress__track"><Progress.Fill class="br-progress__fill" /></Progress.Track>
           </Progress>
+        </Show>
+        <Show when={running()}>
           <p class="br-caption">You can close this dialog and return to its saved operation. Cancellation stops further work; it does not undo an installation or remove downloaded files.</p>
           <Button variant="secondary" disabled={busy() || status()?.state === "cancelling"} onClick={() => void cancel()}>{status()?.state === "cancelling" ? "Stopping…" : "Cancel setup"}</Button>
         </Show>
@@ -319,7 +394,7 @@ export function OllamaSetupPanel(props: {
         <Show when={status()?.state === "review_expired"}><p>This review expired. Check and review setup again before continuing.</p></Show>
         <Show when={status()?.state === "cancelled"}><p>This setup review was cancelled. Check and review setup again to continue.</p></Show>
         <Show when={status()?.state === "needs_attention"}><p role="alert">Ollama setup needs attention. Check the runtime and selected models, then request a fresh review.</p></Show>
-        <Show when={status()?.state === "ready"}>
+        <Show when={status()?.state === "ready" && visiblePlan() && !error()}>
           <p role="status">Setup completed. Ollama and both models were verified. Use these models to replace the suggested choices. Check your defaults before saving.</p>
           <Button variant="secondary" disabled={locked()} onClick={useModels}>Use these models</Button>
         </Show>

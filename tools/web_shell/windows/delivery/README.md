@@ -43,12 +43,23 @@ selects an already acquired directory containing `payload.json`, `payload.cat`,
 inputs through the same path used for downloads. This is the integration point
 for offline preparation and the Chocolatey recipe.
 
-On a first installation, both PowerShell and Chocolatey check the Windows system
-directory for `MSVCP140.dll`, which the packaged vector index uses. If it is
-missing, install or repair the [Microsoft Visual C++ v14 Redistributable for
-x64](https://aka.ms/vc14/vc_redist.x64.exe), then rerun the original command.
-The check runs locally before Branespace acquires its payload. For an offline PC,
-transfer Microsoft's installer separately.
+Setup and the PowerShell installer (also used by Chocolatey) check the system
+copy of `MSVCP140.dll` before a new installation or ordinary update. The
+packaged vector index requires a compatible Microsoft Visual C++ v14 runtime.
+Branespace checks for version 14.44.35228 or later. If prompted, install,
+update or repair Microsoft's redistributable for
+[x64](https://aka.ms/vc14/vc_redist.x64.exe) or
+[ARM64](https://aka.ms/vc14/vc_redist.arm64.exe), then run the installer again.
+Restart Windows if prompted. For an offline PC, transfer Microsoft's installer
+separately. Repairing an interrupted update and removing Branespace remain
+available. Setup warns if the runtime still needs attention after repair.
+
+The new native installer also checks the runtime before changing application
+files, including when an older Direct updater calls it. The build 18 ARM64
+updater rejects ARM64 manifests before that step. To upgrade that Direct
+installation, use the new signed ARM64 installer from the
+[Windows download page](https://branespace.ai/get-started?platform=windows).
+Keep the existing installation and workspace.
 
 HTTPS acquisition streams bounded chunks into a fresh protected Program Files
 workspace. Redirects, incomplete or oversized inputs fail before installer

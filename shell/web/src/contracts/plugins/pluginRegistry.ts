@@ -111,7 +111,7 @@ export interface PluginRegistryOperations {
   acquireRegistryPlugin?(input: {
     sourceId: string; expectedRevision: string; pluginId: string; version: string;
     replaceStarter?: PluginStarterReplacement;
-  }): Promise<{ pluginId: string; version: string; runtimeReconciliation: string }>;
+  }): Promise<{ pluginId: string; version: string; sourceRevision: string; runtimeReconciliation: string }>;
   listPluginRegistries(options?: {
     signal?: AbortSignal;
   }): Promise<PluginRegistryList>;

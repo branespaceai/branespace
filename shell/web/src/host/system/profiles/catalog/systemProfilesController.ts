@@ -3,10 +3,10 @@ import {
   createSignal,
   onCleanup,
   onMount,
-  untrack,
 } from "solid-js";
 import { createModelPresetMutations } from "./modelPresetMutations";
 import { discoverProfileModels } from "./modelDiscovery";
+import { agentModelHint, suggestAgentModel } from "../../../ui/providerLabels";
 import type { NativeToolBindings } from "../nativeTools/NativeToolFields";
 
 import { agenticRuntimeOperations } from "../../../../bridge/agents/agenticClient";
@@ -22,6 +22,7 @@ import type {
   CompositionPresetList,
   EmbeddingTargetPresetList,
   OnboardingOperations,
+  SequentialCompositionModelOption,
   SequentialCompositionOptions,
   SequentialCompositionPreset,
   SequentialCompositionPresetList,
@@ -74,7 +75,24 @@ export function createSystemProfilesController(
     createSignal<AgenticProviderCatalog>();
   const [agentProviderId, setAgentProviderId] = createSignal("");
   const [modelProviderId, setModelProviderId] = createSignal("");
-  const [modelId, setModelId] = createSignal("");
+  const [modelId, writeModelId] = createSignal("");
+  let autoSuggest = true;
+  function setModelId(value: string) {
+    autoSuggest = false;
+    writeModelId(value);
+  }
+  function resetAgentModel() {
+    autoSuggest = true;
+    writeModelId("");
+  }
+  function agentModels() {
+    const options = sequentialOptions();
+    if (!modelProviderId() || options?.agentProviderId !== agentProviderId()) return [];
+    return options.modelOptions.filter(option => option.modelProviderId === modelProviderId());
+  }
+  function isLocal(option: SequentialCompositionModelOption) {
+    return option.modelProviderClass === "local_runtime" && option.modelDataEgressClass === "local_process";
+  }
   const [compactionProviderId, setCompactionProviderId] = createSignal("");
   const [compositionDisplayName, setCompositionDisplayName] = createSignal("");
   const [memoryMode, setMemoryMode] = createSignal<"disabled" | "bound">(
@@ -105,6 +123,7 @@ export function createSystemProfilesController(
   let mutationController: AbortController | undefined;
   let optionController: AbortController | undefined;
   let presetSequence = 0;
+  let runDefaultsLoaded = false;
   let disposed = false;
 
   const {
@@ -166,6 +185,14 @@ export function createSystemProfilesController(
     const operations = props.operations;
     mutationController?.abort();
     mutationController = undefined;
+    optionController?.abort();
+    optionController = undefined;
+    setSequentialOptions(undefined);
+    setSequentialOptionsError(undefined);
+    setModelOptions([]);
+    setModelDiscoveryWarning(undefined);
+    setEmbeddingOptions([]);
+    if (autoSuggest) writeModelId("");
     setBusyPresetId(undefined);
     if (operations === undefined) {
       presetSequence += 1;
@@ -210,7 +237,6 @@ export function createSystemProfilesController(
         !modelProviderId() && !modelId()
       ) {
         setModelProviderId(modelProviders[0]?.providerId ?? "");
-        setModelId("");
         setModelOptions([]);
       }
       const embeddingProviders = catalog.embeddingProviders;
@@ -267,11 +293,6 @@ export function createSystemProfilesController(
     setSequentialPresetError(undefined);
     setEmbeddingPresetError(undefined);
     try {
-      const firstLoad = untrack(
-        () =>
-          compositionPresets() === undefined &&
-          sequentialPresets() === undefined,
-      );
       const [inference, sequential, embedding] = await Promise.all([
         operations.listCompositionPresets({ signal: controller.signal }),
         operations.listSequentialCompositionPresets({ signal: controller.signal }),
@@ -282,6 +303,9 @@ export function createSystemProfilesController(
       setCompositionPresets(inference);
       setSequentialPresets(sequential);
       setEmbeddingPresets(embedding);
+      // Reconnecting reloads the catalog, but the open editor still owns its draft.
+      const firstLoad = !runDefaultsLoaded;
+      runDefaultsLoaded = true;
       const defaultSequential = sequential.presets.find(
         (preset) => preset.presetId === sequential.defaultPresetId,
       );
@@ -417,7 +441,7 @@ export function createSystemProfilesController(
 
   async function discoverSequentialOptions(
     includeMemory: boolean,
-    allowDefaultComputerSelection = true,
+    createMode = true,
     fetchModels = false,
   ) {
     const operations = props.operations;
@@ -458,10 +482,10 @@ export function createSystemProfilesController(
     const clearDeadline = startRequestDeadline(controller, DISCOVERY_DEADLINE_MS);
     const selectedProvider = modelProviderId();
     const selectedModel = modelId().trim();
-    const current = () => !disposed && optionController === controller && agentProviderId() === providerId &&
+    const current = () => !disposed && optionController === controller && props.operations === operations && agentProviderId() === providerId &&
       modelProviderId() === selectedProvider && modelId().trim() === selectedModel;
     try {
-      const exactModel = selectedProvider && selectedModel
+      const exactModel = selectedProvider && selectedModel && (!createMode || !autoSuggest)
         ? { modelProviderId: selectedProvider, modelId: selectedModel } : undefined;
       if (fetchModels && props.agenticHost && modelProviderId()) {
         const catalog = await discoverProfileModels(props.agenticHost, selectedProvider, controller.signal);
@@ -484,16 +508,14 @@ export function createSystemProfilesController(
         );
       }
       setSequentialOptions(options);
-      // Discovery describes availability; it cannot choose another egress
-      // destination for an existing draft, even when a provider omits its model.
-      if (!modelId() && allowDefaultComputerSelection) {
-        const first = selectedProvider
-          ? options.modelOptions.find(option => option.modelProviderId === selectedProvider)
-          : options.modelOptions[0];
-        if (first) {
-          setModelProviderId(first.modelProviderId);
-          setModelId(first.modelId);
-        }
+      // Only local suggestions are ranked again. Keep the existing first choice for other providers.
+      if (createMode && autoSuggest) {
+        const models = agentModels();
+        const local = models.filter(isLocal);
+        if (!selectedModel && models[0] && !local.length) setModelId(models[0].modelId);
+        else writeModelId(suggestAgentModel(local));
+      } else if (exactModel && agentModels().some(option => option.modelId === selectedModel)) {
+        writeModelId(selectedModel);
       }
       if (
         !options.computerOptions.some(
@@ -502,7 +524,7 @@ export function createSystemProfilesController(
         )
       ) {
         setComputerSelectionId(
-          allowDefaultComputerSelection
+          createMode
             ? (options.computerOptions[0]?.computerSelectionId ?? "")
             : "",
         );
@@ -510,6 +532,7 @@ export function createSystemProfilesController(
     } catch (error) {
       if (current()) {
         setSequentialOptions(undefined);
+        if (createMode && autoSuggest) writeModelId("");
         setSequentialOptionsError(profileReadError(
           error,
           "Branespace couldn’t verify which models and resources are available for this profile. Check that its providers are enabled, then try again.",
@@ -832,6 +855,10 @@ export function createSystemProfilesController(
     modelOptions,
     modelDiscoveryWarning,
     modelProviderId,
+    resetAgentModel,
+    keepAgentModel() { if (modelId()) autoSuggest = false; },
+    localAgentModels: () => agentModels().filter(isLocal),
+    agentModelHint: () => agentModelHint(agentModels().find(option => isLocal(option) && option.modelId === modelId())?.modelAdvice),
     providerError,
     providersLoading,
     refreshPresets,

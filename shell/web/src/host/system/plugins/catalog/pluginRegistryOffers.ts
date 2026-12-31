@@ -15,6 +15,22 @@ export interface PluginOffer {
   releases: PluginCatalogDetail[];
 }
 
+export function sameSourceRevision(source: PluginRegistrySource | undefined, previous: PluginRegistrySource) {
+  return source?.sourceId === previous.sourceId && source.identityDigest === previous.identityDigest
+    && source.revision === previous.revision;
+}
+
+// Catalog pages and update checks may hold separate snapshots of the same reviewed source.
+export function advanceSource<T extends { source: PluginRegistrySource }>(
+  rows: readonly T[], previous: PluginRegistrySource, next: PluginRegistrySource,
+) {
+  if (next.sourceId !== previous.sourceId || next.identityDigest !== previous.identityDigest) return rows;
+  const { revision, acquisitionReady, acquisitionAvailable, acquisitionUnavailableReason } = next;
+  return rows.map(row => sameSourceRevision(row.source, previous)
+    ? { ...row, source: { ...row.source, revision, acquisitionReady, acquisitionAvailable, acquisitionUnavailableReason } }
+    : row);
+}
+
 // Each foreground browse reads a bounded batch. Larger catalogs can be continued explicitly.
 const PAGE_SIZE = 50;
 const PAGES_PER_REQUEST = 4;
@@ -76,15 +92,13 @@ export function createPluginRegistryOffers(getOperations: () => PluginRegistryOp
     try {
       const listing = await operations.listPluginRegistries({ signal: current.signal });
       current.signal.throwIfAborted();
-      const next: SourceOffers[] = [];
       for (const source of listing.sources) {
         if (!source.enabled || source.status !== "active") continue;
-        const prior = previous.find(row => row.source.sourceId === source.sourceId && row.source.revision === source.revision);
+        const prior = previous.find(row => sameSourceRevision(row.source, source));
         const row = prior && !prior.nextPage ? prior
           : await readSource(operations, prior ?? { source, items: [] }, current.signal);
         current.signal.throwIfAborted();
-        next.push(row);
-        setSources([...next]);
+        setSources(rows => [...rows, row]);
       }
     } catch {
       if (!current.signal.aborted) setListFailed(true);
@@ -104,5 +118,8 @@ export function createPluginRegistryOffers(getOperations: () => PluginRegistryOp
     }
     return byId;
   });
-  return { sources, offers, listFailed, loading, clear, load };
+  function updateSource(previous: PluginRegistrySource, next: PluginRegistrySource) {
+    setSources(rows => advanceSource(rows, previous, next));
+  }
+  return { sources, offers, listFailed, loading, clear, load, updateSource };
 }

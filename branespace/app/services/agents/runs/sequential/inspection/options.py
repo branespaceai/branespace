@@ -152,6 +152,7 @@ def query_sequential_run_composition_options(
     exact_model_provider_id: str | None = None,
     exact_model_id: str | None = None,
     exact_model_only: bool = False,
+    include_model_advice: bool = False,
     storage_context=None,
 ) -> SequentialRunCompositionOptionsResult:
     """Return one bounded, momentary safe projection for an explicit agent.
@@ -197,6 +198,7 @@ def query_sequential_run_composition_options(
             agent_plugin_id=agent.provider_snapshot.provider_plugin_id,
             exact_model=exact_model,
             exact_model_only=exact_model_only,
+            include_model_advice=include_model_advice,
         )
         memory_options = _memory_options(
             app_home=app_home,
@@ -324,6 +326,7 @@ def _model_witnesses(
     agent_plugin_id: str,
     exact_model: tuple[str, str] | None,
     exact_model_only: bool,
+    include_model_advice: bool,
     storage_provider=None,
 ) -> tuple[_ModelWitness, ...]:
     if type(exact_model_only) is not bool or (exact_model_only and exact_model is None):
@@ -352,6 +355,7 @@ def _model_witnesses(
         if exact_model_only:
             exact_option = resolve_model_provider_option(
                 home=app_home,
+                include_model_advice=include_model_advice,
                 storage_provider=storage_provider,
                 plugin_source_roots=source_roots,
                 runtime_snapshot=runtime,
@@ -363,6 +367,7 @@ def _model_witnesses(
         else:
             result = list_model_provider_options_from_mounted_runtime(
                 home=app_home,
+                include_model_advice=include_model_advice,
                 storage_provider=storage_provider,
                 plugin_source_roots=source_roots,
                 mounted_runtime=mounted_runtime,
@@ -383,6 +388,7 @@ def _model_witnesses(
             if exact_model is not None and provider_id == exact_model[0]:
                 exact_option = resolve_model_provider_option(
                     home=app_home,
+                    include_model_advice=include_model_advice,
                     storage_provider=storage_provider,
                     plugin_source_roots=source_roots,
                     runtime_snapshot=runtime,
@@ -434,6 +440,7 @@ def _model_witnesses(
                         model_provider_class=raw_option.provider_class,
                         model_data_egress_class=raw_option.data_egress_class,
                         supports_image_input=raw_option.supports_image_input,
+                        model_advice=raw_option.model_advice,
                     ),
                     provider_plugin_id=provider_plugin_id,
                 )
@@ -526,6 +533,14 @@ def _validated_model_options_result(
             or option.availability
             not in {MODEL_PROVIDER_OPTION_AVAILABLE, MODEL_PROVIDER_OPTION_UNAVAILABLE}
             or option.vector_space is not None
+            or (
+                option.model_advice is not None
+                and (
+                    option.availability != MODEL_PROVIDER_OPTION_AVAILABLE
+                    or option.context_facts is None
+                    or option.context_facts.model_revision is None
+                )
+            )
         ):
             raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
         model_id = _identifier(option.model_id)

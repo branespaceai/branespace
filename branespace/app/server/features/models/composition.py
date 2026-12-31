@@ -55,6 +55,7 @@ class AppModelProviderOptionsReader:
         *,
         provider_id: str,
         max_options: int,
+        include_model_advice: bool = False,
     ) -> ModelProviderOptionsProjection:
         result = list_model_provider_options_from_mounted_runtime(
             home=self._app_home,
@@ -62,6 +63,7 @@ class AppModelProviderOptionsReader:
             mounted_runtime=self._mounted_runtime,
             provider_id=provider_id,
             max_options=max_options,
+            include_model_advice=include_model_advice,
         )
         return model_provider_options_projection_from_result(result)
 
@@ -85,6 +87,9 @@ def model_provider_options_projection_from_result(
                 model_id=option.model_id,
                 availability=option.availability,
                 context_facts=option.context_facts,
+                model_advice=option.model_advice.payload
+                if option.model_advice is not None
+                else None,
                 vector_space_digest=(
                     None if option.vector_space is None else option.vector_space.digest
                 ),

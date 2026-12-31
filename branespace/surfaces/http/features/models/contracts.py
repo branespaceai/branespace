@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from branespace.kernel.domain.model_context.budgets import ModelContextFacts
@@ -42,6 +42,7 @@ class ModelProviderOptionProjection:
     vector_space_digest: str | None
     vector_space_payload: Mapping[str, Any] | None
     context_facts: ModelContextFacts | None = None
+    model_advice: dict[str, int | str | bool | None] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,7 @@ class ModelProviderOptionsReader(Protocol):
         *,
         provider_id: str,
         max_options: int,
+        include_model_advice: bool = False,
     ) -> ModelProviderOptionsProjection:
         raise NotImplementedError
 

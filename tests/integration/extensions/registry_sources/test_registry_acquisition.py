@@ -694,6 +694,43 @@ class RegistryAcquisitionTests(unittest.TestCase):
         uninstall_plugin(**dict(self.local, command_origin="local.http"))
         self.assertEqual(discover_source_plugins(roots()), before)
 
+    def test_desktop_catches_up_to_an_installed_official_starter(self):
+        from branespace.app.services.onboarding import provider_catalog
+        from tests.unit.app.services.onboarding.test_host_platform import _provider
+
+        self.replace_starter(self.install_starter())
+        plugin_id = self.target["plugin_id"]
+        with self.provider.session(readonly=True) as db:
+            installed = db.lifecycle.get(plugin_id)
+
+        # The next desktop ships the exact release the user already selected.
+        bundle = self.bundle / "runtimes" / plugin_id
+        root = self.home / "upgrade"
+        _, entry = _provider(root, "anthropic", version=installed.version)
+        shutil.copytree(root / "provider.anthropic", bundle, dirs_exist_ok=True)
+        policy = json.loads(provider_catalog._read_onboarding_provider_policy_bytes())
+        baseline = next(p for p in policy["providers"] if p["plugin_id"] == plugin_id)
+        baseline.update(entry, tier="starter")
+
+        def discover():
+            current = provider_catalog.parse_onboarding_provider_policy(encode(policy))
+            with patch.object(provider_catalog, "onboarding_provider_policy", return_value=current):
+                roots = sources.acquired_source_roots(
+                    self.home, (self.bundle,), storage_provider=self.provider
+                )
+            return discover_source_plugins(roots)
+
+        after = discover()
+        self.assertFalse(after.errors or after.conflicts)
+        (matched,) = (r for r in after.records if r.manifest.id == plugin_id)
+        self.assertEqual(matched.manifest_path, installed.manifest_path)
+        with self.provider.session(readonly=True) as db:
+            self.assertEqual(db.lifecycle.get(plugin_id), installed)
+        for key in ("manifest_contract_digest", "runtime_artifact_revision"):
+            with self.subTest(key=key), patch.dict(baseline, {key: "sha256:" + "0" * 64}):
+                (conflict,) = discover().conflicts
+                self.assertEqual(conflict.canonical_id, plugin_id)
+
     def test_starter_consent_is_checked_before_fetch_and_again_at_install(self):
         fetch = self.install_starter()
         args = self.arguments() | self.target

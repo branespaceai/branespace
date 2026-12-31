@@ -17,6 +17,7 @@ import type {
   SequentialCompositionPresetList,
 } from "../../contracts/onboarding/onboarding";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
+import { splitModelAdvice } from "../models/modelAdvice";
 
 const PRESET_ID = /^preset_[0-9a-f]{32}$/;
 const REVISION = /^rev_[0-9a-f]{32}$/;
@@ -633,8 +634,9 @@ export function parseSequentialCompositionOptions(
     hostGenerationId: string(source.host_generation_id),
     agentProviderId: requestedAgentProviderId,
     modelOptions: array(source.model_options).map((value) => {
+      const { option: row, ...advice } = splitModelAdvice(value);
       const option = exactRecord(
-        value,
+        row,
         [
           "model_provider_id",
           "model_id",
@@ -643,7 +645,12 @@ export function parseSequentialCompositionOptions(
         ],
         "Sequential model option is invalid.",
       );
+      if (advice.modelAdvice && (option.model_provider_class !== "local_runtime" ||
+          option.model_data_egress_class !== "local_process")) {
+        throw new TypeError("Model advice requires a local inference model.");
+      }
       return {
+        ...advice,
         modelProviderId: string(option.model_provider_id),
         modelId: string(option.model_id),
         modelProviderClass: string(option.model_provider_class),

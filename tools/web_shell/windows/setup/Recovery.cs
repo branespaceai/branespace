@@ -103,7 +103,7 @@ internal static partial class Setup {
         if (Exists(Path.Combine(managerRoot, @"lib\branespace\.chocolateyPending"))) throw new IOException("Chocolatey still has an unfinished operation. Close Setup and allow it to finish.");
     }
 
-    static void RepairManaged(BootstrapStagingV3 stage, Recovery recovery) {
+    static void RepairManaged(BootstrapStagingV4 stage, Recovery recovery) {
         // The native owner revalidates the original intent, NTFS identities, signed payload,
         // registered owners and storage state before continuing the journaled moves.
         const string origin = Origin + "/chocolatey";

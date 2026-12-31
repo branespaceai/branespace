@@ -13,6 +13,10 @@ import type {
   TrustedRoutePostOptions,
 } from "../transport/trustedRouteClient";
 
+const unusedRoutes = () => ({
+  postBinary: vi.fn(), put: vi.fn(), delete: vi.fn(), postWithoutBody: vi.fn(),
+});
+
 describe("onboarding trusted route client", () => {
   test("a saved commands-off decision is distinct from missing or stale PowerShell review", async () => {
     const client = sharedDefaultClient(fixtureProfile());
@@ -389,10 +393,7 @@ describe("onboarding trusted route client", () => {
         },
       })),
       post: vi.fn(),
-      postBinary: vi.fn(),
-      put: vi.fn(),
-      delete: vi.fn(),
-      postWithoutBody: vi.fn(),
+      ...unusedRoutes(),
     };
 
     const snapshot = await createOnboardingOperations(client).inspectOnboarding();
@@ -422,10 +423,7 @@ describe("onboarding trusted route client", () => {
         ],
         repair_plugin_ids: ["ai.branespace.core.agentic_engine"],
       })),
-      postBinary: vi.fn(),
-      put: vi.fn(),
-      delete: vi.fn(),
-      postWithoutBody: vi.fn(),
+      ...unusedRoutes(),
     };
 
     const operation = createOnboardingOperations(client).applyOnboarding({
@@ -460,7 +458,7 @@ describe("onboarding trusted route client", () => {
   });
 
   test("manages durable sequential profiles and reads runtime-compatible options", async () => {
-    const get = vi.fn(async (path: string) => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
       if (path.startsWith("/api/v1/agent-run-sequential-composition-presets")) {
         return {
           family: "agent.run.composition_preset.sequential_trusted_host.v1",
@@ -490,6 +488,13 @@ describe("onboarding trusted route client", () => {
               model_id: "gpt-5.6",
               model_provider_class: "remote_service",
               model_data_egress_class: "external",
+            },
+            {
+              model_provider_id: "example.local",
+              model_id: "local-model",
+              model_provider_class: "local_runtime",
+              model_data_egress_class: "local_process",
+              model_advice: { parameter_count: null, memory_fit: "loaded" },
             },
           ],
           memory_disabled_available: true,
@@ -552,6 +557,11 @@ describe("onboarding trusted route client", () => {
       },
     });
     expect(options.modelOptions[0]?.modelId).toBe("gpt-5.6");
+    expect(options.modelOptions[0]).not.toHaveProperty("modelAdvice");
+    expect(options.modelOptions[1]?.modelAdvice).toStrictEqual({ parameterCount: null, memoryFit: "loaded" });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(get.mock.calls[0]?.[1]?.headers).toEqual({ Accept: "application/json; profile=model-input-support" });
+    expect(get.mock.calls[1]?.[1]?.headers).toEqual({ Accept: "application/json; profile=model-advice" });
     expect(options.computerOptions[0]?.descriptor.display_label).toBe(
       "This Mac",
     );
@@ -564,6 +574,7 @@ describe("onboarding trusted route client", () => {
     expect(get.mock.calls[1]?.[0]).toContain("exact_model_provider_id=ai.branespace.provider.openai.default&exact_model_id=account-only-model");
 
     await operations.createSequentialCompositionPreset({
+      ...options.modelOptions[1],
       displayName: "Research workstation",
       agentProviderId: "ai.branespace.core.agentic_engine.agent_run",
       agentProviderPluginId: "ai.branespace.core.agentic_engine",
@@ -586,6 +597,8 @@ describe("onboarding trusted route client", () => {
     expect(post.mock.calls[0]?.[0]).toBe(
       "/api/v1/agent-run-sequential-composition-presets",
     );
+    expect(post.mock.calls[0]?.[1]?.body).not.toHaveProperty("modelAdvice");
+    expect(post.mock.calls[0]?.[1]?.body).not.toHaveProperty("model_advice");
     expect(post.mock.calls[0]?.[1]?.body).toMatchObject({
       memory_mode: "bound",
       memory_scope_id: "research",
@@ -622,10 +635,7 @@ describe("onboarding trusted route client", () => {
         presets: [v1, v2, v3, v4, retainedV4, currentV5],
       })),
       post: vi.fn(),
-      postBinary: vi.fn(),
-      put: vi.fn(),
-      delete: vi.fn(),
-      postWithoutBody: vi.fn(),
+      ...unusedRoutes(),
     };
 
     const catalog = await createOnboardingOperations(
@@ -726,10 +736,7 @@ describe("onboarding trusted route client", () => {
     const client: TrustedRouteClient = {
       get: vi.fn(),
       post,
-      postBinary: vi.fn(),
-      put: vi.fn(),
-      delete: vi.fn(),
-      postWithoutBody: vi.fn(),
+      ...unusedRoutes(),
     };
     const input = {
       displayName: "Ollama qwen3.8 27b mxfp8",

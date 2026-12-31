@@ -37,6 +37,7 @@ import {
   requireString,
 } from "./agenticProjectionValidation";
 import { listEmbeddingModelOptions } from "../models/embeddingOptionsClient";
+import { MODEL_ADVICE_ACCEPT } from "../models/modelAdvice";
 import { importLocalArtifact } from "./artifactImportClient";
 import { listProviderAccountModels } from "../models/providerAccountCatalogClient";
 import {
@@ -757,6 +758,7 @@ async function listModelOptions(
     await client.get(
       `/api/v1/model-provider-options/${encodeURIComponent(exactProviderId)}?max_options=256`,
       {
+        headers: { Accept: MODEL_ADVICE_ACCEPT },
         signal,
         acceptedStatuses: [503],
         maxResponseBytes: 2_097_152,

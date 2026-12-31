@@ -756,6 +756,13 @@ function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivi
   if (turn.state === "failed" && turn.providerFailureCode !== null) {
     return providerFailureMessage(turn);
   }
+  if (turn.state === "failed" && turn.reasonCode === "worker_failed") {
+    return "The Agent stopped before it could finish. Review any available run steps for completed actions. " +
+      "If the model couldn’t produce a valid next action, try a different model.";
+  }
+  if (turn.state === "failed" && turn.reasonCode === "model_inference_failed") {
+    return "The model request failed. Review any available run steps and check that the selected model is available before trying again.";
+  }
   if (turn.state === "failed" && turn.reasonCode === "bound_model_failed") {
     // A missing code means the linked provider terminal could not be proved or
     // validated. The durable reason can come from older projections, so never

@@ -435,7 +435,7 @@ class DesktopWindow:
         if self.busy or self.closing or self.installer_unconfirmed:
             return
         prompts = _TEXT["update_handoff"]
-        # Retiring an exited child also retires the current request epoch.
+        # A Windows installer must wait for the foreground process to settle.
         if self.foreground is not None and (
             sys.platform == "win32" or self.foreground.poll() is None
         ):
@@ -467,6 +467,9 @@ class DesktopWindow:
             self.results.put((kind, epoch, reply))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def show_failure(self, reason, title="Branespace needs attention"):
+        self.dialogs.showerror(title, MESSAGES.get(reason, GENERIC_ERROR), parent=self.root)
 
     def tick(self):
         self.timer = None
@@ -511,11 +514,7 @@ class DesktopWindow:
                     elif reply["state"] == "needs_attention":
                         self.enabling = self.awaiting_pairing = False
                         self.render()
-                        self.dialogs.showerror(
-                            "Branespace needs attention",
-                            MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
-                            parent=self.root,
-                        )
+                        self.show_failure(reply.get("reason"))
                         self.refresh()
                 continue
             if kind == "pair":
@@ -523,11 +522,7 @@ class DesktopWindow:
                 if reply["state"] == "needs_attention":
                     self.enabling = self.awaiting_pairing = False
                     self.render()
-                    self.dialogs.showerror(
-                        "Branespace needs attention",
-                        MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
-                        parent=self.root,
-                    )
+                    self.show_failure(reply.get("reason"))
                 self.refresh()
                 continue
             if kind == "apply-update":
@@ -583,11 +578,7 @@ class DesktopWindow:
                     reply = {"state": "needs_attention", "reason": "operation_unverified"}
                 if reply["state"] == "needs_attention":
                     self.after_stop = None
-                    self.dialogs.showerror(
-                        "Branespace needs attention",
-                        MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
-                        parent=self.root,
-                    )
+                    self.show_failure(reply.get("reason"))
                 elif (
                     kind in {"disable", "foreground-stop"}
                     and self.foreground is not None
@@ -638,8 +629,10 @@ class DesktopWindow:
                 self.report_failure = False
                 if self.state != "needs_attention":
                     self.render()
-                    message = MESSAGES.get(self.reason, GENERIC_ERROR)
-                    self.dialogs.showerror("Branespace could not open", message, parent=self.root)
+                    if self.state == "prepared" and not self.reason:
+                        self.dialogs.showerror(*_TEXT["workspace_stopped"], parent=self.root)
+                    else:
+                        self.show_failure(self.reason, "Branespace could not open")
             reopen = (
                 self.first_observation
                 and self.start_at_login
@@ -659,7 +652,10 @@ class DesktopWindow:
                 self.stopping_foreground = self.busy = False
             elif failed and not self.closing:
                 self.report_failure = True
-            self.epoch += 1
+            # A command may still owe us its acknowledgement even after the
+            # child exits. Its request already retired earlier status polls.
+            if not self.busy:
+                self.epoch += 1
             self._continue_review()
             self.refresh()
         idle = not (self.polling or self.polling_pairing or self.busy or self.checking_updates)
@@ -729,7 +725,8 @@ class DesktopWindow:
         self.opening = True
         self.render()
         self.root.update_idletasks()
-        if self.start_at_login or self.foreground is not None:
+        # A child can exit between ticks. A fresh session must outlive the Open request timeout.
+        if self.start_at_login or (self.foreground is not None and self.foreground.poll() is None):
             self.perform("open")
         else:
             self.launch("open")
@@ -824,11 +821,7 @@ class DesktopWindow:
                 self.busy = True
                 self._request("package-repair", "action", expected_update=digest)
         elif reply["state"] != "updated":
-            self.dialogs.showerror(
-                "This update needs further recovery",
-                MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
-                parent=self.root,
-            )
+            self.show_failure(reply.get("reason"), "This update needs further recovery")
         self.refresh()
 
     def review(self, action, expected_update=None):

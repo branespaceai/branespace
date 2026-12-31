@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.web_shell.windows.chocolatey.render import VC_RUNTIME_MINIMUM
 from tools.web_shell.windows.delivery.render import render_installer
 
 
@@ -93,7 +94,7 @@ function Get-BranespaceVerifiedPayload {
         script = render_installer(**self.selection)
         self.assertIn("[long]$ExpectedArchiveBytes=3221225472", script)
         self.assertIn("$AllowedSignerSha256=@('" + "c" * 64 + "','" + "d" * 64 + "')", script)
-        self.assertIn("public sealed class BootstrapStagingV3 :", script)
+        self.assertIn("public sealed class BootstrapStagingV4 :", script)
         self.assertIn("public sealed class WindowsDownloadInputsV2 :", script)
         self.assertNotIn("# EMBEDDED_", script)
         self.assertNotIn("# RELEASE_PINS", script)
@@ -313,14 +314,14 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
         with self.assertRaisesRegex(ValueError, "immutable"):
             render_installer(**(selected | {"channel": "production"}))
 
-    def test_first_install_guides_missing_cpp_runtime_before_creating_a_workspace(self):
+    def test_install_checks_system_cpp_runtime_version_before_creating_a_workspace(self):
         script = render_installer(**self.selection)
-        start = script.index("if ($Action -eq 'Install' -and")
+        start = script.index("if (-not ('Branespace.BootstrapStaging")
         end = script.index("if ($PayloadDirectory)", start)
         check = script[start:end]
-        system_directory = "[Environment]::SystemDirectory"
-        self.assertIn(f"[IO.Path]::Combine({system_directory},'msvcp140.dll')", check)
-        self.assertLess(end, script.index("$staging=[Branespace.BootstrapStagingV3]::new()"))
+        self.assertIn(VC_RUNTIME_MINIMUM, check)
+        self.assertIn('Path.Combine(Environment.SystemDirectory, "msvcp140.dll")', check)
+        self.assertLess(end, script.index("$staging=[Branespace.BootstrapStagingV4]::new()"))
         self.assertNotIn("$env:", check)
 
         powershell = self.powershell("PowerShell required to execute the installer prerequisite")
@@ -335,18 +336,42 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
             "Set-StrictMode -Version Latest\n$ErrorActionPreference='Stop'\n"
             "$systemDirectory=Join-Path $PSScriptRoot 'system';$ExpectedArchitecture='x86_64'\n"
             "function Check([string]$Action,[string]$ApplicationDirectory) {\n"
-            + check.replace(system_directory, "$systemDirectory")
+            + check.replace(
+                "Environment.SystemDirectory", '@"' + str(root / "system") + '"'
+            ).replace(
+                "[Branespace.BootstrapStagingV4]::SupportedHost($ExpectedArchitecture)", "$true"
+            )
             + """}
 $fresh=Join-Path $PSScriptRoot 'new'
-try {Check 'Install' $fresh; throw 'Missing prerequisite incorrectly accepted.'} catch {
+function ExpectBlocked($directory=$fresh) {
+  try {Check 'Install' $directory; throw 'Unsuitable prerequisite incorrectly accepted.'} catch {
     if ($_.Exception.Message -notlike '*MSVCP140.dll*' -or
-        -not $_.Exception.Message.Contains('https://aka.ms/vc14/vc_redist.x64.exe')) {throw}
+        -not $_.Exception.Message.Contains("https://aka.ms/vc14/vc_redist.$arch.exe")) {throw}
+  }
 }
-Check 'Repair' $fresh
-Check 'Uninstall' $fresh
-Check 'Install' (Join-Path $PSScriptRoot 'installed')
-[IO.File]::WriteAllBytes((Join-Path $systemDirectory 'msvcp140.dll'),[byte[]]::new(0))
-Check 'Install' $fresh
+$arch='x64'
+ExpectBlocked
+ExpectBlocked (Join-Path $PSScriptRoot 'installed')
+$warning=Check 'Repair' $fresh 3>&1
+if ("$warning" -notlike '*MSVCP140.dll*') {throw 'Repair did not explain the prerequisite.'}
+if (Check 'Uninstall' $fresh 3>&1) {throw 'Uninstall must remain independent.'}
+$dll=Join-Path $systemDirectory 'msvcp140.dll'
+[IO.File]::WriteAllBytes($dll,[byte[]]::new(0))
+ExpectBlocked
+foreach ($version in '14.9.9999.0','14.29.30139.0','14.44.35227.9','14.44.35228.0','14.51.0.0') {
+    $name='V'+$version.Replace('.','_')
+    $code='[assembly:System.Reflection.AssemblyFileVersion("'+$version+'")] public class '+$name+' {}'
+    $sample=Join-Path $PSScriptRoot ($name+'.dll')
+    Add-Type -TypeDefinition $code -OutputAssembly $sample
+    [IO.File]::Copy($sample,$dll,$true)
+    foreach ($ExpectedArchitecture in 'x86_64','arm64') {
+        $arch=if ($ExpectedArchitecture -eq 'arm64') {'arm64'} else {'x64'}
+        if ([version]$version -lt [version]'14.44.35228.0') {
+            ExpectBlocked
+            ExpectBlocked (Join-Path $PSScriptRoot 'installed')
+        } else {Check 'Install' $fresh}
+    }
+}
 'PREREQUISITE_CHECKED'
 """
         )

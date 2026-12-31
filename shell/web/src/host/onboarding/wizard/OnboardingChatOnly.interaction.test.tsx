@@ -80,6 +80,21 @@ describe("Windows chat-only setup", () => {
     expect(s.standard).not.toHaveBeenCalled(); expect(s.grant).not.toHaveBeenCalled();
   });
 
+  test("keeps a small Ollama chat model free of Agent guidance", async () => {
+    const s = setup();
+    s.mount();
+    const page = document.body;
+    await waitFor(() => page.textContent?.includes("Chat only"));
+    buttonByLabel(page, "Chat only").click();
+    buttonByLabel(page, "Next: Inference").click();
+    const ollama = [...page.querySelectorAll("label")].find(label => label.textContent?.trim() === "Ollama")!;
+    ollama.querySelector("input")!.click();
+    buttonByLabel(page, "Enter model ID manually").click();
+    setLabeledInput(page, "Inference model ID", "qwen3:0.6b");
+    expect(page.textContent).not.toContain("This small model");
+    expect(s.apply).not.toHaveBeenCalled();
+  });
+
   test("requires a deliberate choice, saves one inference connection and verifies the Basic grants on reopen", async () => {
     const s = setup();
     const close = s.mount();

@@ -106,7 +106,17 @@ function stepNumber(model: OnboardingWizardViewModel, step: OnboardingStepIndex)
 export function OnboardingWizardView(props: OnboardingWizardViewProps) {
   const model = props.model;
   const [managed, setManaged] = createSignal(false);
-  createEffect(() => { if (!model.expanded()) setManaged(false); });
+  let layout: HTMLDivElement | undefined;
+  createEffect(() => {
+    if (!model.expanded()) {
+      layout = undefined;
+      setManaged(false);
+      return;
+    }
+    model.activeStep();
+    const body = layout?.closest<HTMLElement>(".br-dialog-window__body");
+    if (body) body.scrollTop = 0;
+  });
   return (
     <DialogWindow class={model.activeStep() === 4 ? "onboarding onboarding--permissions" : "onboarding"}
       open={model.expanded()} size={model.activeStep() === 4 ? "medium" : "wide"} fill
@@ -148,14 +158,14 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
           </Show>
           <Show when={!managed()} fallback={<div class="onboarding__footer">
             <span>Managed workspace<small>Optional connection</small></span>
-            <div><Button variant="secondary" onClick={() => setManaged(false)}>Continue personal Core setup</Button></div>
+            <div><Button variant="secondary" onClick={() => setManaged(false)}>Continue personal setup</Button></div>
           </div>}><Show when={model.activeStep() === 4} fallback={<WizardFooter model={model} />}>
             <OnboardingPermissionFooter model={model} />
           </Show></Show>
         </div>
       }>
       <Show when={model.expanded()}>
-        <div class="onboarding__layout">
+        <div class="onboarding__layout" ref={layout}>
           <div
             class="onboarding__viewport"
             aria-busy={model.activity() !== undefined}
@@ -187,7 +197,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                   </SegmentedControl.Item>
                   <SegmentedControl.Indicator class="br-segmented__indicator" />
                 </SegmentedControl>
-                <Show when={!managed()}><p class="br-caption">Personal uses this Core’s selected database. No braneID account is needed.</p></Show>
+                <Show when={!managed()}><p class="br-caption">Personal uses the database selected for this Branespace installation. No braneID account is needed.</p></Show>
               </section>
               <Show when={!managed() && model.snapshot()?.windowsSetupChoice &&
                 model.snapshot()?.chatOnlyState !== "unavailable"}>
@@ -324,10 +334,11 @@ function OllamaGuidance(props: { model: OnboardingWizardViewModel; inference?: b
       <UiAlert severity="warning">You entered the same Ollama model for chat and embeddings. Check that it supports embeddings or choose an embedding model from Fetch models.</UiAlert>
     </Show>
     <p class="onboarding__provider-help">
-      <Show when={canSetUp()} fallback="To use Ollama, install and start Ollama on the computer running Core. Check its server address and choose Fetch models.">
+      <Show when={canSetUp()} fallback="To use Ollama, install and start Ollama on the computer running Branespace. Check its server address and choose Fetch models.">
         {props.inference
-          ? "For local AI, select Ollama and open Set up local Ollama. Deselect any providers you don’t want to configure."
-          : "A saved connection doesn’t confirm Ollama is running. Start it at the saved address or use Back to return to Inference. Select Ollama, open Set up local Ollama and choose Check and review setup."}
+          ? <>For local AI, select Ollama, open <strong>Set up local Ollama</strong>, enter a model ID and choose <strong>Check and review setup</strong>. Local models need no cloud API key.
+            {!model.chatOnly() && " Deselect any cloud providers you don’t want to configure."}</>
+          : "A saved connection doesn’t confirm Ollama is running. Start it at the saved address or use Back to return to Inference. Select Ollama, open Set up local Ollama, enter a model ID and choose Check and review setup."}
         <Show when={!props.inference && !model.inference.selected("ollama")}>
           {" "}For embeddings only, keep your current chat provider. After verification, skip Use these models, deselect Ollama in Inference and choose Fetch models in Embeddings.
         </Show>
@@ -416,7 +427,7 @@ function ReviewStep(props: {
         id="onboarding-step-review"
         step={stepNumber(model, 3)}
         title="Review your setup"
-        description={model.chatOnly() ? "Save a Basic Inference Profile for text chat. This profile uses no local commands." : "Core will validate, install, configure, and compile these exact defaults."}
+        description={model.chatOnly() ? "Save a Basic Inference Profile for text chat. This profile uses no local commands." : "Branespace will check your choices, install the required components and save these defaults."}
       />
       <UiKeyValueTable class="onboarding__review-table" label="Default models">
           <Show when={model.inference.provider(model.inference.defaultKey())}>{(provider) => (
@@ -436,6 +447,9 @@ function ReviewStep(props: {
             />
           )}</Show>
       </UiKeyValueTable>
+      <Show when={!model.chatOnly() && model.inference.modelHint(model.inference.defaultKey())}>
+        {hint => <p class="br-caption">{hint()}</p>}
+      </Show>
       <Show when={!model.checkLabel() && (model.inference.selected("ollama") || (!model.chatOnly() && model.embedding.selected("ollama")))}>
         <OllamaGuidance model={model} />
       </Show>
@@ -464,7 +478,7 @@ function ReviewStep(props: {
         class="onboarding__foundation-summary"
         aria-labelledby="onboarding-foundations-title"
       >
-        <h4 id="onboarding-foundations-title">Core components</h4>
+        <h4 id="onboarding-foundations-title">Branespace components</h4>
         <div class="onboarding__checklist">
           <For each={props.snapshot.foundations}>
             {(plugin) => (

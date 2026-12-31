@@ -26,6 +26,7 @@ export interface RegistryManagerProps {
   onContinueActionChange?(action: RegistryContinueAction | undefined): void;
   inventory?: PluginInventory;
   onInstalled?(pluginId: string): void;
+  onSourceChanged?(previous: PluginRegistrySource, next: PluginRegistrySource): void;
   onReady?(plugin: PluginLifecycleProjection): void;
 }
 
@@ -550,6 +551,9 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
       setConfirmedRevision(confirmed.sourceRevision);
       setPackageRoot(undefined);
       await refreshSources({ preserveNotice: true });
+      const trusted = sources().find(row => row.sourceId === source.sourceId && row.identityDigest === source.identityDigest
+        && row.revision === confirmed.sourceRevision && row.enabled && row.acquisitionAvailable);
+      if (trusted) props.onSourceChanged?.(source, trusted);
       setStatus("Package signing root confirmed. You can now install releases from this registry.");
     } catch (caught) { await handleMutationFailure(caught, source.sourceId); }
     finally { setBusy(false); }
@@ -582,6 +586,14 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
       const result = await operation({ sourceId: source.sourceId, expectedRevision: source.revision,
         pluginId: plugin.pluginId, version: plugin.currentVersion, ...(replaceStarter && { replaceStarter }) });
       if (props.onReady) setInstalled({ ...result, generation });
+      // The install receipt advances the source before Core reconnects. Keep later edits independent.
+      const updated = { ...source, revision: result.sourceRevision };
+      setListing(current => current && {
+        ...current,
+        sources: current.sources.map(row => row.sourceId === source.sourceId && row.revision === source.revision
+          ? updated : row),
+      });
+      props.onSourceChanged?.(source, updated);
       props.onInstalled?.(result.pluginId);
       setStatus(result.runtimeReconciliation === "manual_development_restart"
         ? `${plugin.displayName} is installed. Restart Core, then enable and activate it in Plugins.`

@@ -114,7 +114,9 @@ describe("native database setup", () => {
     const api = operations({ ...prepared(), state: "personal_ready", intent: { ...personal, state: "published" } });
     const pending = deferred<void>(); api.continueToCore.mockReturnValue(pending.promise);
     api.expiresAt = new Date(Date.now() + 1000).toISOString(); vi.useFakeTimers(); mount(api);
-    await vi.advanceTimersByTimeAsync(0); button("Open Branespace").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[aria-label="Prepared storage setup"]')?.textContent).toContain("Configuration saved");
+    button("Open Branespace").click();
     if (lateAck) await vi.advanceTimersByTimeAsync(1001);
     pending.resolve(); await vi.advanceTimersByTimeAsync(1001);
     expect(document.body.textContent).toContain("Your workspace is ready"); expect(button("Open Branespace").disabled).toBe(false);

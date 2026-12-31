@@ -1,5 +1,6 @@
 import { functionToolInputLabel, registeredToolModes } from "../configuration/functionToolInputSupport";
 import { Show, createSignal } from "solid-js";
+import { AgentModelGuidance } from "../../../ui/AgentModelGuidance";
 import type { SystemProfilesController } from "../catalog/systemProfilesController";
 import { profileModelChoice } from "../catalog/modelDiscovery";
 import {
@@ -63,6 +64,7 @@ export function SystemRunProfileEditor(props: {
   const setInputMode = (mode: FunctionToolExecutionProfile) => setInput({ ...selectedModel(), mode });
   async function refreshCheckedModel(mode: FunctionToolExecutionProfile, checkedGeneration = controller.sequentialOptions()?.hostGenerationId) {
     const target = selectedModel();
+    controller.keepAgentModel();
     await controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode);
     if (target.agentId === controller.agentProviderId() && target.providerId === controller.modelProviderId() && target.modelId === controller.modelId().trim())
       setInput({ ...target, mode, checkedGeneration });
@@ -175,6 +177,7 @@ export function SystemRunProfileEditor(props: {
     },
   ];
   function changeStep(id: string) {
+    if (props.family === "sequential" && id !== "basics" && id !== "model") controller.keepAgentModel();
     setStep(id);
     if (
       id === "computer" &&
@@ -333,6 +336,9 @@ export function SystemRunProfileEditor(props: {
         </section>
       </Show>
       <section hidden={step() !== "review"}>
+        <Show when={step() === "review" && props.family === "sequential" && controller.agentModelHint()}>
+          {hint => <p class="profile-wizard__hint">{hint()}</p>}
+        </Show>
         <ProfileReview
           items={[
             { label: "Profile", value: controller.compositionDisplayName() },
@@ -409,7 +415,7 @@ function SequentialModelField(props: { readonly controller: SystemProfilesContro
       options={(c.agenticProviders()?.modelProviders ?? []).map(provider => ({ value: provider.providerId, label: providerOptionLabel(provider, c.agenticProviders()?.modelProviders ?? []) }))}
       onChange={value => {
         if (value === c.modelProviderId()) return;
-        c.setModelProviderId(value); c.setModelId(""); c.setModelOptions([]); c.invalidateSequentialOptions();
+        c.setModelProviderId(value); c.resetAgentModel(); c.setModelOptions([]); c.invalidateSequentialOptions();
       }} />
     <div class="profile-editor-fields__column">
       <ProfileModelCombobox label="Inference model" ariaLabel="Autonomous inference model" value={c.modelId()}
@@ -418,7 +424,8 @@ function SequentialModelField(props: { readonly controller: SystemProfilesContro
       <ProfileFetchButton busy={c.busyPresetId() === "sequential-options"}
         disabled={props.disabled || !c.agentProviderId()}
         onClick={() => void c.discoverSequentialOptions(c.memoryMode() === "bound", props.createMode, true)} />
-      <p class="profile-wizard__hint">Fetch models or enter an exact ID. Branespace checks it before saving.</p>
+      <AgentModelGuidance models={c.localAgentModels()} value={c.modelId()} disabled={props.disabled}
+        onChoose={c.setModelId} fallback="Fetch models or enter an exact ID. Branespace checks it before saving." />
     </div>
   </>;
 }

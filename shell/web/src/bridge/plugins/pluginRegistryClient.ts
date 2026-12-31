@@ -81,14 +81,16 @@ export function createPluginRegistryOperations(
       ), ["source_id", "source_revision", "plugin_id", "version", "package_sha256", "state", "acquired", "activation_changed", "runtime_reconciliation"],
       "Registry installation response is invalid.");
       if (response.source_id !== sourceId || response.plugin_id !== pluginId || response.version !== version
-        || response.acquired !== true || response.activation_changed !== false
-        || !["installed", "enabled", "disabled"].includes(String(response.state))
-        || !["managed_reconnect", "manual_development_restart", "not_required"].includes(String(response.runtime_reconciliation))) {
+        || response.acquired !== true || response.activation_changed !== false) {
         throw new TypeError("Registry installation identity or outcome is invalid.");
       }
-      revision(response.source_revision);
+      closed(response.state, ["installed", "enabled", "disabled"]);
+      const runtimeReconciliation = closed(response.runtime_reconciliation, [
+        "managed_reconnect", "manual_development_restart", "not_required",
+      ]);
+      const sourceRevision = revision(response.source_revision);
       packageDigest(response.package_sha256);
-      return { pluginId, version, runtimeReconciliation: String(response.runtime_reconciliation) };
+      return { pluginId, version, sourceRevision, runtimeReconciliation };
     },
     async listPluginRegistries(options: { signal?: AbortSignal } = {}) {
       return parsePluginRegistryList(

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
 
@@ -135,6 +135,7 @@ class SequentialRunModelOptionProjection:
     model_id: str
     model_provider_class: str
     model_data_egress_class: str
+    model_advice: dict[str, int | str | bool | None] | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -285,6 +286,7 @@ class SequentialAgentRunsHttpEndpoint(Protocol):
         memory_scope_candidates: tuple[tuple[str, str, str], ...],
         exact_model_provider_id: str | None = None,
         exact_model_id: str | None = None,
+        include_model_advice: bool = False,
     ) -> SequentialRunCompositionOptionsProjection | None: ...
 
     async def prepare_challenge(

@@ -287,6 +287,18 @@ describe("agentic conversation feedback", () => {
       "The sequential Agent Run did not complete this turn",
     );
 
+    for (const [reasonCode, message] of [
+      ["worker_failed", "valid next action"],
+      ["model_inference_failed", "The model request failed."],
+    ] as const) {
+      const failed = { ...session.turns[0]!, reasonCode, providerFailureCode: null, moveId: null };
+      renderAgentSession(elements, { ...session, turns: [failed] });
+      const notice = elements.history.querySelector(".agentic-session-message--assistant .agentic-notice--error");
+      expect(notice?.textContent).toContain(message);
+      expect(notice?.textContent).toContain("Review any available run steps");
+      expect(notice?.textContent).not.toContain("req_secret_123");
+    }
+
     const initialExpiry = {
       ...session.turns[0]!,
       reasonCode: "function_tool_initial_approval_expired",

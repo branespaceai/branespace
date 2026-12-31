@@ -113,7 +113,7 @@ def prepare_fast_requirements(*, output: Path, pip_output: Path) -> None:
 
 # CI can select newer Plugins while a released Core version keeps its original locks.
 DEVELOPMENT_PLUGINS_OVERRIDES: dict[str, str] = {
-    "0.1.0": "0502a1de633314427c406d9cfddd42a860a0664f",
+    "0.1.0": "95d1c260e5d40175e4ba7ae028d29ab91da2853b",
 }
 
 

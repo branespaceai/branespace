@@ -1,3 +1,51 @@
+import type { ModelAdvice, ModelOption } from "../../contracts/agents/agentic";
+
+// A caution threshold for a fresh Agent suggestion, never a compatibility rule.
+const smallModelLimit = 3_000_000_000;
+
+export function isSmallAgentModel(advice?: ModelAdvice | null): boolean {
+  return advice?.parameterCount != null && advice.parameterCount <= smallModelLimit;
+}
+
+export function suggestAgentModel(options: readonly Pick<ModelOption, "modelId" | "modelAdvice">[]): string {
+  let best: { modelId: string; size: number; direct: boolean; accelerated: boolean } | undefined;
+  for (const { modelId, modelAdvice } of options) {
+    if (!modelAdvice) continue;
+    const { parameterCount: size, memoryFit, supportsThinking } = modelAdvice;
+    if (size === null || size <= smallModelLimit ||
+        (memoryFit !== "estimated" && memoryFit !== "loaded" && memoryFit !== "accelerated")) continue;
+    // At equal size prefer a direct response within the generation budget.
+    // A warm model should not crowd out a larger suitable candidate.
+    const direct = supportsThinking === false;
+    const accelerated = memoryFit === "accelerated";
+    if (!best || size > best.size ||
+        (size === best.size && (direct !== best.direct ? direct : accelerated && !best.accelerated))) {
+      best = { modelId, size, direct, accelerated };
+    }
+  }
+  return best?.modelId ?? "";
+}
+
+export function agentModelCaution(advice?: ModelAdvice | null): string {
+  if (!advice) return "";
+  return [
+    isSmallAgentModel(advice) && "This small model may miss instructions. Review commands and arguments before approving them.",
+    advice.memoryFit === "tight" && "Memory may be tight for this model.",
+  ].filter(Boolean).join(" ");
+}
+
+export function agentModelHint(advice?: ModelAdvice | null): string {
+  if (!advice) return "";
+  const fit = {
+    estimated: "The model is estimated to fit in memory.",
+    tight: "",
+    unknown: "Memory fit is unknown.",
+    loaded: "The runtime reports this model is loaded.",
+    accelerated: "The runtime reports this model in GPU memory for hardware acceleration.",
+  }[advice.memoryFit];
+  return [agentModelCaution(advice), fit].filter(Boolean).join(" ");
+}
+
 export function providerDisplayName(
   providerId: string,
   pluginId: string,

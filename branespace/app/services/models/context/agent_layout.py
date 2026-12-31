@@ -1,5 +1,6 @@
 """An Agent places a host-issued history handle; request assembly stays explicit."""
 
+import base64
 import json
 from dataclasses import dataclass
 
@@ -29,6 +30,33 @@ def history_reference(source):
     return native_request_bytes(
         {"deferred_conversation_history": conversation_context(source)}
     ).decode()
+
+
+def _settled_text(text):
+    """Render short output as data on the kept exchange, without changing its stored bytes."""
+    document = json.loads(text)
+    result = document["tool_exchange"][-1]
+    if result["tool_alias"] != "computer_execution":
+        return text
+    response = result["result"]["response"]
+    if response["outcome"] != "completed":
+        return text
+    streams = {}
+    for name in ("stdout", "stderr"):
+        # Host admission already verified the canonical base64 and byte count.
+        stream = response.get(name)
+        if not stream or not stream["complete"] or not 0 < stream["byte_count"] <= 4096:
+            continue
+        try:
+            value = base64.b64decode(stream["data_base64"], validate=True).decode("utf-8")
+        except ValueError:
+            continue
+        if all(char.isprintable() or char in "\r\n\t" for char in value):
+            streams[name] = value
+    if not streams:
+        return text
+    result["untrusted_output_utf8"] = streams
+    return native_request_bytes(document).decode()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -90,15 +118,17 @@ class AgentContextLayout:
         if self.restore_exchange is not None:
             exchange = self.restore_exchange(exchange)
         raw = set(exchange_texts)
-        texts = tuple(
-            history_text(history, refresh=refresh) if reference.kind == "history" else text
-            for reference, text in zip(self.layout.references, self.layout.text_inputs, strict=True)
-            if not (
-                reference.kind == "transient"
-                and reference.handle_ordinal in settled
-                and text not in raw
-            )
-        )
+        texts = []
+        for reference, text in zip(self.layout.references, self.layout.text_inputs, strict=True):
+            if reference.kind == "history":
+                text = history_text(history, refresh=refresh)
+            elif reference.kind == "transient" and reference.handle_ordinal in settled:
+                if text != settled[reference.handle_ordinal]:
+                    raise ContextBudgetError("settled context handle changed")
+                if text not in raw:
+                    continue
+                text = _settled_text(text)
+            texts.append(text)
         payload = self.build_request((*texts, *self.updates)).payload
         return (
             {**payload, "tool_exchange": list(exchange)} if "tool_exchange" in payload else payload

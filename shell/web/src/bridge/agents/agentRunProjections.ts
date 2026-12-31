@@ -1,5 +1,6 @@
 import { parsePluginRuntime } from "../plugins/pluginRuntimeInventoryParser";
 import { parseContextFacts } from "../models/contextFacts";
+import { splitModelAdvice } from "../models/modelAdvice";
 import type {
   AgenticProvider,
   AgenticProviderCatalog,
@@ -164,7 +165,8 @@ export function parseModelOptions(
     throw new TypeError("Model options provider correlation is invalid.");
   }
   const options = requireArray(record.options, "Model options").map((value) => {
-    const item = requireExactRecord(value, [
+    const { option, ...advice } = splitModelAdvice(value);
+    const item = requireExactRecord(option, [
       "model_id",
       "availability",
       "vector_space_digest",
@@ -174,8 +176,15 @@ export function parseModelOptions(
     if (item.vector_space_digest !== null || item.vector_space !== null) {
       throw new TypeError("Inference model option contains vector data.");
     }
+    const contextFacts = parseContextFacts(item.context_facts);
+    if (advice.modelAdvice && (!contextFacts?.modelRevision || record.capability_name !== MODEL_INFER_CAPABILITY ||
+        record.provider_class !== "local_runtime" || record.data_egress_class !== "local_process" ||
+        item.availability !== "available")) {
+      throw new TypeError("Model advice requires an available local inference model.");
+    }
     return {
-      contextFacts: parseContextFacts(item.context_facts),
+      ...advice,
+      contextFacts,
       modelId: requireString(item.model_id, 1, 255, "Model identity"),
       availability: requireString(
         item.availability,

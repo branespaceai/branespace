@@ -55,14 +55,14 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => document.body.textContent?.includes("Choose your workspace"));
     expect(document.querySelector<HTMLInputElement>('input[type="radio"][aria-label="Personal"]')?.checked).toBe(true);
     expect(document.body.textContent).toContain("No braneID account is needed.");
-    expect(document.body.textContent).toContain("Personal uses this Core’s selected database.");
+    expect(document.body.textContent).toContain("Personal uses the database selected for this Branespace installation.");
     expect(document.body.textContent).not.toContain("local SQLite"); expect(list).not.toHaveBeenCalled();
     document.querySelector<HTMLInputElement>('input[type="radio"][aria-label="Join managed workspace"]')!.click();
     await waitFor(() => document.body.textContent?.includes("Choose configuration file…"));
     expect(list).toHaveBeenCalledOnce(); expect(document.body.textContent).toContain("Joining does not upload Personal conversations.");
     buttonByLabel(document.body, "Connection requirements").click();
     expect(document.body.textContent).toContain("ask your administrator to enroll it before sending messages");
-    buttonByLabel(document.body, "Continue personal Core setup").click();
+    buttonByLabel(document.body, "Continue personal setup").click();
     expect(document.querySelector<HTMLInputElement>('input[type="radio"][aria-label="Personal"]')?.checked).toBe(true);
     expect(document.body.textContent).not.toContain("Choose configuration file…");
   });
@@ -181,6 +181,23 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => document.body.textContent?.includes("https://registry.branespace.ai"));
     expect(document.body.textContent).toContain("Inference provider");
     expect(registries.probePluginRegistry).not.toHaveBeenCalled();
+  });
+
+  test("starts each step at the top without moving the reader during edits", async () => {
+    const root = mountWizard({ operations: onboardingOperations() });
+    await waitFor(() => root.textContent?.includes("Embedding provider"));
+    advanceWizard(root, 1);
+    const body = root.querySelector<HTMLElement>(".onboarding > .br-dialog-window__body")!;
+    body.scrollTop = 320;
+    buttonByLabel(root, "Next: Embeddings").click();
+    expect(buttonByLabel(root, "Next: Review")).toBeTruthy();
+    expect(body.scrollTop).toBe(0);
+
+    body.scrollTop = 160;
+    setLabeledInput(root, "Embedding model ID", "custom-embedding");
+    expect(body.scrollTop).toBe(160);
+    buttonByLabel(root, "Back").click();
+    expect(body.scrollTop).toBe(0);
   });
 
   test("compiles OpenAI inference and Ollama embeddings as independent defaults", async () => {
@@ -494,7 +511,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
       const onConfigured = vi.fn();
       const page = mountWizard({ get operations() { return session(); }, onConfigured });
       await waitFor(() => page.textContent?.includes("Embedding provider"));
-      advanceWizard(page);
+      buttonByLabel(page, "Next: Inference").click();
+      buttonByLabel(page, "Enter model ID manually").click();
+      setLabeledInput(page, "Inference model ID", "qwen3:0.6b");
+      buttonByLabel(page, "Next: Embeddings").click();
+      buttonByLabel(page, "Next: Review").click();
       buttonByLabel(page, "Save and review permissions").click();
       await waitFor(() => page.textContent?.includes("Setup could not continue"));
       expect(document.querySelector("#onboarding-step-permissions")).toBeNull();

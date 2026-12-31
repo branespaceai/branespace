@@ -20,6 +20,7 @@ from branespace.app.services.agents.runs.sequential.inspection.option_values imp
     SequentialRunComputerCompositionOption,
     SequentialRunModelCompositionOption,
 )
+from branespace.app.services.models.provider_options import ModelAdvice
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
@@ -77,6 +78,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                     model_id="model-a",
                     model_provider_class="local_runtime",
                     model_data_egress_class="local_process",
+                    model_advice=ModelAdvice(2**53 - 1, "accelerated"),
                 ),
             ),
             memory_disabled_available=True,
@@ -106,6 +108,10 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
 
         self.assertIsInstance(ready, SequentialRunCompositionOptionsProjection)
         self.assertEqual(ready.agent_provider_id, AGENT_PROVIDER_ID)
+        self.assertEqual(
+            ready.model_options[0].model_advice,
+            {"parameter_count": 2**53 - 1, "memory_fit": "accelerated"},
+        )
         self.assertIsNone(unavailable)
 
         object.__setattr__(options, "model_options", (object(),))
@@ -117,6 +123,64 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                     options=options,
                 )
             )
+
+    def test_advice_is_projected_only_on_request_and_never_part_of_composition_identity(
+        self,
+    ) -> None:
+        baseline = SequentialRunModelCompositionOption(
+            model_provider_id="model.local",
+            model_id="model-a",
+            model_provider_class="local_runtime",
+            model_data_egress_class="local_process",
+        )
+        hinted = replace(baseline, model_advice=ModelAdvice(None, "loaded", supports_thinking=True))
+        self.assertEqual(hinted, baseline)
+        self.assertEqual(hash(hinted), hash(baseline))
+        self.assertEqual(hinted.payload, baseline.payload)
+        self.assertNotIn("model_advice", hinted.payload)
+        with self.assertRaises(ValueError):
+            replace(hinted, model_data_egress_class="local_network")
+
+        projection = _ready_projection()
+        advice = {"parameter_count": None, "memory_fit": "loaded"}
+        model = replace(projection.model_options[0], model_advice=advice)
+        endpoint = _Endpoint(replace(projection, model_options=(model,)))
+        client = self._client(endpoint)
+        accept = {
+            "Authorization": AUTHORIZATION,
+            "Accept": "application/json; profile=model-advice",
+        }
+        legacy = _authorized_get(client, AGENT_URL)
+        response = client.get(AGENT_URL, headers=accept)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assert_no_store(response)
+        payload = response.json()
+        self.assertEqual(payload["model_options"][0].pop("model_advice"), advice)
+        self.assertEqual(payload, legacy.json())
+        for value in (False, True):
+            extended = replace(model, model_advice={**advice, "supports_thinking": value})
+            endpoint.projection = replace(projection, model_options=(extended,))
+            row = client.get(AGENT_URL, headers=accept).json()["model_options"][0]
+            self.assertIs(row["model_advice"]["supports_thinking"], value)
+        self.assertFalse(endpoint.calls[0]["include_model_advice"])
+        self.assertTrue(endpoint.calls[1]["include_model_advice"])
+        duplicate = [*accept.items(), ("Accept", "application/json")]
+        self.assertEqual(client.get(AGENT_URL, headers=duplicate).json(), legacy.json())
+        self.assertFalse(endpoint.calls[-1]["include_model_advice"])
+        endpoint.projection = projection
+        self.assertEqual(client.get(AGENT_URL, headers=accept).json(), legacy.json())
+        for invalid in (
+            replace(model, model_advice={**advice, "private": "PRIVATE"}),
+            replace(model, model_advice={**advice, "parameter_count": True}),
+            replace(model, model_advice={**advice, "supports_thinking": None}),
+            replace(model, model_advice={**advice, "supports_thinking": 0}),
+            replace(model, model_advice={**advice, "supports_thinking": "true"}),
+            replace(model, model_provider_class="cloud_api"),
+        ):
+            endpoint.projection = replace(projection, model_options=(invalid,))
+            rejected = client.get(AGENT_URL, headers=accept)
+            self.assertEqual(rejected.status_code, 503)
+            self.assertNotIn("PRIVATE", rejected.text)
 
     def test_exact_model_probe_can_follow_memory_without_rebinding_either(self) -> None:
         endpoint = _Endpoint(_ready_projection(memory_bound=True))
@@ -251,12 +315,14 @@ class _Endpoint:
         memory_scope_candidates: tuple[tuple[str, str, str], ...],
         exact_model_provider_id: str | None = None,
         exact_model_id: str | None = None,
+        include_model_advice: bool = False,
     ) -> Any:
         self.calls.append(
             {
                 "authority_scope": authority_scope,
                 "agent_provider_id": agent_provider_id,
                 "memory_scope_candidates": memory_scope_candidates,
+                "include_model_advice": include_model_advice,
             }
         )
         if exact_model_provider_id is not None or exact_model_id is not None:

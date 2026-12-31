@@ -95,6 +95,7 @@ def sequential_run_composition_options_projection_from_result(
                 model_id=item.model_id,
                 model_provider_class=item.model_provider_class,
                 model_data_egress_class=item.model_data_egress_class,
+                model_advice=item.model_advice.payload if item.model_advice is not None else None,
             )
             for item in options.model_options
         ),

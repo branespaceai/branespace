@@ -4,8 +4,20 @@ using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 namespace Branespace {
-// PowerShell retains earlier helpers. V2 took no architecture argument.
-public sealed class BootstrapStagingV3 : IDisposable {
+// V3 can still be loaded in PowerShell.
+public sealed class BootstrapStagingV4 : IDisposable {
+    // USearch prerequisite. Read metadata only.
+    public static readonly Version MinimumCppRuntime = new Version("14.44.35228");
+    public static bool HasCppRuntime() {
+        try {
+            var file = System.Diagnostics.FileVersionInfo.GetVersionInfo(
+                Path.Combine(Environment.SystemDirectory, "msvcp140.dll"));
+            return new Version(file.FileMajorPart, file.FileMinorPart, file.FileBuildPart) >= MinimumCppRuntime;
+        } catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
     [StructLayout(LayoutKind.Sequential)] struct Info {
         public uint Attributes;
         public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
@@ -57,7 +69,7 @@ public sealed class BootstrapStagingV3 : IDisposable {
         if (!GetFileInformationByHandle(handle,out info) || (info.Attributes & 0x410) != 0x10)
             throw new IOException("Unexpected installation directory object.");
     }
-    public BootstrapStagingV3() {
+    public BootstrapStagingV4() {
         string parent=Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)).TrimEnd('\\');
         if (parent.Length < 4 || parent[1] != ':' || parent[2] != '\\' ||
             new DriveInfo(parent.Substring(0,3)).DriveFormat != "NTFS")

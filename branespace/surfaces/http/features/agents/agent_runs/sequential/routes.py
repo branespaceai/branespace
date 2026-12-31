@@ -75,6 +75,7 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.schemas impo
     SequentialRunStartResultResponse,
     profile_aware_agent_run_inspection_response,
 )
+from branespace.surfaces.http.features.models.routes import wants_model_advice
 from branespace.surfaces.http.transport.request_validation import (
     require_unpadded_request_string,
     sanitized_validation_errors,
@@ -108,6 +109,7 @@ async def get_sequential_run_composition_options(
         request
     )
     endpoint = require_endpoint(services)
+    advice = wants_model_advice(request)
     try:
         model_query = (
             {
@@ -117,6 +119,8 @@ async def get_sequential_run_composition_options(
             if exact_model is not None
             else {}
         )
+        if advice:
+            model_query["include_model_advice"] = True
         projection = await endpoint.composition_options(
             authority_scope=authority_scope,
             agent_provider_id=agent_provider_id,
@@ -137,7 +141,9 @@ async def get_sequential_run_composition_options(
             )
         ):
             raise TypeError
-        response = SequentialRunCompositionOptionsResponse.from_projection(projection)
+        response = SequentialRunCompositionOptionsResponse.from_projection(
+            projection, include_model_advice=advice
+        )
     except HTTPException:
         raise
     except Exception:

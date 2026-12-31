@@ -1,5 +1,8 @@
+import { render } from "solid-js/web";
+import { OllamaSetupPanel, ProviderSetupTable } from "./ProviderSetupTable";
 import {
   describe,
+  onTestFinished,
   expect,
   test,
   vi,
@@ -20,7 +23,9 @@ import {
   agenticHost,
   buttonByLabel,
   deferred,
+  inferenceSelection,
   labeledControl,
+  runtimeStatus,
   labeledValue,
   mountWizard,
   onboardingOperations,
@@ -33,6 +38,241 @@ import {
 
 describe("OnboardingWizard mixed-provider composition", () => {
   useOnboardingWizardTestSetup();
+
+  const available = { modelId: "local", availability: "available",
+    modelAdvice: { parameterCount: 6_000_000_000, memoryFit: "estimated" } } as const;
+  const small = { ...available, modelId: "compact", modelAdvice: { parameterCount: 1_000_000_000, memoryFit: "loaded" } } as const;
+
+  test("ranks available Agent models by size, using acceleration to break ties", () => {
+    const base = onboardingSnapshot();
+    const local = { ...base.providers[1]!, providerKey: "another-runtime", suggestedModelIds: ["unverified"] };
+    const selection = inferenceSelection({ ...base, providers: [local] });
+    const key = local.providerKey;
+    selection.toggle(key, true);
+    expect(selection.draft(key).modelId).toBe("");
+    const accelerated = { ...available, modelId: "accelerated", modelAdvice: { parameterCount: 4_000_000_000, memoryFit: "accelerated" } } as const;
+    const loaded = { ...available, modelId: "loaded", modelAdvice: { parameterCount: 9_000_000_000, memoryFit: "loaded" } } as const;
+    selection.applyOptions(key, [accelerated, available]);
+    expect(selection.draft(key).modelId).toBe(available.modelId);
+    selection.applyOptions(key, [available, loaded, accelerated]);
+    expect(selection.draft(key).modelId).toBe(loaded.modelId);
+    const peer = { ...accelerated, modelAdvice: { ...accelerated.modelAdvice, parameterCount: loaded.modelAdvice.parameterCount } };
+    selection.applyOptions(key, [loaded, peer, { ...peer, modelId: "tie" }]);
+    expect(selection.draft(key).modelId).toBe(peer.modelId);
+    selection.applyOptions(key, [available, loaded, { ...peer, availability: "unavailable" }]);
+    expect(selection.draft(key).modelId).toBe(loaded.modelId);
+    selection.applyOptions(key, [
+      { modelId: "qwen3:4b-instruct", availability: "available" },
+      { ...available, modelAdvice: { parameterCount: null, memoryFit: "loaded" } },
+      { ...loaded, modelAdvice: { ...loaded.modelAdvice, memoryFit: "tight" } },
+      { ...accelerated, modelAdvice: { ...accelerated.modelAdvice, memoryFit: "unknown" } },
+      { ...small, modelAdvice: { parameterCount: 3_000_000_000, memoryFit: "accelerated" } },
+    ]);
+    expect(selection.draft(key).modelId).toBe("");
+    selection.applyOptions(key, [available]);
+    selection.patch(key, { settings: { base_url: "http://other.example" } });
+    expect(selection.draft(key).modelId).toBe("");
+    expect(selection.draft(key).options).toHaveLength(0);
+    selection.applyOptions(key, [available]);
+    selection.setField(key, "secret:api_key", "test-token");
+    expect(selection.draft(key).modelId).toBe("");
+  });
+
+  test("offers existing discovery before review and keeps other addresses out of local downloads", () => {
+    const snapshot = onboardingSnapshot({ ollamaDefaultConnectionAvailable: false });
+    const selection = inferenceSelection(snapshot);
+    selection.toggle("ollama", true);
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const discover = vi.fn((key: string) => selection.applyOptions(key, [available]));
+    const dispose = render(() => <ProviderSetupTable selection={selection} snapshot={snapshot}
+      busy={false} discoveryDisabled={() => false} discover={discover} runtimeSetup={runtimeSetup} />, document.body);
+    onTestFinished(dispose);
+    buttonByLabel(document, "Set up local Ollama").click();
+    const panel = document.querySelector(".onboarding__runtime-setup")!;
+    expect(panel.textContent).toMatch(/start Ollama.*Fetch models/i);
+    expect(discover).not.toHaveBeenCalled();
+    selection.patch("ollama", { settings: { base_url: "HTTP://127.0.0.1:11434/" } });
+    buttonByLabel(document, "Fetch inference models from Ollama").click();
+    expect(discover).toHaveBeenCalledExactlyOnceWith("ollama");
+    const download = () => labeledValue(panel, "Local inference model to download");
+    expect(download()).toBe(available.modelId);
+    expect(buttonByLabel(panel, "Check and review setup").disabled).toBe(false);
+    selection.setField("ollama", "modelId", available.modelId);
+    for (const address of ["http://[::1]:11434", "http://localhost:11434", "http://127.0.0.1:11435",
+      "http://127.0.0.1:11434/proxy", "http://other.example", "invalid"]) {
+      selection.patch("ollama", { settings: { base_url: address } });
+      expect(download()).toBe("");
+      expect(selection.draft("ollama").modelId).toBe(available.modelId);
+    }
+    expect(discover).toHaveBeenCalledOnce();
+    expect(runtimeSetup.review).not.toHaveBeenCalled();
+    expect(runtimeSetup.approve).not.toHaveBeenCalled();
+  });
+
+  test("shows guidance only for the selected Agent model and keeps manual, saved and verified choices", () => {
+    const snapshot = onboardingSnapshot({ ollamaDefaultConnectionAvailable: true });
+    const provider = snapshot.providers.find(p => p.providerKey === "ollama")!;
+    const large = available;
+    const tight = { ...large, modelId: "tight", modelAdvice: { ...large.modelAdvice, memoryFit: "tight" } } as const;
+    const selection = inferenceSelection(snapshot);
+    selection.toggle("ollama", true);
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const dispose = render(() => <ProviderSetupTable selection={selection} snapshot={snapshot}
+      busy={false} discoveryDisabled={() => false} discover={() => undefined} runtimeSetup={runtimeSetup} />, document.body);
+    onTestFinished(dispose);
+    selection.applyOptions("ollama", [small, { ...large, availability: "unavailable" }]);
+    expect(selection.draft("ollama").modelId).toBe("");
+    expect(document.body.textContent).toContain("Choose a model");
+    expect(document.body.textContent).toContain("limited Agent");
+    expect(document.body.textContent).not.toContain("This small model");
+    buttonByLabel(document, "Set up local Ollama").click();
+    const suggestedDownload = () => labeledControl(document, "Local inference model to download").value;
+    expect(suggestedDownload()).toBe("");
+    selection.applyOptions("ollama", [small, tight, large]);
+    expect(selection.draft("ollama").modelId).toBe(large.modelId);
+    // The saved connection's address is unknown until explicitly configured.
+    expect(suggestedDownload()).toBe("");
+    selection.patch("ollama", { settings: { base_url: "http://127.0.0.1:11434" } });
+    selection.applyOptions("ollama", [small, tight, large]);
+    expect(suggestedDownload()).toBe(large.modelId);
+    expect(document.body.textContent).toContain("Suggested for Agent");
+    expect(document.body.textContent).toContain("6B parameters");
+    expect(document.body.textContent).toContain("estimated");
+    selection.setField("ollama", "modelId", small.modelId);
+    selection.applyOptions("ollama", [large, small, tight]);
+    expect(selection.draft("ollama").modelId).toBe(small.modelId);
+    expect(suggestedDownload()).toBe(small.modelId);
+    expect(document.body.textContent).toContain("1B parameters");
+    expect(document.body.textContent?.match(/This small model may/g)).toHaveLength(1);
+    setLabeledInput(document, "Local inference model to download", tight.modelId);
+    expect(document.body.textContent).toContain("Memory may be tight");
+    expect(document.body.textContent).toContain("This small model may");
+    buttonByLabel(document, `Use ${large.modelId}`).click();
+    expect(document.body.textContent).toContain("6B parameters");
+    expect(document.body.textContent).not.toContain("1B parameters");
+    expect(selection.draft("ollama").modelId).toBe(large.modelId);
+    expect(selection.modelChosen("ollama")).toBe(true);
+    selection.applyOptions("ollama", [{ ...large, modelAdvice: { ...large.modelAdvice, memoryFit: "unknown" } }]);
+    expect(document.body.textContent).toContain("Memory fit is unknown");
+    expect(suggestedDownload()).toBe(tight.modelId);
+    expect(runtimeSetup.review).not.toHaveBeenCalled();
+    selection.useVerifiedModel("ollama", tight.modelId);
+    selection.applyOptions("ollama", [large, tight]);
+    expect(selection.draft("ollama").modelId).toBe(tight.modelId);
+    selection.setField("ollama", "modelId", "custom-variant");
+    selection.applyOptions("ollama", [large, tight]);
+    expect(selection.draft("ollama").modelId).toBe("custom-variant");
+    expect(document.body.textContent).toContain("No size or memory estimate");
+    expect(buttonByLabel(document, `Use ${large.modelId}`).disabled).toBe(false);
+    selection.setField("ollama", "modelId", tight.modelId);
+    selection.patch("ollama", { settings: { base_url: "http://other.example" } });
+    expect(selection.modelHint("ollama")).toBe("");
+    expect(selection.draft("ollama").modelId).toBe(tight.modelId);
+    for (const { modelId } of [small, tight]) {
+      const saved = inferenceSelection({ ...snapshot, defaultInference: { providerKey: "ollama", presetId: "prior",
+        providerId: provider.modelProviderId!, providerPluginId: provider.pluginId, modelId } });
+      saved.applyOptions("ollama", [large, tight]);
+      expect(saved.draft("ollama").modelId).toBe(modelId);
+    }
+    const chat = inferenceSelection(snapshot);
+    chat.applyOptions("ollama", [small, large], true);
+    expect(chat.draft("ollama").modelId).toBe(small.modelId);
+    const blank = inferenceSelection(snapshot);
+    blank.patch("ollama", { manualModel: true });
+    blank.applyOptions("ollama", [small]);
+    expect(blank.draft("ollama").modelId).toBe("");
+    blank.applyOptions("ollama", [small, large]);
+    expect(blank.draft("ollama").modelId).toBe("");
+    blank.patch("ollama", { manualModel: false });
+    blank.applyOptions("ollama", [small, large]);
+    expect(blank.draft("ollama").modelId).toBe(large.modelId);
+    blank.patch("ollama", { manualModel: true });
+    blank.applyOptions("ollama", [small]);
+    expect(blank.draft("ollama").modelId).toBe(large.modelId);
+    blank.setField("ollama", "modelId", "");
+    blank.applyOptions("ollama", [small], true);
+    expect(blank.modelChosen("ollama")).toBe(false);
+    blank.applyOptions("ollama", [small, large]);
+    expect(blank.draft("ollama").modelId).toBe("");
+    blank.setField("ollama", "modelId", "custom:trial");
+    blank.applyOptions("ollama", [large]);
+    expect(blank.draft("ollama").modelId).toBe("custom:trial");
+  });
+
+  test.each(["automatic", "manual", "failed lookup"])("rechecks the %s Chat model on switching to Full setup", async source => {
+    const snapshot = { ...onboardingSnapshot(), windowsSetupChoice: true, chatOnlyState: "available" as const };
+    const failed = source === "failed lookup";
+    const listModelOptions = vi.fn().mockResolvedValueOnce({ state: "ready", options: failed ? [available] : [small] })
+      .mockResolvedValue({ state: "unavailable", options: [] });
+    const host = mountWizard({
+      operations: onboardingOperations({ inspectOnboarding: vi.fn().mockResolvedValue(snapshot) }),
+      agenticHost: agenticHost({ listModelOptions }),
+    });
+    await waitFor(() => host.textContent?.includes("Chat only"));
+    buttonByLabel(host, "Chat only").click();
+    buttonByLabel(host, "Next: Inference").click();
+    const ollama = [...host.querySelectorAll("label")].find(label => label.textContent?.trim() === "Ollama")!;
+    ollama.querySelector("input")!.click();
+    await waitFor(() => labeledValue(host, "Inference model ID") === (failed ? available : small).modelId);
+    expect(host.textContent).not.toContain("This small model");
+    if (failed) {
+      buttonByLabel(host, "Fetch inference models from Ollama").click();
+      await waitFor(() => host.textContent?.includes("Ollama model discovery is unavailable"));
+    }
+    if (source === "manual") {
+      buttonByLabel(host, "Enter model ID manually").click();
+      setLabeledInput(host, "Inference model ID", "");
+      setLabeledInput(host, "Inference model ID", small.modelId);
+    }
+    buttonByLabel(host, "Back").click();
+    buttonByLabel(host, "Full setup").click();
+    buttonByLabel(host, "Next: Inference").click();
+    expect(labeledValue(host, "Inference model ID")).toBe(source === "manual" ? small.modelId : "");
+    expect(host.textContent?.includes("This small model may")).toBe(source === "manual");
+    expect(listModelOptions).toHaveBeenCalledTimes(failed ? 2 : 1);
+  });
+
+  test("leaves Chat download empty without a provider suggestion", () => {
+    const snapshot = onboardingSnapshot();
+    const selection = inferenceSelection(snapshot);
+    selection.toggle("ollama", true);
+    const runtimeSetup = { inspect: vi.fn().mockResolvedValue(runtimeStatus("idle")),
+      review: vi.fn(), approve: vi.fn(), cancel: vi.fn() };
+    const dispose = render(() => <ProviderSetupTable single selection={selection} snapshot={snapshot}
+      busy={false} discoveryDisabled={() => false} discover={() => undefined} runtimeSetup={runtimeSetup} />, document.body);
+    onTestFinished(dispose);
+    buttonByLabel(document, "Set up local Ollama").click();
+    expect(labeledControl(document, "Local inference model to download").value).toBe("");
+  });
+
+  test("drops expired suggestions and withholds an old review after editing a model", async () => {
+    const operations = { inspect: vi.fn().mockResolvedValueOnce(runtimeStatus("review")).mockResolvedValue(runtimeStatus("review_expired")),
+      review: vi.fn().mockRejectedValue(new Error("offline")), approve: vi.fn(), cancel: vi.fn() };
+    const dispose = render(() => <OllamaSetupPanel operations={operations} disabled={false} cliAvailable={false}
+      agentModels={[{ ...small, modelId: "qwen3:0.6b" }]} inferenceModel="qwen3:4b" embeddingModel="qwen3-embedding:0.6b"
+      prepare={vi.fn().mockResolvedValue(true)} useModels={vi.fn()} />, document.body);
+    const field = "Local inference model to download";
+    try {
+      await waitFor(() => labeledControl(document, field).value === "qwen3:0.6b");
+      buttonByLabel(document, "Refresh setup status").click();
+      await waitFor(() => labeledControl(document, field).value === "qwen3:4b");
+      expect(document.body.textContent).not.toContain("This small model may");
+      operations.inspect.mockResolvedValue(runtimeStatus("review"));
+      buttonByLabel(document, "Refresh setup status").click();
+      await waitFor(() => labeledControl(document, field).value === "qwen3:0.6b");
+      expect(document.body.textContent).toContain("This small model may");
+      setLabeledInput(document, field, "qwen3:4b");
+      expect(document.body.textContent).not.toContain("This small model may");
+      expect(document.body.textContent).not.toContain("Install or prepare Ollama and models");
+      buttonByLabel(document, "Check and review setup").click();
+      await waitFor(() => document.body.textContent?.includes("Ollama could not be checked"));
+      setLabeledInput(document, field, "qwen3:0.6b");
+      expect(document.body.textContent).not.toContain("Install or prepare Ollama and models");
+      expect(operations.approve).not.toHaveBeenCalled();
+    } finally { dispose(); }
+  });
 
   test("shows progress only in the fetching provider's button and clears it after success or failure", async () => {
     const discovery = deferred<ModelProviderAccountCatalog>();
@@ -535,7 +775,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
         connectionTypeId:
           "ai.branespace.provider.ollama.connection.runtime",
         providerArtifactDigest: `sha256:${"e".repeat(64)}`,
-        options: [{ modelId: "llama3.2", availability: "available" }],
+        options: [{ ...available, modelId: "llama3.2" }],
       }),
     );
     const host = mountWizard({
@@ -572,7 +812,7 @@ describe("OnboardingWizard mixed-provider composition", () => {
     expect(labeledValue(host, "Inference model ID")).toBe("llama3.2");
   });
 
-  test.each(["account", "fallback"])("explains an empty Ollama %s catalog and how to continue", async source => {
+  test.each(["account", "fallback", "refresh", "failed refresh"])("clears stale suggestions and explains the Ollama %s result", async source => {
     const id = "ai.branespace.provider.ollama.local";
     const local = {
       state: "ready", reason: null, requestedProviderId: id, providerId: id,
@@ -581,6 +821,9 @@ describe("OnboardingWizard mixed-provider composition", () => {
       providerArtifactDigest: `sha256:${"e".repeat(64)}`,
     } as const;
     const listModelOptions = vi.fn().mockResolvedValue({ ...local, options: [] });
+    const refresh = source.endsWith("refresh");
+    if (refresh) listModelOptions.mockResolvedValueOnce({ ...local, options: [available] });
+    if (source === "failed refresh") listModelOptions.mockResolvedValueOnce({ state: "unavailable", options: [] });
     const host = mountWizard({
       operations: onboardingOperations(),
       agenticHost: agenticHost({ listModelOptions, listProviderAccountModels: source === "account"
@@ -592,12 +835,21 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => host.querySelector(".onboarding__viewport")?.getAttribute("aria-busy") === "false");
     selectInferenceOnly(host, "ollama");
 
-    await waitFor(() => host.textContent?.includes("Ollama reported no installed models with inference capability."));
-    expect(listModelOptions).toHaveBeenCalledTimes(source === "account" ? 0 : 1);
+    if (refresh) {
+      await waitFor(() => labeledValue(host, "Inference model ID") === available.modelId);
+      buttonByLabel(host, "Fetch inference models from Ollama").click();
+    }
+    await waitFor(() => host.textContent?.includes(source === "failed refresh" ? "Ollama model discovery is unavailable"
+      : "Ollama reported no installed models with inference capability."));
+    expect(listModelOptions).toHaveBeenCalledTimes(source === "account" ? 0 : refresh ? 2 : 1);
+    expect(labeledValue(host, "Inference model ID")).toBe("");
     const step = host.querySelector('[aria-labelledby="onboarding-step-inference"]:not([hidden])')!;
     expect(step.textContent).toContain("Fetch models");
     expect(step.textContent).toContain("start Ollama");
     expect(step.textContent).not.toContain("Set up local Ollama");
+    buttonByLabel(host, "Next: Embeddings").click();
+    expect(step.hasAttribute("hidden")).toBe(false);
+    expect(step.textContent).toContain("Choose an exact inference model before continuing.");
   });
 
   test("does not replace an existing Ollama connection with the suggestion", async () => {

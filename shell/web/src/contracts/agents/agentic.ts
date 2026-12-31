@@ -43,10 +43,17 @@ export interface ModelContextFacts {
   readonly requiresRuntimeAllocation: boolean;
 }
 
+export interface ModelAdvice {
+  readonly supportsThinking?: boolean;
+  readonly parameterCount: number | null;
+  readonly memoryFit: "estimated" | "tight" | "unknown" | "loaded" | "accelerated";
+}
+
 export interface ModelOption {
   readonly modelId: string;
   readonly availability: string;
   readonly contextFacts?: ModelContextFacts | null;
+  readonly modelAdvice?: ModelAdvice;
 }
 
 export interface ModelOptionCatalog {
@@ -90,7 +97,7 @@ export interface ModelProviderAccountCatalog {
   readonly models: readonly ProviderAccountModel[];
 }
 
-export interface EmbeddingModelOption extends ModelOption {
+export interface EmbeddingModelOption extends Omit<ModelOption, "modelAdvice"> {
   readonly vectorSpaceDigest: string;
   readonly dimensions: number;
 }
