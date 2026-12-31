@@ -74,7 +74,7 @@ One request can use several plugins. In the second example, the agent counts the
 
 ## Install
 
-**[Get Branespace](https://branespace.ai/get-started)** for macOS, Windows or Linux, or follow the steps for your system.
+**[Get Branespace](https://branespace.ai/get-started)** from the website, or follow the steps for your system. Developers can also [run it from source](#run-from-source).
 
 ### macOS
 
@@ -88,17 +88,17 @@ brew install --cask branespaceai/tap/branespace
 
 ### Windows
 
-You need Windows 11 23H2 or later on an Intel or AMD PC.
+You need Windows 11 23H2 or later on an Intel or AMD PC, and administrator rights.
 
 [Download the installer](https://branespace.ai/get-started?platform=windows), open it and approve the Windows prompt.
 
-[Windows guide](https://docs.branespace.ai/windows-installation) · [Windows on Arm](https://docs.branespace.ai/windows-installation#windows-arm64)
+[Other ways to install](https://docs.branespace.ai/windows-installation) · [Windows on Arm, 25H2 or 26H2](https://docs.branespace.ai/windows-installation#windows-arm64)
 
 ### Linux
 
-You need one of these:
+You need one of these, with a graphical desktop:
 
-- Ubuntu 24.04 or 26.04, with kernel 7.0
+- Ubuntu 24.04 or 26.04, with kernel 7.0 (the HWE kernel on 24.04)
 - CentOS Stream 10 or Red Hat Enterprise Linux 10.3, with kernel 6.12
 
 On Ubuntu, first install the tools the installer needs:
@@ -118,9 +118,9 @@ sudo bash install.sh --version 0.1.0
 
 ### First start
 
-Open Branespace and choose **Set up Branespace**. Your browser opens and guides you through the rest. You'll need a model: a local one through Ollama, or a cloud provider such as OpenAI with your own API key. You don't need a Branespace account.
+Open Branespace and choose **Set up Branespace**. Your browser opens and guides you through the rest. You'll choose a model: a local one (setup can install Ollama for you), or a cloud one such as OpenAI's with your own API key. You don't need a Branespace account.
 
-[First start, step by step](https://docs.branespace.ai/source-installation#first-launch) · [Add Simple ERP and other plugins](https://github.com/branespaceai/branespace_plugins#install-a-plugin) · [Run from source](#run-from-source)
+[First start, step by step](https://docs.branespace.ai/source-installation#first-launch) · [Add Simple ERP and other plugins](https://github.com/branespaceai/branespace_plugins#install-a-plugin)
 
 ## How it works
 
