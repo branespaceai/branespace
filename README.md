@@ -161,7 +161,7 @@ Before you choose:
 
 - Read a plugin's README before you connect it to a service. It says what you need and what was checked.
 - To use an integration, [run Branespace from source](#run-from-source) for now.
-- To use apps, connected services or channels, an agent needs a model with tool support, such as Ollama or OpenAI. The [plugin list](https://github.com/branespaceai/branespace_plugins#all-plugins) shows the others.
+- To use apps, connected services or channels, an agent needs a model with tool support, for example from Ollama or OpenAI. The [plugin list](https://github.com/branespaceai/branespace_plugins#all-plugins) shows which other providers have it.
 - Nearly all skills work by running command-line tools on your computer, with your approval, so they need macOS or Linux. 11 of the 37 run only on macOS.
 
 ## Build your own
