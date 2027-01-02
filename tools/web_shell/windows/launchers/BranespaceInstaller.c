@@ -181,10 +181,18 @@ static int remove_application(const wchar_t *application, const wchar_t *operati
     BwConsumerSnapshot *inventory = NULL;
     BwRemovalGroup *group = NULL;
     int result = 75;
+    const char *failure = "Branespace removal did not complete. Retain the application, pending record and recovery helper for explicit repair.\n";
     if (!ascii(operation, id, sizeof(id)) || strlen(id) != 36) return 64;
     if (bw_consumers_freeze(application, 0, &inventory) != BW_CONSUMERS_OK) goto done;
     group = bw_removal_group_open(inventory, id);
-    if (!group) goto done;
+    if (!group) {
+        size_t count = 0;
+        if (bw_consumers_records(inventory, &count) && count)
+            failure = "Branespace removal stopped during workspace registration checks. "
+                "Check that each Windows user with a registered workspace is signed in. "
+                "Keep the application and installer files for inspection. Do not retry until the cause is known.\n";
+        goto done;
+    }
     if (!bw_removal_group_prepare(group)) {
         if (bw_removal_group_cancel(group)) notice("removal-preparation-cancelled");
         goto done;
@@ -195,7 +203,7 @@ static int remove_application(const wchar_t *application, const wchar_t *operati
 done:
     bw_removal_group_release(group);
     bw_consumers_release(inventory);
-    if (result) fputs("Branespace removal did not complete. Retain the application, pending record and recovery helper for explicit repair.\n", stderr);
+    if (result) fputs(failure, stderr);
     return result;
 }
 

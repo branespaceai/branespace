@@ -1,6 +1,6 @@
 # Compile the prepared GUI as a test library, without running installation or elevation.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Source)
+param([Parameter(Mandatory)][string]$Source, [switch]$ServerDesktop)
 $ErrorActionPreference = 'Stop'
 $runtime = [Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory()
 $library = Join-Path $Source 'diagnostics-test.dll'
@@ -18,23 +18,57 @@ try {
         $completion.Invoke($null, @(8, $true)) -notlike '*is ready*') {
         throw 'File repair alone does not establish runtime readiness'
     }
-    $supports = $type.GetMethod('SupportsWindows', [Reflection.BindingFlags]'Static,NonPublic')
+    $flags = [Reflection.BindingFlags]'Static,NonPublic'
+    $minimum = $type.GetField('MinimumWindows', $flags).GetValue($null)
+    $maximum = $type.GetField('MaximumWindows', $flags).GetValue($null)
+    $builds = $type.GetField('ServerDesktopBuilds', $flags).GetValue($null)
+    $dual = [bool]$ServerDesktop
+    $policy = $type.Assembly.GetType('Branespace.WindowsHostV1')
+    $supports = $policy.GetMethod('SupportsWindows', $flags)
     foreach ($case in @(
-        @('10.0.19045.6466',1,$false), @('10.0.22630.0',1,$false), @('10.0.22631.0',1,$true),
-        @('10.0.26100.0',1,$true), @('10.0.26100.0',3,$false), @('11.0.0.0',1,$false)
+        @('10.0.19045.6466',1,'String','Client',$false), @('10.0.22630.0',1,'String','Client',$false),
+        @('10.0.22631.0',1,'String','Client',$true), @('10.0.26100.0',1,'String','Client',$true),
+        @('11.0.0.0',1,'String','Client',$false), @('10.0.20348.0',1,'String','Server',$false),
+        @('10.0.20348.0',3,'String','Server',$dual), @('10.0.26100.0',3,'String','Server',$dual),
+        @('10.0.26100.0',2,'String','Server',$false), @('10.0.26100.0',0,'String','Server',$false),
+        @('10.0.22631.0',3,'String','Server',$false), @('10.0.26101.0',3,'String','Server',$false),
+        @('10.1.26100.0',3,'String','Server',$false), @('11.0.20348.0',3,'String','Server',$false),
+        @('10.0.20348.0',3,'String','Server Core',$false), @('10.0.26100.0',3,'String','Nano Server',$false),
+        @('10.0.20348.0',3,'String','server',$false), @('10.0.26100.0',3,'Unknown','',$false),
+        @('10.0.26100.0',3,'ExpandString','Server',$false)
     )) {
-        if ($supports.Invoke($null, @([version]$case[0],[byte]$case[1])) -ne $case[2]) {
-            throw 'Unexpected Windows compatibility decision'
+        $decision = $supports.Invoke($null, @([version]$case[0], [byte]$case[1],
+            [Microsoft.Win32.RegistryValueKind]$case[2], $case[3], $minimum, $maximum, $builds))
+        if ($decision -ne $case[4]) {
+            throw "Unexpected Windows compatibility decision for $case"
         }
     }
+    $nativeX64 = $type.Assembly.GetType('Branespace.BootstrapStagingV4').GetMethod('SupportedHost').Invoke($null, @('x86_64'))
+    $architecture = (Get-CimInstance Win32_Processor -Property Architecture).Architecture
+    if ([Environment]::Is64BitProcess -and $architecture -contains 9 -and !$nativeX64) {
+        throw 'Setup rejected a native x64 host'
+    }
     $os = Get-CimInstance Win32_OperatingSystem -Property BuildNumber,ProductType,Version
-    $expected = $os.ProductType -eq 1 -and $os.Version.StartsWith('10.0.') -and [int]$os.BuildNumber -ge 22631
+    $desktop = $false
+    if ($os.ProductType -eq 3) {
+        $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+        try {
+            $desktop = $key.GetValueKind('InstallationType') -eq 'String' -and
+                $key.GetValue('InstallationType') -ceq 'Server'
+        } finally { $key.Dispose() }
+    }
+    $expected = $os.Version.StartsWith('10.0.') -and (
+        ($os.ProductType -eq 1 -and [int]$os.BuildNumber -ge 22631) -or
+        ($dual -and $desktop -and [int]$os.BuildNumber -in 20348,26100))
     try {
-        $null = $type.GetMethod('CheckWindows', [Reflection.BindingFlags]'Static,NonPublic').Invoke($null, @())
+        $null = $type.GetMethod('CheckWindows', $flags).Invoke($null, @())
         if (-not $expected) { throw 'Setup accepted an unsupported Windows host' }
     } catch {
-        if ($expected -or $_.Exception.GetBaseException().Message -notlike 'This release requires Windows 11*') { throw }
+        $message = $_.Exception.GetBaseException().Message
+        if ($expected -or $message -notlike 'This release requires Windows 11*' -or
+            $message.Contains('Windows Server') -ne $dual) { throw }
     }
+    Write-Output "Setup host check serverPolicy=$dual nativeX64=$nativeX64 build=$($os.BuildNumber) product=$($os.ProductType) desktop=$desktop supported=$expected"
     $describe = $type.GetMethod('UpgradeFailure', [Reflection.BindingFlags]'Static,NonPublic')
     $request = '11111111-2222-4333-8444-555555555555'
     $native = "Native installer exit 75: Branespace installation did not complete: request=$request phase=publication."

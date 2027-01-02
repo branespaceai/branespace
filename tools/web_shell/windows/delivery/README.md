@@ -14,6 +14,9 @@ python -B -m tools.web_shell.windows.delivery.render --help
 Supply the staging or production channel, canonical HTTPS release directory,
 exact version, `x86_64` architecture, compatibility SHA-256, archive SHA-256 and
 byte count, and one or more allowed signing-certificate SHA-256 fingerprints.
+For production x64, pass `--production-archive` with the selected `application.zip`.
+The renderer verifies the archive and compatibility record, then embeds the same
+Windows client bounds and optional Server Desktop Experience builds as Setup.
 The output path must be new. The renderer does not build, sign, publish or execute
 a payload. These coordinates and signing pins come from the release owner;
 a downloaded manifest or update index cannot select them.

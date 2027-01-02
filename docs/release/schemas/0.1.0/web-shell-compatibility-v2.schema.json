@@ -431,6 +431,9 @@
                     }
                   }
                 },
+                "server_desktop_builds": {
+                  "const": [20348, 26100]
+                },
                 "kind": {
                   "enum": [
                     "client",

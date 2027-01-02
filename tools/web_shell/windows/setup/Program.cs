@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -343,27 +342,12 @@ internal static partial class Setup {
         }
     }
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    struct WindowsInfo {
-        public int Size, Major, Minor, Build, Platform;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string ServicePack;
-        public ushort ServiceMajor, ServiceMinor, Suite;
-        public byte Product, Reserved;
-    }
-    [DllImport("ntdll.dll")] static extern int RtlGetVersion(ref WindowsInfo info);
-
     static readonly System.Version MinimumWindows = new System.Version("@WINDOWS_MIN@");
-    static bool SupportsWindows(System.Version version, byte product) {
-        return product == 1 && version >= MinimumWindows && version < new System.Version("@WINDOWS_MAX@");
-    }
+    static readonly System.Version MaximumWindows = new System.Version("@WINDOWS_MAX@");
+    static readonly int[] ServerDesktopBuilds = new int[] { @SERVER_DESKTOP_BUILDS@ };
 
     static void CheckWindows() {
-        var info = new WindowsInfo { Size = Marshal.SizeOf(typeof(WindowsInfo)) };
-        if (RtlGetVersion(ref info) != 0 || info.Platform != 2)
-            throw new IOException("Setup could not verify your Windows version.");
-        if (!SupportsWindows(new System.Version(info.Major, info.Minor, info.Build, 0), info.Product))
-            throw new IOException("This release requires Windows 11 on an Intel or AMD PC (minimum OS build " +
-                MinimumWindows.Build + "). Check Settings > System > About. No installation changes were made.");
+        WindowsHostV1.CheckWindows(MinimumWindows, MaximumWindows, ServerDesktopBuilds);
     }
 
     static string RuntimeHelp() {

@@ -13,6 +13,9 @@ from tools.web_shell.windows.setup import prepare
 
 class GraphicalSetupTests(unittest.TestCase):
     def setUp(self):
+        self.deliveries()
+
+    def deliveries(self, *, server_desktop=False):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.direct, self.managed = self.root / "direct", self.root / "chocolatey"
         self.publisher = "a" * 64
@@ -20,6 +23,8 @@ class GraphicalSetupTests(unittest.TestCase):
         profile["operating_system"].update(
             kind="client", versions={"minimum": "10.0.22631", "maximum_exclusive": "11.0"}
         )
+        if server_desktop:
+            profile["operating_system"]["server_desktop_builds"] = [20348, 26100]
         self.record = json.dumps({"envelope": {"support_profile": profile}}).encode()
         self.compatibility = hashlib.sha256(self.record).hexdigest()
         self.script = b"fixture signed script"
@@ -143,6 +148,7 @@ class GraphicalSetupTests(unittest.TestCase):
         self.assertIn(hashlib.sha256(self.recipe).hexdigest(), program)
         self.assertIn('new System.Version("10.0.22631.0")', program)
         self.assertIn('new System.Version("11.0.0.0")', program)
+        self.assertRegex(program, r"ServerDesktopBuilds = new int\[\] \{\s*\};")
         self.assertLess(
             program.index("if (recovery == null || !managed) CheckWindows();"),
             program.index("using (var stage ="),
@@ -154,6 +160,31 @@ class GraphicalSetupTests(unittest.TestCase):
             self.assertIn(prepare._digest(self.direct / "payload" / name), program)
             self.assertIn(prepare._digest(self.previous[0] / "payload" / name), program)
         self.assertNotIn(prepare._digest(self.previous[1] / "payload/application.zip"), program)
+
+    def test_setup_binds_server_builds_from_both_verified_payloads(self):
+        self.deliveries(server_desktop=True)
+        program = (self.prepare() / "Program.cs").read_text()
+        self.assertIn("ServerDesktopBuilds = new int[] { 20348, 26100 };", program)
+        self.assertIn(
+            "WindowsHostV1.CheckWindows(MinimumWindows, MaximumWindows, ServerDesktopBuilds)",
+            program,
+        )
+        for owner in (self.direct, self.managed):
+            self.assertEqual(
+                prepare.windows_bounds(owner / "payload/application.zip", self.compatibility),
+                ("10.0.22631.0", "11.0.0.0", (20348, 26100)),
+            )
+
+    def test_setup_rejects_an_unlisted_server_build(self):
+        data = json.loads(self.record)
+        system = data["envelope"]["support_profile"]["operating_system"]
+        system["server_desktop_builds"] = [20348, 26100, 26101]
+        raw = json.dumps(data).encode()
+        path = self.root / "other.zip"
+        with zipfile.ZipFile(path, "x") as archive:
+            archive.writestr("release/shell-compatibility.json", raw)
+        with self.assertRaises(ValueError):
+            prepare.windows_bounds(path, hashlib.sha256(raw).hexdigest())
 
     def test_archive_alone_identifies_the_old_owner_but_cannot_supply_a_repair(self):
         payload = self.previous[0] / "payload"
@@ -170,7 +201,7 @@ class GraphicalSetupTests(unittest.TestCase):
     def test_setup_refuses_unbound_host_requirements(self):
         for owner in (self.direct, self.managed):
             with self.subTest(owner=owner), self.assertRaisesRegex(ValueError, "compatibility"):
-                prepare._windows_bounds(owner / "payload/application.zip", "0" * 64)
+                prepare.windows_bounds(owner / "payload/application.zip", "0" * 64)
 
     def test_changed_recipe_or_script_or_payload_is_rejected_before_output(self):
         for path in (
@@ -197,6 +228,11 @@ class GraphicalSetupTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "requires Windows .NET Framework")
     def test_native_manager_failures_preserve_only_shareable_installer_details(self):
+        self.check_native(server_desktop=False)
+        self.deliveries(server_desktop=True)
+        self.check_native(server_desktop=True)
+
+    def check_native(self, *, server_desktop):
         source = self.prepare()
         # Point the disposable test library at its own directory, never Program Files.
         program = source / "Program.cs"
@@ -220,6 +256,7 @@ class GraphicalSetupTests(unittest.TestCase):
                 "-File",
                 Path(__file__).with_name("graphical_setup_diagnostics.ps1"),
                 source,
+                *(["-ServerDesktop"] if server_desktop else []),
             ],
             check=True,
             timeout=60,

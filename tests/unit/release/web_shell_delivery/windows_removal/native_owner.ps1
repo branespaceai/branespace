@@ -23,6 +23,24 @@ $inventory=@{}
 foreach ($file in Get-ChildItem -LiteralPath $shared -Recurse -File) {
     $inventory[$file.FullName]=(Get-FileHash -LiteralPath $file.FullName).Hash
 }
+# Make owner inspection unavailable before any task can start. Sign-in is a
+# prerequisite to check, not a diagnosis of why the participant was unavailable.
+$id=[guid]::NewGuid().ToString()
+$image=[IO.File]::Open((Join-Path $bin 'Branespace.exe'),'Open','Read','None')
+try {
+    $installer=Join-Path $installerBuild 'BranespaceInstaller.exe'
+    $child=StartChild $installer ('remove "{0}" {1}' -f $shared,$id) $false 'removal-owner-unavailable'
+    if (!$child.Process.WaitForExit(30000) -or !$child.Errors.Wait(2000) -or $child.Process.ExitCode -ne 75) {
+        throw 'Expected a settled refusal before owner inspection.'
+    }
+    $message=$child.Errors.Result
+    $child.Process.Dispose(); $child.Closed=$true
+    if (!$message.Contains('signed in') -or $message.Contains('repair') -or
+        $message.Contains($shared) -or $message.Contains($account.Sid.Value) -or $message.Contains($id)) {
+        throw 'Expected private, actionable owner inspection guidance.'
+    }
+} finally { $image.Dispose() }
+CheckRemovalTask $account.Sid.Value $id $false
 foreach ($scenario in @('cancel','unreserved','retire')) {
     $id=[guid]::NewGuid().ToString()
     $server=StartChild $probe ('remove "{0}" {1} {2} {3}' -f $shared,$account.Sid.Value,$id,$scenario) $false ('native-removal-'+$scenario)

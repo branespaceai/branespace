@@ -3,12 +3,37 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
 _VERSION = r"(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,3})(?:(?:a|b|rc)[1-9][0-9]{0,3})?"
 _HEX = r"[0-9a-f]{64}"
+
+
+def _production_preflight(
+    archive: Path | None, archive_bytes: int, archive_sha256: str, compatibility_sha256: str
+) -> str:
+    from tools.web_shell.windows.setup.prepare import windows_bounds
+
+    if archive is None or archive.stat().st_size != archive_bytes:
+        raise ValueError("Select the exact production archive for Windows x64.")
+    with archive.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != archive_sha256:
+            raise ValueError("The production archive differs from the selected input.")
+    minimum, maximum, servers = windows_bounds(archive, compatibility_sha256)
+    builds = ",".join(map(str, servers))
+    source = (Path(__file__).parents[1] / "setup/WindowsHost.cs").read_text()
+    return f"""if ($Action -eq 'Install') {{
+    if (-not ('Branespace.WindowsHostV1' -as [type])) {{
+        Add-Type -TypeDefinition @'
+{source}
+'@
+    }}
+    [Branespace.WindowsHostV1]::CheckWindows([version]'{minimum}', [version]'{maximum}', [int[]]@({builds}))
+}}
+"""
 
 
 def render_installer(
@@ -21,6 +46,7 @@ def render_installer(
     archive_sha256: str,
     archive_bytes: int,
     signer_sha256: list[str],
+    production_archive: Path | None = None,
 ) -> str:
     """Owner-supplied coordinates and pins are inputs, never discovered from a feed."""
     if channel not in {"staging", "production"} or architecture not in {"x86_64", "arm64"}:
@@ -79,6 +105,11 @@ def render_installer(
         "    [string]$RepairRequestId='', [switch]$Resume)"
     )
     directory = Path(__file__).parent
+    preflight = ""
+    if channel == "production" and architecture == "x86_64":
+        preflight = _production_preflight(
+            production_archive, archive_bytes, archive_sha256, compatibility_sha256
+        )
     status = (
         (directory / "pending_action.ps1")
         .read_text()
@@ -88,6 +119,7 @@ def render_installer(
     return _render(
         parameters,
         pins,
+        preflight=preflight,
         status=status,
         acquire=(directory / "direct_manifest.ps1").read_text(),
         transaction_start="function Invoke-BranespacePackageTransaction {",
@@ -99,6 +131,7 @@ def _render(
     parameters: str,
     pins: str,
     *,
+    preflight="",
     manifest="",
     verified="",
     finish="",
@@ -122,6 +155,7 @@ def _render(
         "# TRANSACTION_END": transaction_end,
         "# EMBEDDED_VERIFIER": (directory.parents[1] / "delivery/verify_windows.ps1").read_text(),
         "# EMBEDDED_STAGING": (directory / "staging.cs").read_text(),
+        "# PRODUCTION_WINDOWS\n": preflight,
     }
     script = (directory / "install.ps1").read_text()
     for marker, source in replacements.items():
@@ -217,6 +251,7 @@ def main() -> int:
     ):
         parser.add_argument("--" + option, required=True)
     parser.add_argument("--archive-bytes", type=int, required=True)
+    parser.add_argument("--production-archive", type=Path, help="Required for production x64")
     parser.add_argument("--signer-sha256", action="append", required=True)
     parser.add_argument("--output", type=Path, required=True)
     arguments = vars(parser.parse_args())

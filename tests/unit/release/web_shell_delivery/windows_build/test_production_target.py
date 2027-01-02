@@ -67,6 +67,33 @@ class ProductionTargetTests(unittest.TestCase):
             path, digest if digest is not None else inputs.digest(path), self.core, 1
         )
 
+    def test_server_support_requires_explicit_x64_selection_and_original_client_evidence(self):
+        system = self.target["profile"]["operating_system"]
+        system["server_desktop_builds"] = [20348, 26100]
+        system["versions"] = {"minimum": "10.0.22631", "maximum_exclusive": "11.0"}
+        target = self.load(self.target)
+        measured = replace(self.host, os_version="10.0.26100")
+        envelope = {
+            "support_profile": target["profile"],
+            "browser": target["browser_observation"]["identity"],
+            "operating_system": {
+                "name": "windows",
+                "architecture": "x86_64",
+                "version": measured.os_version,
+            },
+        }
+        production_target.verify_assembly(target, envelope, target["signer_sha256"], measured)
+        with self.assertRaises(ReleaseValidationError):
+            production_target.verify_assembly(
+                target,
+                envelope,
+                target["signer_sha256"],
+                replace(measured, windows_kind="server_desktop"),
+            )
+        system["versions"]["minimum"] = "10.0.20348"
+        with self.assertRaises(ReleaseValidationError):
+            self.load(self.target)
+
     def test_native_arm_profile_requires_independently_matching_edge_architecture(self):
         arm = copy.deepcopy(self.target)
         arm["profile"]["architecture"] = "arm64"
@@ -346,6 +373,16 @@ class ProductionTargetTests(unittest.TestCase):
         self.assertFalse((self.root / "unused").exists())
 
     def test_stable_client_package_retains_exact_observations_and_contract(self):
+        self._check_package()
+
+    def test_server_package_retains_exact_client_observations_and_contract(self):
+        self.target["profile"]["operating_system"].update(
+            versions={"minimum": "10.0.22631", "maximum_exclusive": "11.0"},
+            server_desktop_builds=[20348, 26100],
+        )
+        self._check_package()
+
+    def _check_package(self):
         fixture = WebShellArtifactFixture()
         self.addCleanup(fixture.close)
         fixture.add_public_legal_files()

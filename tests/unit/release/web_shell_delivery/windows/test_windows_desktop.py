@@ -255,6 +255,30 @@ class WindowsDesktopTests(unittest.TestCase):
                 )
                 self.assertIs(window.foreground, window.commands.spawn.return_value)
 
+    def test_live_open_preserves_busy_and_hides_unknown_reasons(self):
+        for reason, expected in (("service_busy", "service_busy"), ("private", "operation_failed")):
+            with self.subTest(reason=reason):
+                window = self.ticking_window()
+                window.state, window.opening, window.start_at_login = "foreground", False, False
+                window.home, window.commands = self.home, Mock()
+                window.open()
+                raw = json.dumps({"state": "needs_attention", "reason": reason}).encode()
+                reply = ui.clean_reply(raw)
+                self.assertEqual(reply["reason"], expected)
+                window.results.put(("open", window.epoch, reply))
+                window.tick()
+                message = (
+                    ui.MESSAGES["service_busy"]
+                    if reason == "service_busy"
+                    else ui._TEXT["request_unconfirmed"][1]
+                )
+                window.dialogs.showerror.assert_called_once()
+                self.assertEqual(window.dialogs.showerror.call_args.args[1], message)
+                self.assertNotIn("private", str(window.dialogs.showerror.call_args.args))
+                self.assertNotIn("database", message)
+                window._request.assert_called_once_with("open", "open")
+                window.commands.spawn.assert_not_called()
+
     def test_failed_foreground_does_not_reopen_on_status(self):
         window = self.ticking_window()
         window.commands = Mock()
@@ -379,6 +403,40 @@ class WindowsDesktopTests(unittest.TestCase):
                 window._request.assert_called_once_with(
                     "apply-update", "apply-update", expected_update="a" * 64
                 )
+
+    def test_check_failure_shows_only_the_confirmed_stage_and_never_offers_install(self):
+        messages = ui._TEXT["update_checks"]
+        known = (
+            "update_check_unavailable",
+            "update_configuration_invalid",
+            "update_check_failed",
+            "update_response_invalid",
+            "update_metadata_invalid",
+        )
+        self.assertEqual(len({messages[k] for k in (*known, "failed")}), len(known) + 1)
+        failure = {"state": "update_check", "status": "failed", "url": "private"}
+        cases = [
+            (b"", None),
+            (b"[" * 2000 + b"]" * 2000, None),
+            (json.dumps(failure).encode(), None),
+        ]
+        for reason in (*known, "private/path", ["untrusted"]):
+            raw = json.dumps({**failure, "reason": reason, "proposal_sha256": "a" * 64}).encode()
+            cases.append((raw, reason if reason in known else None))
+        for raw, expected in cases:
+            with self.subTest(expected=expected, size=len(raw)):
+                window = self.update_window()
+                reply = ui.clean_reply(raw)
+                window.results.put(("check-updates", window.epoch, reply))
+                window.tick()
+                detail = window.dialogs.showinfo.call_args.args[1]
+                self.assertEqual(detail, messages[expected or "failed"])
+                self.assertNotIn("connection", detail)
+                self.assertNotIn("proposal_sha256", reply)
+                self.assertNotIn("url", reply)
+                window._request.assert_not_called()
+                if reply.get("state") == "update_check":
+                    self.assertEqual(reply.get("reason"), expected)
 
     def test_update_failure_repeats_only_the_confirmed_windows_builds_and_local_owner(self):
         window = self.update_window()

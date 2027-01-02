@@ -41,6 +41,7 @@ if (-not ('Branespace.BootstrapStagingV4' -as [type])) {
 if (-not [Branespace.BootstrapStagingV4]::SupportedHost($ExpectedArchitecture)) {
     throw ('This download requires 64-bit PowerShell on Windows '+$ExpectedArchitecture+'.')
 }
+# PRODUCTION_WINDOWS
 if ($Action -ne 'Uninstall' -and -not [Branespace.BootstrapStagingV4]::HasCppRuntime()) {
     $arch=if ($ExpectedArchitecture -ceq 'arm64') {'arm64'} else {'x64'}
     $minimum=[Branespace.BootstrapStagingV4]::MinimumCppRuntime

@@ -1,5 +1,6 @@
 import contextlib
 import copy
+import gzip
 import hashlib
 import io
 import json
@@ -644,7 +645,7 @@ raise SystemExit(main(['shell', 'desktop', 'check-updates', '--resources', str(r
                     {"state": "update_check", "status": "failed", "reason": "update_check_failed"},
                 )
 
-            def changed(_distribution):
+            def changed(_distribution, _host):
                 (self.root / "distribution.json").write_bytes(
                     encoded({**self.config, "track": "preview"})
                 )
@@ -690,6 +691,7 @@ class UpdateHttpsTests(unittest.TestCase):
         )
         private.chmod(0o600)
         self.body, self.status, self.delay = index(release()), 200, 0
+        self.encoding = None
         self.requests = []
         fixture = self
 
@@ -700,6 +702,8 @@ class UpdateHttpsTests(unittest.TestCase):
                 try:
                     self.send_response(fixture.status)
                     self.send_header("Content-Type", "application/json")
+                    if fixture.encoding is not None:
+                        self.send_header("Content-Encoding", fixture.encoding)
                     if fixture.status == 302:
                         self.send_header("Location", "/unexpected")
                     self.send_header("Content-Length", str(len(fixture.body)))
@@ -763,20 +767,85 @@ class UpdateHttpsTests(unittest.TestCase):
         self.assertNotIn("Cookie", headers)
         self.assertNotIn(str(home), output.getvalue())
 
+    def test_failure_to_start_the_update_worker_is_local(self):
+        with (
+            patch(
+                "branespace.app.runtime.managed.issuer_transport.subprocess.Popen",
+                side_effect=OSError("private path"),
+            ) as spawn,
+            self.assertRaisesRegex(updates.UpdateCheckError, "^update_check_unavailable$"),
+        ):
+            updates.fetch_index(self.distribution)
+        spawn.assert_called_once()
+        self.assertEqual(self.requests, [])
+
     def test_redirect_is_not_followed_and_oversized_response_is_not_accepted(self):
         for status, body in ((302, index()), (200, b" " * (updates.MAX_INDEX_BYTES + 1))):
             self.status, self.body = status, body
-            with self.subTest(status=status), self.assertRaises(updates.UpdateCheckError):
+            with (
+                self.subTest(status=status),
+                self.assertRaisesRegex(updates.UpdateCheckError, "^update_response_invalid$"),
+            ):
                 updates.fetch_index(self.distribution)
         self.assertEqual(len(self.requests), 2)
         self.assertTrue(all(path != "/unexpected" for path, _headers in self.requests))
+
+    def test_rejected_encoding_is_a_known_response_without_decoding_or_retry(self):
+        body = self.body
+        for status, encoding in ((200, "gzip"), (503, "gzip"), (200, "Identity")):
+            self.status, self.encoding = status, encoding
+            self.body = gzip.compress(body) if encoding == "gzip" else body
+            with (
+                self.subTest(status=status, encoding=encoding),
+                self.assertRaisesRegex(updates.UpdateCheckError, "^update_response_invalid$"),
+            ):
+                updates.fetch_index(self.distribution)
+        self.assertEqual(len(self.requests), 3)
+
+    def test_issuer_encoding_and_size_failures_keep_their_distinct_errors(self):
+        import httpx2
+
+        from branespace.app.runtime.managed import issuer_transport
+
+        for encoding, expected in (
+            ("gzip", issuer_transport.ManagedHttpsError),
+            ("identity", issuer_transport.ManagedHttpsResponseLimitExceeded),
+        ):
+            self.encoding = encoding
+            self.body = b"x" * (issuer_transport.MAX_DOCUMENT_BYTES + 1)
+            with (
+                issuer_transport.BoundedHttpsTransport(
+                    validate_endpoint=lambda _url: None, ca_file=str(self.ca), timeout_seconds=3
+                ) as transport,
+                self.assertRaises(issuer_transport.ManagedHttpsError) as error,
+            ):
+                transport.handle_request(httpx2.Request("GET", self.origin))
+            self.assertIs(type(error.exception), expected)
+        self.assertEqual(len(self.requests), 2)
+
+    def test_unknown_or_unsuccessful_worker_reply_is_inconclusive(self):
+        for code, output in (
+            (0, b'{"error":"unknown"}'),
+            (1, b'{"error":"unsupported_update_encoding"}'),
+            (3, b""),
+        ):
+            with (
+                self.subTest(code=code),
+                patch("branespace.app.runtime.managed.issuer_transport.subprocess.Popen") as spawn,
+                self.assertRaisesRegex(updates.UpdateCheckError, "^update_check_failed$"),
+            ):
+                spawn.return_value.returncode = code
+                spawn.return_value.communicate.return_value = (output, None)
+                updates.fetch_index(self.distribution)
+            spawn.assert_called_once()
+        self.assertEqual(self.requests, [])
 
     def test_certificate_failure_does_not_disable_verification_or_retry(self):
         with (
             patch(
                 "branespace.app.runtime.managed.issuer_transport.client_ca_file", return_value=None
             ),
-            self.assertRaises(updates.UpdateCheckError),
+            self.assertRaisesRegex(updates.UpdateCheckError, "^update_check_failed$"),
         ):
             updates.fetch_index(self.distribution)
         self.assertEqual(self.requests, [])

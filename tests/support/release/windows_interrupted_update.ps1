@@ -56,7 +56,15 @@ try {
         if ($leaf -ine $signer) {throw 'Unexpected public installer publisher.'}
     }
     $current = Join-Path $scripts 'install-3.ps1'
-    & python -B -m tools.web_shell.windows.delivery.render --channel production --base-url "$base/3" --version 0.1.0 --architecture x86_64 `
+    # Build 3 predates the installer OS preflight. Replay its pin-only policy on
+    # this hosted Server fixture while testing today's genuine recovery code.
+    $historicalRenderer = @'
+from unittest.mock import patch
+from tools.web_shell.windows.delivery import render
+with patch.object(render, '_production_preflight', return_value=''):
+    raise SystemExit(render.main())
+'@
+    & python -B -c $historicalRenderer --channel production --base-url "$base/3" --version 0.1.0 --architecture x86_64 `
         --compatibility-sha256 46dba8bf52e3cbe82f2c7dc077adb4952333361df595b01162eabe94aa834641 `
         --archive-sha256 d5372cc1a265d0f8791c5880f1a0ffb17a7a1ee8bc2ee918f1432e1689d30cea --archive-bytes 95387374 `
         --signer-sha256 $signer --output $current

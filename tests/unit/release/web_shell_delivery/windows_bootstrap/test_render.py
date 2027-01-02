@@ -1,5 +1,6 @@
 """Owner-selected Windows bootstrap coordinates, without executing a payload."""
 
+import base64
 import hashlib
 import json
 import os
@@ -8,8 +9,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
+from tests.unit.release.web_shell_distribution.web_shell_fixtures import windows_edge_profile
 from tools.web_shell.windows.chocolatey.render import VC_RUNTIME_MINIMUM
 from tools.web_shell.windows.delivery.render import render_installer
 
@@ -36,6 +39,107 @@ class WindowsBootstrapRenderingTests(unittest.TestCase):
         if not powershell:
             self.skipTest(reason)
         return [powershell, *flags, "-NoProfile", "-NonInteractive"]
+
+    def production_selection(self, *, server_desktop):
+        profile = windows_edge_profile()
+        system = profile["operating_system"]
+        system.update(
+            kind="client", versions={"minimum": "10.0.22631", "maximum_exclusive": "11.0"}
+        )
+        if server_desktop:
+            system["server_desktop_builds"] = [20348, 26100]
+        record = json.dumps({"envelope": {"support_profile": profile}}).encode()
+        archive = Path(self.enterContext(tempfile.TemporaryDirectory())) / "application.zip"
+        with zipfile.ZipFile(archive, "x") as bundle:
+            bundle.writestr("release/shell-compatibility.json", record)
+        return {
+            "production_archive": archive,
+            "channel": "production",
+            "compatibility_sha256": hashlib.sha256(record).hexdigest(),
+            "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+            "archive_bytes": archive.stat().st_size,
+        }
+
+    def test_production_installer_checks_only_selected_hosts_before_acquisition(self):
+        for enabled, servers in ((False, ""), (True, "20348,26100")):
+            with self.subTest(enabled=enabled):
+                pins = self.selection | self.production_selection(server_desktop=enabled)
+                script = render_installer(**pins)
+                self.assertLessEqual(len(script.encode("ascii")), 65536)
+                gate = script.index(
+                    "if ($Action -eq 'Install') {\n    if (-not ('Branespace.WindowsHostV1'"
+                )
+                call = script.index(
+                    "[Branespace.WindowsHostV1]::CheckWindows([version]'10.0.22631.0', "
+                    f"[version]'11.0.0.0', [int[]]@({servers}))"
+                )
+                self.assertLess(script.index("::SupportedHost($ExpectedArchitecture)"), gate)
+                self.assertLess(gate, call)
+                self.assertLess(
+                    call, script.index("$staging=[Branespace.BootstrapStagingV4]::new()")
+                )
+        self.assertNotIn("WindowsHostV1", render_installer(**self.selection))
+        arm = self.selection | {
+            "channel": "production",
+            "architecture": "arm64",
+            "base_url": "https://downloads.example.test/downloads/windows/production/0.1.0rc1/arm64/1",
+        }
+        self.assertNotIn("WindowsHostV1", render_installer(**arm))
+
+    def test_production_host_selection_requires_the_pinned_profile(self):
+        with self.assertRaisesRegex(ValueError, "production archive"):
+            render_installer(**(self.selection | {"channel": "production"}))
+        pins = self.selection | self.production_selection(server_desktop=True)
+        with self.assertRaisesRegex(ValueError, "production archive"):
+            render_installer(**(pins | {"archive_sha256": "0" * 64}))
+        with self.assertRaisesRegex(ValueError, "compatibility record"):
+            render_installer(**(pins | {"compatibility_sha256": "0" * 64}))
+
+    @unittest.skipUnless(os.name == "nt", "Native Windows host required")
+    def test_native_production_host_preflight(self):
+        from branespace.app.runtime.web_shell import runtime_support
+
+        host = runtime_support.current_host()
+        if host.architecture != "AMD64":
+            self.skipTest("Production x64 gate requires a native x64 host")
+        for enabled in (False, True):
+            script = render_installer(
+                **(self.selection | self.production_selection(server_desktop=enabled))
+            )
+            # Run only the generated OS check. Never acquire or install a payload.
+            start = script.index("if ($Action -eq 'Install') {")
+            end = script.index("if ($Action -ne 'Uninstall'", start)
+            probe = (
+                "$ErrorActionPreference='Stop'\nfunction Check($Action) {\n"
+                + script[start:end]
+                + """
+}
+Check Repair
+Check Uninstall
+if ('Branespace.WindowsHostV1' -as [type]) {throw 'Unexpected host check during recovery'}
+try {Check Install; 'allowed'} catch {
+    if ($_.Exception.GetBaseException().Message -notlike 'This release requires Windows 11*') {throw}
+    'blocked'
+}
+"""
+            )
+            command = base64.b64encode(probe.encode("utf-16le")).decode("ascii")
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
+                capture_output=True,
+                timeout=30,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            allowed = (
+                host.windows_kind == "client"
+                and (10, 0, 22631) <= runtime_support.version(host.os_version)[:3] < (11, 0, 0)
+            ) or (
+                enabled
+                and host.windows_kind == "server_desktop"
+                and runtime_support.server_desktop_version(host.os_version)
+            )
+            self.assertEqual(result.stdout.strip(), "allowed" if allowed else "blocked")
 
     def test_native_updater_fixture_preserves_executables_larger_than_service_records(self):
         from tests.unit.release.web_shell_delivery.windows_bootstrap.update_fixture import prepare
@@ -108,19 +212,24 @@ function Get-BranespaceVerifiedPayload {
         version = "1.7.3"
         production = f"https://branespace.ai/downloads/windows/production/{version}/x86_64"
         signer = "c" * 64
-        current_release = self.selection | {
-            "version": version,
-            "channel": "production",
-            "base_url": production + "/4",
-            "signer_sha256": [signer],
-        }
-        previous = current_release | {
-            "base_url": production + "/2",
-            "signer_sha256": [signer, "d" * 64],
-            "archive_sha256": "e" * 64,
-            "archive_bytes": 12345,
-            "compatibility_sha256": "f" * 64,
-        }
+        current_release = (
+            self.selection
+            | {
+                "version": version,
+                "channel": "production",
+                "base_url": production + "/4",
+                "signer_sha256": [signer],
+            }
+            | self.production_selection(server_desktop=True)
+        )
+        previous = (
+            current_release
+            | {
+                "base_url": production + "/2",
+                "signer_sha256": [signer, "d" * 64],
+            }
+            | self.production_selection(server_desktop=False)
+        )
         (root / "previous.ps1").write_text(render_installer(**previous))
         probe = root / "install.ps1"
         script = render_installer(**current_release)
@@ -190,7 +299,7 @@ function Invoke-BranespacePackageTransaction {
                 {
                     "Revision": 4,
                     "RecoveryInstaller": f"{production}/4/install.ps1",
-                    "RecoveryCompatibilitySha256": "a" * 64,
+                    "RecoveryCompatibilitySha256": current_release["compatibility_sha256"],
                 },
                 "",
             ),
@@ -279,7 +388,7 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
         self.assertEqual(historical["Size"], previous["archive_bytes"])
         self.assertEqual(historical["Signers"], [signer])
         self.assertEqual(current["Url"], production + "/4")
-        self.assertEqual(current["Archive"], self.selection["archive_sha256"])
+        self.assertEqual(current["Archive"], current_release["archive_sha256"])
         self.assertEqual(basic[-1]["calls"][0]["Action"], "Install")
         combined, failed, busy, changed, wrong_id, offline, duplicate, wrong_publisher = followup
         self.assertEqual(combined["message"], "")
@@ -287,7 +396,7 @@ ConvertTo-Json -InputObject @($outcomes) -Depth 6 -Compress
             [(c["Action"], c["Url"], c["Id"]) for c in combined["calls"]],
             [("Repair", production + "/2", request), ("Update", production + "/4", "")],
         )
-        self.assertEqual(combined["calls"][1]["Archive"], self.selection["archive_sha256"])
+        self.assertEqual(combined["calls"][1]["Archive"], current_release["archive_sha256"])
         for outcome, message, count in [
             (failed, "Original operation failed", 1),
             (busy, "no longer ready", 1),

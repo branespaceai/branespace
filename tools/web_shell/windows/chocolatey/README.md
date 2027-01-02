@@ -14,7 +14,9 @@ python -B -m tools.web_shell.windows.chocolatey.render --help
 Supply the selected channel, immutable HTTPS release directory, Core version,
 package `--revision`, architecture, compatibility hash, archive hash/size and
 owner-selected certificate pins, and `--payload-manifest` pointing to the exact
-existing `payload.json`. The renderer compares that canonical manifest with the
+existing `payload.json`. For production x64, also supply `--production-archive`
+with that owner's `application.zip` for the shared Windows host check.
+The renderer compares that canonical manifest with the
 independently supplied release coordinates and includes its unchanged bytes as
 inert package metadata. The output directory must be new. Then use Chocolatey's
 normal `choco pack <output>/branespace.nuspec --outputdirectory <private-feed>`

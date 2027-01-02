@@ -68,6 +68,7 @@ def render_recipe(
     version = render_package(
         output=output,
         payload_manifest=manifest,
+        production_archive=production_archive,
         revision=revision,
         channel=channel,
         base_url=base,

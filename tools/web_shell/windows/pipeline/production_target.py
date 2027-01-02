@@ -105,6 +105,11 @@ def load(
             profile["architecture"] not in {"x86_64", "arm64"}
             or identity["architecture"] != profile["architecture"]
             or profile["operating_system"].get("kind") != "client"
+            or (
+                "server_desktop_builds" in profile["operating_system"]
+                and profile["operating_system"]["versions"]
+                != {"minimum": "10.0.22631", "maximum_exclusive": "11.0"}
+            )
             or profile["browser"]["name"] != "edge"
             or identity["name"] != "edge"
             or not version_in_range(profile["browser"]["versions"], identity["version"])
@@ -143,6 +148,8 @@ def verify_binding(target: dict, source: dict, core: dict, starter: bytes) -> No
     try:
         core = validate_desktop_release_inputs(core)
         host = dict(core["observed_host"])
+        if host["windows_kind"] != "client":
+            _refuse()
         host["os_version"] = host.pop("operating_system_version")
         require_supported_host(target["profile"], RuntimeHost(**host))
         inventory = json.loads(starter, object_pairs_hook=json_object_without_duplicate_keys)
@@ -182,7 +189,8 @@ def verify_binding(target: dict, source: dict, core: dict, starter: bytes) -> No
 def verify_assembly(target: dict, envelope: dict, signer: str, host: RuntimeHost) -> None:
     require_supported_host(target["profile"], host)
     if (
-        signer != target["signer_sha256"]
+        host.windows_kind != "client"
+        or signer != target["signer_sha256"]
         or envelope.get("support_profile") != target["profile"]
         or envelope.get("browser") != target["browser_observation"]["identity"]
         or envelope.get("operating_system")

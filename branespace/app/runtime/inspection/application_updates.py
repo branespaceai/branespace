@@ -34,6 +34,17 @@ _OWNERS = {
 }
 
 
+_CHECK_FAILURES = frozenset(
+    {
+        "update_configuration_invalid",
+        "update_check_unavailable",
+        "update_check_failed",
+        "update_response_invalid",
+        "update_metadata_invalid",
+    }
+)
+
+
 class UpdateCheckError(ValueError):
     """Closed failure reason. Never include upstream bytes or local paths."""
 
@@ -139,8 +150,13 @@ class Distribution:
 
     @property
     def index_url(self) -> str:
+        return self.index_url_for(None)
+
+    def index_url_for(self, host: runtime_support.RuntimeHost | None) -> str:
         base = f"{self.origin}/downloads/updates/v1/{self.track}/{self.platform}"
-        if self.linux_distribution is not None:
+        if self.platform == "windows" and host and host.windows_kind == "server_desktop":
+            base += "/server"
+        elif self.linux_distribution is not None:
             base += f"/{self.installation_owner}/{self.linux_distribution}"
         return f"{base}/{self.architecture}.json"
 
@@ -148,6 +164,15 @@ class Distribution:
         return (
             host.operating_system == self.platform
             and runtime_support.architecture(host.architecture) == self.architecture
+            and (
+                self.platform != "windows"
+                or host.windows_kind == "client"
+                or (
+                    host.windows_kind == "server_desktop"
+                    and self.architecture == "x86_64"
+                    and runtime_support.server_desktop_version(host.os_version)
+                )
+            )
             and (
                 self.linux_distribution is None
                 or linux_update_distribution.host_distribution() == self.linux_distribution
@@ -307,7 +332,9 @@ def installed_package_label() -> str | None:
     )
 
 
-def fetch_index(distribution: Distribution) -> bytes:
+def fetch_index(
+    distribution: Distribution, host: runtime_support.RuntimeHost | None = None
+) -> bytes:
     """Reuse the owned HTTPS worker for bounded DNS/TLS/response lifetime."""
     try:
         import httpx2
@@ -315,24 +342,28 @@ def fetch_index(distribution: Distribution) -> bytes:
         from branespace.app.runtime.managed.issuer_transport import (
             BoundedHttpsTransport,
             ManagedHttpsError,
+            ManagedHttpsResponseLimitExceeded,
+            ManagedHttpsUpdateEncodingRejected,
         )
     except ImportError:
         raise UpdateCheckError("update_check_unavailable") from None
     # HTTP canonicalizes an explicit default port; compare the same URL spelling.
-    expected = str(httpx2.URL(distribution.index_url))
+    expected = str(httpx2.URL(distribution.index_url_for(host)))
 
     def exact_endpoint(url: str) -> None:
         if url != expected:
             raise UpdateCheckError("update_check_failed")
 
+    transport = None
     try:
+        transport = BoundedHttpsTransport(
+            validate_endpoint=exact_endpoint,
+            ca_file=None,
+            timeout_seconds=CHECK_TIMEOUT_SECONDS,
+            profile="application_updates",
+        )
         with httpx2.Client(
-            transport=BoundedHttpsTransport(
-                validate_endpoint=exact_endpoint,
-                ca_file=None,
-                timeout_seconds=CHECK_TIMEOUT_SECONDS,
-                profile="application_updates",
-            ),
+            transport=transport,
             follow_redirects=False,
             trust_env=False,
             timeout=CHECK_TIMEOUT_SECONDS,
@@ -343,18 +374,23 @@ def fetch_index(distribution: Distribution) -> bytes:
             },
         ) as client:
             response = client.get(expected)
-            if (
-                response.status_code != 200
-                or response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                != "application/json"
-                or response.headers.get("content-encoding", "identity") != "identity"
-                or not response.content
-                or len(response.content) > MAX_INDEX_BYTES
-            ):
-                raise UpdateCheckError("update_check_failed")
-            return response.content
+    except ManagedHttpsResponseLimitExceeded, ManagedHttpsUpdateEncodingRejected:
+        raise UpdateCheckError("update_response_invalid") from None
     except ManagedHttpsError, httpx2.HTTPError, OSError, ValueError:
+        # Dispatch proves only a local worker handoff, never receipt by the server.
+        if transport is None or not transport.dispatched:
+            raise UpdateCheckError("update_check_unavailable") from None
         raise UpdateCheckError("update_check_failed") from None
+    if (
+        response.status_code != 200
+        or response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        != "application/json"
+        or response.headers.get("content-encoding", "identity") != "identity"
+        or not response.content
+        or len(response.content) > MAX_INDEX_BYTES
+    ):
+        raise UpdateCheckError("update_response_invalid")
+    return response.content
 
 
 def _candidate(value: object, distribution: Distribution) -> dict:
@@ -456,6 +492,13 @@ def select_candidate(
         current = (_version(distribution.version), distribution.revision)
         for item in value["releases"]:
             candidate = _candidate(item, distribution)
+            # A Server index must carry explicit Server support on every offer.
+            # The original index stays readable by installed Windows clients.
+            if distribution.platform == "windows" and (
+                ("server_desktop_builds" in candidate["support_profile"]["operating_system"])
+                != (host.windows_kind == "server_desktop")
+            ):
+                raise UpdateCheckError("update_metadata_invalid")
             coordinate = (
                 candidate["installation_owner"],
                 candidate["version"],
@@ -521,7 +564,7 @@ def select_update(resources: Path, *, expected_proposal: str | None) -> dict:
         host = runtime_support.current_host()
         if not distribution.matches_host(host):
             raise UpdateCheckError("update_configuration_invalid")
-        candidate = select_candidate(fetch_index(distribution), distribution, host)
+        candidate = select_candidate(fetch_index(distribution, host), distribution, host)
         if read_distribution(resources) != distribution:
             raise UpdateCheckError("update_configuration_invalid")
         if candidate is None or proposal_digest(distribution, candidate) != expected_proposal:
@@ -560,7 +603,7 @@ def check(resources: Path) -> dict:
         host = runtime_support.current_host()
         if not distribution.matches_host(host):
             return {"state": "update_check", "status": "unsupported"}
-        candidate = select_candidate(fetch_index(distribution), distribution, host)
+        candidate = select_candidate(fetch_index(distribution, host), distribution, host)
         # Replacement of protected inputs during a request invalidates the offer.
         if read_distribution(resources) != distribution:
             raise UpdateCheckError("update_configuration_invalid")
@@ -600,6 +643,9 @@ def clean_check_observation(value: dict) -> dict:
     }:
         return failure
     result = {"state": "update_check", "status": status}
+    reason = value.get("reason")
+    if status == "failed" and type(reason) is str and reason in _CHECK_FAILURES:
+        result["reason"] = reason
     if status not in {"available", "none"}:
         return result
     fields = ["installed_version", "installed_revision", "checked_at"]

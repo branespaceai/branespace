@@ -92,6 +92,7 @@ def main() -> int:
     ):
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--payload-manifest", type=Path, required=True)
+    parser.add_argument("--production-archive", type=Path, help="Required for production x64")
     parser.add_argument(
         "--community", action="store_true", help="Render the Community feed recipe."
     )

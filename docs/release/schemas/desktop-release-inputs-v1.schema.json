@@ -275,7 +275,8 @@
             "windows_kind": {
               "enum": [
                 "client",
-                "server"
+                "server",
+                "server_desktop"
               ]
             },
             "systemd_version": {

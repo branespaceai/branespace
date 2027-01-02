@@ -34,7 +34,8 @@ def _entry(path: Path, name: str, maximum: int) -> bytes:
         return archive.read(entry)
 
 
-def _windows_bounds(path: Path, digest: str) -> tuple[str, str]:
+def windows_bounds(path: Path, digest: str) -> tuple[str, str, tuple[int, ...]]:
+    """Bind the client interval and any Server builds to the selected compatibility record."""
     raw = _entry(path, "release/shell-compatibility.json", 65536)
     if hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError("Windows compatibility record differs from the selected input")
@@ -51,7 +52,8 @@ def _windows_bounds(path: Path, digest: str) -> tuple[str, str]:
     )
     if low[3] or high[3]:
         raise ValueError("Windows Setup requires support bounds at build precision")
-    return ".".join(map(str, low)), ".".join(map(str, high))
+    servers = tuple(system.get("server_desktop_builds", ()))
+    return ".".join(map(str, low)), ".".join(map(str, high)), servers
 
 
 def _label(path: Path):
@@ -186,18 +188,21 @@ def prepare(output: Path, direct: Path, chocolatey: Path, previous: list[Path]):
             allowed_signer_sha256=[publisher],
         ),
     )
-    bounds = _windows_bounds(direct / "payload/application.zip", compatibility)
-    if _windows_bounds(chocolatey / "payload/application.zip", compatibility) != bounds:
+    bounds = windows_bounds(direct / "payload/application.zip", compatibility)
+    if windows_bounds(chocolatey / "payload/application.zip", compatibility) != bounds:
         raise ValueError("The Windows installers require different operating systems")
-    windows_min, windows_max = bounds
+    windows_min, windows_max, server_builds = bounds
     directory = Path(__file__).parent
-    text = (directory / "Program.cs").read_text()
+    text = (
+        (directory / "Program.cs").read_text() + "\n" + (directory / "WindowsHost.cs").read_text()
+    )
     recovery = (directory / "Recovery.cs").read_text()
     verifier_bytes, verifier_sha = VERIFIER_FILES["desktop/nuget.exe"]
     pins.update(
         {
             "WINDOWS_MIN": windows_min,
             "WINDOWS_MAX": windows_max,
+            "SERVER_DESKTOP_BUILDS": ", ".join(map(str, server_builds)),
             "PACKAGE_VERSION": package,
             "DIRECT_ORIGIN": f"https://branespace.ai/downloads/windows/production/{version}/x86_64/{revision}",
             "PACKAGE_SHA256": recipe_sha,

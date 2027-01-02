@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from tests.unit.release.web_shell_distribution.web_shell_fixtures import windows_edge_profile
 from tools.web_shell.windows.signing.chocolatey_recipe import TOOLS, render_recipe
 
 
@@ -42,12 +43,21 @@ class ProductionRecipeTests(unittest.TestCase):
                 "observed_host": {"operating_system": "windows", "architecture": host_arch},
             }
         )
+        support = windows_edge_profile()
+        support["operating_system"].update(
+            kind="client",
+            versions={"minimum": "10.0.22631", "maximum_exclusive": "11.0"},
+            server_desktop_builds=[20348, 26100],
+        )
         profile = encode(
             {
                 "schema_id": "branespace.web_shell_compatibility.v2",
                 "schema_version": 2,
                 "core": {"compatibility_lock_sha256": "sha256:" + digest(lock)},
-                "envelope": {"operating_system": {"name": "windows", "architecture": "x86_64"}},
+                "envelope": {
+                    "operating_system": {"name": "windows", "architecture": "x86_64"},
+                    "support_profile": support,
+                },
                 **(profile_change or {}),
             }
         )
@@ -100,6 +110,9 @@ class ProductionRecipeTests(unittest.TestCase):
         options = self.select()
         self.assertEqual(render_recipe(**options), "0.1.0.1")
         script = (self.output / "tools/branespace.ps1").read_text()
+        self.assertLessEqual(len(script.encode("ascii")), 65536)
+        self.assertIn("[Branespace.WindowsHostV1]::CheckWindows(", script)
+        self.assertIn("[int[]]@(20348,26100)", script)
         self.assertIn("$Channel='production'\n", script)
         self.assertIn(
             "$BaseUrl='https://branespace.ai/downloads/windows/production/0.1.0/x86_64/1/chocolatey'\n",

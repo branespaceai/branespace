@@ -104,6 +104,19 @@ another build.
 
 ## Scope and access
 
+For an x64 production target that also supports Windows Server, set
+`profile.operating_system.server_desktop_builds` to `[20348, 26100]` in the
+selected input before computing its digest. Keep the Windows client range
+from `10.0.22631` up to but excluding `11.0`. Keep the actual client and Edge
+observations. Omission retains a client-only target. ARM64 stays client-only.
+
+Verify Setup, Direct PowerShell and Chocolatey on Windows Server 2022 and
+2025 with Desktop Experience. Run the workspace as a standard interactive
+user and check Edge launch, first save, sign-out and reopen, update and
+removal. Server Core, Nano Server and domain controllers are excluded.
+Publish the x64 client and Server update indexes together for the same
+payloads. Keep each index's own previous offers.
+
 `rnd-target.json` retains the Windows Server 2025 / Edge R&D target and its
 earlier disposable browser observation. Building a fresh Shell does not rerun
 that browser check. This target does not establish Windows client support,
