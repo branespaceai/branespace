@@ -73,7 +73,7 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
     request_drain_signal = asyncio.Event()
     runtime_rollover_latch = SupervisedRuntimeRolloverLatch()
     parent_lost = threading.Event()
-    ready_sent = False
+    ready_fd = args.ready_fd
     control_thread: threading.Thread | None = None
     try:
         from branespace.app.server.features.extensions.plugin_management.preparation import (
@@ -87,6 +87,9 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
             request_shutdown=parent_lost.set,
             thread_name="web-shell-core-parent-death",
         )
+        # The supervisor may have exited before the child finished importing.
+        if parent_lost.is_set():
+            return 1
         app = create_server_app(
             app_home=args.home,
             core_port=listener.getsockname()[1],
@@ -108,6 +111,12 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
             ),
             reconcile_standard_agentic_foundation_on_start=args.development_foundation,
         )
+        # A failed launch can lose its supervisor while composing the app.
+        # Do not start workers or accept control requests for an abandoned launch.
+        if parent_lost.is_set():
+            app.state.http_update_admission.close()
+            asyncio.run(app.state.services.lifespan_startup_service.stop())
+            return 1
         launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
         if args.issue_initial_pairing:
             if type(launch_url) is not str:
@@ -124,15 +133,17 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
         control_thread = _start_core_control_server(control, app=app)
 
         def publish_ready() -> None:
-            nonlocal ready_sent
+            nonlocal ready_fd
+            # The sender closes the pipe even on failure. Its number can be
+            # reused by another owner while the server drains.
+            descriptor, ready_fd = ready_fd, None
             send_core_ready_v2_frame(
-                args.ready_fd,
+                descriptor,
                 WebShellCoreReadyV2(
                     core_origin=core_origin,
                     initial_trusted_launch=initial_launch,
                 ),
             )
-            ready_sent = True
 
         runtime_rollover_completed = _serve_core_child(
             app=app,
@@ -164,8 +175,8 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
             preparation_channel.close()
         if control_thread is not None:
             control_thread.join(timeout=1.0)
-        if not ready_sent:
-            _close_quietly(args.ready_fd)
+        if ready_fd is not None:
+            _close_quietly(ready_fd)
 
 
 def _start_core_control_server(channel: socket.socket, *, app: object) -> threading.Thread:

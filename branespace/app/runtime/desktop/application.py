@@ -162,12 +162,12 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
         if (
             result["state"] not in {"running", "starting"}
             and result["reason"] != "package_registration_retiring"
-            and running_origin(paths)
+            and (foreground := _foreground(paths)[0])
         ):
             # Explicit storage review may have continued into a foreground Core
             # while the registered login job is stopped. Opening must attach to
             # it; only the operator's Resume action hands it back to the login service.
-            result = {**result, "state": "foreground", "reason": ""}
+            result = {**result, "state": foreground, "reason": ""}
         elif result["reason"] == runner.UPDATE_REVIEW_PENDING:
             result = {**result, "state": "update_review_required"}
         return {
@@ -181,16 +181,14 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
             "start_at_login": False,
             "background_registered": False,
         }
-    origin = running_origin(paths)
+    state, _ = _foreground(paths)
     config = paths.home / "config"
     metadata = (
         load_installed_runtime_metadata(paths.home)
         if config.exists() or config.is_symlink()
         else None
     )
-    if origin:
-        state = "foreground"
-    elif metadata is not None and metadata.initial_pairing_issued:
+    if state is None and metadata is not None and metadata.initial_pairing_issued:
         if runner.read_state(paths)["reason"] == runner.ORIGIN_IN_USE:
             return {
                 "state": "needs_attention",
@@ -199,7 +197,7 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
                 "background_registered": False,
             }
         state = "prepared"
-    else:
+    elif state is None:
         state = "setup_required"
     reason = (
         _windows_setup_problem(spec)
@@ -214,14 +212,22 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
     }
 
 
-def running_origin(paths: ServicePaths) -> str | None:
+def _foreground(paths: ServicePaths) -> tuple[str | None, str | None]:
     try:
         result = request_installed_runtime_control(
-            paths.home, WebShellControlRequest.create("status")
+            paths.home, WebShellControlRequest.create("open")
         )
     except WebShellControlUnavailableError:
-        return None
-    return result.shell_origin if result.state == "ok" else None
+        return None, None
+    if result.state == "ok":
+        return "foreground", result.shell_origin
+    if result.error_code == "core_unavailable":
+        return "starting", None
+    return None, None
+
+
+def running_origin(paths: ServicePaths) -> str | None:
+    return management._origin(paths)
 
 
 def open_running(
@@ -233,7 +239,9 @@ def open_running(
     registered = require_same_selection(paths, spec)
     if not registered and runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING:
         raise DesktopServiceError("storage_review_required")
-    origin = running_origin(paths)
+    state, origin = _foreground(paths)
+    if state == "starting":
+        raise DesktopServiceError("service_busy")
     if origin is not None and registered:
         load(paths).verify_release()
     if origin is None and registered:

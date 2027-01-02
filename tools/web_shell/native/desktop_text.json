@@ -1,6 +1,6 @@
 {
   "messages": {
-    "setup_host": "This version of Branespace is incompatible with this PC. Intel and AMD PCs require Windows 11 23H2 (build 22631) or later. Check your OS build and processor under Settings → System → About.",
+    "setup_host": "Check your Windows edition, OS build and processor under Settings → System → About. The Intel and AMD installer requires Windows 11 23H2 or later, or Windows Server 2022 or 2025 with Desktop Experience on a standalone or member server. The Arm installer requires Windows 11 25H2 or 26H2.",
     "setup_release": "Branespace couldn’t verify the installed app. Check that you installed the complete Windows package from the official download.",
     "package_owner_repair_required": "Use the original installation method to restore or repair this app, then check for updates. Your workspace is retained.",
     "storage_review_required": "Choose Review storage to check the existing database before opening this workspace.",
@@ -35,6 +35,7 @@
     "app_runtime_unavailable": "The bundled Python runtime is unavailable. Restore or reinstall the complete application.",
     "app_plugin_catalog_unavailable": "Required starter plugins are missing. Restore or reinstall the complete application.",
     "instance_path_too_long": "Choose an instance folder closer to your home folder so its local service connection fits.",
+    "service_busy": "Branespace is busy. Wait for the current operation to finish before taking another action.",
     "service_start_unverified": "Startup could not be confirmed. Refresh the status before trying another action.",
     "service_stop_unverified": "Shutdown could not be confirmed. Refresh the status before trying another action.",
     "service_operation_unverified": "The operation could not be confirmed. Refresh the status before trying another action.",
@@ -51,9 +52,17 @@
     "Setup stopped",
     "Choose Set up Branespace to try again. If setup keeps stopping, leave the workspace as it is and report your system version and Branespace build."
   ],
+  "opening": [
+    "Opening Branespace…",
+    "Keep this window open. Check your browser for a new tab. If none appears, choose Workspace options → Refresh status."
+  ],
+  "request_unconfirmed": [
+    "Couldn’t confirm the last request",
+    "Check your browser for a new tab or prompt. Choose Workspace options → Refresh status before taking another action."
+  ],
   "workspace_stopped": [
-    "Branespace stopped unexpectedly",
-    "Choose Open Branespace to reopen this workspace. If setup was interrupted, return to the original browser tab and check what was saved before saving again. If the workspace stops again, leave it unchanged and report the time and Branespace build."
+    "This launch stopped",
+    "Check whether Branespace is already opening in another window. If it isn’t, choose Open Branespace. If setup was interrupted, check the original browser tab to see what was saved before saving again. If launch stops again, leave the workspace unchanged and report the time and Branespace build."
   ],
   "generic_error": "Branespace could not complete the operation. Check its app files and saved database. Use Review storage if a database update is needed. Your data has been retained.",
   "update_handoff": {
@@ -83,7 +92,12 @@
   "update_checks": {
     "available": "Branespace {available_version} (build {available_revision}) is available. Installed: {installed_version} (build {installed_revision}).",
     "none": "No newer compatible version is listed. Installed: {installed_version} (build {installed_revision}).",
-    "failed": "The update check could not finish. Check your connection and try again.",
+    "failed": "The launcher couldn’t confirm the update result. If this happens again, report your Branespace build and operating system.",
+    "update_configuration_invalid": "Branespace couldn’t verify the installed update settings. Close the launcher and reopen it from the installed app.",
+    "update_check_unavailable": "Branespace couldn’t start the update check on this computer. Close the launcher and reopen it from the installed app.",
+    "update_check_failed": "Branespace couldn’t retrieve a usable update list. Try again later. If this continues, report your Branespace build and operating system.",
+    "update_response_invalid": "Branespace received an unexpected response from the update service. No update was selected. Try again later.",
+    "update_metadata_invalid": "Branespace rejected the update list. No update was selected. Please report your Branespace build and operating system.",
     "not_configured": "Update checks are not configured for this installation.",
     "unsupported": "This installation does not support update checks on this computer."
   },
@@ -94,7 +108,7 @@
     ],
     "foreground": [
       "Your workspace is open",
-      "Finish pairing in your browser. You can use this workspace with background startup off."
+      "Keep this window open while you work. If prompted, finish pairing in your browser."
     ],
     "prepared": [
       "Background startup is off",
@@ -130,7 +144,7 @@
     ],
     "starting": [
       "Starting Branespace",
-      "Please wait. Complete database setup in your browser if it opens."
+      "Keep this window open while your workspace starts."
     ]
   }
 }

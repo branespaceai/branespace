@@ -10,6 +10,7 @@ from branespace.app.services.onboarding.provider_catalog import (
     onboarding_foundations,
     starter_onboarding_providers,
 )
+from branespace.kernel.domain.tools.remote.operations import CATALOG_CALLER_PLUGIN_ID
 
 from . import inputs
 from .files import DesktopServiceError
@@ -18,10 +19,11 @@ CATALOG_DIRECTORY = "plugins"
 
 
 def starter_plugin_ids() -> frozenset[str]:
-    """Select the bundled foundations and providers, including the current host provider."""
-    return frozenset(
+    """Bundle the catalog caller for explicit activation outside first-run setup."""
+    onboarding = frozenset(
         item.plugin_id for item in (*onboarding_foundations(), *starter_onboarding_providers())
     )
+    return onboarding | {CATALOG_CALLER_PLUGIN_ID}
 
 
 def catalog_roots(resources: Path) -> tuple[Path, ...]:

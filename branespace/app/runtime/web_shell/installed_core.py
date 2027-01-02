@@ -634,7 +634,9 @@ def validate_desktop_release_inputs(value: object) -> dict:
         or type(host["systemd_version"]) is not int
         or (name == "linux" and not 1 <= host["systemd_version"] <= 9999)
         or (name != "linux" and host["systemd_version"] != 0)
-        or (name == "windows" and host["windows_kind"] not in ("client", "server"))
+        or (
+            name == "windows" and host["windows_kind"] not in ("client", "server", "server_desktop")
+        )
         or (name != "windows" and host["windows_kind"] != "")
         or (name == "linux" and host["libc_family"] not in ("glibc", "musl"))
         or (name != "linux" and (host["libc_family"] != "" or host["libc_version"] != ""))

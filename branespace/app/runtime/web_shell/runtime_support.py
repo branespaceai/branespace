@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from branespace.app.runtime.inspection.windows_architecture import native_windows_architecture
 
 FEATURES = ["eventsource", "indexeddb", "same-origin-fetch", "webcrypto-ecdsa-p256"]
+SERVER_DESKTOP_BUILDS = (20348, 26100)
 PLATFORMS = {"macos": "darwin", "linux": "linux", "windows": "win32"}
 _VERSION = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){1,3}")
 _KERNEL = re.compile(r"([0-9]+\.[0-9]+\.[0-9]+)(?:[-+][0-9A-Za-z._+-]+)?")
@@ -80,6 +81,17 @@ def validate_profile(value: object) -> dict:
     if name not in ("macos", "linux", "windows"):
         raise SupportProfileError("Support profile operating system is unknown.")
     extra = {"libc"} if name == "linux" else {"kind"} if name == "windows" else set()
+    if name == "windows" and "server_desktop_builds" in operating_system:
+        extra.add("server_desktop_builds")
+        builds = operating_system["server_desktop_builds"]
+        if (
+            profile["architecture"] != "x86_64"
+            or operating_system.get("kind") != "client"
+            or type(builds) is not list
+            or any(type(build) is not int for build in builds)
+            or tuple(builds) != SERVER_DESKTOP_BUILDS
+        ):
+            raise SupportProfileError("Invalid Windows Server Desktop Experience selection.")
     _object(operating_system, {"name", "versions"} | extra)
     _range(operating_system["versions"])
     if name == "linux":
@@ -120,6 +132,22 @@ def _os_version(name: str, value: str) -> str:
     return match[1]
 
 
+def server_desktop_version(actual: str) -> bool:
+    major, minor, build, _ = version(actual)
+    return (major, minor) == (10, 0) and build in SERVER_DESKTOP_BUILDS
+
+
+def _supports_os(system: dict, actual: str, windows_kind: str | None) -> bool:
+    if system["name"] == "windows":
+        if windows_kind == "server_desktop":
+            if system["kind"] == "client":
+                return "server_desktop_builds" in system and server_desktop_version(actual)
+            # Historical Server-only engineering profiles retain their own bounds.
+        elif windows_kind != system["kind"]:
+            return False
+    return version_in_range(system["versions"], _os_version(system["name"], actual))
+
+
 def validate_observations(*, profile: object, envelope: Mapping, host: Mapping) -> None:
     """Correlate exact evidence without making that host the runtime allowlist."""
     support = validate_profile(profile)
@@ -144,9 +172,10 @@ def validate_observations(*, profile: object, envelope: Mapping, host: Mapping) 
             "architecture": host.get("architecture"),
         }
         or operating_system.get("name") != name
-        or not version_in_range(
-            support["operating_system"]["versions"],
-            _os_version(name, operating_system.get("version")),
+        or not _supports_os(
+            support["operating_system"],
+            operating_system.get("version"),
+            host.get("windows_kind", support["operating_system"].get("kind")),
         )
         or browser.get("name") != support["browser"]["name"]
         or not version_in_range(support["browser"]["versions"], browser.get("version"))
@@ -185,6 +214,29 @@ def host_architecture() -> str:
         return ""
 
 
+def _windows_kind() -> str:
+    """Distinguish member/standalone GUI servers from DCs and headless installations."""
+    try:
+        product = sys.getwindowsversion().product_type
+        if product == 1:
+            return "client"
+        if product == 3:
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion",
+                0,
+                winreg.KEY_QUERY_VALUE | winreg.KEY_WOW64_64KEY,
+            ) as key:
+                value, kind = winreg.QueryValueEx(key, "InstallationType")
+                if kind == winreg.REG_SZ and value == "Server":
+                    return "server_desktop"
+    except AttributeError, ImportError, OSError:
+        pass
+    return ""
+
+
 def current_host() -> RuntimeHost:
     """Observe the running interpreter and native OS; unknown facts stay unknown.
 
@@ -198,11 +250,7 @@ def current_host() -> RuntimeHost:
         os_version = platform.mac_ver()[0]
     elif name == "windows":
         os_version = platform.win32_ver()[1]
-        try:
-            kind = sys.getwindowsversion().product_type
-            windows_kind = "client" if kind == 1 else "server" if kind in (2, 3) else ""
-        except AttributeError, OSError:
-            pass
+        windows_kind = _windows_kind()
     elif name == "linux":
         os_version = platform.release()
         # confstr reports the loaded GNU libc, not the minimum symbol referenced
@@ -250,10 +298,8 @@ def require_supported_host(profile: object, host: RuntimeHost) -> None:
         and architecture(host.architecture) == support["architecture"]
         and host.python_implementation == "CPython"
         and host.python_version == support["python"]["version"]
-        and version_in_range(os_support["versions"], _os_version(name, host.os_version))
+        and _supports_os(os_support, host.os_version, host.windows_kind)
     )
-    if name == "windows":
-        admitted = admitted and host.windows_kind == os_support["kind"]
     if name == "linux":
         admitted = (
             admitted

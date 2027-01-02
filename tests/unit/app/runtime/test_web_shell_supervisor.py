@@ -15,7 +15,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import UUID
 
 from branespace.app.runtime.web_shell import core_child, processes, supervisor
@@ -189,14 +189,60 @@ class WebShellSupervisorTests(unittest.TestCase):
             create_app=create_app, serve_core=serve_core, expected_exit_code=0
         )
 
+    def test_parent_already_lost_skips_app_composition(self):
+        self._assert_supervised_core_exit(
+            create_app=lambda **_: self.fail("unexpected composition"),
+            expected_exit_code=1,
+            watcher=lambda _fd, **kwargs: kwargs["request_shutdown"](),
+        )
+
+    def test_parent_lost_during_composition_never_starts_workers(self):
+        app = Mock()
+        lifespan = app.state.services.lifespan_startup_service
+        lifespan.stop = AsyncMock()
+        watcher = Mock()
+
+        def create_app(**kwargs):
+            watcher.call_args.kwargs["request_shutdown"]()
+            return app
+
+        self._assert_supervised_core_exit(
+            create_app=create_app, expected_exit_code=1, watcher=watcher
+        )
+
+        app.state.http_update_admission.close.assert_called_once_with()
+        lifespan.start.assert_not_called()
+        lifespan.stop.assert_awaited_once_with()
+
+    def test_failed_publication_does_not_close_the_ready_pipe_again_after_settlement(self):
+        app = SimpleNamespace(
+            state=SimpleNamespace(begin_request_drain=Mock(), update_preparation=Mock())
+        )
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+
+        def serve_core(**kwargs):
+            with self.assertRaises(WebShellProtocolError):
+                kwargs["publish_ready"]()
+            with self.assertRaises(OSError):
+                os.fstat(write_fd)
+            return False
+
+        self._assert_supervised_core_exit(
+            create_app=lambda **_: app,
+            serve_core=serve_core,
+            expected_exit_code=0,
+            ready_fd=write_fd,
+        )
+
     def _assert_supervised_core_exit(
-        self, *, create_app, serve_core, expected_exit_code: int
+        self, *, create_app, expected_exit_code: int, serve_core=None, ready_fd=None, watcher=None
     ) -> None:
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         args = SimpleNamespace(
             home=ensure_home(Path(temporary).resolve() / "home"),
             listen_fd=10,
-            ready_fd=11,
+            ready_fd=11 if ready_fd is None else ready_fd,
             parent_death_fd=12,
             shell_port=49152,
             installation_id="10000000-0000-4000-8000-000000000001",
@@ -219,21 +265,28 @@ class WebShellSupervisorTests(unittest.TestCase):
             patch.object(core_child, "_adopt_core_control_socket", return_value=control),
             patch.object(core_child, "_require_supervision_pipe"),
             patch.object(core_child, "_close_quietly") as close_ready,
-            patch.object(core_child, "start_parent_death_watcher"),
+            patch.object(core_child, "start_parent_death_watcher", watcher or Mock()),
             patch(
                 "branespace.app.server.application.main.create_server_app",
                 side_effect=create_app,
             ),
             patch.object(core_child, "_start_core_control_server", return_value=control_thread),
-            patch.object(core_child, "_serve_core_child", side_effect=serve_core),
+            patch.object(core_child, "_serve_core_child", side_effect=serve_core) as serve,
         ):
             result = _core_child_main([])
 
         self.assertEqual(result, expected_exit_code)
         listener.close.assert_called_once_with()
         control.close.assert_called_once_with()
-        control_thread.join.assert_called_once_with(timeout=1.0)
-        close_ready.assert_called_once_with(11)
+        if watcher is not None:
+            serve.assert_not_called()
+            control_thread.join.assert_not_called()
+        else:
+            control_thread.join.assert_called_once_with(timeout=1.0)
+        if ready_fd is None:
+            close_ready.assert_called_once_with(11)
+        else:
+            close_ready.assert_not_called()
 
     def test_core_control_issues_only_on_explicit_pair_request(self) -> None:
         left, right = socket.socketpair()
@@ -471,13 +524,66 @@ class WebShellSupervisorTests(unittest.TestCase):
     def test_paired_browser_open_failure_settles_without_a_new_grant(self) -> None:
         trusted = Mock()
         opener = Mock(side_effect=OSError("private browser diagnostic"))
-        with (
-            _paired_restart(self) as (spec, _),
-            self.assertRaisesRegex(WebShellLaunchError, "Web Shell browser open failed"),
-        ):
-            start_web_shell(spec, trusted_launch_sink=trusted, paired_origin_sink=opener)
+        settling = []
+
+        def settle(child, *, grace_seconds):
+            try:
+                settling.append(child.role)
+                with self.assertRaises(supervisor.WebShellRuntimeAlreadyActiveError):
+                    supervisor._acquire_installed_runtime_lock(spec.app_home).close()
+            finally:
+                _settle_child(child, grace_seconds=grace_seconds)
+
+        with _paired_restart(self) as (spec, _):
+            with (
+                patch.object(processes, "_settle_child", side_effect=settle),
+                self.assertRaisesRegex(WebShellLaunchError, "Web Shell browser open failed"),
+            ):
+                start_web_shell(spec, trusted_launch_sink=trusted, paired_origin_sink=opener)
+            self.assertEqual(settling, ["Shell", "Core"])
+            supervisor._acquire_installed_runtime_lock(spec.app_home).close()
         opener.assert_called_once_with(SHELL_ORIGIN)
         trusted.assert_not_called()
+
+    def test_failed_launch_retains_custody_through_unconfirmed_child_exit(self) -> None:
+        observed = []
+
+        def settle(child, *, grace_seconds):
+            if child.role == "Shell":
+                return _settle_child(child, grace_seconds=grace_seconds)
+            # Simulate the forced wait expiring before Core exits. Only the
+            # test controls the moment the retained process reports exit.
+            original = child.process.wait
+
+            def wait_for_exit(*args, **kwargs):
+                with self.assertRaises(supervisor.WebShellRuntimeAlreadyActiveError):
+                    supervisor._acquire_installed_runtime_lock(spec.app_home).close()
+                observed.append(child.role)
+                child.process.kill()
+                return original(timeout=5)
+
+            self.enterContext(patch.object(child.process, "wait", wait_for_exit))
+            raise WebShellLaunchError("Unconfirmed Core exit.")
+
+        with _paired_restart(self) as (spec, probe):
+            probe.side_effect = WebShellLaunchError("Not ready.")
+            with (
+                patch.object(processes, "_settle_child", side_effect=settle),
+                self.assertRaisesRegex(WebShellLaunchError, "Unconfirmed Core exit"),
+            ):
+                start_web_shell(spec, trusted_launch_sink=self.fail, paired_origin_sink=self.fail)
+            self.assertEqual(observed, ["Core"])
+            supervisor._acquire_installed_runtime_lock(spec.app_home).close()
+
+    def test_listener_close_error_still_settles_children_on_failed_launch(self) -> None:
+        # The paired fixture checks that both child processes have actually exited.
+        with (
+            _paired_restart(self) as (spec, probe),
+            patch.object(_FakeControlListener, "close", side_effect=OSError("close failed")),
+            self.assertRaisesRegex(OSError, "close failed"),
+        ):
+            probe.side_effect = WebShellLaunchError("readiness failed")
+            start_web_shell(spec, trusted_launch_sink=Mock())
 
     def test_confirmed_origin_rebind_revokes_old_bindings_and_pairs_new_origin(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

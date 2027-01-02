@@ -89,7 +89,7 @@ def clean_desktop_reply(
         return failure
     try:
         value = json.loads(raw, object_pairs_hook=unique_object)
-    except ValueError, UnicodeError:
+    except ValueError, RecursionError:
         return failure
     if type(value) is dict and value.get("state") == "update_check":
         return clean_update_reply(value)

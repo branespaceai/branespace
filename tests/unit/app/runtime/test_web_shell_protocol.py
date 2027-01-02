@@ -12,7 +12,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.runtime.web_shell.processes import (
     WebShellLaunchError,
@@ -24,10 +24,12 @@ from branespace.app.runtime.web_shell.processes import (
 from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReady,
+    WebShellCoreReadyV2,
     WebShellProtocolError,
     receive_core_ready_frame,
     receive_shell_ready_frame,
     send_core_ready_frame,
+    send_core_ready_v2_frame,
     send_shell_ready_frame,
     start_parent_death_watcher,
 )
@@ -112,6 +114,14 @@ class WebShellProtocolTests(unittest.TestCase):
         self.assertNotIn(TRUSTED_URL, repr(observed))
         self.assertNotIn(TRUSTED_URL, repr(observed.trusted_launch))
 
+    def test_invalid_ready_frame_also_releases_the_write_descriptor(self):
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        with self.assertRaises(WebShellProtocolError):
+            send_core_ready_v2_frame(write_fd, WebShellCoreReadyV2("invalid", None))
+        with self.assertRaises(OSError):
+            os.fstat(write_fd)
+
     def test_wrong_trusted_origin_is_content_free(self) -> None:
         read_descriptor, write_descriptor = os.pipe()
         send_core_ready_frame(
@@ -131,6 +141,25 @@ class WebShellProtocolTests(unittest.TestCase):
 
         self.assertNotIn(TRUSTED_URL, str(raised.exception))
         self.assertNotIn("a" * 43, str(raised.exception))
+
+    def test_parent_death_watcher_retries_interrupt_then_stops_on_pipe_failure(self) -> None:
+        from branespace.app.runtime.web_shell import protocol
+
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, write_fd)
+        shutdown = Mock()
+        with patch.object(protocol, "os", wraps=os) as watched:
+            watched.read.side_effect = [InterruptedError(), OSError("liveness pipe unavailable")]
+            thread = start_parent_death_watcher(
+                read_fd, request_shutdown=shutdown, thread_name="web-shell-protocol-error-test"
+            )
+            thread.join(1.0)
+            self.assertFalse(thread.is_alive())
+            self.assertEqual(watched.read.call_count, 2)
+            watched.close.assert_called_once_with(read_fd)
+        with self.assertRaises(OSError):
+            os.fstat(read_fd)
+        shutdown.assert_called_once_with()
 
     def test_parent_death_watcher_uses_pipe_eof(self) -> None:
         read_descriptor, write_descriptor = os.pipe()
@@ -227,6 +256,74 @@ raise SystemExit(server.main(sys.argv[2:]))
 
 
 class InheritedChildHandoffTests(unittest.TestCase):
+    def test_failed_diagnostic_adoption_closes_every_pipe_before_reaping(self):
+        from branespace.app.runtime.web_shell import processes
+
+        for role in ("Core", "Shell"):
+            for fail_at in (1, 2):
+                with self.subTest(role=role, fail_at=fail_at):
+                    pipes = [os.pipe(), os.pipe()]
+                    process = Mock()
+                    observed = []
+
+                    def wait(*args, pipes=pipes, observed=observed, **kwargs):
+                        for pair in pipes:
+                            for descriptor in pair:
+                                with self.assertRaises(OSError):
+                                    os.fstat(descriptor)
+                        observed.append("exit")
+                        return 1
+
+                    process.wait.side_effect = wait
+                    listener = Mock()
+                    listener.fileno.return_value = 101
+                    with (
+                        patch.object(processes, "_private_pipe", side_effect=pipes),
+                        patch.object(processes, "_popen", return_value=process),
+                        patch.object(processes, "_core_environment", return_value={}),
+                        patch.object(processes, "_shell_environment", return_value={}),
+                        patch.object(
+                            processes,
+                            "_BoundedTail",
+                            side_effect=[Mock()] * (fail_at - 1) + [RuntimeError("tail failed")],
+                        ),
+                        self.assertRaisesRegex(RuntimeError, "tail failed"),
+                    ):
+                        if role == "Core":
+                            processes._spawn_core(
+                                spec=SimpleNamespace(app_home=Path.cwd(), plugin_source_roots=()),
+                                listener=listener,
+                                shell_port=49152,
+                                installation_id="installation",
+                                supervisor_lifetime_id="supervisor",
+                                issue_initial_pairing=False,
+                            )
+                        else:
+                            processes._spawn_shell(
+                                release=Mock(),
+                                materialized=SimpleNamespace(root=Path.cwd()),
+                                listener=listener,
+                                core_origin=CORE_ORIGIN,
+                            )
+                    self.assertEqual(observed, ["exit"])
+                    process.stdout.close.assert_called_once_with()
+                    process.stderr.close.assert_called_once_with()
+
+    def test_unregistered_child_waits_for_exit_even_if_termination_fails(self):
+        import subprocess
+
+        from branespace.app.runtime.web_shell.processes import _reap_unregistered
+
+        child = Mock()
+        child.wait.side_effect = [subprocess.TimeoutExpired("child", 2), 1]
+        child.kill.side_effect = OSError("termination unavailable")
+        _reap_unregistered(child, grace=2)
+        child.kill.assert_called_once_with()
+        self.assertEqual(child.wait.call_count, 2)
+        child.wait.assert_called_with()
+        child.stdout.close.assert_called_once_with()
+        child.stderr.close.assert_called_once_with()
+
     def test_standalone_shell_transport_restarts_and_exits_on_parent_eof(self):
         from tests.unit.release.web_shell_runtime.shell_asset_fixture import write_fixture
 

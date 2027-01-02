@@ -169,7 +169,13 @@ def serve_web_shell_core_child(
             else:
                 await super().startup(sockets=sockets)
             if self.started:
-                publish_ready()
+                try:
+                    publish_ready()
+                except BaseException:
+                    # Uvicorn skips its shutdown path if startup raises after binding.
+                    request_drain_signal.set()
+                    await self.shutdown(sockets=sockets)
+                    raise
 
         def handle_exit(self, sig: int, frame: FrameType | None) -> None:
             nonlocal external_shutdown_requested

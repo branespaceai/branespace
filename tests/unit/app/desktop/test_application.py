@@ -157,9 +157,15 @@ class DesktopApplicationTests(unittest.TestCase):
         initialize_selected_core(paths.home)
         origin = "http://127.0.0.1:49152"
         opener = Mock()
+
+        def ready(home, request):
+            self.assertEqual(home, paths.home)
+            self.assertEqual(request.operation, "open")
+            return SimpleNamespace(state="ok", shell_origin=origin)
+
         with (
             patch.object(DesktopSelection, "verify_release") as verify,
-            patch.object(application, "running_origin", return_value=origin),
+            patch.object(application, "request_installed_runtime_control", ready),
             patch.object(LaunchAgent, "registered", return_value=False),
             patch.object(
                 LaunchAgent, "start", side_effect=AssertionError("unexpected login start")

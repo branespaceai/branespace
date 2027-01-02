@@ -67,6 +67,114 @@ class DesktopProtocolTests(unittest.TestCase):
             window.buttons[name].state.assert_called_with(["disabled"])
         window.commands.spawn.assert_not_called()
 
+    def test_opening_a_prepared_workspace_keeps_open_progress_until_ready(self):
+        window = self.recovery_window("incomplete")
+        window.reason, window.background_registered = "", False
+        window.open()
+        for state in ("prepared", "prepared", "foreground"):
+            window.results.put(("status", window.epoch, {"state": state}))
+            window.tick()
+            if state == "prepared":
+                window.heading.configure.assert_called_with(text="Opening Branespace…")
+                self.assertIn("Refresh status", window.detail.configure.call_args.kwargs["text"])
+                window.buttons["refresh"].state.assert_called_with(["!disabled"])
+                window.buttons["open"].state.assert_called_with(["disabled"])
+                window.open()
+        self.assertFalse(window.opening)
+        self.assertEqual(window.state, "foreground")
+        detail = window.detail.configure.call_args.kwargs["text"]
+        self.assertIn("If prompted, finish pairing", detail)
+        # A child restart also briefly leaves a live supervisor without a reachable Core.
+        window.results.put(("status", window.epoch, {"state": "prepared"}))
+        window.tick()
+        window.heading.configure.assert_called_with(text="Starting Branespace")
+        self.assertNotIn("database", window.detail.configure.call_args.kwargs["text"])
+        window.commands.spawn.assert_called_once()
+        window.perform.assert_not_called()
+
+    def test_unconfirmed_status_does_not_consume_a_failed_open(self):
+        window = self.recovery_window("incomplete")
+        window.reason, window.background_registered = "", False
+        window._request = Mock()
+        window.open()
+        window.foreground.poll.return_value = window.foreground.returncode = 1
+        window.tick()
+        for _ in range(2):
+            reply = {"state": "needs_attention", "reason": "operation_unverified"}
+            window.results.put(("status", window.epoch, reply))
+            window.tick()
+            window.detail.configure.assert_called_with(text=ui.MESSAGES["operation_unverified"])
+            window.dialogs.showerror.assert_not_called()
+            self.assertFalse(window.polling)
+            window.refresh()
+            self.assertTrue(window.polling)
+        for _ in range(2):
+            window.results.put(("status", window.epoch, {"state": "prepared"}))
+            window.tick()
+        window.dialogs.showerror.assert_called_once_with(
+            *ui._TEXT["workspace_stopped"], parent=window.root
+        )
+        title, detail = window.dialogs.showerror.call_args.args
+        self.assertEqual(title, "This launch stopped")
+        self.assertLess(detail.index("another window"), detail.index("Open Branespace"))
+        window.commands.spawn.assert_called_once()
+
+    def test_failed_launch_with_a_live_workspace_does_not_diagnose_a_database_problem(self):
+        for state in ("foreground", "starting", "running"):
+            with self.subTest(state=state):
+                window = self.recovery_window("incomplete")
+                window.state, window.reason = "foreground", ""
+                window._request = Mock()
+                window.open()
+                window.foreground.poll.return_value = window.foreground.returncode = 1
+                window.tick()
+                unsure = {"state": "needs_attention", "reason": "operation_unverified"}
+                window.results.put(("status", window.epoch, unsure))
+                window.tick()
+                window.dialogs.showerror.assert_not_called()
+                for _ in range(2):
+                    window.results.put(("status", window.epoch, {"state": state}))
+                    window.tick()
+                self.assertEqual(window.state, state)
+                window.dialogs.showerror.assert_called_once()
+                title, detail = window.dialogs.showerror.call_args.args
+                self.assertIn("request", title)
+                self.assertIn("browser", detail)
+                self.assertIn("Refresh status", detail)
+                self.assertNotIn("database", detail)
+                window.commands.spawn.assert_called_once()
+                window.perform.assert_not_called()
+
+    def test_update_guidance_supersedes_a_failed_launch(self):
+        for state in ("app_update_required", "update_review_required"):
+            with self.subTest(state=state):
+                window = self.recovery_window("incomplete")
+                window.report_failure = True
+                window.results.put(("status", window.epoch, {"state": state}))
+                window.tick()
+                window.heading.configure.assert_called_with(text=ui._TEXT["states"][state][0])
+                self.assertFalse(window.report_failure)
+                window.dialogs.showerror.assert_not_called()
+
+    def test_repeat_open_keeps_specific_guidance_and_scopes_the_browser_hint(self):
+        for kind, reason, hint in (
+            ("open", "operation_failed", "Refresh status"),
+            ("open", "service_busy", ui.MESSAGES["service_busy"]),
+            ("open", "operation_unverified", ui.MESSAGES["operation_unverified"]),
+            ("action", "operation_failed", ui.GENERIC_ERROR),
+        ):
+            with self.subTest(kind=kind, reason=reason):
+                window = self.recovery_window("incomplete")
+                window.state, window.reason, window.busy = "foreground", "", True
+                window._request = Mock()
+                failure = {"state": "needs_attention", "reason": reason}
+                window.results.put((kind, window.epoch, failure))
+                window.tick()
+                window.dialogs.showerror.assert_called_once()
+                self.assertIn(hint, window.dialogs.showerror.call_args.args[1])
+                window._request.assert_called_once_with("status", "status")
+                window.commands.spawn.assert_not_called()
+
     def test_failed_first_use_restores_setup_without_a_modal_or_automatic_retry(self):
         window = self.recovery_window("incomplete")
         window.state, window.reason, window.background_registered = "setup_required", "", False
@@ -91,6 +199,7 @@ class DesktopProtocolTests(unittest.TestCase):
         window.buttons["open"].state.assert_called_with(["!disabled"])
         window.commands.spawn.assert_called_once()
         observe("foreground")
+        self.assertIn("Keep this window open", window.detail.configure.call_args.kwargs["text"])
         observe()
         window.dialogs.showerror.assert_not_called()
         window.heading.configure.assert_called_with(text="Welcome to Branespace")
@@ -354,6 +463,28 @@ class DesktopProtocolTests(unittest.TestCase):
         self.assertEqual(spawn.call_count, 1)
         self.assertIsNotNone(process.poll())
         return reply
+
+    def test_denied_termination_still_observes_child_and_reports_uncertainty(self):
+        commands = ui.NativeCommands.__new__(ui.NativeCommands)
+        commands.spawn = Mock()
+        child = commands.spawn.return_value
+        child.poll.return_value = None
+        child.terminate.side_effect = PermissionError("private diagnostic")
+        child.stdout.close.side_effect = OSError("private close diagnostic")
+        child.wait.side_effect = subprocess.TimeoutExpired("status", 5)
+        with (
+            patch.object(ui, "read_response", side_effect=TimeoutError),
+            patch.object(ui.threading, "Thread") as observer,
+        ):
+            reply = commands.request("status", Path("/unused"))
+        self.assertEqual(reply, {"state": "needs_attention", "reason": "operation_unverified"})
+        commands.spawn.assert_called_once()
+        child.terminate.assert_called_once_with()
+        child.wait.assert_called_once_with(timeout=5)
+        observer.assert_called_once_with(target=child.wait, daemon=True)
+        observer.return_value.start.assert_called_once_with()
+        child.stdout.close.assert_called_once_with()
+        child.kill.assert_not_called()
 
     def test_real_child_output_is_bounded_and_nonzero_success_is_rejected(self):
         self.assertEqual(self.run_child('print(\'{"state":"running"}\')')["state"], "running")

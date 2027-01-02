@@ -138,18 +138,21 @@ class NativeCommands:
                 raise ValueError("Unconfirmed native result")
             return reply
         except OSError, ValueError, TimeoutError, subprocess.TimeoutExpired:
-            if process is not None and process.poll() is None:
-                with suppress(ProcessLookupError):
-                    process.terminate()  # Only this direct operation; never an OS service PID.
+            if process is not None:
+                # Denied cleanup must not strand the window waiting for a status reply.
+                with suppress(OSError):
+                    if process.poll() is None:
+                        process.terminate()  # Only this direct child, never a service PID.
                 try:
                     process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
+                except OSError, subprocess.TimeoutExpired:
                     # Keep the process observed/reaped without force-killing uncertain work.
                     threading.Thread(target=process.wait, daemon=True).start()
             return {"state": "needs_attention", "reason": "operation_unverified"}
         finally:
             if process is not None and process.stdout is not None:
-                process.stdout.close()
+                with suppress(OSError):
+                    process.stdout.close()
 
 
 def instance_path(value: str) -> Path:
@@ -404,7 +407,7 @@ class DesktopWindow:
             heading, detail = _TEXT["setup_failed"]
             detail = MESSAGES.get(self.reason, detail)
         if self.opening:
-            heading, detail = "Opening Branespace…", "Your workspace will open in your browser."
+            heading, detail = _TEXT["opening"]
         elif self.enabling:
             heading = "Enabling background startup…"
             detail = (
@@ -468,8 +471,11 @@ class DesktopWindow:
 
         threading.Thread(target=work, daemon=True).start()
 
-    def show_failure(self, reason, title="Branespace needs attention"):
-        self.dialogs.showerror(title, MESSAGES.get(reason, GENERIC_ERROR), parent=self.root)
+    def show_failure(self, reason, title="Branespace needs attention", *, check_browser=False):
+        if check_browser and reason not in MESSAGES:
+            self.dialogs.showerror(*_TEXT["request_unconfirmed"], parent=self.root)
+        else:
+            self.dialogs.showerror(title, MESSAGES.get(reason, GENERIC_ERROR), parent=self.root)
 
     def tick(self):
         self.timer = None
@@ -480,7 +486,8 @@ class DesktopWindow:
                 if self.closing:
                     continue
                 reply = clean_update_reply(reply) if reply.get("state") == "update_check" else {}
-                message = _TEXT["update_checks"][reply.get("status", "failed")].format(**reply)
+                key = reply.get("reason", reply.get("status", "failed"))
+                message = _TEXT["update_checks"][key].format(**reply)
                 if "checked_at" in reply:
                     message += "\nChecked: " + time.strftime(
                         "%c", time.localtime(reply["checked_at"])
@@ -578,7 +585,7 @@ class DesktopWindow:
                     reply = {"state": "needs_attention", "reason": "operation_unverified"}
                 if reply["state"] == "needs_attention":
                     self.after_stop = None
-                    self.show_failure(reply.get("reason"))
+                    self.show_failure(reply.get("reason"), check_browser=kind == "open")
                 elif (
                     kind in {"disable", "foreground-stop"}
                     and self.foreground is not None
@@ -614,23 +621,24 @@ class DesktopWindow:
                     self.state = "starting"
                 elif self.reviewing and self.state not in {"foreground", "running"}:
                     self.state = "reviewing_storage"
-                elif self.state in {"setup_required", "prepared"}:
+                elif self.state == "setup_required":
                     self.state = "setting_up"
-                elif self.opening and self.state == "stopped":
+                elif self.state == "prepared" or (self.opening and self.state == "stopped"):
                     self.state = "starting"
             if self.state != "starting":
                 self.opening = False
             if self.setup_launch and self.state in {"foreground", "running"}:
                 self.setup_launch = self.report_failure = False
-            keep_setup = self.setup_launch and (
-                self.state == "setup_required" or self.reason == "operation_unverified"
-            )
-            if self.report_failure and not keep_setup:
+            keep_setup = self.setup_launch and self.state == "setup_required"
+            if self.report_failure and not keep_setup and self.reason != "operation_unverified":
                 self.report_failure = False
-                if self.state != "needs_attention":
+                inline = {"needs_attention", "app_update_required", "update_review_required"}
+                if self.state not in inline:
                     self.render()
                     if self.state == "prepared" and not self.reason:
                         self.dialogs.showerror(*_TEXT["workspace_stopped"], parent=self.root)
+                    elif self.state in {"foreground", "running", "starting"}:
+                        self.show_failure(self.reason, check_browser=True)
                     else:
                         self.show_failure(self.reason, "Branespace could not open")
             reopen = (

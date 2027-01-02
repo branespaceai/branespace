@@ -8,7 +8,7 @@ import socket
 import stat
 import threading
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, closing, suppress
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
@@ -62,32 +62,60 @@ def _reserve_different_loopback_listener(prior_port: int) -> socket.socket:
     raise WebShellLaunchError("a different Shell origin could not be reserved.")
 
 
+def _probe_endpoint(port: int, target: str, deadline: float) -> bool:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return False
+    timeout = min(WEB_SHELL_PROBE_TIMEOUT_SECONDS, remaining)
+    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)) as connection:
+        connection.connect()
+        channel = connection.sock
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        # The local status snapshot can take longer than a connection attempt.
+        # Socket timeouts alone reset on every read, including partial headers.
+        channel.settimeout(remaining)
+
+        def expire():
+            with suppress(OSError):
+                channel.shutdown(socket.SHUT_RDWR)
+
+        timer = threading.Timer(remaining, expire)
+        timer.start()
+        try:
+            connection.request("GET", target, headers={"Host": f"127.0.0.1:{port}"})
+            with connection.getresponse() as response:
+                # Both installed endpoints return nonempty, length-delimited bodies.
+                # http.client can treat EOF mid-header as a close-delimited response.
+                length = response.length
+                return (
+                    response.status == 200
+                    and length is not None
+                    and 0 < length <= MAX_PROBE_BODY_BYTES
+                    and response.headers.get_all("Content-Length") == [str(length)]
+                    and "Transfer-Encoding" not in response.headers
+                    and len(response.read(length)) == length
+                    and time.monotonic() < deadline
+                )
+        finally:
+            timer.cancel()
+            timer.join()
+
+
 def _probe_shell(port: int) -> None:
     deadline = time.monotonic() + WEB_SHELL_STARTUP_TIMEOUT_SECONDS
     for target in ("/", "/api/v1/status"):
         while True:
-            connection = http.client.HTTPConnection(
-                "127.0.0.1",
-                port,
-                timeout=WEB_SHELL_PROBE_TIMEOUT_SECONDS,
-            )
             try:
-                connection.request(
-                    "GET",
-                    target,
-                    headers={"Host": f"127.0.0.1:{port}"},
-                )
-                response = connection.getresponse()
-                body = response.read(MAX_PROBE_BODY_BYTES + 1)
-                if response.status == 200 and len(body) <= MAX_PROBE_BODY_BYTES:
+                if _probe_endpoint(port, target, deadline):
                     break
-            except ConnectionError, OSError, TimeoutError, http.client.HTTPException:
+            except OSError, http.client.HTTPException:
                 pass
-            finally:
-                connection.close()
-            if time.monotonic() >= deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise WebShellLaunchError("Web Shell readiness probe failed.")
-            time.sleep(WEB_SHELL_PROCESS_POLL_SECONDS)
+            time.sleep(min(WEB_SHELL_PROCESS_POLL_SECONDS, remaining))
 
 
 class InstalledRuntimeCustody(ExitStack):

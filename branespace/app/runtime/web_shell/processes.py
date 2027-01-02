@@ -168,12 +168,34 @@ class _BoundedTail:
                 self._stream.close()
 
 
+def _reap_unregistered(process: subprocess.Popen[bytes], grace: float = 0) -> None:
+    """Startup failed before a supervisor could take the retained child."""
+    try:
+        if grace:
+            try:
+                process.wait(timeout=grace)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+        # Only the retained process, never a PID lookup. An unsuccessful
+        # termination request does not establish that the child has exited.
+        with suppress(OSError):
+            process.kill()
+        process.wait()
+    finally:
+        for stream in (process.stdout, process.stderr):
+            if stream is not None:
+                with suppress(OSError):
+                    stream.close()
+
+
 def _popen(
     command: list[str],
     *,
     pass_fds: tuple[int, ...],
     environment: dict[str, str],
     pass_sockets: tuple[socket.socket, ...] = (),
+    rollback: ExitStack | None = None,
 ) -> subprocess.Popen[bytes]:
     if os.name == "nt":
         handles = tuple(_pipe_argument(fd) for fd in pass_fds) + tuple(
@@ -224,11 +246,11 @@ def _popen(
                         raise restoration_error
         except BaseException:
             if process is not None:
-                process.kill()  # The retained Popen handle, never a PID lookup.
-                process.wait(timeout=2)
-                for stream in (process.stdout, process.stderr):
-                    if stream is not None:
-                        stream.close()
+                if rollback is None:
+                    _reap_unregistered(process)
+                else:
+                    # The caller closes the parent-liveness writer first.
+                    rollback.callback(_reap_unregistered, process)
             raise
         return process
     return subprocess.Popen(
@@ -524,6 +546,60 @@ def _listener_for_child(listener: socket.socket, already_active: bool) -> bool:
     return already_active
 
 
+def _spawn_supervised(
+    role,
+    command,
+    *,
+    listener,
+    ready,
+    liveness,
+    environment,
+    control=(),
+    preparation=(),
+    forward_output=False,
+):
+    ready_read, ready_write = ready
+    parent_read, parent_write = liveness
+    # Until both diagnostic readers exist there is no _Child to settle.
+    with ExitStack() as rollback:
+        try:
+            with ExitStack() as inherited:
+                inherited.callback(_close_quietly, ready_write)
+                inherited.callback(_close_quietly, parent_read)
+                channels = [listener]
+                for pair in (control, preparation):
+                    if pair:
+                        inherited.callback(pair[1].close)
+                        channels.append(pair[1])
+                process = _popen(
+                    command,
+                    pass_fds=(ready_write, parent_read),
+                    pass_sockets=tuple(channels),
+                    environment=environment(),
+                    rollback=rollback,
+                )
+                grace = CORE_SHUTDOWN_SECONDS if role == "Core" else WEB_SHELL_SHUTDOWN_SECONDS
+                rollback.callback(_reap_unregistered, process, grace)
+            child = _child(
+                role,
+                process,
+                parent_write,
+                control=control[0] if control else None,
+                record_preparation=preparation[0] if preparation else None,
+                forward_output=forward_output,
+            )
+        except BaseException:
+            _close_quietly(ready_read)
+            _close_quietly(parent_write)
+            for pair in (control, preparation):
+                if pair:
+                    with suppress(OSError):
+                        pair[0].close()
+            raise
+        rollback.pop_all()
+        return child, ready_read
+
+
 def _spawn_core(
     *,
     spec: CoreLaunchSpec,
@@ -580,36 +656,17 @@ def _spawn_core(
         command.append("--development-foundation")
     for root in spec.plugin_source_roots:
         command.extend(("--plugin-source-root", str(root)))
-    try:
-        process = _popen(
-            command,
-            pass_fds=(ready_write, parent_death_read),
-            pass_sockets=(listener, control_child)
-            + (() if preparation_child is None else (preparation_child,)),
-            environment=_core_environment(),
-        )
-    except BaseException:
-        for descriptor in (ready_read, ready_write, parent_death_read, parent_death_write):
-            _close_quietly(descriptor)
-        control_parent.close()
-        control_child.close()
-        if preparation_parent is not None:
-            preparation_parent.close()
-            preparation_child.close()
-        raise
-    _close_quietly(ready_write)
-    _close_quietly(parent_death_read)
-    control_child.close()
-    if preparation_child is not None:
-        preparation_child.close()
-    return _child(
+    return _spawn_supervised(
         "Core",
-        process,
-        parent_death_write,
-        control=control_parent,
-        record_preparation=preparation_parent,
+        command,
+        listener=listener,
+        ready=(ready_read, ready_write),
+        liveness=(parent_death_read, parent_death_write),
+        environment=_core_environment,
+        control=(control_parent, control_child),
+        preparation=() if preparation_child is None else (preparation_parent, preparation_child),
         forward_output=development_mode,
-    ), ready_read
+    )
 
 
 def _spawn_shell(
@@ -644,21 +701,15 @@ def _spawn_shell(
     ]
     if listener_already_active:
         command.append("--listener-already-active")
-    try:
-        process = _popen(
-            command,
-            pass_fds=(ready_write, parent_death_read),
-            pass_sockets=(listener,),
-            environment=_shell_environment(materialized.root),
-        )
-    except BaseException:
-        for descriptor in (ready_read, ready_write, parent_death_read, parent_death_write):
-            _close_quietly(descriptor)
-        raise
-    _close_quietly(ready_write)
-    _close_quietly(parent_death_read)
     del release  # The child receives only the verified materialization and exact coordinates.
-    return _child("Shell", process, parent_death_write), ready_read
+    return _spawn_supervised(
+        "Shell",
+        command,
+        listener=listener,
+        ready=(ready_read, ready_write),
+        liveness=(parent_death_read, parent_death_write),
+        environment=lambda: _shell_environment(materialized.root),
+    )
 
 
 def pending_record_preparation(home):

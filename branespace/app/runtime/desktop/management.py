@@ -172,10 +172,10 @@ def disable_login(paths: ServicePaths, selected: DesktopSelection) -> None:
     require_no_login_definition(paths, selected)
 
 
-def _origin(paths: ServicePaths) -> str | None:
+def _origin(paths: ServicePaths, *, ready: bool = False) -> str | None:
     try:
         result = request_installed_runtime_control(
-            paths.home, WebShellControlRequest.create("status")
+            paths.home, WebShellControlRequest.create("open" if ready else "status")
         )
     except WebShellControlUnavailableError:
         return None
@@ -261,7 +261,7 @@ def _start(
 def _wait_ready(paths: ServicePaths, *, timeout: float = 95) -> str:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        origin = _origin(paths)
+        origin = _origin(paths, ready=True)
         if origin and _runner_active(paths):
             return origin
         state = read_state(paths)
@@ -308,7 +308,7 @@ def status(paths: ServicePaths) -> dict[str, object]:
         registered = agent.registered()
         start_at_login = agent.enabled()
     active = _runner_active(paths)
-    origin = _origin(paths) if active else None
+    origin = _origin(paths, ready=True) if active else None
     observation = read_state(paths)
     state = "running" if origin else "starting" if active else "stopped"
     if not active and observation["state"] == "needs_attention":

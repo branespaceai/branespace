@@ -11,7 +11,7 @@ import struct
 import threading
 import time
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -81,7 +81,8 @@ def send_core_ready_frame(descriptor: int, ready: WebShellCoreReady) -> None:
             ),
         }
     )
-    _send_frame_and_close(descriptor, payload)
+    with _ready_writer(descriptor):
+        _write_frame(descriptor, payload)
 
 
 def receive_core_ready_frame(
@@ -111,10 +112,15 @@ def receive_core_ready_frame(
 
 
 def send_core_ready_v2_frame(descriptor: int, ready: WebShellCoreReadyV2) -> None:
-    """Write additive v2 readiness with an optional one-time cutover launch."""
+    """Consume the ready pipe, including on invalid launch data or a lost parent."""
 
+    with _ready_writer(descriptor):
+        _write_frame(descriptor, _core_ready_v2_payload(ready))
+
+
+def _core_ready_v2_payload(ready: WebShellCoreReadyV2) -> bytes:
     launch = ready.initial_trusted_launch
-    payload = _canonical_json_bytes(
+    return _canonical_json_bytes(
         {
             "core_origin": _require_loopback_origin(
                 ready.core_origin,
@@ -128,7 +134,6 @@ def send_core_ready_v2_frame(descriptor: int, ready: WebShellCoreReadyV2) -> Non
             "schema_id": WEB_SHELL_CORE_READY_V2_SCHEMA_ID,
         }
     )
-    _send_frame_and_close(descriptor, payload)
 
 
 def receive_core_ready_v2_frame(
@@ -161,7 +166,8 @@ def send_shell_ready_frame(descriptor: int, *, shell_origin: str) -> None:
             "shell_origin": _require_loopback_origin(shell_origin, label="Shell origin"),
         }
     )
-    _send_frame_and_close(descriptor, payload)
+    with _ready_writer(descriptor):
+        _write_frame(descriptor, payload)
 
 
 def receive_shell_ready_frame(
@@ -189,7 +195,7 @@ def start_parent_death_watcher(
     request_shutdown: Callable[[], None],
     thread_name: str,
 ) -> threading.Thread:
-    """Request child shutdown when the coordinator's liveness pipe reaches EOF."""
+    """Request child shutdown when the coordinator's liveness pipe is lost."""
 
     _require_descriptor(descriptor)
     if not callable(request_shutdown) or not thread_name:
@@ -206,7 +212,9 @@ def start_parent_death_watcher(
                     os.read(descriptor, 1)
                 except InterruptedError:
                     continue
-                # The parent protocol never writes. EOF or data is loss of custody.
+                except OSError:
+                    pass
+                # The parent never writes. EOF, data or a failed read means custody is lost.
                 request_shutdown()
                 return
         finally:
@@ -218,8 +226,17 @@ def start_parent_death_watcher(
     return thread
 
 
-def _send_frame_and_close(descriptor: int, payload: bytes) -> None:
+@contextmanager
+def _ready_writer(descriptor: int):
     _require_descriptor(descriptor)
+    try:
+        yield
+    finally:
+        with suppress(OSError):
+            os.close(descriptor)
+
+
+def _write_frame(descriptor: int, payload: bytes) -> None:
     if not payload or len(payload) > WEB_SHELL_READY_MAX_FRAME_BYTES:
         raise WebShellProtocolError("Web Shell ready frame size is invalid.")
     frame = _FRAME_HEADER.pack(len(payload)) + payload
@@ -246,9 +263,6 @@ def _send_frame_and_close(descriptor: int, payload: bytes) -> None:
             view = view[written:]
     except OSError as exc:
         raise WebShellProtocolError("Web Shell ready frame write failed.") from exc
-    finally:
-        with suppress(OSError):
-            os.close(descriptor)
 
 
 def _receive_frame_and_close(descriptor: int, *, timeout_seconds: float) -> bytes:

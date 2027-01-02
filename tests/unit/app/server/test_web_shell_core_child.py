@@ -233,6 +233,18 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         _BaseServer.last_instance.lifespan.shutdown.assert_awaited_once_with()
         self.assertFalse(_BaseServer.last_instance.started)
 
+    def test_failed_ready_publication_still_drains_the_started_server(self) -> None:
+        drain = asyncio.Event()
+        ready = Mock(side_effect=BrokenPipeError("ready pipe closed"))
+        with self.assertRaisesRegex(BrokenPipeError, "ready pipe closed"):
+            _serve_fake(_StartedServer, request_drain_signal=drain, publish_ready=ready)
+        ready.assert_called_once_with()
+        self.assertTrue(drain.is_set())
+        self.assertEqual(
+            _BaseServer.last_instance.shutdown_timeout,
+            SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+        )
+
     def test_reserved_rollover_result_requires_internal_clean_shutdown(self) -> None:
         cases = (
             (_InternalRolloverServer, True, True),

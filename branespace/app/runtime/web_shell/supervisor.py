@@ -12,6 +12,7 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import AbstractContextManager, ExitStack, suppress
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -271,7 +272,7 @@ class WebShellSession:
                         )
                         if restarted or self._update_shutdown is not None:
                             break
-                        return 1
+                        return 0 if self._shutdown_requested.is_set() else 1
                 else:
                     self._shutdown_requested.wait(WEB_SHELL_PROCESS_POLL_SECONDS)
                     continue
@@ -536,15 +537,25 @@ class WebShellSession:
                 return self._handle_update_control(request)
             except WebShellControlError:
                 return WebShellUpdateResult.for_request(request, state="unavailable")
+        reply = partial(
+            WebShellControlResult,
+            request_id=request.request_id,
+            operation=request.operation,
+            shell_origin=self._shell_origin,
+        )
         if request.operation in {"open", "status", "shutdown"}:
             if request.operation == "shutdown":
                 self._shutdown_requested.set()
-            return WebShellControlResult(
-                request_id=request.request_id,
-                operation=request.operation,
-                state="ok",
-                shell_origin=self._shell_origin,
-            )
+            # Status proves supervisor ownership even while a replacement is pending.
+            elif request.operation == "open":
+                with self._lock:
+                    if (
+                        self._shutdown_requested.is_set()
+                        or not self._children
+                        or any(child.process.poll() is not None for child in self._children)
+                    ):
+                        return reply(state="error", error_code="core_unavailable")
+            return reply(state="ok")
         core_operation = "pair" if request.operation == "pair" else "revoke_origin"
         try:
             core_result = self._exchange_core_control(
@@ -554,18 +565,9 @@ class WebShellSession:
                 )
             )
         except WebShellControlError:
-            return WebShellControlResult(
-                request_id=request.request_id,
-                operation=request.operation,
-                state="error",
-                shell_origin=self._shell_origin,
-                error_code="core_unavailable",
-            )
-        result = WebShellControlResult(
-            request_id=request.request_id,
-            operation=request.operation,
+            return reply(state="error", error_code="core_unavailable")
+        result = reply(
             state=core_result.state,
-            shell_origin=self._shell_origin,
             trusted_launch=core_result.trusted_launch,
             pairing_launch_id=core_result.pairing_launch_id,
             expires_at=core_result.expires_at,
@@ -590,13 +592,7 @@ class WebShellSession:
                         replacement=installed_runtime.require_initial_pairing(),
                     )
             except OSError, InstalledRuntimeMetadataError:
-                return WebShellControlResult(
-                    request_id=request.request_id,
-                    operation=request.operation,
-                    state="error",
-                    shell_origin=self._shell_origin,
-                    error_code="recovery_marker_unavailable",
-                )
+                return reply(state="error", error_code="recovery_marker_unavailable")
             self._shutdown_requested.set()
         return result
 
@@ -971,18 +967,31 @@ def start_web_shell(
     ) as exc:
         raise WebShellLaunchError("Web Shell launch failed before trusted disclosure.") from exc
     finally:
-        for resource in (core_listener, shell_listener, runtime_lock, control_listener):
-            if resource is not None:
-                resource.close()
-        _shutdown_children(children)
-        if storage_runtime_gate is not None:
-            storage_runtime_gate.__exit__(None, None, None)
-        if materialized is not None:
-            with suppress(OSError):
-                materialized.close()
-        with suppress(OSError):
-            os.chmod(runtime_parent, 0o700)
-            os.rmdir(runtime_parent)
+        # A listener error must not strand a live Core while another launch enters the home.
+        try:
+            with ExitStack() as listeners:
+                for resource in (control_listener, shell_listener, core_listener):
+                    if resource is not None:
+                        listeners.callback(resource.close)
+        finally:
+            try:
+                _shutdown_children(children)
+            finally:
+                # Failed startup has no session to retry settlement. After the
+                # normal shutdown budget, retain custody until confirmed exit.
+                for child in children:
+                    if child.process.poll() is None:
+                        child.process.wait()
+                if runtime_lock is not None:
+                    runtime_lock.close()
+                if storage_runtime_gate is not None:
+                    storage_runtime_gate.__exit__(None, None, None)
+                if materialized is not None:
+                    with suppress(OSError):
+                        materialized.close()
+                with suppress(OSError):
+                    os.chmod(runtime_parent, 0o700)
+                    os.rmdir(runtime_parent)
 
 
 if __name__ == "__main__":
