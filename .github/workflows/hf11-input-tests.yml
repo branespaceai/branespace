@@ -6,9 +6,13 @@ permissions:
   contents: read
 jobs:
   verify:
-    if: github.repository_id == '1416971183' && github.event.repository.private == false && github.event.created == true && github.run_attempt == 1
+    if: github.repository_id == '1416971183' && github.event.repository.private == false && github.event.before == '171b2b73e56ef507e52633ecaf2543bd6268c046' && github.run_attempt == 1
     runs-on: windows-2025
     timeout-minutes: 5
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
     steps:
       - name: Check out the exact public review source
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
