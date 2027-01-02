@@ -37,6 +37,15 @@ from branespace.kernel.ports.substrate.transactions import (
 _NAMESPACE = re.compile(r"[a-z][a-z0-9_]{0,62}\Z")
 
 
+def require_server_version(connection):
+    """Check new storage and recovery without fencing ordinary opens."""
+    from branespace.kernel.ports.infrastructure.core_storage import StorageSetupProbeFailure
+
+    version = connection.execute("SHOW server_version_num").fetchone()["server_version_num"]
+    if int(version) // 10000 != 17:
+        raise StorageSetupProbeFailure("postgresql_version_unsupported")
+
+
 @dataclass(frozen=True, slots=True)
 class PostgreSQLDestination:
     host: str

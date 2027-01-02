@@ -3,6 +3,7 @@
 from branespace.data_layer.oracle.database.connection import (
     allow_migration_statements,
     open_connection,
+    require_server_version,
 )
 from branespace.data_layer.oracle.database.locks import session_lock
 from branespace.data_layer.oracle.database.migrations import (
@@ -121,6 +122,7 @@ def initialize_oracle_core(destination, identity):
         open_connection(destination, namespace_required=False) as connection,
         _initialization_lock(connection, destination.namespace) as lease,
     ):
+        require_server_version(connection)
         allow_migration_statements(connection)
         migrations = load_migrations()
         _claim(connection, identity, migrations)

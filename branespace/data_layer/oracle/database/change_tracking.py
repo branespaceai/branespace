@@ -194,7 +194,10 @@ def _guards_present(connection, namespace):
             "AND RTRIM(action_type)='PL/SQL'",
             {"owner": namespace},
         )
-        if record["trigger_body"] in _GUARD_BODIES
+        # Match the recovery catalog. Data Pump appends line endings after
+        # the complete program. Preserve every other character.
+        if type(record["trigger_body"]) is str
+        and record["trigger_body"].rstrip("\r\n") in _GUARD_BODIES
     }
     return all(
         present.get(_trigger(table)) == table

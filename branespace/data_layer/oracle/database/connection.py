@@ -262,6 +262,14 @@ _SUBSTRATE_TABLES = (
 )
 
 
+def require_server_version(connection):
+    """Check new storage and recovery without fencing ordinary opens."""
+    from branespace.kernel.ports.infrastructure.core_storage import StorageSetupProbeFailure
+
+    if connection.version.split(".", 1)[0] != "23":
+        raise StorageSetupProbeFailure("oracle_version_unsupported")
+
+
 @dataclass(frozen=True, slots=True)
 class OracleDestination:
     host: str

@@ -9,7 +9,10 @@ from branespace.data_layer.common.native_files import resources
 from branespace.data_layer.oracle.agents.memory.initial_layout import InitialMemoryLayoutJournal
 from branespace.data_layer.oracle.agents.memory.native_journal import MemoryLayoutJournal
 from branespace.data_layer.oracle.agents.memory.native_layout import generation_definition
-from branespace.data_layer.oracle.database.connection import _SUBSTRATE_TABLES
+from branespace.data_layer.oracle.database.connection import (
+    _SUBSTRATE_TABLES,
+    require_server_version,
+)
 from branespace.data_layer.oracle.database.migrations import (
     manifest_digest,
     require_migration_history,
@@ -70,8 +73,7 @@ def sequence_states(connection):
 
 def read_catalog(connection, *, transactions=None, captured_grants=None, fixed_tables=None):
     """Read complete definitions; normalize generated names, never application data."""
-    if connection.version.split(".", 1)[0] != "23":
-        raise CoreStorageUnavailable("Oracle recovery requires its admitted 23ai/26ai profile.")
+    require_server_version(connection)
     owner = row(
         connection, "SELECT USER AS name,SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS ns FROM dual"
     )

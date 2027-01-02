@@ -16,6 +16,7 @@ from tests.integration.governance.secrets.test_storage_setup_operations import O
 from tests.integration.substrate.restore.native.setup import NativeSetupContract
 
 ACCEPT = 'application/json; profile="branespace.storage-setup.sqlserver.v1"'
+CURRENT = 'application/json; profile="branespace.storage-setup.diagnostics.v2"'
 
 
 @unittest.skipUnless(find_spec("pyodbc"), "requires the optional SQL Server driver")
@@ -109,8 +110,9 @@ class SQLServerSetupDiagnosticsTests(unittest.TestCase):
             self.assertEqual(
                 self._post("inspect", {})["operation"], result["operation"] | {"error_code": legacy}
             )
-        self.headers["Accept"] = ACCEPT
-        self.assertEqual(self._post("inspect", {})["operation"], result["operation"])
+        for accept in (ACCEPT, CURRENT):
+            self.headers["Accept"] = accept
+            self.assertEqual(self._post("inspect", {})["operation"], result["operation"])
         self.assertEqual(self.api.creates, 0)
         self.assertEqual(read_bindings(self.home), (None, None))
         self.assertEqual(read_setup_custody(self.home).intents, ())

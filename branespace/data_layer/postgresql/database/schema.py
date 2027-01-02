@@ -14,6 +14,7 @@ from branespace.data_layer.postgresql.database.connection import (
     _discard_after_custody_failure,
     allow_migration_statements,
     open_connection,
+    require_server_version,
 )
 from branespace.data_layer.postgresql.database.migrations import (
     PostgreSQLMigration,
@@ -179,6 +180,7 @@ def initialize_postgresql_core(
         open_connection(destination, namespace_required=False) as connection,
         _initialization_lock(connection, destination.namespace),
     ):
+        require_server_version(connection)
         allow_migration_statements(connection)
         _claim(connection, destination, identity)
         # An already canonical store cannot use initialization as maintenance.

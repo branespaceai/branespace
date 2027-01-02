@@ -3,6 +3,7 @@
 from branespace.data_layer.postgresql.database.connection import (
     PostgreSQLDestination,
     open_connection,
+    require_server_version,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
@@ -32,6 +33,7 @@ def probe_initialization_credentials(
     ):
         raise ConversationStorageError("PostgreSQL setup requires separate exact-target roles.")
     with open_connection(operator, namespace_required=False, readonly=True) as connection:
+        require_server_version(connection)
         eligible = connection.execute(
             "SELECT current_user = %s AS exact_role, "
             "has_database_privilege(current_user, current_database(), 'CREATE') AS can_create, "
@@ -49,6 +51,7 @@ def probe_initialization_credentials(
         if not role or not all(role.values()):
             raise ConversationStorageError("PostgreSQL setup runtime role is not bounded.")
     with open_connection(runtime, namespace_required=False, readonly=True) as connection:
+        require_server_version(connection)
         if (
             connection.execute(
                 "SELECT current_user = %s AS exact_role", (runtime.user,)

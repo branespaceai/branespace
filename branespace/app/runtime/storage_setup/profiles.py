@@ -21,6 +21,7 @@ from branespace.app.runtime.storage.selection import (
     admitted_provider,
     initialize_selected_core_under_maintenance,
     owned_storage_services,
+    probe_new_storage,
     select_core_storage,
 )
 from branespace.bootstrap.storage.binding import CoreStorageBinding
@@ -29,7 +30,6 @@ from branespace.bootstrap.storage.credential_intents import CoreSetupIntent, Cre
 from branespace.bootstrap.storage.packages import list_package_pins, read_package_pin
 from branespace.data_layer.postgresql.runtime.setup import SETUP_FIELDS, setup_fields
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.infrastructure.core_storage import StorageSetupNativeIndexFact
 from branespace.kernel.ports.infrastructure.setup_fields import StorageSetupField
 
 
@@ -128,12 +128,7 @@ class PersonalSetupProfile:
 
     def probe(self, intent, vault):
         with owned_storage_services(self._services(intent, vault)) as services:
-            result = services.probe_initialization()
-            if result is not None:
-                if type(result) is not StorageSetupNativeIndexFact:
-                    raise CoreStorageUnavailable("Storage setup native-index fact is invalid.")
-                result.__post_init__()
-        return result
+            return probe_new_storage(services)
 
     def initialize(self, home, custody, intent, vault):
         initialize_selected_core_under_maintenance(

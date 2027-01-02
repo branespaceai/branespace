@@ -167,7 +167,13 @@ class StorageSetupProbeDiagnosticTests(unittest.TestCase):
     def test_managed_create_preserves_closed_probe_diagnostic_before_storage_entry(self):
         self._assert_create_probe_diagnostic("managed-core.model-only.v1")
 
-    def _assert_create_probe_diagnostic(self, profile):
+    def test_create_rechecks_owned_credentials_after_transient_success(self):
+        self._assert_create_probe_diagnostic("personal-core.v1", after_write=True)
+
+    def test_managed_create_rechecks_owned_credentials_after_transient_success(self):
+        self._assert_create_probe_diagnostic("managed-core.model-only.v1", after_write=True)
+
+    def _assert_create_probe_diagnostic(self, profile, *, after_write=False):
         payload = self.payload(profile)
         passwords = payload.pop("passwords")
         payload.pop("test_id")
@@ -180,7 +186,7 @@ class StorageSetupProbeDiagnosticTests(unittest.TestCase):
         with (
             patch(
                 "branespace.data_layer.postgresql.runtime.provider.probe_initialization_credentials",
-                side_effect=failure,
+                side_effect=[None, failure] if after_write else failure,
             ),
             patch(
                 "branespace.app.runtime.storage_setup.profiles.PersonalSetupProfile.initialize"
@@ -197,14 +203,37 @@ class StorageSetupProbeDiagnosticTests(unittest.TestCase):
             self.owner.dispatch("create", values)
             self.owner._thread.join(10)
             self.assertFalse(self.owner._thread.is_alive())
+            if after_write:
+                # A retry with verified credentials probes stored claims once.
+                # It must neither require passwords again nor enter storage.
+                verified = self.owner.inspect()["intent"]
+                self.assertEqual(read_setup_custody(self.home).active.state, "credentials_verified")
+                with patch(
+                    "branespace.data_layer.postgresql.runtime.provider.probe_initialization_credentials",
+                    side_effect=failure,
+                ) as resumed:
+                    self.owner.dispatch(
+                        "create",
+                        {
+                            "intent_id": verified["intent_id"],
+                            "expected_revision": verified["revision"],
+                            "passwords": {},
+                        },
+                    )
+                    self.owner._thread.join(10)
+                    self.assertFalse(self.owner._thread.is_alive())
+                    resumed.assert_called_once()
         init.assert_not_called()
         managed.assert_not_called()
         result = self.owner.inspect()
         self.assertEqual(result["operation"]["error_code"], "operator_permissions_required")
-        self.assertEqual(read_setup_custody(self.home).active.state, "credentials_verified")
+        self.assertEqual(
+            read_setup_custody(self.home).active.state,
+            "credentials_verified" if after_write else "planned",
+        )
         self.assertEqual(read_bindings(self.home), (None, None))
         self.assertEqual(list((self.home / "data").iterdir()), [])
         self.assertEqual(values, {})
-        self.assertEqual(self.api.creates, 2)
+        self.assertEqual(self.api.creates, 2 if after_write else 0)
         for private in ("synthetic-runtime", "synthetic-operator", "private native diagnostic"):
             self.assertNotIn(private, json.dumps(result))

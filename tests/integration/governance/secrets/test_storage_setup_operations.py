@@ -201,6 +201,14 @@ class StorageSetupOperationsTests(unittest.TestCase):
         return {"intent_id": intent["intent_id"], "expected_revision": intent["revision"]}
 
     def prepare(self, managed=False):
+        if managed:
+            # These custody tests exercise vault interruptions after a successful probe.
+            probe = patch(
+                "branespace.app.runtime.storage_setup.profiles.ManagedSetupProfile.probe",
+                return_value=None,
+            )
+            probe.start()
+            self.addCleanup(probe.stop)
         descriptor = admitted_provider(
             "managed-core.model-only.v1" if managed else "personal-core.v1"
         )

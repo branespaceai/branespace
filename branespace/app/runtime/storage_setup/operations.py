@@ -233,6 +233,20 @@ class StorageSetupOwner:
         except KeyError, TypeError, ValueError, CoreStorageUnavailable:
             raise SetupOperationFailure("setup_conflict") from None
 
+    def _probe(self, profile, intent, *, payload=None):
+        credentials = None
+        try:
+            if payload is not None:
+                credentials = ConnectionTestCredentials(self.home, intent, payload["passwords"])
+            return profile.probe(intent, credentials or self._vault(intent.intent_id))
+        except StorageSetupProbeFailure as failure:
+            raise SetupOperationFailure(_probe_failure_code(failure)) from None
+        except Exception:
+            raise SetupOperationFailure("target_unavailable") from None
+        finally:
+            if credentials is not None:
+                credentials.clear()
+
     def _perform(self, operation, payload, mutation):
         if operation in {"prepare", "test-connection"}:
             testing = operation == "test-connection"
@@ -253,20 +267,12 @@ class StorageSetupOwner:
                 raise SetupOperationFailure("setup_conflict")
             profile = setup_profile(self.home, payload["profile"], payload["provider_id"])
             if testing:
-                credentials = None
+                # The transient intent is never appended, adopted or published.
                 try:
                     intent = profile.prepare(payload["destination"])
-                    credentials = ConnectionTestCredentials(self.home, intent, payload["passwords"])
-                    native_index = profile.probe(intent, credentials)
-                except StorageSetupProbeFailure as failure:
-                    raise SetupOperationFailure(_probe_failure_code(failure)) from None
                 except Exception:
                     raise SetupOperationFailure("target_unavailable") from None
-                finally:
-                    if credentials is not None:
-                        credentials.clear()
-                # The transient intent is never appended, adopted or published.
-                return native_index
+                return self._probe(profile, intent, payload=payload)
             intent = profile.prepare(payload["destination"])
             try:
                 mutation.append(intent)
@@ -323,17 +329,17 @@ class StorageSetupOwner:
         elif intent.state in {"storage_entered", "published"}:
             raise SetupOperationFailure("setup_conflict")
         else:
+            # Preflight before writing fresh credentials. A partially written
+            # attempt must resolve the existing claims under normal vault custody.
+            if intent.credentials and all(item.state == "unentered" for item in intent.credentials):
+                self._probe(profile, intent, payload=payload)
             intent = mutation.write_credentials(
                 intent,
                 payload["passwords"],
                 self._owned_vault() if intent.credentials else None,
             )
-            try:
-                native_index = profile.probe(intent, self._vault(intent.intent_id))
-            except StorageSetupProbeFailure as failure:
-                raise SetupOperationFailure(_probe_failure_code(failure)) from None
-            except Exception:
-                raise SetupOperationFailure("target_unavailable") from None
+            # Probe the exact owned credentials, even when the transient check passed.
+            native_index = self._probe(profile, intent)
             intent = mutation.save(intent.advance(state="storage_entered"))
         try:
             with profile.initialize(self.home, mutation.custody, intent, self._vault()):

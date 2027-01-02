@@ -4,6 +4,7 @@ import json
 import re
 
 from branespace.data_layer.common.native_files import resources
+from branespace.data_layer.postgresql.database.connection import require_server_version
 from branespace.data_layer.postgresql.database.migrations import (
     manifest_digest,
     require_migration_history,
@@ -61,9 +62,7 @@ def read_catalog(connection, *, verify_record_fields=True):
 
 def _read_catalog(connection, *, verify_record_fields):
     namespace = connection.execute("SELECT current_schema() AS name").fetchone()["name"]
-    version = connection.execute("SHOW server_version_num").fetchone()["server_version_num"]
-    if int(version) // 10000 != 17:
-        raise CoreStorageUnavailable("Native restore requires the admitted PostgreSQL 17 profile.")
+    require_server_version(connection)
     native = read_native_objects(connection)
     native_tables = {obj["table"] for obj in native if obj["present"]}
     relations = connection.execute(

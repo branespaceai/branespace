@@ -308,11 +308,22 @@ class SelectedServerContract:
                     for e in client.get("/api/v1/plugins").json()["entries"]
                     if e["plugin_id"] == identity["plugin_id"]
                 )
+                self.assertIs(entry["runtime_reconciliation_required"], False)
                 disabled = client.post(
                     f"/api/v1/plugins/{identity['plugin_id']}/disable",
                     json=lifecycle.identity_body(entry),
                 )
                 self.assertEqual(disabled.status_code, 200, disabled.text)
+
+                def assert_skill_receipt(receipt):
+                    self.assertEqual(receipt.status_code, 200, receipt.text)
+                    self.assertEqual(receipt.json()["runtime_reconciliation"], "not_required")
+                    self.assertEqual(
+                        receipt.json()["managed_skill_manifest_digest"],
+                        updated.json()["manifest_digest"],
+                    )
+
+                assert_skill_receipt(disabled)
                 self.assertEqual(client.get("/api/v1/skills").json()["skills"], [])
                 self.assertIn(
                     "PRIVATE_SKILL_V1",
@@ -326,6 +337,33 @@ class SelectedServerContract:
                     ]
                 self.assertEqual(len(evidence), 4)
                 self.assertNotIn("PRIVATE_SKILL", repr(evidence))
+
+                def transition(operation):
+                    current = next(
+                        item
+                        for item in client.get("/api/v1/plugins").json()["entries"]
+                        if item["plugin_id"] == identity["plugin_id"]
+                    )
+                    response = client.post(
+                        f"/api/v1/plugins/{identity['plugin_id']}/{operation}",
+                        json=lifecycle.identity_body(current),
+                    )
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["runtime_reconciliation"], "not_required")
+                    return response
+
+                assert_skill_receipt(transition("enable"))
+                self.assertNotIn("managed_skill_manifest_digest", transition("enable").json())
+                self.assertTrue(transition("activate").json()["already_activated"])
+                assert_skill_receipt(transition("uninstall"))
+                self.assertEqual(client.get("/api/v1/skills").json()["skills"], [])
+                transition("install")
+                assert_skill_receipt(transition("enable"))
+                reactivated = transition("activate")
+                self.assertTrue(reactivated.json()["event_appended"])
+                assert_skill_receipt(reactivated)
+                self.assertEqual(len(client.get("/api/v1/skills").json()["skills"]), 1)
+                assert_skill_receipt(transition("uninstall"))
         self.provider = self.reopen()
         with self.client(roots=roots) as client:
             response = client.get("/api/v1/skills")

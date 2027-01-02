@@ -341,10 +341,11 @@ class PersonalPostgreSQLSetupWorkflowTests(PostgreSQLTLSFixture, unittest.TestCa
         self.assertEqual(self.selected().binding, before)
         self.assertEqual(self.api.creates, 2)
 
-    def test_invalid_tls_cannot_enter_database_and_allows_exact_unused_credential_cleanup(self):
+    def test_invalid_tls_refuses_before_vault_write_and_allows_intent_cleanup(self):
         failed = self.create(self.prepare(tls_ca_certificate=""))
         self.assertEqual(failed["operation"]["error_code"], "target_unavailable", failed)
-        self.assertEqual(failed["intent"]["state"], "credentials_verified")
+        self.assertEqual(failed["intent"]["state"], "planned")
+        self.assertEqual(self.api.creates, 0)
         self.assertEqual(read_bindings(self.home), (None, None))
         cleaned = self.post("cleanup", self.target(failed))
         self.assertEqual(cleaned["operation"]["state"], "completed", cleaned)
