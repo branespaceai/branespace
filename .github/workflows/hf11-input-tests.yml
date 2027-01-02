@@ -1,0 +1,44 @@
+name: HF11 Windows input and signing tests
+on:
+  push:
+    branches: ['build/hf11-input-tests-e7638ffb5']
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository_id == '1416971183' && github.event.repository.private == false && github.event.created == true && github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Check out the exact public review source
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: e7638ffb5f936b817f2e7f43214bcccbf70a43b3
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.14.5"
+      - name: Verify the two source selections and run the offline fixtures
+        shell: powershell
+        run: |
+          if ((git rev-parse HEAD) -ne 'e7638ffb5f936b817f2e7f43214bcccbf70a43b3') { throw 'Unexpected source revision.' }
+          @'
+          from pathlib import Path
+          import unittest
+          from tools.web_shell.windows.pipeline.inputs import native_selection
+          for cpu in ('x86_64', 'arm64'):
+              record = native_selection(Path.cwd(), cpu)
+              if record['source_revision'] != '04351bbf0d08592c468b5e2fa28ff902cecda405':
+                  raise SystemExit('Wrong compiler source')
+              print(cpu, 'source selection verified')
+          suite = unittest.defaultTestLoader.loadTestsFromNames([
+              'tests.unit.release.web_shell_delivery.windows_build.test_inputs',
+              'tests.unit.release.web_shell_delivery.windows_signing.test_application',
+              'tests.unit.release.web_shell_delivery.windows_signing.test_batch',
+              'tests.unit.release.web_shell_delivery.windows_build.test_update_handoff',
+          ])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if result.testsRun != 34 or result.skipped or not result.wasSuccessful():
+              raise SystemExit('Expected all 34 cases to pass')
+          '@ | python -SB -
+          if ($LASTEXITCODE -ne 0) { throw 'Windows input tests failed.' }
